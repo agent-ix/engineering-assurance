@@ -351,6 +351,41 @@ name = "adoption_rulesets"
 path = "tests/adoption_rulesets.rs"
 required-features = ["full"]
 
+[[test]]
+name = "osv_scanner_producer_cli"
+path = "tests/osv_scanner_producer_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "receipt_record"
+path = "tests/receipt_record.rs"
+required-features = ["full"]
+
+[[test]]
+name = "receipt_workflow_contract"
+path = "tests/receipt_workflow_contract.rs"
+required-features = ["full"]
+
+[[test]]
+name = "release_attestation_fr067"
+path = "tests/release_attestation_fr067.rs"
+required-features = ["full"]
+
+[[test]]
+name = "release_attestation_sink"
+path = "tests/release_attestation_sink.rs"
+required-features = ["full"]
+
+[[test]]
+name = "release_role_policy"
+path = "tests/release_role_policy.rs"
+required-features = ["full"]
+
+[[test]]
+name = "workflow_identity_policy"
+path = "tests/workflow_identity_policy.rs"
+required-features = ["full"]
+
 [features]
 # EMPTY ON PURPOSE (EA-17). Cargo unifies features across a whole build, so a
 # default that reached `serde_json/arbitrary_precision` would switch it on for

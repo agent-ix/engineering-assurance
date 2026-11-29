@@ -979,7 +979,7 @@ impl Git<'_> {
                 {
                     return Run::SnapshotChanged;
                 }
-                let run = self.gitsign_run(identity, kind, run_target, run_repository, probe);
+                let run = Self::gitsign_run(identity, kind, run_target, run_repository, probe);
                 if tag_snapshot
                     .as_ref()
                     .is_some_and(|snapshot| !snapshot.binds_object())
@@ -1009,7 +1009,6 @@ impl Git<'_> {
     /// One `gitsign` invocation of the procedure, as separate arguments and
     /// never through a shell.
     fn gitsign_run(
-        &self,
         identity: &GitsignIdentity,
         kind: TargetKind,
         target: &str,
