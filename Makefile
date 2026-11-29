@@ -11,17 +11,21 @@ EVAL_AGGREGATE_REPORT ?=
 EVAL_WORKSPACE_ROOT ?=
 MANIFEST_SCHEMA_ROOT ?=
 MANIFEST_REGISTRY_ROOT ?=
-PYTHON ?= python3
 QUIRE ?= quire
 QUIRE_MODULE_ARGS ?=
 CARGO ?= cargo
 LOCKED_BUILD ?= locked-build.sh
 
-real-tool-test:
-	LOCKED_BUILD="$(LOCKED_BUILD)" LOCKED_BUILD_DEFAULT="$(if $(filter file,$(origin LOCKED_BUILD)),1,0)" CARGO="$(CARGO)" python3 scripts/real_tool_test.py
+# Every real external-tool test. A missing tool or input fails its test: set
+# EA_TEST_SYFT, EA_TEST_OSV_SCANNER, EA_TEST_OSV_DB and the FR_040_LIVE_* and
+# FR_041_LIVE_* inputs, and put gitsign v0.18.0 on PATH.
+real-tool-test: syft-preflight
+	$(LOCKED_BUILD) "$(CURDIR)/target" $(CARGO) test --locked --features full,real-tool-tests -j 4 --no-fail-fast \
+		--test syft_producer_cli --test osv_scanner_producer_cli \
+		--test signature_verify_gitsign --test approval_verify_gitsign \
+		-- --include-ignored --test-threads=4
 
-lint:
-	$(PYTHON) -m ruff check .
+lint: rust-format rust-clippy
 
 content-rights-tree:
 	CARGO_BUILD_JOBS=2 cargo run --locked --quiet --features full -- content-rights-tree --root .

@@ -18,9 +18,6 @@ The JUnit adapter input is derived from that process result and carries the
 trace identifiers declared on the executed Rust test. The registry does not
 claim that this one focused gate represents the repository's complete CI suite.
 
-`SUITE-004` records each applicable ignored integration check against its real
-tool. Each entry retains the exact tool version and result-affecting inputs;
-the OSV-Scanner entry includes the caller-supplied `osv_mirror_date`. A required
-tool or input that is unavailable is recorded with `outcome: error` and
-`config.execution_state: not-executed`, never as a pass. This local lane is
-independent of release CI.
+`SUITE-004` runs the integration checks against the real tools, including the
+ignored ones. A check whose tool or input is unavailable fails. This local lane
+is independent of release CI.

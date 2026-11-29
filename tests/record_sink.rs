@@ -1589,9 +1589,7 @@ fn inspect_signer_boundary() -> Boundary {
     boundary
 }
 
-fn assert_record_sink_dependencies() {
-    use std::collections::{BTreeSet, HashMap};
-
+fn cargo_metadata() -> Value {
     let metadata = std::process::Command::new("cargo")
         .args([
             "metadata",
@@ -1609,7 +1607,13 @@ fn assert_record_sink_dependencies() {
         "cargo metadata failed: {}",
         String::from_utf8_lossy(&metadata.stderr)
     );
-    let metadata: Value = serde_json::from_slice(&metadata.stdout).expect("cargo metadata JSON");
+    serde_json::from_slice(&metadata.stdout).expect("cargo metadata JSON")
+}
+
+fn assert_record_sink_dependencies() {
+    use std::collections::{BTreeSet, HashMap};
+
+    let metadata = cargo_metadata();
     let package = metadata["packages"]
         .as_array()
         .expect("cargo metadata packages")

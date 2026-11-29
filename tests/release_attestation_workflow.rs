@@ -25,6 +25,44 @@ fn reusable_workflow() -> Value {
     yaml_serde::from_slice(&bytes).expect("release-attestation reusable workflow parses as YAML")
 }
 
+/// The exporter step writes the Test Result that the attest job signs, and the
+/// attest job neither runs Quoin nor accepts a caller's result.
+#[cfg(unix)]
+fn assert_test_result_handoff_wiring(workflow: &Value, export: &Value, script: &str) {
+    assert_eq!(export["env"]["EVIDENCE_DIR"], "release-evidence");
+    assert_eq!(export["env"]["RELEASE_ARTIFACTS_DIR"], "release-artifacts");
+    assert!(script.contains("--subject \"$subject_path\""));
+    assert!(script.contains("--evidence-dir \"$EVIDENCE_DIR\""));
+    assert!(script.contains("--output \"$TEST_RESULT_OUTPUT\""));
+    assert!(script.contains("release-evidence-verify --request"));
+    assert!(script.contains("--execution-provenance \"$verified_provenance\""));
+    let attest_steps = workflow["jobs"]["attest"]["steps"]
+        .as_array()
+        .expect("attest steps");
+    assert!(attest_steps.iter().all(|step| {
+        step["run"]
+            .as_str()
+            .is_none_or(|run| !run.contains("quoin"))
+    }));
+    assert!(
+        workflow["on"]["workflow_call"]["inputs"]
+            .get("test_result")
+            .is_none()
+    );
+    let attest_test_result = attest_steps
+        .iter()
+        .find(|step| step["name"] == "Attest Quoin test result")
+        .expect("Test Result attestation step exists");
+    assert_eq!(
+        attest_test_result["with"]["predicate-type"],
+        engineering_assurance::attestation_verify::TEST_RESULT_PREDICATE
+    );
+    assert_eq!(
+        attest_test_result["with"]["predicate-path"],
+        "attestation-inputs/test-result.json"
+    );
+}
+
 fn initialize_release_source(source: &Path) -> String {
     fs::create_dir_all(source).expect("source checkout directory");
     let git = |arguments: &[&str]| {
@@ -449,11 +487,8 @@ fn nonempty_invalid_evidence_is_refused_before_the_role_source_failure() {
         "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$QUOIN_ARGS_CAPTURE\"\nprintf '%s\\n' 'evidence_store_invalid: release-evidence/bindings.json: invalid JSON' >&2\nexit 3\n",
     )
     .expect("fake Quoin exporter script");
-    let mut permissions = fs::metadata(&fake_quoin)
-        .expect("fake Quoin metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&fake_quoin, permissions).expect("fake Quoin executable");
+    fs::set_permissions(&fake_quoin, fs::Permissions::from_mode(0o755))
+        .expect("fake Quoin executable");
 
     let output = Command::new("bash")
         .args(["-euo", "pipefail", "-c", script])
@@ -529,38 +564,7 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
         .find(|step| step["name"] == "Validate the retained evidence store with the Quoin exporter")
         .expect("Quoin exporter step exists");
     let script = export["run"].as_str().expect("export script");
-    assert_eq!(export["env"]["EVIDENCE_DIR"], "release-evidence");
-    assert_eq!(export["env"]["RELEASE_ARTIFACTS_DIR"], "release-artifacts");
-    assert!(script.contains("--subject \"$subject_path\""));
-    assert!(script.contains("--evidence-dir \"$EVIDENCE_DIR\""));
-    assert!(script.contains("--output \"$TEST_RESULT_OUTPUT\""));
-    assert!(script.contains("release-evidence-verify --request"));
-    assert!(script.contains("--execution-provenance \"$verified_provenance\""));
-    let attest_steps = workflow["jobs"]["attest"]["steps"]
-        .as_array()
-        .expect("attest steps");
-    assert!(attest_steps.iter().all(|step| {
-        step["run"]
-            .as_str()
-            .is_none_or(|run| !run.contains("quoin"))
-    }));
-    assert!(
-        workflow["on"]["workflow_call"]["inputs"]
-            .get("test_result")
-            .is_none()
-    );
-    let attest_test_result = attest_steps
-        .iter()
-        .find(|step| step["name"] == "Attest Quoin test result")
-        .expect("Test Result attestation step exists");
-    assert_eq!(
-        attest_test_result["with"]["predicate-type"],
-        engineering_assurance::attestation_verify::TEST_RESULT_PREDICATE
-    );
-    assert_eq!(
-        attest_test_result["with"]["predicate-path"],
-        "attestation-inputs/test-result.json"
-    );
+    assert_test_result_handoff_wiring(&workflow, export, script);
 
     let root = tempfile::tempdir().expect("temporary workflow root");
     let workspace = root.path().join("workspace");
