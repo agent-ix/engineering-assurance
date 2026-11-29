@@ -30,7 +30,6 @@ Tracked by Linear EA-97. This requirement describes the Engineering Assurance re
 | same | same | `notes` | `contents: write` | Engineering Assurance tooling only: fetch, merge and push the notes ref ([FR-076](./FR-076-receipt-storage-in-git-notes.md)) |
 | `.github/workflows/tag-receipt.yml` | `workflow_call`, input `tag` (string) | `record` | `contents: read`, `id-token: write` | Engineering Assurance tooling only; no repository code: reads the receipt policy and the tag object, signs the tag receipt ([FR-081](./FR-081-tag-receipt-on-approval-and-release-tag-push.md)) |
 | same | same | `notes` | `contents: write` | Engineering Assurance tooling only: fetch, merge and push the notes ref `refs/notes/assurance-tag-receipts` |
-| `.github/workflows/missing-receipt-check.yml` | `schedule`, `workflow_dispatch` | `check` | `contents: read` | `receipt-missing` ([FR-077](./FR-077-missing-receipt-check.md)) |
 | `.github/workflows/tag-receipt-push.yml` | `push` of tags (`tags: ['**']`; the policy prefixes are applied inside the reusable workflow) | `receipt` | calls `tag-receipt.yml` with `contents: write`, `id-token: write` | the reusable workflow |
 
 Engineering Assurance does not install a main-branch caller for `change-receipt.yml`: its protected receipt configuration does not yet provide the workflow identities, approval policy and sink configuration required to record a receipt. The reusable workflow remains available to adopters that supply those protected inputs. The retired caller is covered by FR-070-AC-16.

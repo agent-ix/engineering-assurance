@@ -806,24 +806,6 @@ fn commits_before_adoption_skip_receipt_record_and_note_jobs() {
             .as_str()
             .is_some_and(|condition| condition.contains("needs.record.result == 'success'"))
     );
-
-    let missing = workflow("missing-receipt-check.yml");
-    let checker = missing["jobs"]["check"]["steps"]
-        .as_array()
-        .expect("missing receipt steps")
-        .iter()
-        .find(|step| {
-            step["run"]
-                .as_str()
-                .is_some_and(|script| script.contains("receipt-missing"))
-        })
-        .expect("missing receipt invocation");
-    assert!(
-        checker["run"]
-            .as_str()
-            .expect("missing receipt script")
-            .contains("receipt-missing --request")
-    );
 }
 
 #[trace("TC-559", "FR-070-AC-3")]
@@ -866,7 +848,7 @@ fn action_reference_structure_rejects_missing_or_malformed_components() {
 
 #[trace("TC-991", "FR-070-AC-16")]
 #[test]
-fn main_receipt_caller_is_absent_and_missing_check_is_declared() {
+fn main_receipt_caller_is_absent_without_protected_policies() {
     let policy_root = repository_root().join(".engineering-assurance");
     for policy in [
         "workflow-identities.json",
@@ -884,30 +866,6 @@ fn main_receipt_caller_is_absent_and_missing_check_is_declared() {
             .exists(),
         "main receipt caller stays disabled until protected receipt policies are configured"
     );
-    let check = workflow("missing-receipt-check.yml");
-    assert_eq!(check["on"].as_object().map(serde_json::Map::len), Some(2));
-    assert!(check["on"].get("schedule").is_some());
-    assert!(check["on"].get("workflow_dispatch").is_some());
-    assert_eq!(
-        check["jobs"]["check"]["permissions"],
-        serde_json::json!({"contents":"read"})
-    );
-    let steps = check["jobs"]["check"]["steps"]
-        .as_array()
-        .expect("check steps");
-    assert_actions_are_structural(steps);
-    let receipt_missing = steps
-        .iter()
-        .find(|step| {
-            step["run"]
-                .as_str()
-                .is_some_and(|run| run.contains("receipt-missing"))
-        })
-        .expect("receipt-missing invocation");
-    let run = receipt_missing["run"].as_str().expect("shell script");
-    assert!(run.contains("record_publisher_repository"));
-    assert!(run.contains("record_publisher_workflow_path"));
-    assert!(run.contains("record_publisher_ref"));
 }
 
 #[trace("TC-1125", "FR-070-AC-14", "FR-081-AC-10")]
