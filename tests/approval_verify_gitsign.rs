@@ -316,15 +316,7 @@ fn result_on(fixture: &Fixture, request: &Value, path: &Path) -> Value {
 
 #[test]
 #[ignore = "needs real gitsign v0.18.0, available Sigstore trust services and a public offline-Rekor approval tag named by FR_041_LIVE_*"]
-#[trace(
-    "TC-1017",
-    "TC-1018",
-    "TC-1019",
-    "TC-1020",
-    "FR-041-AC-26",
-    "FR-041-AC-28",
-    "FR-041-AC-29"
-)]
+#[trace("FR-041-AC-26", "FR-041-AC-28", "FR-041-AC-29")]
 fn tc_1017_real_gitsign_verifies_and_binds_a_public_approval_tag() {
     let (
         Ok(repository),
@@ -657,7 +649,7 @@ fn git_store_tag(repository: &Path, object: &str) -> String {
 }
 
 #[test]
-#[trace("TC-1020", "FR-041-AC-26")]
+#[trace("FR-041-AC-26")]
 fn tc_1020_missing_gitsign_is_unverifiable_not_an_approval() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", &good_message(), CMS_BLOCK);
@@ -670,7 +662,7 @@ fn tc_1020_missing_gitsign_is_unverifiable_not_an_approval() {
 }
 
 #[test]
-#[trace("TC-328", "FR-041-AC-8")]
+#[trace("FR-041-AC-8")]
 fn tc_328_a_gitsign_tag_is_approved_by_the_registry_principal() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", &good_message(), CMS_BLOCK);
@@ -694,7 +686,7 @@ fn tc_328_a_gitsign_tag_is_approved_by_the_registry_principal() {
 }
 
 #[test]
-#[trace("TC-325", "FR-041-AC-14")]
+#[trace("FR-041-AC-14")]
 fn tc_325_the_trust_echoes_the_registry_and_the_commit_it_resolved_to() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", &good_message(), CMS_BLOCK);
@@ -751,7 +743,7 @@ fn tc_325_the_trust_echoes_the_registry_and_the_commit_it_resolved_to() {
 }
 
 #[test]
-#[trace("TC-329", "FR-041-AC-8")]
+#[trace("FR-041-AC-8")]
 fn tc_329_an_identity_gitsign_does_not_accept_is_untrusted_and_a_missing_one_is_unverifiable() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", &good_message(), CMS_BLOCK);
@@ -796,7 +788,7 @@ fn refusal(fixture: &Fixture, request: &Value, path: &Path) -> Value {
 }
 
 #[test]
-#[trace("TC-327", "FR-041-AC-10")]
+#[trace("FR-041-AC-10")]
 fn tc_327_the_gitsign_inputs_are_refused_with_their_own_codes() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", &good_message(), CMS_BLOCK);
@@ -859,7 +851,7 @@ fn tc_327_the_gitsign_inputs_are_refused_with_their_own_codes() {
 }
 
 #[test]
-#[trace("TC-336", "FR-041-AC-20")]
+#[trace("FR-041-AC-20")]
 fn tc_336_a_gitsign_tag_reports_its_tagger_date_and_gitsign_never_changes_the_status() {
     let fixture = fixture();
     forged_tag_with_tagger(
@@ -891,7 +883,7 @@ fn tc_336_a_gitsign_tag_reports_its_tagger_date_and_gitsign_never_changes_the_st
 }
 
 #[test]
-#[trace("TC-1049", "FR-041-AC-30", "FR-041-CON-5")]
+#[trace("FR-041-AC-30", "FR-041-CON-5")]
 fn gitsign_tag_without_rekor_entry_uses_tagger_date_and_has_no_trusted_time() {
     let fixture = fixture();
     let cms_block = cms_block_without_rekor_entry();
@@ -915,7 +907,7 @@ fn gitsign_tag_without_rekor_entry_uses_tagger_date_and_has_no_trusted_time() {
 }
 
 #[test]
-#[trace("TC-337", "FR-041-AC-18", "FR-041-CON-3")]
+#[trace("FR-041-AC-18", "FR-041-CON-3")]
 fn tc_337_an_approval_with_no_readable_tagger_date_reports_the_time_missing() {
     let fixture = fixture();
     forged_tag_with_tagger(&fixture, "v-none", None, &good_message(), CMS_BLOCK);
@@ -938,7 +930,7 @@ fn tc_337_an_approval_with_no_readable_tagger_date_reports_the_time_missing() {
 }
 
 #[test]
-#[trace("TC-1011", "FR-041-AC-25")]
+#[trace("FR-041-AC-25")]
 fn tc_1011_the_registry_captured_before_verification_survives_a_moved_branch_and_an_edited_worktree()
  {
     let fixture = fixture();

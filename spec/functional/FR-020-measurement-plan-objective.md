@@ -84,10 +84,10 @@ silently.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-020-AC-1 | The MeasurementPlan frontmatter schema accepts a plan without `objective`, every direction without `bound`, every direction with a numeric `bound`, and `target` with `bound`; it rejects `target` without `bound`, an unknown direction, a missing direction, a non-numeric `bound`, and an extra key in `objective`. The MeasurementPlan skeleton carries a valid `objective`. | Test (TC-139) |
-| FR-020-AC-2 | The Rust `Objective` accepts every direction and refuses `target` without `bound` and a non-finite `bound` with distinct typed errors, both when constructed and when deserialized; deserialization refuses unknown directions and extra keys; and the schema's `direction` enum equals the Rust `Direction` wire-name set. | Test (TC-140) |
-| FR-020-AC-3 | Given two plan definitions, an added, removed, or changed objective with an equal `definition_version` yields one typed finding carrying that version, `objective` as a changed member, and both definitions; the same edit with a different `definition_version`, and an unchanged definition, yield no finding. | Test (TC-141) |
-| FR-020-AC-4 | A minimal consumer compiles the crate with default features disabled and only `measurement` enabled, reaches `Objective` and the definition-change check, and resolves no `serde_json` package anywhere in its dependency graph. | Test (TC-142) |
+| FR-020-AC-1 | The MeasurementPlan frontmatter schema accepts a plan without `objective`, every direction without `bound`, every direction with a numeric `bound`, and `target` with `bound`; it rejects `target` without `bound`, an unknown direction, a missing direction, a non-numeric `bound`, and an extra key in `objective`. The MeasurementPlan skeleton carries a valid `objective`. | Test |
+| FR-020-AC-2 | The Rust `Objective` accepts every direction and refuses `target` without `bound` and a non-finite `bound` with distinct typed errors, both when constructed and when deserialized; deserialization refuses unknown directions and extra keys; and the schema's `direction` enum equals the Rust `Direction` wire-name set. | Test |
+| FR-020-AC-3 | Given two plan definitions, an added, removed, or changed objective with an equal `definition_version` yields one typed finding carrying that version, `objective` as a changed member, and both definitions; the same edit with a different `definition_version`, and an unchanged definition, yield no finding. | Test |
+| FR-020-AC-4 | A minimal consumer compiles the crate with default features disabled and only `measurement` enabled, reaches `Objective` and the definition-change check, and resolves no `serde_json` package anywhere in its dependency graph. | Test |
 
 ## Dependencies
 

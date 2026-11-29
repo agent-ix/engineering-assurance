@@ -243,7 +243,7 @@ fn install_repository_discovery_source(root: &Path, destination: &Path) {
         .expect("repository-source files can be extracted");
 }
 
-#[trace("TC-009", "FR-002-AC-1", "TC-010", "FR-002-AC-2")]
+#[trace("FR-002-AC-1", "FR-002-AC-2")]
 #[test]
 fn tc_009_the_bundle_owns_one_skill_that_every_supported_host_resolves() {
     let bundle = BundleRoot::open();
@@ -284,7 +284,7 @@ fn tc_009_the_bundle_owns_one_skill_that_every_supported_host_resolves() {
     }
 }
 
-#[trace("TC-011", "FR-002-AC-3")]
+#[trace("FR-002-AC-3")]
 #[test]
 fn tc_011_the_canonical_skill_exposes_exactly_the_promoted_workflows() {
     let bundle = BundleRoot::open();
@@ -309,7 +309,7 @@ fn tc_011_the_canonical_skill_exposes_exactly_the_promoted_workflows() {
     }
 }
 
-#[trace("TC-038", "NFR-001-AC-1", "NFR-001-AC-2", "NFR-001-AC-3")]
+#[trace("NFR-001-AC-1", "NFR-001-AC-2", "NFR-001-AC-3")]
 #[test]
 fn tc_038_supported_hosts_install_the_same_canonical_bytes() {
     let bundle = BundleRoot::open();
@@ -379,7 +379,6 @@ fn tc_038_supported_hosts_install_the_same_canonical_bytes() {
 }
 
 #[trace(
-    "TC-1063",
     "NFR-001-M-1",
     "NFR-001-M-2",
     "FR-002-AC-1",
@@ -436,7 +435,7 @@ fn tc_1063_local_and_repository_source_installs_resolve_all_hosts_identically() 
     }
 }
 
-#[trace("TC-042", "FR-002-CON-2", "TC-012", "FR-002-AC-4")]
+#[trace("FR-002-CON-2", "FR-002-AC-4")]
 #[test]
 fn tc_042_real_manifests_are_metadata_and_one_target_only() {
     let bundle = BundleRoot::open();
@@ -474,7 +473,7 @@ fn tc_042_real_manifests_are_metadata_and_one_target_only() {
     }
 }
 
-#[trace("TC-013", "FR-002-AC-5", "TC-041", "FR-002-CON-1")]
+#[trace("FR-002-AC-5", "FR-002-CON-1")]
 #[test]
 fn tc_013_absent_and_escaping_targets_are_refused_against_the_real_bundle() {
     let bundle = BundleRoot::open();

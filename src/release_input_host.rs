@@ -197,7 +197,7 @@ mod tests {
         Ok(serde_json::from_slice(&fs::read(output).expect("subject list")).expect("JSON"))
     }
 
-    #[trace("TC-1224", "FR-066-AC-9")]
+    #[trace("FR-066-AC-9")]
     #[test]
     fn subjects_are_every_file_by_relative_name_and_refuse_symlinks_and_empty_sets() {
         let root = tempfile::tempdir().expect("root");
@@ -225,7 +225,7 @@ mod tests {
 
     /// Anchore's signed Syft checksum file verifies, and a changed one does
     /// not. The caller downloads both; neither is committed here.
-    #[trace("TC-1225", "FR-070-AC-17")]
+    #[trace("FR-070-AC-17")]
     #[test]
     #[ignore = "needs Anchore's checksum file and bundle in EA_SYFT_CHECKSUMS_DIR"]
     fn the_real_syft_checksum_file_verifies_and_a_changed_one_is_refused() {

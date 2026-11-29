@@ -26,7 +26,7 @@ fn rule_types(payload: &Value) -> Vec<&str> {
 }
 
 #[test]
-#[trace("TC-1124", "FR-083-AC-2")]
+#[trace("FR-083-AC-2")]
 fn the_example_payloads_have_the_fields_the_requirement_names() {
     let tag = payload("tag-protection-ruleset.json");
     assert_eq!(tag["target"], "tag");

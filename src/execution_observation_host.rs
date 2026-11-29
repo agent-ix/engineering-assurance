@@ -498,7 +498,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-1218", "FR-092-AC-1", "FR-092-AC-4")]
+    #[trace("FR-092-AC-1", "FR-092-AC-4")]
     #[test]
     fn a_verified_observation_reports_the_certificate_run_and_signed_predicate() {
         let fixture = Fixture::new("execution_observer");
@@ -531,7 +531,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-1219", "FR-092-AC-2")]
+    #[trace("FR-092-AC-2")]
     #[test]
     fn only_a_listed_observer_on_a_protected_base_branch_is_trusted() {
         let listed = Fixture::new("execution_observer");
@@ -561,7 +561,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-1220", "FR-092-AC-3")]
+    #[trace("FR-092-AC-3")]
     #[test]
     fn an_unknown_predicate_other_subjects_or_a_raw_document_is_refused() {
         let fixture = Fixture::new("execution_observer");
@@ -591,7 +591,7 @@ mod tests {
         assert_refused(&run(&request, &gh, &accepting()), "bundle_unreadable");
     }
 
-    #[trace("TC-1221", "FR-092-AC-4")]
+    #[trace("FR-092-AC-4")]
     #[test]
     fn certificate_claims_for_another_ref_repository_or_run_are_refused() {
         let fixture = Fixture::new("execution_observer");

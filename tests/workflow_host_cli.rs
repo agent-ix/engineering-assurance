@@ -275,8 +275,8 @@ fn gate_token(payload: &Value, outcome: &str) -> String {
         .to_owned()
 }
 
-#[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5", "FR-028-AC-1")]
-#[trace("TC-026", "FR-005-AC-1")]
+#[trace("FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5", "FR-028-AC-1")]
+#[trace("FR-005-AC-1")]
 #[test]
 fn tc_107_new_resume_and_pristine_interruption_recovery_preserve_binding() {
     let state = TestDirectory::new("resume");
@@ -379,7 +379,7 @@ struct DefinitionTransition {
     default_gate: String,
 }
 
-#[trace("TC-027", "FR-005-AC-2")]
+#[trace("FR-005-AC-2")]
 #[test]
 fn tc_027_every_canonical_terminal_transition_is_human_gated() {
     // The population is taken from the promoted workflow names rather than from
@@ -439,7 +439,7 @@ fn tc_027_every_canonical_terminal_transition_is_human_gated() {
     }
 }
 
-#[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-6")]
+#[trace("FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-6")]
 #[test]
 fn tc_107_stale_pristine_run_is_refused_before_binding_mutation() {
     let state = TestDirectory::new("stale-pristine");
@@ -502,7 +502,7 @@ fn chain_failing_ix_flow(directory: &Path, verify_envelope: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-#[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-6")]
+#[trace("FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-6")]
 #[test]
 fn tc_107_a_failed_chain_verification_is_refused_without_state_mutation() {
     let state = TestDirectory::new("chain-verify-fails");
@@ -542,8 +542,8 @@ fn tc_107_a_failed_chain_verification_is_refused_without_state_mutation() {
     }
 }
 
-#[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-6")]
-#[trace("TC-048", "FR-005-AC-7")]
+#[trace("FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-6")]
+#[trace("FR-005-AC-7")]
 #[test]
 fn tc_107_binding_and_phase_refusals_leave_ix_flow_history_unchanged() {
     let state = TestDirectory::new("refusal");
@@ -592,11 +592,11 @@ fn tc_107_binding_and_phase_refusals_leave_ix_flow_history_unchanged() {
     assert_eq!(tree_snapshot(state.path()), before);
 }
 
-#[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5")]
-#[trace("TC-003", "StR-001-VC-3")]
-#[trace("TC-028", "FR-005-AC-3")]
-#[trace("TC-029", "FR-005-AC-4")]
-#[trace("TC-047", "FR-005-AC-6")]
+#[trace("FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5")]
+#[trace("StR-001-VC-3")]
+#[trace("FR-005-AC-3")]
+#[trace("FR-005-AC-4")]
+#[trace("FR-005-AC-6")]
 #[test]
 fn tc_107_explicit_decisions_are_human_attributed_idempotent_and_conflict_safe() {
     for (run_id, choice, outcome, opposite_outcome) in [
@@ -694,7 +694,7 @@ fn acknowledgements(status: &Value) -> Vec<&Value> {
         .collect()
 }
 
-#[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5")]
+#[trace("FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5")]
 #[test]
 fn tc_107_retries_after_gate_defer_and_acknowledgement_converge() {
     for interrupted_after_ack in [false, true] {
@@ -739,12 +739,10 @@ fn tc_107_retries_after_gate_defer_and_acknowledgement_converge() {
 }
 
 #[trace(
-    "TC-107",
     "FR-016-AC-3",
     "FR-016-CON-5",
     "FR-016-CON-7",
     "FR-028-AC-2",
-    "TC-099",
     "FR-014-AC-3"
 )]
 #[test]
@@ -1077,7 +1075,7 @@ fn promotion_require_mode_exception_unblocks() {
 /// along the way: advisory-by-default, blocked without an accepted checker
 /// result under a `require` policy, and unblocked by either an accepted
 /// attested checker result or a current owned exception.
-#[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5")]
+#[trace("FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5")]
 #[test]
 fn tc_107_measurement_promotion_policy_modes_gate_the_real_ix_flow_subprocess() {
     // Previously verified only by workflow_invariants_parity.rs's
@@ -1089,8 +1087,8 @@ fn tc_107_measurement_promotion_policy_modes_gate_the_real_ix_flow_subprocess() 
     promotion_require_mode_exception_unblocks();
 }
 
-#[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5")]
-#[trace("TC-030", "FR-005-AC-5")]
+#[trace("FR-016-AC-3", "FR-016-CON-1", "FR-016-CON-5")]
+#[trace("FR-005-AC-5")]
 #[test]
 fn tc_107_automatic_terminal_gate_configuration_is_refused_without_mutation() {
     let state = TestDirectory::new("automatic-gate");

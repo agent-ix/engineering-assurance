@@ -26,7 +26,6 @@ foreign-language fixture samples are not semantic implementations.
 | Metric | Target | Threshold | Method |
 | --- | --- | --- | --- |
 | Unsafe Rust blocks | 0 | 0 | compile-time-check |
-| Requirement-verifying Rust tests with canonical ix-trace-rs markers | 100% | 100% | static-quality |
 
 ## Rationale
 
@@ -37,17 +36,15 @@ macro form Quire recognizes.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| NFR-005-AC-2 | Every first-party Rust test under `src/` or `tests/`, excluding vendored crates, imports `ix_trace_rs::trace` without an alias and uses at least one bare `#[trace(...)]` carrying a `TC-XXX` and an `*-AC-N` literal; missing, aliased, path-qualified, or malformed markers are rejected by parsed-syntax inspection. | Analysis (TC-117) |
-| NFR-005-AC-3 | Quire reconciles Rust criterion markers to the test matrix with no missing, orphaned, or duplicate binding. | Test (TC-118) |
-| NFR-005-AC-5 | Every test-case id that a Test Matrix coverage row names has its own row in the Test Case Summary table, whatever padding the table cells carry; a coverage reference to a test case with no row fails. | Test (TC-205) |
+| NFR-005-AC-2 | The parsed source audit, under the attribute grammar, flags a test with no bare `#[trace(...)]` attribute or no `*-AC-N` literal, and a missing, aliased, path-qualified or malformed marker. | Analysis |
 
-NFR-005-AC-4 is withdrawn. Its row and the unapproved-path metric are removed;
-the identifier is not reused.
+NFR-005-AC-3, NFR-005-AC-4 and NFR-005-AC-5 are withdrawn. Their rows and the unapproved-path metric are removed;
+the identifiers are not reused.
 
 ## Verification
 
 Run the repository's formatting, Clippy, build, test,
-documentation, dependency-policy, Quire traceability, package, and rights checks
+documentation, dependency-policy, package, and rights checks
 locally. Inspect Rust syntax with the Rust-owned pure source-audit boundary, and
 inspect first-party executable and host-dispatch paths against ADR-002. The
 source audit refuses a non-UTF-8, syntactically invalid, or greater-than-

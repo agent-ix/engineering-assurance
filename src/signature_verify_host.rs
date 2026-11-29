@@ -1622,7 +1622,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("TC-1035", "FR-040-AC-23")]
+    #[trace("FR-040-AC-23")]
     fn the_snapshot_binds_only_while_its_ref_names_the_resolved_object() {
         let id = "a".repeat(40);
         let directory = tempfile::tempdir().expect("tempdir");
@@ -1643,7 +1643,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-295", "FR-040-AC-7")]
+    #[trace("FR-040-AC-7")]
     fn gitsign_process_failures_are_observed_as_runs() {
         use engineering_assurance::signature_verify::Run;
         let failure = |error| observed(&Err(error));
@@ -1682,7 +1682,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-255", "FR-036-AC-6")]
+    #[trace("FR-036-AC-6")]
     fn timeout_and_oversized_output_are_unverifiable_reasons() {
         let timed_out = mechanics_reason(
             &ProcessError::TimedOut {

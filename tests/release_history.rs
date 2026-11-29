@@ -9,7 +9,7 @@ use engineering_assurance::release_history::{
 };
 use ix_trace_rs::trace;
 
-#[trace("TC-513", "FR-052-AC-11", "FR-052-AC-17")]
+#[trace("FR-052-AC-11", "FR-052-AC-17")]
 #[test]
 fn tc_513_the_record_id_is_one_to_256_bytes_and_the_revision_is_an_unsigned_integer_from_one() {
     let long = "k".repeat(256);
@@ -54,7 +54,7 @@ fn tc_513_the_record_id_is_one_to_256_bytes_and_the_revision_is_an_unsigned_inte
     );
 }
 
-#[trace("TC-514", "FR-052-AC-12")]
+#[trace("FR-052-AC-12")]
 #[test]
 fn tc_514_request_values_outside_the_grammar_are_not_accepted() {
     assert!(is_commit_hash(&"a".repeat(40)));

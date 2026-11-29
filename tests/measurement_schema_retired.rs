@@ -42,7 +42,7 @@ fn legacy() -> Value {
     })
 }
 
-#[trace("TC-172", "FR-021-AC-11", "FR-024-AC-9")]
+#[trace("FR-021-AC-11", "FR-024-AC-9")]
 #[test]
 fn retired_prose_is_readable_but_cannot_become_an_active_gate() {
     let validator = validator();
@@ -105,7 +105,7 @@ fn retired_prose_is_readable_but_cannot_become_an_active_gate() {
 }
 
 #[test]
-#[trace("TC-155", "FR-024-AC-8")]
+#[trace("FR-024-AC-8")]
 fn independent_evidence_gates_require_truth_controls_and_a_typed_rule() {
     let validator = validator();
     let mut gate = legacy();

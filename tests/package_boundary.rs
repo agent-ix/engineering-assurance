@@ -7,7 +7,7 @@ use std::process::Command;
 
 use ix_trace_rs::trace;
 
-#[trace("TC-096", "FR-014-AC-1", "FR-014-CON-3", "StR-003-VC-1")]
+#[trace("FR-014-AC-1", "FR-014-CON-3", "StR-003-VC-1")]
 #[test]
 fn tc_096_root_package_exports_library_and_native_cli() {
     assert_eq!(engineering_assurance::PACKAGE_NAME, "engineering-assurance");
@@ -51,7 +51,7 @@ fn run_cli(args: &[&str], stdin: &[u8]) -> std::process::Output {
     child.wait_with_output().expect("CLI must terminate")
 }
 
-#[trace("TC-098", "FR-014-AC-2")]
+#[trace("FR-014-AC-2")]
 #[allow(clippy::too_many_lines)]
 #[test]
 fn tc_098_every_machine_facing_command_emits_one_versioned_json_result_on_stdout() {

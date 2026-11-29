@@ -79,15 +79,15 @@ MeasurementPlan, or governed workflow.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-001-AC-1 | Direct invocation in a repository with an applicable valid profile inventories and reuses that profile before proposing other work. | Test (TC-004) |
-| FR-001-AC-2 | Direct invocation in a repository with no justified profile reports that result and creates no AssuranceProfile. | Test (TC-005) |
-| FR-001-AC-3 | A justified new artifact is rendered from the installed module skeleton and accepted by Quire before it is reported as valid. | Test (TC-006) |
-| FR-001-AC-4 | An incomplete decision boundary produces a request for the missing human input and no generated assurance artifact. | Test (TC-007) |
-| FR-001-AC-5 | The inventory lists discovered decisions, measurements, artifacts, producer configurations, and unresolved inputs as separate collections. | Test (TC-008) |
-| FR-001-AC-6 | Malformed or conflicting applicable artifacts remain byte-unchanged, every path and validation result is reported, and no replacement is selected without human input. | Test (TC-044) |
-| FR-001-AC-7 | A justified artifact becomes visible only after staged Quire validation and atomic rename; validation failure or an escaping target leaves the intended path absent. | Test (TC-045) |
-| FR-001-AC-8 | `--help` and `-h` print the onboarding report's usage to standard output and exit 0; an unknown argument, a `--repo` without a path, or a repeated `--repo` prints the error and the usage to standard error and exits 2; none of them prints a report. | Test (TC-174) |
-| FR-001-AC-9 | With `--summary`, an artifact Quire accepts reports `valid` with no findings and one it refuses reports `invalid` with its findings, capped at ten with the remainder counted; the summary carries this checkout's module version and the observed Quire and Quoin versions, `null` for one not installed, and omits the full report's orientation sections; it exits 1 when any artifact is invalid, 3 with a stated reason when Quire is not installed, and 0 when every artifact validates. | Test (TC-202) |
+| FR-001-AC-1 | Direct invocation in a repository with an applicable valid profile inventories and reuses that profile before proposing other work. | Test |
+| FR-001-AC-2 | Direct invocation in a repository with no justified profile reports that result and creates no AssuranceProfile. | Test |
+| FR-001-AC-3 | A justified new artifact is rendered from the installed module skeleton and accepted by Quire before it is reported as valid. | Test |
+| FR-001-AC-4 | An incomplete decision boundary produces a request for the missing human input and no generated assurance artifact. | Test |
+| FR-001-AC-5 | The inventory lists discovered decisions, measurements, artifacts, producer configurations, and unresolved inputs as separate collections. | Test |
+| FR-001-AC-6 | Malformed or conflicting applicable artifacts remain byte-unchanged, every path and validation result is reported, and no replacement is selected without human input. | Test |
+| FR-001-AC-7 | A justified artifact becomes visible only after staged Quire validation and atomic rename; validation failure or an escaping target leaves the intended path absent. | Test |
+| FR-001-AC-8 | `--help` and `-h` print the onboarding report's usage to standard output and exit 0; an unknown argument, a `--repo` without a path, or a repeated `--repo` prints the error and the usage to standard error and exits 2; none of them prints a report. | Test |
+| FR-001-AC-9 | With `--summary`, an artifact Quire accepts reports `valid` with no findings and one it refuses reports `invalid` with its findings, capped at ten with the remainder counted; the summary carries this checkout's module version and the observed Quire and Quoin versions, `null` for one not installed, and omits the full report's orientation sections; it exits 1 when any artifact is invalid, 3 with a stated reason when Quire is not installed, and 0 when every artifact validates. | Test |
 
 ## Dependencies
 

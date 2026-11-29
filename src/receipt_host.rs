@@ -2145,7 +2145,7 @@ mod tests {
         })
     }
 
-    #[trace("TC-597", "FR-076-AC-1")]
+    #[trace("FR-076-AC-1")]
     #[test]
     fn stores_and_reads_a_note_on_the_requested_commit() {
         let (directory, commit) = fixture_repo();
@@ -2178,7 +2178,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-597", "FR-076-AC-1")]
+    #[trace("FR-076-AC-1")]
     #[test]
     fn receipt_note_ref_survives_a_second_default_branch_push() {
         let (directory, commit) = fixture_repo();
@@ -2273,7 +2273,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-603", "FR-076-AC-7")]
+    #[trace("FR-076-AC-7")]
     #[test]
     fn verified_and_verified_failed_receipt_reruns_leave_the_existing_note_unchanged() {
         for status in [ReceiptStatus::Verified, ReceiptStatus::VerifiedFailed] {
@@ -2315,7 +2315,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-598", "FR-076-AC-2")]
+    #[trace("FR-076-AC-2")]
     #[test]
     fn refuses_oversized_note_without_writing_anything() {
         let (directory, commit) = fixture_repo();
@@ -2336,7 +2336,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-610", "FR-077-AC-7")]
+    #[trace("FR-077-AC-7")]
     #[test]
     fn push_activity_assigns_platform_timestamp_to_newly_reachable_commit() {
         let (directory, commit) = fixture_repo();
@@ -2352,7 +2352,7 @@ mod tests {
         assert_eq!(times.get(&history[0]), Some(&1_794_573_296));
     }
 
-    #[trace("TC-614", "FR-078-AC-4")]
+    #[trace("FR-078-AC-4")]
     #[test]
     fn receipt_verify_rejects_caller_supplied_approval_proofs() {
         let (directory, commit) = fixture_repo();
@@ -2387,7 +2387,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-615", "FR-078-AC-5")]
+    #[trace("FR-078-AC-5")]
     #[test]
     fn receipt_verify_reports_absent_and_unparsable_notes() {
         let (directory, commit) = fixture_repo();
@@ -2420,7 +2420,7 @@ mod tests {
         assert_eq!(unreadable["reason"], "note_unreadable");
     }
 
-    #[trace("TC-616", "FR-078-AC-6", "FR-064-AC-8")]
+    #[trace("FR-078-AC-6", "FR-064-AC-8")]
     #[test]
     fn protected_policy_reads_use_the_explicit_base_commit() {
         let (directory, _) = fixture_repo();
@@ -2500,7 +2500,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-605", "TC-609", "FR-077-AC-2", "FR-077-AC-6")]
+    #[trace("FR-077-AC-2", "FR-077-AC-6")]
     #[test]
     fn failed_receipt_findings_do_not_fail_a_missing_receipt_check() {
         let (failed_receipts, missing) = separate_receipt_findings(vec![
@@ -2568,7 +2568,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1133", "FR-082-AC-7", "FR-082-AC-11")]
+    #[trace("FR-082-AC-7", "FR-082-AC-11")]
     fn tag_findings_carry_kind_tag_and_fail_the_check_unless_accepted() {
         use engineering_assurance::tag_receipt::{
             InvalidReason, InvalidReceipt, MissingTagReason, TagFinding,

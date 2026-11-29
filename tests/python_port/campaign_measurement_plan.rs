@@ -32,7 +32,7 @@ fn errors(value: &Value) -> Vec<String> {
 }
 
 #[test]
-#[trace("TC-185", "FR-024-AC-10")]
+#[trace("FR-024-AC-10")]
 fn procedure_path_is_optional_and_safe_json_files_are_valid() {
     jsonschema::meta::validate(&schema("measurement-plan-frontmatter.schema"))
         .expect("schema is a valid draft 2020-12 schema");
@@ -58,7 +58,7 @@ fn procedure_path_is_optional_and_safe_json_files_are_valid() {
 }
 
 #[test]
-#[trace("TC-185", "FR-024-AC-10")]
+#[trace("FR-024-AC-10")]
 fn procedure_path_refuses_unsafe_or_non_json_values() {
     let cases: Vec<Value> = [
         "",
@@ -89,7 +89,7 @@ fn procedure_path_refuses_unsafe_or_non_json_values() {
 
 /// Quoin checks exact path coverage.
 #[test]
-#[trace("TC-185", "FR-024-AC-10")]
+#[trace("FR-024-AC-10")]
 fn procedure_path_requires_protected_apparatus_declaration() {
     let mut candidate = plan();
     candidate["execution_procedure"] = json!("campaign/procedures/probe.json");

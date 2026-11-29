@@ -801,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1062", "NFR-003-AC-1", "NFR-003-AC-2", "NFR-003-AC-3")]
+    #[trace("NFR-003-AC-1", "NFR-003-AC-2", "NFR-003-AC-3")]
     fn built_packages_match_allowlists_and_load_every_installed_workflow() {
         let root = selected_root(Path::new(env!("CARGO_MANIFEST_DIR")))
             .expect("repository root is package-auditable");
@@ -906,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn npm_report_requires_exactly_one_result() {
         assert_eq!(
             parse_npm_report(br#"[{"files":[{"path":"one"}]}]"#).unwrap(),
@@ -917,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn process_failures_keep_typed_categories() {
         assert!(matches!(
             map_process_error(&ProcessError::TimedOut {
@@ -935,7 +935,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-018", "FR-003-AC-5", "TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-003-AC-5", "FR-017-AC-3", "FR-017-CON-3")]
     fn npm_report_and_archive_membership_are_independent_gates() {
         let expected = vec!["one".to_owned()];
         let matching = ArchiveSnapshot {
@@ -962,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-014", "FR-003-AC-1", "TC-040", "NFR-003-AC-1")]
+    #[trace("FR-003-AC-1", "NFR-003-AC-1")]
     fn repository_allowlists_retain_the_existing_module_roots() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let metadata_root = format!("engineering_assurance-{DISTRIBUTION_VERSION}.dist-info");
@@ -1017,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-040", "NFR-003-AC-2")]
+    #[trace("NFR-003-AC-2")]
     fn archive_observations_cannot_enlarge_the_explicit_allowlist() {
         let expected = ["declared".to_owned()];
         assert!(audit_membership(&expected, &expected).is_ok());
@@ -1028,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn archive_content_rights_gate_rejects_a_policy_finding() {
         let denied = ["legal", " advice"].concat();
         let archive = ArchiveSnapshot {
@@ -1044,7 +1044,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn failed_npm_pack_still_cleans_only_the_preflighted_staging_population() {
         let directory = lifecycle_root();
         let before = root_population(directory.path()).expect("fixture root must be inspectable");
@@ -1062,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn child_created_repository_output_fails_confinement() {
         let directory = tempfile::tempdir().expect("temporary directory must be available");
         let arguments = [OsString::from("-c"), OsString::from("touch escaped-output")];
@@ -1076,7 +1076,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-017", "FR-003-AC-4", "TC-111", "FR-017-AC-3")]
+    #[trace("FR-003-AC-4", "FR-017-AC-3")]
     fn repository_source_install_preserves_installed_discovery() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let temporary = tempfile::tempdir().expect("temporary directory must be available");
@@ -1117,7 +1117,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn fixed_package_sources_refuse_linked_path_components_before_build() {
         use std::os::unix::fs::symlink;
 
@@ -1137,7 +1137,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn wheel_build_configuration_is_a_preflighted_fixed_source() {
         use std::os::unix::fs::symlink;
 

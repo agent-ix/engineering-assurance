@@ -617,8 +617,6 @@ impl Release {
 }
 
 #[trace(
-    "TC-541",
-    "TC-547",
     "FR-067-AC-5",
     "FR-067-AC-1",
     "FR-066-AC-1",
@@ -663,7 +661,7 @@ fn statements_pending_then_the_same_release_attests_and_verifies() {
     assert!(!summary.to_string().contains("snapshot-bytes"));
 }
 
-#[trace("TC-540", "FR-067-AC-4")]
+#[trace("FR-067-AC-4")]
 #[test]
 fn a_missing_or_unstaffed_role_is_named() {
     let partial = Release::new(&["developer", "release_owner", "security"], &[]);
@@ -682,7 +680,7 @@ fn a_missing_or_unstaffed_role_is_named() {
     );
 }
 
-#[trace("TC-542", "FR-067-AC-6", "FR-067-AC-7", "FR-067-AC-8")]
+#[trace("FR-067-AC-6", "FR-067-AC-7", "FR-067-AC-8")]
 #[test]
 fn only_the_merged_commit_finds_statements_and_a_failed_lookup_is_retryable() {
     let release = Release::new(&["release_owner"], &[]);
@@ -702,7 +700,7 @@ fn only_the_merged_commit_finds_statements_and_a_failed_lookup_is_retryable() {
     assert!(release.roles(Some(release.merged())).is_ok());
 }
 
-#[trace("TC-545", "FR-067-AC-9")]
+#[trace("FR-067-AC-9")]
 #[test]
 fn a_moved_or_unsigned_tag_fails_the_set_despite_satisfied_roles() {
     let release = Release::new(&["release_owner"], &[]);
@@ -724,7 +722,7 @@ fn a_moved_or_unsigned_tag_fails_the_set_despite_satisfied_roles() {
     assert_eq!(release.verify_set(&request), Err("release_not_verified"));
 }
 
-#[trace("TC-548", "FR-068-AC-2")]
+#[trace("FR-068-AC-2")]
 #[test]
 fn a_summary_is_refused_over_bundles_of_another_tag() {
     let release = Release::new(&["release_owner"], &[]);

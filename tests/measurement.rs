@@ -112,7 +112,7 @@ where
 }
 
 #[test]
-#[trace("TC-140", "FR-020-AC-2")]
+#[trace("FR-020-AC-2")]
 fn tc_140_objective_construction_refuses_target_without_bound_and_non_finite_bounds() {
     for direction in Direction::ALL {
         let bound = direction.requires_bound().then_some(1.0);
@@ -142,7 +142,7 @@ fn tc_140_objective_construction_refuses_target_without_bound_and_non_finite_bou
 }
 
 #[test]
-#[trace("TC-140", "FR-020-AC-2")]
+#[trace("FR-020-AC-2")]
 fn tc_140_objective_deserialization_is_closed_and_validated() {
     assert_eq!(
         parse("direction: target\nbound: 250\n"),
@@ -181,7 +181,7 @@ fn tc_140_objective_deserialization_is_closed_and_validated() {
 }
 
 #[test]
-#[trace("TC-140", "FR-020-AC-2")]
+#[trace("FR-020-AC-2")]
 fn tc_140_schema_direction_enum_equals_the_rust_wire_names() {
     let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("engineering_assurance/schemas/measurement-plan-frontmatter.schema.json");
@@ -233,7 +233,7 @@ fn tc_140_schema_direction_enum_equals_the_rust_wire_names() {
 }
 
 #[test]
-#[trace("TC-140", "FR-020-AC-2")]
+#[trace("FR-020-AC-2")]
 fn tc_140_direction_all_covers_every_variant() {
     // Exhaustive match: if `Direction` gains a variant, this fails to
     // compile until an arm naming that variant's expected `Direction::ALL`
@@ -311,7 +311,7 @@ fn assert_edit_is_reported_unless_versioned(
 }
 
 #[test]
-#[trace("TC-141", "FR-020-AC-3", "FR-021-AC-8", "FR-024-AC-5")]
+#[trace("FR-020-AC-3", "FR-021-AC-8", "FR-024-AC-5")]
 fn tc_141_definition_edit_without_a_version_bump_is_a_typed_finding_naming_the_member() {
     let higher = Some(objective(Direction::Higher, Some(0.995)));
     let lower = Some(objective(Direction::Lower, Some(0.995)));
@@ -423,7 +423,7 @@ fn tc_141_definition_edit_without_a_version_bump_is_a_typed_finding_naming_the_m
 }
 
 #[test]
-#[trace("TC-167", "FR-026-AC-2")]
+#[trace("FR-026-AC-2")]
 fn tc_167_objective_steering_fields_construction_and_deserialization_are_validated() {
     let built = Objective::with_steering(
         Direction::Higher,
@@ -526,7 +526,7 @@ fn tc_167_objective_steering_fields_construction_and_deserialization_are_validat
 }
 
 #[test]
-#[trace("TC-167", "FR-026-AC-2")]
+#[trace("FR-026-AC-2")]
 fn tc_167_non_finite_and_non_positive_steering_fields_are_refused_on_deserialization() {
     // Every non-finite refusal, and a negative half-life, also holds through deserialization, where a
     // YAML `.inf`/`.nan` passes the schema's `type: number` (FR-026).
@@ -574,7 +574,7 @@ fn tc_167_non_finite_and_non_positive_steering_fields_are_refused_on_deserializa
 }
 
 #[test]
-#[trace("TC-168", "FR-026-AC-3")]
+#[trace("FR-026-AC-3")]
 fn tc_168_objective_steering_fields_are_excluded_from_the_measurement_definition() {
     let base_objective = objective(Direction::Higher, Some(0.995));
     let with_steering = Objective::with_steering(
@@ -643,7 +643,7 @@ fn tc_168_objective_steering_fields_are_excluded_from_the_measurement_definition
 }
 
 /// A test-local `MeasurementPlan` frontmatter shape carrying only the
-/// `objective` block and `statistical_design.decision_rule`, so TC-169 parses
+/// `objective` block and `statistical_design.decision_rule`, so one test parses
 /// both from one document the way a consumer would, rather than parsing the
 /// rule in isolation.
 #[derive(Debug, serde::Deserialize)]
@@ -707,7 +707,7 @@ fn assert_steering_is_inert(
 }
 
 #[test]
-#[trace("TC-169", "FR-026-AC-4")]
+#[trace("FR-026-AC-4")]
 fn tc_169_steering_fields_never_change_a_decision_rules_verdict() {
     // Three otherwise-identical frontmatter documents per rule: one with no
     // steering fields, one at the smallest accepted magnitudes (weight 0, the
@@ -716,7 +716,7 @@ fn tc_169_steering_fields_never_change_a_decision_rules_verdict() {
     // yield the same decision rule, the same direction/comparator agreement,
     // and the same `holds` verdict on every probed estimate, including the
     // exact boundary. Values the fields refuse (negative, zero half-life,
-    // non-finite) never reach this point: TC-167 asserts their refusal.
+    // non-finite) never reach this point: their refusal is asserted separately.
     let steering_variants = [
         ("none", ""),
         (
@@ -781,8 +781,6 @@ fn tc_169_steering_fields_never_change_a_decision_rules_verdict() {
 /// `arbitrary_precision` flip `full` carries.
 #[test]
 #[trace(
-    "TC-142",
-    "TC-243",
     "FR-020-AC-4",
     "FR-021-AC-7",
     "FR-021-AC-19",
@@ -848,7 +846,7 @@ fn tc_142_a_minimal_downstream_compiles_only_the_measurement_feature() {
 }
 
 #[test]
-#[trace("TC-146", "FR-021-AC-3")]
+#[trace("FR-021-AC-3")]
 fn tc_146_decision_rule_construction_and_deserialization_are_closed_and_validated() {
     let threshold = DecisionRule::against_threshold(Comparator::Ge, 0.99).expect("valid rule");
     assert_eq!(threshold.comparator(), Comparator::Ge);
@@ -949,7 +947,7 @@ fn tc_146_decision_rule_construction_and_deserialization_are_closed_and_validate
 }
 
 #[test]
-#[trace("TC-146", "FR-021-AC-3")]
+#[trace("FR-021-AC-3")]
 fn tc_146_decision_rule_refuses_margin_misuse_and_non_numeric_margin() {
     assert_eq!(
         DecisionRule::against_baseline(Comparator::Eq, Baseline::PriorCollection, Some(0.1)),
@@ -970,7 +968,7 @@ fn tc_146_decision_rule_refuses_margin_misuse_and_non_numeric_margin() {
 }
 
 #[test]
-#[trace("TC-146", "FR-021-AC-9")]
+#[trace("FR-021-AC-9")]
 fn tc_146_decision_rule_agrees_with_the_objective_direction_and_estimator() {
     let agreeing = [
         (Direction::Higher, rule_threshold(Comparator::Gt, 0.9)),
@@ -1046,7 +1044,7 @@ fn tc_146_decision_rule_agrees_with_the_objective_direction_and_estimator() {
 }
 
 #[test]
-#[trace("TC-147", "FR-021-AC-4")]
+#[trace("FR-021-AC-4")]
 fn tc_147_schema_estimator_comparator_and_baseline_enums_equal_the_rust_wire_names() {
     let schema = measurement_plan_schema();
     assert_eq!(
@@ -1082,7 +1080,7 @@ fn tc_147_schema_estimator_comparator_and_baseline_enums_equal_the_rust_wire_nam
 }
 
 #[test]
-#[trace("TC-147", "FR-021-AC-4")]
+#[trace("FR-021-AC-4")]
 fn tc_147_all_constants_cover_every_variant() {
     // Exhaustive matches: a new variant fails to compile here until its
     // expected `ALL` index is named, so it cannot silently drop out of the
@@ -1127,7 +1125,7 @@ fn tc_147_all_constants_cover_every_variant() {
 }
 
 #[test]
-#[trace("TC-148", "FR-021-AC-5")]
+#[trace("FR-021-AC-5")]
 fn tc_148_decision_rule_evaluation_compares_the_estimate_with_its_reference() {
     let below_at_above = [0.5, 1.0, 1.5];
     for (comparator, expected) in [
@@ -1223,7 +1221,7 @@ fn tc_148_decision_rule_evaluation_compares_the_estimate_with_its_reference() {
 }
 
 #[test]
-#[trace("TC-171", "FR-021-AC-10")]
+#[trace("FR-021-AC-10")]
 fn tc_171_external_reference_baseline_has_no_estimator_restriction_and_allows_eq() {
     // Unlike `constant-predictor`, `external-reference` is accepted with
     // every estimator: it is a checker-resolved value from outside the plan
@@ -1352,7 +1350,7 @@ fn expected_refusal(case: &ApparatusCase) -> ApparatusPathError {
 }
 
 #[test]
-#[trace("TC-156", "FR-024-AC-3")]
+#[trace("FR-024-AC-3")]
 fn tc_156_apparatus_path_accepts_and_refuses_the_shared_case_table() {
     let schema = measurement_plan_schema();
     assert_eq!(
@@ -1425,7 +1423,7 @@ fn tc_156_apparatus_path_accepts_and_refuses_the_shared_case_table() {
 }
 
 #[test]
-#[trace("TC-156", "FR-024-AC-3")]
+#[trace("FR-024-AC-3")]
 fn tc_156_protected_apparatus_is_a_non_empty_set_of_distinct_entries() {
     let paths = |entries: &[&str]| {
         entries
@@ -1485,7 +1483,7 @@ fn tc_156_protected_apparatus_is_a_non_empty_set_of_distinct_entries() {
 }
 
 #[test]
-#[trace("TC-157", "FR-024-AC-4")]
+#[trace("FR-024-AC-4")]
 fn tc_157_negative_controls_are_closed_non_empty_and_distinct() {
     let schema = measurement_plan_schema();
     assert_eq!(
@@ -1569,7 +1567,7 @@ fn tc_157_negative_controls_are_closed_non_empty_and_distinct() {
 }
 
 #[test]
-#[trace("TC-158", "FR-024-AC-5")]
+#[trace("FR-024-AC-5")]
 fn tc_158_a_protected_apparatus_edit_without_a_version_bump_is_a_finding() {
     let base = MeasurementDefinition {
         objective: Some(objective(Direction::Higher, None)),
@@ -1620,7 +1618,7 @@ fn tc_158_a_protected_apparatus_edit_without_a_version_bump_is_a_finding() {
     );
 }
 
-#[trace("TC-188", "FR-021-AC-12")]
+#[trace("FR-021-AC-12")]
 #[test]
 fn tc_188_a_relative_margin_is_a_fraction_of_the_baseline_value() {
     // One rule, two benchmarks whose baselines differ by three orders of
@@ -1650,7 +1648,7 @@ fn tc_188_a_relative_margin_is_a_fraction_of_the_baseline_value() {
     assert_eq!(absolute.holds(105.0, Some(100.0)), Ok(false));
 }
 
-#[trace("TC-188", "FR-021-AC-12")]
+#[trace("FR-021-AC-12")]
 #[test]
 fn tc_188_margin_mode_is_closed_defaults_to_absolute_and_round_trips() {
     let relative = parse_rule(
@@ -1713,7 +1711,7 @@ fn tc_188_margin_mode_is_closed_defaults_to_absolute_and_round_trips() {
     );
 }
 
-#[trace("TC-188", "FR-021-AC-12")]
+#[trace("FR-021-AC-12")]
 #[test]
 fn tc_188_schema_margin_mode_enum_equals_the_rust_wire_names() {
     let schema = measurement_plan_schema();
@@ -1729,7 +1727,7 @@ fn tc_188_schema_margin_mode_enum_equals_the_rust_wire_names() {
     );
 }
 
-#[trace("TC-188", "FR-021-AC-12")]
+#[trace("FR-021-AC-12")]
 #[test]
 fn tc_188_a_zero_margin_is_canonical_and_round_trips_in_either_mode() {
     let relative_zero = DecisionRule::against_baseline_with_mode(
@@ -1751,7 +1749,7 @@ fn tc_188_a_zero_margin_is_canonical_and_round_trips_in_either_mode() {
     );
 }
 
-#[trace("TC-188", "FR-021-AC-12")]
+#[trace("FR-021-AC-12")]
 #[test]
 fn tc_188_a_relative_margin_against_a_zero_baseline_shrinks_to_nothing() {
     let rule = DecisionRule::against_baseline_with_mode(
@@ -1779,7 +1777,7 @@ fn interval_rule(rule: DecisionRule, at: f64) -> DecisionRule {
         .expect("valid interval rule")
 }
 
-#[trace("TC-192", "FR-021-AC-13")]
+#[trace("FR-021-AC-13")]
 #[test]
 fn tc_192_interval_level_is_validated_optional_and_round_trips() {
     let rule = parse_rule("comparator: ge\nthreshold: 0.9\ninterval_level: 0.95\n")
@@ -1846,7 +1844,7 @@ fn tc_192_interval_level_is_validated_optional_and_round_trips() {
     }
 }
 
-#[trace("TC-192", "FR-021-AC-13")]
+#[trace("FR-021-AC-13")]
 #[test]
 fn tc_192_interval_validates_and_round_trips() {
     let value = interval(0.8, 0.9, 0.95);
@@ -1905,7 +1903,7 @@ fn tc_192_interval_validates_and_round_trips() {
     ));
 }
 
-#[trace("TC-192", "FR-021-AC-13")]
+#[trace("FR-021-AC-13")]
 #[test]
 fn tc_192_schema_interval_level_is_an_open_unit_interval_forbidden_with_eq() {
     let schema = measurement_plan_schema();
@@ -1925,7 +1923,7 @@ fn tc_192_schema_interval_level_is_an_open_unit_interval_forbidden_with_eq() {
     );
 }
 
-#[trace("TC-192", "FR-021-AC-13", "FR-021-AC-8")]
+#[trace("FR-021-AC-13", "FR-021-AC-8")]
 #[test]
 fn tc_192_editing_interval_level_without_a_version_bump_is_a_definition_finding() {
     let definition = |decision_rule| MeasurementDefinition {
@@ -1964,7 +1962,7 @@ fn tc_192_editing_interval_level_without_a_version_bump_is_a_definition_finding(
     );
 }
 
-#[trace("TC-193", "FR-021-AC-14")]
+#[trace("FR-021-AC-14")]
 #[test]
 fn tc_193_a_rule_holds_at_the_unfavourable_bound_of_the_interval() {
     // Higher is better: the lower bound decides.
@@ -2052,7 +2050,7 @@ fn tc_193_a_rule_holds_at_the_unfavourable_bound_of_the_interval() {
     );
 }
 
-#[trace("TC-193", "FR-021-AC-14")]
+#[trace("FR-021-AC-14")]
 #[test]
 fn tc_193_interval_evaluation_refuses_what_it_cannot_judge() {
     let ge = interval_rule(rule_threshold(Comparator::Ge, 0.9), 0.95);
@@ -2113,7 +2111,7 @@ fn tc_193_interval_evaluation_refuses_what_it_cannot_judge() {
     assert_eq!(point.holds(0.95, None), Ok(true));
 }
 
-#[trace("TC-239", "FR-021-AC-15")]
+#[trace("FR-021-AC-15")]
 #[test]
 fn tc_239_the_judgement_reports_the_bound_it_was_judged_at() {
     let report = |rule: &DecisionRule, estimate, interval: &Interval, baseline| {
@@ -2213,7 +2211,7 @@ fn tc_239_the_judgement_reports_the_bound_it_was_judged_at() {
     );
 }
 
-#[trace("TC-192", "FR-021-AC-13")]
+#[trace("FR-021-AC-13")]
 #[test]
 fn tc_192_a_present_null_is_refused_not_read_as_absent() {
     // Each optional key, spelled as a present null, over an otherwise valid rule.
@@ -2253,7 +2251,7 @@ fn tc_192_a_present_null_is_refused_not_read_as_absent() {
     );
 }
 
-#[trace("TC-192", "FR-021-AC-13")]
+#[trace("FR-021-AC-13")]
 #[test]
 fn tc_192_confidence_level_is_eq_and_ordered() {
     const fn assert_eq_impl<T: Eq>() {}
@@ -2263,7 +2261,7 @@ fn tc_192_confidence_level_is_eq_and_ordered() {
 }
 
 #[test]
-#[trace("TC-243", "FR-021-AC-19")]
+#[trace("FR-021-AC-19")]
 fn tc_243_answer_families_is_a_non_empty_set_of_distinct_non_empty_families() {
     assert_eq!(
         AnswerFamilies::new(Vec::<String>::new()),
@@ -2333,7 +2331,7 @@ fn tc_243_answer_families_is_a_non_empty_set_of_distinct_non_empty_families() {
 }
 
 #[test]
-#[trace("TC-241", "FR-021-AC-17")]
+#[trace("FR-021-AC-17")]
 fn tc_241_an_answer_families_edit_without_a_version_bump_is_a_finding() {
     let base = MeasurementDefinition {
         objective: Some(objective(Direction::Higher, None)),

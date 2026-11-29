@@ -763,7 +763,7 @@ mod tests {
         })
     }
 
-    #[trace("TC-679", "FR-068-AC-1", "FR-068-AC-3")]
+    #[trace("FR-068-AC-1", "FR-068-AC-3")]
     #[test]
     fn attestation_verify_request_rejects_unknown_members_before_io() {
         let mut request = request_json();
@@ -772,7 +772,7 @@ mod tests {
         assert!(matches!(error, AttestationVerifyError::Invalid));
     }
 
-    #[trace("TC-680", "FR-055-AC-5", "FR-068-AC-1")]
+    #[trace("FR-055-AC-5", "FR-068-AC-1")]
     #[test]
     fn policy_bytes_come_from_the_named_base_ref_not_the_worktree() {
         let root = tempfile::tempdir().expect("temporary repository");
@@ -841,7 +841,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-681", "FR-055-AC-6", "FR-068-AC-1")]
+    #[trace("FR-055-AC-6", "FR-068-AC-1")]
     #[test]
     fn branch_protection_endpoint_encodes_branch_slashes() {
         assert_eq!(
@@ -850,7 +850,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-682", "FR-068-AC-1")]
+    #[trace("FR-068-AC-1")]
     #[test]
     fn policy_source_repository_must_match_checkout_origin() {
         let root = tempfile::tempdir().expect("temporary repository");

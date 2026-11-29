@@ -536,7 +536,7 @@ mod tests {
 
     use super::*;
 
-    #[trace("TC-107", "FR-016-AC-3", "FR-016-CON-1")]
+    #[trace("FR-016-AC-3", "FR-016-CON-1")]
     #[test]
     fn tc_107_request_contract_rejects_unsafe_or_inconsistent_bindings() {
         let base = serde_json::json!({
@@ -578,7 +578,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-003", "StR-001-VC-3", "TC-107", "FR-016-AC-3")]
+    #[trace("StR-001-VC-3", "FR-016-AC-3")]
     #[test]
     fn tc_003_a_terminal_run_cannot_be_bound_without_a_named_human_owner() {
         let named = WorkflowBinding {

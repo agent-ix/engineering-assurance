@@ -94,7 +94,7 @@ fn git_policies(repository: &Path) {
     }).to_string()).expect("workflow identity policy");
 }
 
-#[trace("TC-1000", "FR-075-AC-9")]
+#[trace("FR-075-AC-9")]
 #[test]
 fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signing() {
     let temp = TempDir::new().expect("temporary fixture");

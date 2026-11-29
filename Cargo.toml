@@ -322,11 +322,6 @@ path = "tests/source_audit.rs"
 required-features = ["full"]
 
 [[test]]
-name = "traceability_reconciliation"
-path = "tests/traceability_reconciliation.rs"
-required-features = ["full"]
-
-[[test]]
 name = "workflow_host_cli"
 path = "tests/workflow_host_cli.rs"
 required-features = ["full"]

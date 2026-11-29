@@ -108,7 +108,7 @@ hosts, and changed historical bytes block removal.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-018-AC-2 | Removal is refused unless old and new paths agree and direct invocations use the Rust interface. | Test (TC-113) |
+| FR-018-AC-2 | Removal is refused unless old and new paths agree and direct invocations use the Rust interface. | Test |
 
 FR-018-AC-1, FR-018-AC-3, FR-018-AC-4, FR-018-CON-2 and FR-018-CON-3 are withdrawn. Their rows
 are removed and the identifiers are not reused. Rollback of a failed cutover, a

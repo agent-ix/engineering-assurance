@@ -108,7 +108,7 @@ fn decode(
 }
 
 #[test]
-#[trace("TC-129", "FR-017-AC-1", "FR-017-CON-1", "FR-017-CON-3")]
+#[trace("FR-017-AC-1", "FR-017-CON-1", "FR-017-CON-3")]
 fn tc_129_decodes_one_retained_success_into_a_typed_envelope() {
     let decoded = decode(&report(true)).expect("valid retained report must decode");
 
@@ -147,7 +147,7 @@ fn tc_129_decodes_one_retained_success_into_a_typed_envelope() {
 }
 
 #[test]
-#[trace("TC-129", "FR-017-AC-1", "FR-017-CON-1")]
+#[trace("FR-017-AC-1", "FR-017-CON-1")]
 fn tc_129_preserves_failed_attempts_without_admitting_envelopes() {
     let decoded = decode(&report(false)).expect("well-formed failure must decode");
     let [
@@ -167,7 +167,7 @@ fn tc_129_preserves_failed_attempts_without_admitting_envelopes() {
 }
 
 #[test]
-#[trace("TC-129", "FR-017-AC-1", "FR-017-CON-1")]
+#[trace("FR-017-AC-1", "FR-017-CON-1")]
 fn tc_129_rejects_open_or_malformed_nested_shapes() {
     let mut cases = Vec::new();
     let mut top = report(true);
@@ -192,7 +192,7 @@ fn tc_129_rejects_open_or_malformed_nested_shapes() {
 }
 
 #[test]
-#[trace("TC-129", "FR-017-AC-1", "FR-017-CON-1")]
+#[trace("FR-017-AC-1", "FR-017-CON-1")]
 fn tc_129_rejects_version_outcome_and_identity_contradictions() {
     let mut version = report(true);
     version["reportVersion"] = json!("cli-agent-evals.report/v2");
@@ -222,7 +222,7 @@ fn tc_129_rejects_version_outcome_and_identity_contradictions() {
 }
 
 #[test]
-#[trace("TC-129", "FR-017-AC-1", "FR-017-CON-1")]
+#[trace("FR-017-AC-1", "FR-017-CON-1")]
 fn tc_129_rejects_unsafe_or_contradictory_retention_state() {
     for path in [
         "",
@@ -254,7 +254,7 @@ fn tc_129_rejects_unsafe_or_contradictory_retention_state() {
 }
 
 #[test]
-#[trace("TC-129", "FR-017-AC-1", "FR-017-CON-1")]
+#[trace("FR-017-AC-1", "FR-017-CON-1")]
 fn tc_129_enforces_predecode_and_result_population_ceilings() {
     let encoded = serde_json::to_vec(&report(true)).expect("fixture must encode");
     let mut exact = encoded;

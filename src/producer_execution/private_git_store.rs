@@ -1738,7 +1738,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-976", "FR-054-AC-10")]
+    #[trace("FR-054-AC-10")]
     #[test]
     fn concurrent_distinct_record_writes_retry_without_losing_either_file() {
         if private_write_worker_if_requested() {
@@ -1802,7 +1802,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-975", "FR-054-AC-9")]
+    #[trace("FR-054-AC-9")]
     #[test]
     fn concurrent_reapplication_of_identical_private_bytes_survives_non_fast_forward() {
         if private_write_worker_if_requested() {
@@ -1859,7 +1859,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-976", "FR-054-AC-10")]
+    #[trace("FR-054-AC-10")]
     #[test]
     fn five_rejected_pushes_leave_the_remote_ref_unchanged() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -1900,7 +1900,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-984", "FR-054-AC-18")]
+    #[trace("FR-054-AC-18")]
     #[test]
     fn concurrent_same_id_publish_invokes_the_selected_sink_at_most_once() {
         if same_id_sink_worker_if_requested() {
@@ -1964,7 +1964,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-993", "FR-055-AC-9")]
+    #[trace("FR-055-AC-9")]
     #[test]
     fn private_store_fetches_only_its_fixed_ref_and_rejects_ref_configuration() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -1999,7 +1999,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-987", "FR-056-AC-11")]
+    #[trace("FR-056-AC-11")]
     #[test]
     fn approval_envelope_keeps_exact_statement_and_bundle_and_rejects_unknown_members() {
         let signatures = FixtureSignatures::default();
@@ -2025,7 +2025,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-990", "FR-064-AC-22")]
+    #[trace("FR-064-AC-22")]
     #[test]
     fn malformed_private_form_and_git_read_failure_return_no_partial_lookup() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2125,7 +2125,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-983", "FR-054-AC-17", "TC-992", "FR-064-AC-24")]
+    #[trace("FR-054-AC-17", "FR-064-AC-24")]
     #[test]
     fn structurally_valid_changed_outcome_field_fails_lookup() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2197,7 +2197,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-983", "FR-054-AC-17")]
+    #[trace("FR-054-AC-17")]
     #[test]
     fn valid_signature_from_foreign_record_publisher_fails_lookup() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2277,7 +2277,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[trace("TC-973", "FR-054-AC-7")]
+    #[trace("FR-054-AC-7")]
     #[test]
     fn checked_out_symlink_cannot_redirect_private_write_outside_the_clone() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2661,20 +2661,13 @@ mod tests {
     }
 
     #[trace(
-        "TC-973",
         "FR-054-AC-7",
         "FR-054-AC-8",
-        "TC-974",
         "FR-054-AC-8",
-        "TC-975",
         "FR-054-AC-9",
-        "TC-979",
         "FR-054-AC-13",
-        "TC-980",
         "FR-054-AC-14",
-        "TC-981",
         "FR-054-AC-15",
-        "TC-982",
         "FR-054-AC-16"
     )]
     #[test]
@@ -2705,7 +2698,7 @@ mod tests {
     }
 
     #[cfg(feature = "receipt-record")]
-    #[trace("TC-999", "FR-075-AC-8")]
+    #[trace("FR-075-AC-8")]
     #[test]
     fn receipt_input_round_trips_by_exact_pr_and_cannot_be_replaced() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2765,7 +2758,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-977", "FR-054-AC-11")]
+    #[trace("FR-054-AC-11")]
     #[test]
     fn path_components_encode_dot_and_dotdot_as_reversible_hex() {
         assert_eq!(hex_component("."), "2e");
@@ -2860,17 +2853,11 @@ mod tests {
     }
 
     #[trace(
-        "TC-978",
         "FR-054-AC-12",
-        "TC-988",
         "FR-058-AC-10",
-        "TC-989",
         "FR-064-AC-21",
-        "TC-990",
         "FR-064-AC-22",
-        "TC-991",
         "FR-064-AC-23",
-        "TC-992",
         "FR-064-AC-24"
     )]
     #[test]

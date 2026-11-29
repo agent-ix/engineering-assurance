@@ -72,14 +72,7 @@ fn fixture() -> PredicateInput {
     }
 }
 
-#[trace(
-    "TC-570",
-    "TC-573",
-    "TC-575",
-    "FR-072-AC-1",
-    "FR-072-AC-4",
-    "FR-072-AC-6"
-)]
+#[trace("FR-072-AC-1", "FR-072-AC-4", "FR-072-AC-6")]
 #[test]
 fn predicate_has_exact_public_shape_and_excludes_private_text() {
     let input = fixture();
@@ -113,7 +106,7 @@ fn predicate_has_exact_public_shape_and_excludes_private_text() {
     assert!(verify_private_form_digest(predicate, &record.private_form));
 }
 
-#[trace("TC-571", "FR-072-AC-2")]
+#[trace("FR-072-AC-2")]
 #[test]
 fn predicate_deserialization_and_schema_reject_invalid_shapes() {
     let predicate = build_change_record(fixture())
@@ -134,7 +127,7 @@ fn predicate_deserialization_and_schema_reject_invalid_shapes() {
     assert!(!validator.is_valid(&repo));
 }
 
-#[trace("TC-572", "FR-072-AC-3")]
+#[trace("FR-072-AC-3")]
 #[test]
 fn predicate_shows_missing_unstaffed_and_unavailable_roles() {
     let mut input = fixture();
@@ -171,7 +164,7 @@ fn predicate_shows_missing_unstaffed_and_unavailable_roles() {
     }
 }
 
-#[trace("TC-948", "FR-061-AC-2")]
+#[trace("FR-061-AC-2")]
 #[test]
 fn one_individual_cannot_cover_multiple_public_roles() {
     let mut input = fixture();
@@ -217,7 +210,7 @@ fn one_individual_cannot_cover_multiple_public_roles() {
     assert!(predicate.failures.contains(&Failure::ApprovalsIncomplete));
 }
 
-#[trace("TC-951", "FR-061-AC-8")]
+#[trace("FR-061-AC-8")]
 #[test]
 fn agent_approval_is_emitted_as_missing() {
     let mut input = fixture();
@@ -239,7 +232,7 @@ fn agent_approval_is_emitted_as_missing() {
     assert!(predicate.failures.contains(&Failure::ApprovalsIncomplete));
 }
 
-#[trace("TC-576", "FR-072-AC-7")]
+#[trace("FR-072-AC-7")]
 #[test]
 fn canonical_digests_bind_each_document_and_private_form_change() {
     let input = fixture();
@@ -313,7 +306,7 @@ fn raw_sha256(bytes: &[u8]) -> String {
     format!("sha256:{}", sigstore_verify::crypto::sha256(bytes).to_hex())
 }
 
-#[trace("TC-574", "FR-072-AC-5")]
+#[trace("FR-072-AC-5")]
 #[test]
 fn statement_subject_names_squash_commit_and_merged_tree() {
     let record = build_change_record(fixture()).expect("fixture builds");
@@ -340,7 +333,7 @@ fn session() -> AgentSession {
     }
 }
 
-#[trace("TC-577", "TC-578", "FR-073-AC-1", "FR-073-AC-2")]
+#[trace("FR-073-AC-1", "FR-073-AC-2")]
 #[test]
 fn bom_validates_and_every_property_is_producer_reported() {
     let bom = build_bom(&session()).expect("valid CycloneDX document");
@@ -412,7 +405,7 @@ fn bom_validates_and_every_property_is_producer_reported() {
     assert!(String::from_utf8_lossy(&bom_bytes).contains("Private Model Name"));
 }
 
-#[trace("TC-580", "FR-073-AC-4")]
+#[trace("FR-073-AC-4")]
 #[test]
 fn built_record_binds_private_bom_and_keeps_model_name_out_of_public_bytes() {
     let record = build_change_record(fixture()).expect("record builds");
@@ -436,7 +429,7 @@ fn built_record_binds_private_bom_and_keeps_model_name_out_of_public_bytes() {
     assert!(!String::from_utf8_lossy(&public_bytes).contains("Private Model Name"));
 }
 
-#[trace("TC-581", "FR-073-AC-5")]
+#[trace("FR-073-AC-5")]
 #[test]
 fn missing_session_emits_no_bom_and_failed_contract_missing_receipt() {
     let mut input = fixture();
@@ -454,7 +447,7 @@ fn missing_session_emits_no_bom_and_failed_contract_missing_receipt() {
     );
 }
 
-#[trace("TC-580", "FR-073-AC-4")]
+#[trace("FR-073-AC-4")]
 #[test]
 fn builder_rejects_unrelated_bom_material_in_private_form() {
     let mut input = fixture();
@@ -462,7 +455,7 @@ fn builder_rejects_unrelated_bom_material_in_private_form() {
     assert!(build_change_record(input).is_err());
 }
 
-#[trace("TC-579", "FR-073-AC-3")]
+#[trace("FR-073-AC-3")]
 #[test]
 fn rejects_bom_formulation() {
     let mut value = serde_json::to_value(build_bom(&session()).expect("BOM")).expect("json");
@@ -473,7 +466,7 @@ fn rejects_bom_formulation() {
     ));
 }
 
-#[trace("TC-582", "FR-073-AC-6")]
+#[trace("FR-073-AC-6")]
 #[test]
 fn bom_random_serial_changes_canonical_digest() {
     let first =

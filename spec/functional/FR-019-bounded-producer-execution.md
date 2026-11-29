@@ -154,7 +154,7 @@ unique within their respective request collections.
   semver-compatible version for its complete graph. Engineering Assurance's
   own `Cargo.lock` SHALL continue to record the exact versions exercised by its
   repository gates.
-- First-party executable fixtures for TC-122 through TC-125 SHALL be Rust
+- First-party executable fixtures for the producer execution tests SHALL be Rust
   binaries. Foreign-language/runtime producers remain supported inputs to the
   public protocol, but the tests SHALL NOT execute Python, JavaScript, or shell
   fixture programs as first-party evidence for this implementation.
@@ -176,27 +176,27 @@ unique within their respective request collections.
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-019-CON-1 | The executor SHALL NOT invoke a shell or inherit the ambient process environment. | Security | Test (TC-123) |
-| FR-019-CON-2 | The executor SHALL NOT persist evidence, infer evidence sufficiency, qualify a producer, or make a human disposition. | Responsibility | Test (TC-127) |
-| FR-019-CON-3 | The implementation SHALL remain a module of the existing `engineering_assurance` crate unless a separately accepted isolation requirement justifies another crate. | Architecture | Inspection (TC-127) |
-| FR-019-CON-4 | The `process-group-v1` profile SHALL NOT be represented as adversarial full-descendant containment. | Safety | Test (TC-125) |
+| FR-019-CON-1 | The executor SHALL NOT invoke a shell or inherit the ambient process environment. | Security | Test |
+| FR-019-CON-2 | The executor SHALL NOT persist evidence, infer evidence sufficiency, qualify a producer, or make a human disposition. | Responsibility | Test |
+| FR-019-CON-3 | The implementation SHALL remain a module of the existing `engineering_assurance` crate unless a separately accepted isolation requirement justifies another crate. | Architecture | Inspection |
+| FR-019-CON-4 | The `process-group-v1` profile SHALL NOT be represented as adversarial full-descendant containment. | Safety | Test |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-019-AC-1 | A valid Rust synthetic producer request executes once through the public Rust library, and the typed completed result carries producer provenance, bounded raw evidence, monotonic timing, immutable retained output artifacts, and adapter-produced observation, and serializes to canonical RFC 8785 bytes. | Test (TC-122) |
-| FR-019-AC-2 | Every request field is significant, ordered and set collections have their declared semantics, structurally invalid input produces no result, a capability, input, adapter, or cancellation mismatch refuses before producer launch, and a declared input changed after preflight is still read as the preflight snapshot through its descriptor argument. | Test (TC-123) |
-| FR-019-AC-3 | Unavailable, refused, failed, timed-out, malformed-response, containment-failure, cancelled, and completed remain distinguishable and canonically serializable; launched failures retain bounded raw evidence where observable; and only completed carries `T`. | Test (TC-124) |
-| FR-019-AC-4 | Exact wall-clock, stream, input-byte, output-count/byte and concurrency boundaries are admitted while the next value is structurally invalid or terminated; an admitted non-zero exit reaches the adapter; ordinary descendants are reaped; an escaping-descendant mutant produces `containment_failure`; and when an observed nested descendant leaves the invocation process group, keeps an invocation stream open, and remains alive past the request deadline, the executor terminates it, completes both stream-reader workers, and returns within 1,000 milliseconds after the deadline with no surviving fixture descendant or reader worker. | Test (TC-125) |
-| FR-019-AC-5 | A caller-owned typed response adapter receives the exact bound terminal evidence without requiring the consumer to parse CLI stdout, and Engineering Assurance contains no domain oracle, qualification verdict, evidence store, or Quoin record clone. | Test (TC-127) |
-| FR-019-AC-7 | A minimal consumer compiles the existing crate with default features disabled, only `producer-execution` enabled, and an exact semver-compatible shared-dependency version older than Engineering Assurance's locked version; every normal Engineering Assurance dependency declares a compatible range rather than an exact `=` requirement; Engineering Assurance activates no direct dependency used solely for package/archive, onboarding, CLI, YAML, regex, or source-audit behavior, while dependencies shared with the producer API remain admissible and the `full` feature preserves the existing package library and CLI gates. | Test (TC-128) |
-| FR-019-AC-8 | For a launched Linux invocation, the executor samples a complete, bounded host context before launch and carries it in the result; heterogeneous or missing selected ARM CPU-ID tuples withhold context, and unavailable host context is explicit and cannot substantiate comparability. | Test (TC-175) |
-| FR-019-AC-9 | The FCD-generated procedure and campaign records have closed wire fields; procedures validate roles and bounds, campaign plans resolve at exact versions, and dependency graphs are finite and acyclic. | Test (TC-177, TC-179) |
-| FR-019-AC-10 | Declared fixed and tree output roles, dynamic input prefixes, executable path, arguments, environment, and response adapter are carried by one exact FR-019 request; near-match undeclared roles refuse. | Test (TC-178, TC-180, TC-183) |
-| FR-019-AC-11 | A campaign run refuses unknown attempts; a source projection expands the complete Git tree inventory and reads every file or omitted symlink before request creation. | Test (TC-181, TC-182) |
-| FR-019-AC-12 | Retained producer-request parsing preserves every field through typed round-trip serialization and validates the request structure; unknown fields and explicit elided defaults refuse. A campaign verifier can compare this exact request with a source-bound reconstructed request. | Test (TC-186) |
-| FR-019-AC-13 | A producer executed through the executor sees its own executable path, `argv[0]` and a script's `$0` as the executable path exactly as named in the request, so a producer that locates a sibling executable next to itself and one that re-executes itself both complete. | Test (TC-187) |
+| FR-019-AC-1 | A valid Rust synthetic producer request executes once through the public Rust library, and the typed completed result carries producer provenance, bounded raw evidence, monotonic timing, immutable retained output artifacts, and adapter-produced observation, and serializes to canonical RFC 8785 bytes. | Test |
+| FR-019-AC-2 | Every request field is significant, ordered and set collections have their declared semantics, structurally invalid input produces no result, a capability, input, adapter, or cancellation mismatch refuses before producer launch, and a declared input changed after preflight is still read as the preflight snapshot through its descriptor argument. | Test |
+| FR-019-AC-3 | Unavailable, refused, failed, timed-out, malformed-response, containment-failure, cancelled, and completed remain distinguishable and canonically serializable; launched failures retain bounded raw evidence where observable; and only completed carries `T`. | Test |
+| FR-019-AC-4 | Exact wall-clock, stream, input-byte, output-count/byte and concurrency boundaries are admitted while the next value is structurally invalid or terminated; an admitted non-zero exit reaches the adapter; ordinary descendants are reaped; an escaping-descendant mutant produces `containment_failure`; and when an observed nested descendant leaves the invocation process group, keeps an invocation stream open, and remains alive past the request deadline, the executor terminates it, completes both stream-reader workers, and returns within 1,000 milliseconds after the deadline with no surviving fixture descendant or reader worker. | Test |
+| FR-019-AC-5 | A caller-owned typed response adapter receives the exact bound terminal evidence without requiring the consumer to parse CLI stdout, and Engineering Assurance contains no domain oracle, qualification verdict, evidence store, or Quoin record clone. | Test |
+| FR-019-AC-7 | A minimal consumer compiles the existing crate with default features disabled, only `producer-execution` enabled, and an exact semver-compatible shared-dependency version older than Engineering Assurance's locked version; every normal Engineering Assurance dependency declares a compatible range rather than an exact `=` requirement; Engineering Assurance activates no direct dependency used solely for package/archive, onboarding, CLI, YAML, regex, or source-audit behavior, while dependencies shared with the producer API remain admissible and the `full` feature preserves the existing package library and CLI gates. | Test |
+| FR-019-AC-8 | For a launched Linux invocation, the executor samples a complete, bounded host context before launch and carries it in the result; heterogeneous or missing selected ARM CPU-ID tuples withhold context, and unavailable host context is explicit and cannot substantiate comparability. | Test |
+| FR-019-AC-9 | The FCD-generated procedure and campaign records have closed wire fields; procedures validate roles and bounds, campaign plans resolve at exact versions, and dependency graphs are finite and acyclic. | Test |
+| FR-019-AC-10 | Declared fixed and tree output roles, dynamic input prefixes, executable path, arguments, environment, and response adapter are carried by one exact FR-019 request; near-match undeclared roles refuse. | Test |
+| FR-019-AC-11 | A campaign run refuses unknown attempts; a source projection expands the complete Git tree inventory and reads every file or omitted symlink before request creation. | Test |
+| FR-019-AC-12 | Retained producer-request parsing preserves every field through typed round-trip serialization and validates the request structure; unknown fields and explicit elided defaults refuse. A campaign verifier can compare this exact request with a source-bound reconstructed request. | Test |
+| FR-019-AC-13 | A producer executed through the executor sees its own executable path, `argv[0]` and a script's `$0` as the executable path exactly as named in the request, so a producer that locates a sibling executable next to itself and one that re-executes itself both complete. | Test |
 
 ## Dependencies
 

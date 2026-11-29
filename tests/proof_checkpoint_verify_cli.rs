@@ -291,13 +291,7 @@ fn result(output: Output) -> Value {
 }
 
 #[test]
-#[trace(
-    "TC-1022",
-    "FR-080-AC-1",
-    "FR-080-CON-2",
-    "FR-080-CON-3",
-    "FR-080-AC-8"
-)]
+#[trace("FR-080-AC-1", "FR-080-CON-2", "FR-080-CON-3", "FR-080-AC-8")]
 fn tc_1022_a_matching_signed_tag_verifies_the_exact_statement_scope_and_object() {
     let fixture = fixture();
     let object_id = signed_tag(&fixture, "proof", &checkpoint_message(&[]));
@@ -321,7 +315,7 @@ fn tc_1022_a_matching_signed_tag_verifies_the_exact_statement_scope_and_object()
 }
 
 #[test]
-#[trace("TC-1024", "TC-1025", "FR-080-AC-3", "FR-080-AC-4")]
+#[trace("FR-080-AC-3", "FR-080-AC-4")]
 fn tc_1024_changed_or_missing_checkpoint_fields_never_verify() {
     for (name, message, field) in [
         (
@@ -353,7 +347,7 @@ fn tc_1024_changed_or_missing_checkpoint_fields_never_verify() {
 }
 
 #[test]
-#[trace("TC-1024", "TC-1025", "FR-080-AC-3", "FR-080-AC-4")]
+#[trace("FR-080-AC-3", "FR-080-AC-4")]
 fn tc_1024_absent_and_repeated_trailers_are_classified_without_verifying() {
     for (name, message, field, expected_status) in [
         (
@@ -385,7 +379,7 @@ fn tc_1024_absent_and_repeated_trailers_are_classified_without_verifying() {
 }
 
 #[test]
-#[trace("TC-1026", "TC-1031", "FR-080-AC-5", "FR-080-AC-9")]
+#[trace("FR-080-AC-5", "FR-080-AC-9")]
 fn tc_1026_untrusted_bad_unsigned_and_unavailable_verifier_never_verify() {
     let fixture = fixture();
     let untrusted_id = signed_tag(&fixture, "untrusted", &checkpoint_message(&[]));
@@ -465,7 +459,7 @@ fn tc_1026_untrusted_bad_unsigned_and_unavailable_verifier_never_verify() {
 }
 
 #[test]
-#[trace("TC-1023", "TC-1026", "FR-080-AC-2", "FR-080-AC-5")]
+#[trace("FR-080-AC-2", "FR-080-AC-5")]
 fn tc_1023_gitsign_trust_maps_the_identity_and_refuses_identity_or_issuer_mismatch() {
     let (fixture, executable) = gitsign_fixture();
     let object_id = git(&fixture, &["rev-parse", "refs/tags/cms-proof"]);
@@ -522,7 +516,7 @@ fn tc_1023_gitsign_trust_maps_the_identity_and_refuses_identity_or_issuer_mismat
 }
 
 #[test]
-#[trace("TC-1030", "TC-1031", "FR-080-AC-9", "FR-080-CON-3")]
+#[trace("FR-080-AC-9", "FR-080-CON-3")]
 fn tc_1030_same_name_retarget_is_refused_before_signature_verification() {
     let fixture = fixture();
     let pinned = signed_tag(&fixture, "proof", &checkpoint_message(&[]));
@@ -710,7 +704,7 @@ fn exercise_malformed_signed_retarget(fixture: &Fixture, pinned: &str, marker: &
 }
 
 #[test]
-#[trace("TC-1028", "FR-080-AC-7", "FR-080-CON-1")]
+#[trace("FR-080-AC-7", "FR-080-CON-1")]
 fn tc_1028_a_ref_move_after_object_load_keeps_verification_on_the_loaded_object() {
     let fixture = fixture();
     let pinned = signed_tag(&fixture, "proof", &checkpoint_message(&[]));
@@ -747,7 +741,7 @@ fn tc_1028_a_ref_move_after_object_load_keeps_verification_on_the_loaded_object(
 }
 
 #[test]
-#[trace("TC-1032", "FR-080-AC-10", "FR-080-AC-6")]
+#[trace("FR-080-AC-10", "FR-080-AC-6")]
 fn tc_1032_malformed_expected_object_id_is_rejected_before_git() {
     let fixture = fixture();
     let mut bad_object_request = request(&fixture, "missing-tag", &"A".repeat(40));

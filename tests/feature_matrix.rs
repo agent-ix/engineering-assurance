@@ -96,7 +96,7 @@ fn run_make(root: &Path, args: &[&str]) -> (bool, String) {
 /// The nested make shares this build's target dir, so a stale artifact is
 /// only a hazard for the binaries `CARGO_MANIFEST_DIR` runs, not for `check`.
 #[test]
-#[trace("TC-190", "FR-014-AC-7")]
+#[trace("FR-014-AC-7")]
 fn tc_190_each_capability_feature_compiles_alone() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (declared, full_members) = metadata_features(root);
@@ -132,7 +132,7 @@ fn tc_190_each_capability_feature_compiles_alone() {
 /// An empty or failed derivation is an error rather than a vacuous pass, and
 /// `make -n` prints one check per feature without running any.
 #[test]
-#[trace("TC-190", "FR-014-AC-7")]
+#[trace("FR-014-AC-7")]
 fn tc_190_an_empty_derivation_fails_and_dry_run_lists_every_feature() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (ok, stderr) = run_make(root, &["rust-features", "EA_FEATURES="]);
@@ -208,7 +208,7 @@ fn resolved(root: &Path, feature: &str) -> (BTreeSet<String>, bool) {
 /// `exact-numbers`, so a stray `dep:zip` or a dropped `exact-numbers` fails
 /// here rather than in a consumer's build.
 #[test]
-#[trace("TC-196", "FR-014-AC-8")]
+#[trace("FR-014-AC-8")]
 fn tc_196_every_feature_graph_is_minimal_and_exact_numbers_is_exact() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (declared, _) = metadata_features(root);

@@ -23,7 +23,7 @@ use ix_trace_rs::trace;
 /// This live test is run only by `.github/workflows/ea-106-live.yml` after a
 /// separate OIDC-enabled job signs the fixture through the public-good service.
 #[tokio::test]
-#[trace("TC-658", "FR-066-AC-8")]
+#[trace("FR-066-AC-8")]
 #[ignore = "manual workflow_dispatch public-good Sigstore integration"]
 async fn verifies_public_good_sigstore_bundle_and_artifact_digest() {
     let payload_path = env::var("EA_LIVE_PAYLOAD_PATH").expect("payload path is configured");
@@ -77,7 +77,7 @@ async fn verifies_public_good_sigstore_bundle_and_artifact_digest() {
 /// write it, verifies through the production verifier. The bundle is read from
 /// the paths and identity the caller names; none is committed here.
 #[test]
-#[trace("TC-659", "FR-064-AC-1", "FR-064-AC-3")]
+#[trace("FR-064-AC-1", "FR-064-AC-3")]
 #[ignore = "needs a real DSSE bundle named by EA_DSSE_BUNDLE_PATH"]
 fn verifies_a_real_dsse_bundle_and_refuses_changed_payload_bytes() {
     let variable = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} is configured"));
@@ -134,7 +134,7 @@ impl ApprovalStatementReader for OneStatement {
 /// production verifier against the raw commit object it names. The bundle, the
 /// commit object and the signer are the caller's; none is committed here.
 #[test]
-#[trace("TC-659", "FR-064-AC-1", "FR-064-AC-3")]
+#[trace("FR-064-AC-1", "FR-064-AC-3")]
 #[ignore = "needs a real approval bundle named by EA_APPROVAL_BUNDLE_PATH"]
 fn verifies_a_real_approval_statement_bundle_against_its_commit_object() {
     let variable = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} is configured"));

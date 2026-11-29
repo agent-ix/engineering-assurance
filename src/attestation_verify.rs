@@ -618,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-673", "FR-068-AC-2")]
+    #[trace("FR-068-AC-2")]
     fn tc_673_passed_requires_all_three_conditions() {
         for release_verified in [false, true] {
             for roles_satisfied in [false, true] {
@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-674", "FR-068-AC-4")]
+    #[trace("FR-068-AC-4")]
     fn tc_674_summary_binds_three_input_statements_by_canonical_digest() {
         let input_payloads = [
             r#"{"predicateType":"https://slsa.dev/provenance/v1","subject":[],"predicate":{"build":1},"_type":"https://in-toto.io/Statement/v1"}"#
@@ -688,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-675", "FR-068-AC-5", "FR-068-AC-6")]
+    #[trace("FR-068-AC-5", "FR-068-AC-6")]
     fn tc_675_summary_binds_tag_commit_and_closed_empty_levels() {
         let expected = expected();
         let statement: VerificationSummaryStatement =
@@ -725,7 +725,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-531", "FR-066-AC-2")]
+    #[trace("FR-066-AC-2")]
     fn tc_531_summary_with_a_fifth_input_predicate_is_rejected() {
         let expected = expected();
         let mut value = summary_json(&expected.input_digests);
@@ -746,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-534", "FR-066-AC-5")]
+    #[trace("FR-066-AC-5")]
     fn tc_534_changed_artifact_bytes_change_the_expected_subject_digest() {
         let original = expected();
         let statement: StatementV1 = serde_json::from_value(json!({
@@ -856,7 +856,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-548", "TC-552", "FR-068-AC-2", "FR-068-AC-6")]
+    #[trace("FR-068-AC-2", "FR-068-AC-6")]
     fn summary_passes_only_when_verdicts_and_the_test_result_pass() {
         let digest = "a".repeat(64);
         for release_verified in [false, true] {
@@ -884,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-534", "TC-550", "FR-066-AC-5", "FR-068-AC-4")]
+    #[trace("FR-066-AC-5", "FR-068-AC-4")]
     fn no_summary_is_built_over_other_subjects_or_an_unverified_input() {
         let verdicts = ReleaseVerdicts {
             release_verified: true,

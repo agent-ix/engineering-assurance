@@ -95,19 +95,19 @@ incomplete, never complete.
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-032-CON-1 | A footprint that was cut short or could not be observed SHALL NOT produce `complete`. | Safety | Test (TC-234) |
+| FR-032-CON-1 | A footprint that was cut short or could not be observed SHALL NOT produce `complete`. | Safety | Test |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-032-AC-1 | A scope whose entries cover every changed path, by exact file entry and by directory prefix, yields `complete` with no uncovered path. | Test (TC-232) |
-| FR-032-AC-2 | A changed path outside the scope, including a sibling that shares only a textual prefix with an entry, yields `false_scope` with that path sorted into `uncovered_paths`, also when the footprint is truncated. | Test (TC-233) |
-| FR-032-AC-3 | A truncated footprint with no uncovered path and an unavailable footprint each yield `incomplete`, and neither yields `complete`. | Test (TC-234) |
-| FR-032-AC-4 | A scope entry or changed path that is empty, absolute, contains `.`, `..` or an empty segment, a backslash, a NUL, or a trailing slash is refused, as are a duplicate scope entry and an over-bound scope or footprint. | Test (TC-235) |
-| FR-032-AC-5 | Scope entries covering no changed path are listed in `unused_scope`, sorted, without altering the status. | Test (TC-236) |
-| FR-032-AC-6 | On a real repository the command reports `complete` for an in-scope modify, add and delete, `false_scope` for an out-of-scope change, both paths of a rename, and `incomplete` with `footprint_available` false for an unknown revision and for a directory that is not a repository, each with exit 0. | Test (TC-237) |
-| FR-032-AC-7 | An unreadable or non-conforming request, an invalid scope entry, and a revision beginning with `-` yield the matching machine error and exit status 2, and do not start git. | Test (TC-238) |
+| FR-032-AC-1 | A scope whose entries cover every changed path, by exact file entry and by directory prefix, yields `complete` with no uncovered path. | Test |
+| FR-032-AC-2 | A changed path outside the scope, including a sibling that shares only a textual prefix with an entry, yields `false_scope` with that path sorted into `uncovered_paths`, also when the footprint is truncated. | Test |
+| FR-032-AC-3 | A truncated footprint with no uncovered path and an unavailable footprint each yield `incomplete`, and neither yields `complete`. | Test |
+| FR-032-AC-4 | A scope entry or changed path that is empty, absolute, contains `.`, `..` or an empty segment, a backslash, a NUL, or a trailing slash is refused, as are a duplicate scope entry and an over-bound scope or footprint. | Test |
+| FR-032-AC-5 | Scope entries covering no changed path are listed in `unused_scope`, sorted, without altering the status. | Test |
+| FR-032-AC-6 | On a real repository the command reports `complete` for an in-scope modify, add and delete, `false_scope` for an out-of-scope change, both paths of a rename, and `incomplete` with `footprint_available` false for an unknown revision and for a directory that is not a repository, each with exit 0. | Test |
+| FR-032-AC-7 | An unreadable or non-conforming request, an invalid scope entry, and a revision beginning with `-` yield the matching machine error and exit status 2, and do not start git. | Test |
 
 ## Dependencies
 

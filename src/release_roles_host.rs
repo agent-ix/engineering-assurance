@@ -402,7 +402,7 @@ mod tests {
         })
     }
 
-    #[trace("TC-1212", "FR-067-AC-6", "FR-067-AC-8")]
+    #[trace("FR-067-AC-6", "FR-067-AC-8")]
     #[test]
     fn release_role_lookup_requires_one_exact_merged_commit() {
         let matching = pull_request(RELEASE_COMMIT, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
@@ -431,7 +431,7 @@ mod tests {
         ));
     }
 
-    #[trace("TC-1213", "FR-067-AC-4")]
+    #[trace("FR-067-AC-4")]
     #[test]
     fn role_policy_failure_names_missing_or_unstaffed_roles() {
         let missing = GateResult {
@@ -468,7 +468,7 @@ mod tests {
         ));
     }
 
-    #[trace("TC-1214", "FR-067-AC-5")]
+    #[trace("FR-067-AC-5")]
     #[test]
     fn no_retained_statements_is_retryable_but_other_unverifiable_results_are_not_pending() {
         use engineering_assurance::approval_statement::ApprovalStatementReason;

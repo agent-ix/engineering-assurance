@@ -47,7 +47,7 @@ or an extra member fails schema validation.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-034-AC-1 | The MeasurementPlan frontmatter schema accepts an absent `paired_run`, each of the three relations, and `minimum_pairs` of 1 and 5, and rejects an unknown relation, `minimum_pairs` of 0, -1 or "2", a `within_delta` relation without `delta`, a `delta` with relation `equal`, an extra member, and a non-object `paired_run`. | Test (TC-246) |
+| FR-034-AC-1 | The MeasurementPlan frontmatter schema accepts an absent `paired_run`, each of the three relations, and `minimum_pairs` of 1 and 5, and rejects an unknown relation, `minimum_pairs` of 0, -1 or "2", a `within_delta` relation without `delta`, a `delta` with relation `equal`, an extra member, and a non-object `paired_run`. | Test |
 
 ## Dependencies
 

@@ -188,7 +188,7 @@ const PANDOC_COPY: &str = "while [ $# -gt 0 ]; do\n  case \"$1\" in\n    --outpu
 const TYPST_COPY: &str = "test \"$1\" = compile || exit 64\ncp \"$2\" \"$3\"\n";
 
 #[cfg(target_os = "linux")]
-#[trace("TC-368", "FR-045-AC-1")]
+#[trace("FR-045-AC-1")]
 #[test]
 fn tc_368_stand_in_pandoc_makes_a_docx_document() {
     let tools = tempfile::tempdir().expect("tools");
@@ -200,7 +200,7 @@ fn tc_368_stand_in_pandoc_makes_a_docx_document() {
 }
 
 #[cfg(target_os = "linux")]
-#[trace("TC-369", "FR-045-AC-2")]
+#[trace("FR-045-AC-2")]
 #[test]
 fn tc_369_stand_in_pandoc_then_typst_share_one_capability_root() {
     let tools = tempfile::tempdir().expect("tools");
@@ -216,7 +216,7 @@ fn tc_369_stand_in_pandoc_then_typst_share_one_capability_root() {
 }
 
 #[cfg(target_os = "linux")]
-#[trace("TC-370", "FR-045-AC-3")]
+#[trace("FR-045-AC-3")]
 #[test]
 fn tc_370_missing_converter_is_unavailable_without_a_document() {
     let tools = tempfile::tempdir().expect("tools");
@@ -251,7 +251,7 @@ fn tc_370_missing_converter_is_unavailable_without_a_document() {
 }
 
 #[cfg(target_os = "linux")]
-#[trace("TC-371", "FR-045-AC-4")]
+#[trace("FR-045-AC-4")]
 #[test]
 fn tc_371_converter_failure_is_failed_and_carries_its_stderr() {
     let tools = tempfile::tempdir().expect("tools");
@@ -285,7 +285,7 @@ fn tc_371_converter_failure_is_failed_and_carries_its_stderr() {
 }
 
 #[cfg(target_os = "linux")]
-#[trace("TC-372", "FR-045-AC-4")]
+#[trace("FR-045-AC-4")]
 #[test]
 fn tc_372_exit_zero_without_the_required_output_is_failed() {
     let tools = tempfile::tempdir().expect("tools");
@@ -299,7 +299,7 @@ fn tc_372_exit_zero_without_the_required_output_is_failed() {
     );
 }
 
-#[trace("TC-373", "FR-045-AC-5")]
+#[trace("FR-045-AC-5")]
 #[test]
 fn tc_373_requests_match_the_definition_and_the_published_schema() {
     let root = workspace();
@@ -404,7 +404,7 @@ fn tool(variable: &str) -> PathBuf {
     resolve_tool(variable, std::env::var_os(variable)).unwrap_or_else(|message| panic!("{message}"))
 }
 
-#[trace("TC-374", "FR-045-AC-6")]
+#[trace("FR-045-AC-6")]
 #[test]
 #[ignore = "needs EA_TEST_PANDOC"]
 fn tc_374_real_pandoc_converts_the_fixture_to_docx() {
@@ -424,7 +424,7 @@ fn tc_374_real_pandoc_converts_the_fixture_to_docx() {
     }
 }
 
-#[trace("TC-375", "FR-045-AC-6")]
+#[trace("FR-045-AC-6")]
 #[test]
 #[ignore = "needs EA_TEST_PANDOC and EA_TEST_TYPST"]
 fn tc_375_real_pandoc_and_typst_convert_the_fixture_to_pdf() {
@@ -440,7 +440,7 @@ fn tc_375_real_pandoc_and_typst_convert_the_fixture_to_pdf() {
     assert!(pdf.starts_with(b"%PDF"), "the output must be a PDF");
 }
 
-#[trace("TC-376", "FR-045-AC-6", "FR-045-CON-1")]
+#[trace("FR-045-AC-6", "FR-045-CON-1")]
 #[test]
 fn tc_376_missing_converter_fails_the_integration_target_naming_the_variable() {
     let not_executable = tempfile::NamedTempFile::new().expect("plain file");

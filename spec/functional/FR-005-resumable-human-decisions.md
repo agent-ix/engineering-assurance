@@ -52,13 +52,13 @@ decision gates.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-005-AC-1 | Reinvocation with an interrupted run identifier preserves completed phases and returns the next valid action. | Test (TC-026) |
-| FR-005-AC-2 | Every transition into a terminal phase remains configured as `hitl`. | Test (TC-027) |
-| FR-005-AC-3 | An explicit human rejection produces the workflow's rejection terminal state and no success state. | Test (TC-028) |
-| FR-005-AC-4 | With no human terminal choice, the run remains non-terminal at the decision gate. | Test (TC-029) |
-| FR-005-AC-5 | A requested automatic terminal-gate override fails closed. | Test (TC-030) |
-| FR-005-AC-6 | Explicit human acceptance records one acceptance event with owner, choice, workflow version, run id, and timestamp; no acceptance exists before that event. | Test (TC-047) |
-| FR-005-AC-7 | Reusing a run id with a different repository, workflow/version, or decision boundary is refused without changing either run state. | Test (TC-048) |
+| FR-005-AC-1 | Reinvocation with an interrupted run identifier preserves completed phases and returns the next valid action. | Test |
+| FR-005-AC-2 | Every transition into a terminal phase remains configured as `hitl`. | Test |
+| FR-005-AC-3 | An explicit human rejection produces the workflow's rejection terminal state and no success state. | Test |
+| FR-005-AC-4 | With no human terminal choice, the run remains non-terminal at the decision gate. | Test |
+| FR-005-AC-5 | A requested automatic terminal-gate override fails closed. | Test |
+| FR-005-AC-6 | Explicit human acceptance records one acceptance event with owner, choice, workflow version, run id, and timestamp; no acceptance exists before that event. | Test |
+| FR-005-AC-7 | Reusing a run id with a different repository, workflow/version, or decision boundary is refused without changing either run state. | Test |
 
 ## Dependencies
 

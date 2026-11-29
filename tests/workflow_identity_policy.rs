@@ -26,7 +26,7 @@ fn release_identity_document() -> String {
     .to_string()
 }
 
-#[trace("TC-677", "FR-064-AC-9", "FR-064-AC-27")]
+#[trace("FR-064-AC-9", "FR-064-AC-27")]
 #[test]
 fn workflow_identity_document_rejects_open_or_malformed_entries() {
     let valid = release_identity_document();
@@ -91,7 +91,7 @@ fn receipt_identity_document() -> String {
     .to_string()
 }
 
-#[trace("TC-1003", "FR-064-AC-28")]
+#[trace("FR-064-AC-28")]
 #[test]
 fn receipt_writer_policy_requires_source_repository_and_one_source_ref_constraint() {
     let valid = receipt_identity_document();
@@ -110,7 +110,7 @@ fn receipt_writer_policy_requires_source_repository_and_one_source_ref_constrain
     );
 }
 
-#[trace("TC-1003", "FR-064-AC-29")]
+#[trace("FR-064-AC-29")]
 #[test]
 fn a_receipt_writer_with_a_source_ref_prefix_is_a_tag_receipt_identity() {
     use engineering_assurance::attestation_signing::TransparencyRequirement;

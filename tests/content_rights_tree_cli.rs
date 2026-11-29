@@ -85,7 +85,7 @@ fn json(output: &Output) -> Value {
 }
 
 #[test]
-#[trace("TC-621", "FR-079-AC-4")]
+#[trace("FR-079-AC-4")]
 fn full_tree_check_accepts_the_attestation_predicates() {
     let repository = TestRepository::new("attestation-predicates");
     let approval = ["https://schemas.agent-ix.ai/attestation/approval/v1"].concat();
@@ -111,7 +111,7 @@ fn full_tree_check_accepts_the_attestation_predicates() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+#[trace("FR-017-AC-3", "FR-017-CON-3")]
 fn tc_111_git_population_inspects_tracked_untracked_and_links_but_not_ignored_files() {
     let repository = TestRepository::new("population");
     repository.write(".gitignore", b"ignored.md\n");
@@ -166,7 +166,7 @@ fn tc_111_git_population_inspects_tracked_untracked_and_links_but_not_ignored_fi
 }
 
 #[test]
-#[trace("TC-113", "FR-018-AC-2", "FR-018-CON-1")]
+#[trace("FR-018-AC-2", "FR-018-CON-1")]
 fn tc_113_retained_correspondence_cases_survive_final_removal() {
     let repository = TestRepository::new("retained-correspondence");
     repository.write("ordinary.md", b"ordinary\n");
@@ -207,7 +207,7 @@ fn tc_113_retained_correspondence_cases_survive_final_removal() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+#[trace("FR-017-AC-3", "FR-017-CON-3")]
 fn tc_111_root_identity_and_unsupported_entries_fail_with_typed_errors() {
     let non_repository = TestRepository::new("not-a-repository");
     fs::remove_dir_all(non_repository.path().join(".git")).unwrap();
@@ -240,7 +240,7 @@ fn tc_111_root_identity_and_unsupported_entries_fail_with_typed_errors() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+#[trace("FR-017-AC-3", "FR-017-CON-3")]
 fn tc_111_file_and_total_byte_boundaries_are_enforced() {
     let exact_file = TestRepository::new("exact-file");
     fs::File::create(exact_file.path().join("large.md"))
@@ -276,7 +276,7 @@ fn tc_111_file_and_total_byte_boundaries_are_enforced() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_public_repository_rights_metadata_remains_consistent() {
     #[derive(Deserialize)]
     struct Policy {
@@ -309,7 +309,7 @@ fn tc_111_public_repository_rights_metadata_remains_consistent() {
 }
 
 #[test]
-#[trace("TC-112", "FR-017-AC-4", "FR-017-CON-2")]
+#[trace("FR-017-AC-4", "FR-017-CON-2")]
 fn tc_112_make_dispatch_is_declarative_rust_invocation() {
     let makefile = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Makefile"))
         .expect("Makefile must be readable");
@@ -318,7 +318,7 @@ fn tc_112_make_dispatch_is_declarative_rust_invocation() {
 }
 
 #[test]
-#[trace("TC-1061", "FR-087-AC-5")]
+#[trace("FR-087-AC-5")]
 fn tc_1061_repository_content_rights_check_rejects_paywalled_designators_in_readme() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let output = run(root, None);

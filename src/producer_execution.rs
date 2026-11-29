@@ -1875,7 +1875,7 @@ mod foreground_group_tests {
     use super::ForegroundGroup;
 
     #[test]
-    #[trace("TC-1159", "FR-085-AC-13")]
+    #[trace("FR-085-AC-13")]
     fn restoration_failure_is_reported_after_a_cleanup_retry() {
         let mut group = ForegroundGroup {
             tty: File::open("/dev/null").expect("null device"),
@@ -2247,7 +2247,7 @@ mod descendant_inspection_tests {
     use std::io;
 
     #[test]
-    #[trace("TC-125", "FR-019-AC-4")]
+    #[trace("FR-019-AC-4")]
     fn tc_125_vanished_process_esrch_is_tolerated_but_other_errors_fail() {
         let root = std::process::id();
         let root_raw = i32::try_from(root).expect("test process ID fits a Linux pid");
@@ -2939,7 +2939,7 @@ mod host_context_tests {
     const MEMORY: &str = "MemTotal: 32768 kB\n";
 
     #[test]
-    #[trace("TC-175", "FR-019-AC-8")]
+    #[trace("FR-019-AC-8")]
     fn tc_175_host_context_is_complete_and_records_no_machine_identifier() {
         let cpu = "processor : 0\nmodel name : Fictional CPU\n";
         let first = parse_host_context("6.1.0", cpu, None, MEMORY, 4)
@@ -2954,7 +2954,7 @@ mod host_context_tests {
     }
 
     #[test]
-    #[trace("TC-175", "FR-019-AC-8")]
+    #[trace("FR-019-AC-8")]
     fn tc_175_arm_container_uses_the_exact_cpu_id() {
         let cpu = "processor : 0\nCPU implementer : 0x61\nCPU architecture : 8\nCPU variant : 0x0\nCPU part : 0x000\nCPU revision : 0\n";
         let affinity = "Name:\tfictional\nCpus_allowed_list:\t0\n";
@@ -2977,7 +2977,7 @@ mod host_context_tests {
     }
 
     #[test]
-    #[trace("TC-175", "FR-019-AC-8")]
+    #[trace("FR-019-AC-8")]
     fn tc_175_arm_affinity_selects_the_observed_cpu_class() {
         let observe = |allowed| parse_host_context("6.1.0", ARM, Some(allowed), MEMORY, 1);
         let first = observe("Cpus_allowed_list:\t0\n").unwrap();
@@ -2990,7 +2990,7 @@ mod host_context_tests {
     }
 
     #[test]
-    #[trace("TC-175", "FR-019-AC-8")]
+    #[trace("FR-019-AC-8")]
     fn tc_175_arm_host_refuses_missing_or_malformed_inputs() {
         let cpu = "processor : 0\nCPU implementer : 0x61\nCPU architecture : 8\nCPU variant : 0x0\nCPU part : 0x000\nCPU revision : 0\n";
         let affinity = "Cpus_allowed_list:\t0\n";
@@ -3014,7 +3014,7 @@ mod host_context_tests {
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "run in a provisioned Linux host or container with observable host files"]
-    #[trace("TC-175", "FR-019-AC-8")]
+    #[trace("FR-019-AC-8")]
     fn tc_175_live_linux_host_observation_is_complete() {
         assert!(super::observe_host_context().is_some());
     }

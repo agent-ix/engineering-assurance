@@ -436,7 +436,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-1215", "FR-069-AC-2")]
+    #[trace("FR-069-AC-2")]
     #[test]
     fn release_provenance_requires_the_exact_tag_to_peel_to_the_requested_commit() {
         let directory = tempfile::tempdir().expect("source repository directory");
@@ -477,7 +477,7 @@ mod tests {
         ));
     }
 
-    #[trace("TC-1210", "FR-069-AC-5", "FR-069-AC-6")]
+    #[trace("FR-069-AC-5", "FR-069-AC-6")]
     #[test]
     fn execution_provenance_is_authenticated_and_transported_byte_for_byte() {
         let expected = vec![subject("release.tar.gz", &"a".repeat(64))];
@@ -504,7 +504,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-1211", "FR-069-AC-2", "FR-069-AC-6")]
+    #[trace("FR-069-AC-2", "FR-069-AC-6")]
     #[test]
     fn execution_provenance_rejects_missing_untrusted_and_mismatched_inputs() {
         let expected = vec![subject("release.tar.gz", &"a".repeat(64))];
@@ -564,7 +564,7 @@ mod tests {
 
     /// The retained release evidence of one real tag run, named by the
     /// environment and never committed here.
-    #[trace("TC-554", "TC-1210", "FR-069-AC-2", "FR-069-AC-5", "FR-069-AC-6")]
+    #[trace("FR-069-AC-2", "FR-069-AC-5", "FR-069-AC-6")]
     #[test]
     #[ignore = "needs a downloaded release-evidence artifact in EA_RELEASE_EVIDENCE_DIR"]
     fn a_real_release_evidence_bundle_verifies_and_tampering_is_refused() {

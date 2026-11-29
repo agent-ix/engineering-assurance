@@ -186,7 +186,7 @@ fn replace(bytes: &[u8], old: &str, new: &str) -> Vec<u8> {
 }
 
 #[test]
-#[trace("TC-121", "FR-017-AC-7", "FR-017-CON-3")]
+#[trace("FR-017-AC-7", "FR-017-CON-3")]
 fn retained_valid_module_is_accepted_by_the_pure_qualifier() {
     let bundle = retained_bundle();
     let resources = bundle.resource_views();
@@ -199,7 +199,7 @@ fn retained_valid_module_is_accepted_by_the_pure_qualifier() {
 }
 
 #[test]
-#[trace("TC-121", "FR-017-AC-7", "FR-017-CON-3")]
+#[trace("FR-017-AC-7", "FR-017-CON-3")]
 fn manifest_schema_identity_and_registry_failures_are_typed() {
     let baseline = retained_bundle();
 
@@ -309,7 +309,7 @@ fn manifest_schema_identity_and_registry_failures_are_typed() {
 }
 
 #[test]
-#[trace("TC-121", "FR-017-AC-7", "FR-017-CON-3")]
+#[trace("FR-017-AC-7", "FR-017-CON-3")]
 fn artifact_resource_matching_failures_are_typed() {
     let mut missing = retained_bundle();
     missing.resources.pop();
@@ -358,7 +358,7 @@ fn artifact_resource_matching_failures_are_typed() {
 }
 
 #[test]
-#[trace("TC-121", "FR-017-AC-7", "FR-017-CON-3")]
+#[trace("FR-017-AC-7", "FR-017-CON-3")]
 fn artifact_schema_frontmatter_and_heading_failures_are_typed() {
     let mut schema_json = retained_bundle();
     schema_json.resources[0].schema_json = b"{not json".to_vec();
@@ -409,7 +409,7 @@ fn artifact_schema_frontmatter_and_heading_failures_are_typed() {
 }
 
 #[test]
-#[trace("TC-121", "FR-017-AC-7", "FR-017-CON-3")]
+#[trace("FR-017-AC-7", "FR-017-CON-3")]
 fn artifact_frontmatter_and_heading_failures_are_typed() {
     let mut no_frontmatter = retained_bundle();
     no_frontmatter.resources[0].skeleton_markdown = b"# No frontmatter\n".to_vec();
@@ -493,7 +493,7 @@ fn artifact_frontmatter_and_heading_failures_are_typed() {
 }
 
 #[test]
-#[trace("TC-121", "FR-017-AC-7", "FR-017-CON-3")]
+#[trace("FR-017-AC-7", "FR-017-CON-3")]
 fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
     let baseline = retained_bundle();
     let exact_document = vec![b' '; MAX_MANIFEST_DOCUMENT_BYTES];
@@ -574,7 +574,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
 }
 
 #[test]
-#[trace("TC-121", "FR-017-AC-7", "FR-017-CON-3")]
+#[trace("FR-017-AC-7", "FR-017-CON-3")]
 fn resource_order_does_not_change_the_qualified_result() {
     let bundle = retained_bundle();
     let resources = bundle.resource_views();

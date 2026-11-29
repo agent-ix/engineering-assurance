@@ -343,7 +343,7 @@ fn verdict_on(fixture: &Fixture, request: &Value, path: &Path) -> Value {
 }
 
 #[test]
-#[trace("TC-278", "FR-040-AC-1", "FR-040-CON-1")]
+#[trace("FR-040-AC-1", "FR-040-CON-1")]
 fn tc_278_an_accepted_commit_and_tag_are_signed_valid_with_the_request_identity() {
     let fixture = fixture();
     let id = forged_commit(&fixture, "signed", CMS_BLOCK);
@@ -367,7 +367,7 @@ fn tc_278_an_accepted_commit_and_tag_are_signed_valid_with_the_request_identity(
 }
 
 #[test]
-#[trace("TC-279", "FR-040-AC-2")]
+#[trace("FR-040-AC-2")]
 fn tc_279_gitsign_gets_the_commit_id_or_the_snapshot_tag_ref_in_an_isolated_repository() {
     let fixture = fixture();
     let id = forged_commit(&fixture, "signed", CMS_BLOCK);
@@ -413,7 +413,7 @@ fn tc_279_gitsign_gets_the_commit_id_or_the_snapshot_tag_ref_in_an_isolated_repo
 }
 
 #[test]
-#[trace("TC-1011", "FR-041-AC-25")]
+#[trace("FR-041-AC-25")]
 fn tc_293_gitsign_uses_an_isolated_config_snapshot_when_repository_config_changes() {
     let fixture = fixture();
     let tag_id = forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
@@ -457,7 +457,7 @@ fn tc_293_gitsign_uses_an_isolated_config_snapshot_when_repository_config_change
 }
 
 #[test]
-#[trace("TC-1033", "FR-040-AC-21", "FR-041-AC-23")]
+#[trace("FR-040-AC-21", "FR-041-AC-23")]
 fn tc_279_gitsign_verify_tag_runs_in_a_non_bare_repository_bound_to_the_resolved_tag_object() {
     let fixture = fixture();
     let tag_id = forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
@@ -491,7 +491,7 @@ fn git_misbehaving_when(fixture: &Fixture, pattern: &str, branch: &str) {
 }
 
 #[test]
-#[trace("TC-1034", "FR-040-AC-22")]
+#[trace("FR-040-AC-22")]
 fn tc_1034_a_snapshot_object_that_does_not_rehash_to_the_resolved_id_is_refused() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
@@ -509,7 +509,7 @@ fn tc_1034_a_snapshot_object_that_does_not_rehash_to_the_resolved_id_is_refused(
 }
 
 #[test]
-#[trace("TC-1034", "FR-040-AC-22")]
+#[trace("FR-040-AC-22")]
 fn tc_1034_a_snapshot_that_cannot_be_made_is_unavailable() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
@@ -521,7 +521,7 @@ fn tc_1034_a_snapshot_that_cannot_be_made_is_unavailable() {
 }
 
 #[test]
-#[trace("TC-1035", "FR-040-AC-23", "FR-041-AC-23")]
+#[trace("FR-040-AC-23", "FR-041-AC-23")]
 fn tc_1035_a_snapshot_ref_that_changes_during_verification_fails_closed() {
     for name in ["moved", "deleted"] {
         let fixture = fixture();
@@ -541,7 +541,7 @@ fn tc_1035_a_snapshot_ref_that_changes_during_verification_fails_closed() {
 }
 
 #[test]
-#[trace("TC-1036", "FR-040-AC-24", "FR-040-CON-1")]
+#[trace("FR-040-AC-24", "FR-040-CON-1")]
 fn tc_1036_the_snapshot_holds_no_template_include_or_gitsign_configuration() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
@@ -614,7 +614,7 @@ fn fixture_with_tag_and_source_key() -> Fixture {
 }
 
 #[test]
-#[trace("TC-1012", "FR-041-AC-23", "FR-041-AC-24")]
+#[trace("FR-041-AC-23", "FR-041-AC-24")]
 fn tc_294_gitsign_keeps_verification_on_the_loaded_object_after_its_tag_ref_is_deleted() {
     let fixture = fixture();
     forged_tag(&fixture, "v-control", "control", CMS_BLOCK);
@@ -660,7 +660,7 @@ fn tc_294_gitsign_keeps_verification_on_the_loaded_object_after_its_tag_ref_is_d
 }
 
 #[test]
-#[trace("TC-280", "FR-040-AC-3")]
+#[trace("FR-040-AC-3")]
 fn tc_280_a_wildcard_only_acceptance_is_untrusted_with_the_mismatch() {
     let cases = [
         // (exact+exact, exact id/any issuer, any id/exact issuer) -> mismatch
@@ -694,7 +694,7 @@ fn fixture_with_commit() -> Fixture {
 }
 
 #[test]
-#[trace("TC-281", "FR-040-AC-4")]
+#[trace("FR-040-AC-4")]
 fn tc_281_failures_are_unverifiable_and_never_bad_or_untrusted() {
     let fixture = fixture_with_commit();
     fixture.script("default", 1);
@@ -723,7 +723,7 @@ fn tc_281_failures_are_unverifiable_and_never_bad_or_untrusted() {
 }
 
 #[test]
-#[trace("TC-282", "FR-040-AC-5")]
+#[trace("FR-040-AC-5")]
 fn tc_282_a_cms_object_without_a_gitsign_member_is_missing_its_identity() {
     let fixture = fixture_with_commit();
     forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
@@ -737,7 +737,7 @@ fn tc_282_a_cms_object_without_a_gitsign_member_is_missing_its_identity() {
 }
 
 #[test]
-#[trace("TC-283", "TC-1016", "FR-040-AC-6", "FR-040-AC-20")]
+#[trace("FR-040-AC-6", "FR-040-AC-20")]
 fn tc_283_a_missing_gitsign_executable_is_not_started() {
     let fixture = fixture_with_commit();
     forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
@@ -752,7 +752,7 @@ fn tc_283_a_missing_gitsign_executable_is_not_started() {
 }
 
 #[test]
-#[trace("TC-284", "FR-040-AC-7")]
+#[trace("FR-040-AC-7")]
 fn tc_284_output_above_the_capture_bound_is_output_exceeded() {
     let fixture = fixture_with_commit();
     fs::write(fixture.bin().join("flood"), "").expect("flood");
@@ -762,7 +762,7 @@ fn tc_284_output_above_the_capture_bound_is_output_exceeded() {
 }
 
 #[test]
-#[trace("TC-285", "FR-040-AC-8")]
+#[trace("FR-040-AC-8")]
 fn tc_285_unsigned_and_openpgp_objects_are_unchanged_with_or_without_gitsign() {
     let fixture = fixture();
     git(&fixture.repo(), &["tag", "-a", "-m", "plain", "v-plain"]);
@@ -787,7 +787,7 @@ fn tc_285_unsigned_and_openpgp_objects_are_unchanged_with_or_without_gitsign() {
 }
 
 #[test]
-#[trace("TC-286", "FR-040-AC-11")]
+#[trace("FR-040-AC-11")]
 fn tc_286_a_malformed_gitsign_member_is_refused_before_git_starts() {
     let fixture = fixture_with_commit();
     let empty = fixture.root().join("empty");
@@ -905,7 +905,7 @@ fn ssh_fixture() -> (Fixture, String) {
 }
 
 #[test]
-#[trace("TC-287", "FR-040-AC-12")]
+#[trace("FR-040-AC-12")]
 fn tc_287_ssh_objects_keep_the_ssh_verdict_and_never_start_gitsign() {
     let (fixture, key) = ssh_fixture();
     let repo = fixture.repo();
@@ -939,7 +939,7 @@ fn tc_287_ssh_objects_keep_the_ssh_verdict_and_never_start_gitsign() {
 }
 
 #[test]
-#[trace("TC-288", "FR-040-AC-13")]
+#[trace("FR-040-AC-13")]
 fn tc_288_the_signed_off_meaning_is_reported_for_every_gitsign_status() {
     let fixture = fixture();
     let message = "work\n\nSigned-off-meaning: reviewed";
@@ -961,7 +961,7 @@ fn tc_288_the_signed_off_meaning_is_reported_for_every_gitsign_status() {
 }
 
 #[test]
-#[trace("TC-289", "FR-040-AC-17", "FR-040-CON-1")]
+#[trace("FR-040-AC-17", "FR-040-CON-1")]
 fn tc_289_a_gitsign_key_in_any_repository_configuration_stops_the_run() {
     let local = |f: &Fixture| {
         git(&f.repo(), &["config", "gitsign.fulcioRoot", "/x"]);
@@ -1041,7 +1041,7 @@ fn tc_289_a_gitsign_key_in_any_repository_configuration_stops_the_run() {
 }
 
 #[test]
-#[trace("TC-290", "FR-040-AC-18")]
+#[trace("FR-040-AC-18")]
 fn tc_290_gitsign_gets_exactly_four_environment_variables() {
     let fixture = fixture_with_commit();
     verdict(&fixture, &request(&fixture, "signed", "commit", true));
@@ -1062,7 +1062,7 @@ fn tc_290_gitsign_gets_exactly_four_environment_variables() {
 }
 
 #[test]
-#[trace("TC-291", "FR-040-AC-19")]
+#[trace("FR-040-AC-19")]
 fn tc_291_a_tag_that_is_not_an_annotated_tag_ref_never_starts_gitsign() {
     let fixture = fixture_with_commit();
     git(&fixture.repo(), &["tag", "light"]);
@@ -1087,7 +1087,7 @@ fn tc_291_a_tag_that_is_not_an_annotated_tag_ref_never_starts_gitsign() {
 }
 
 #[test]
-#[trace("TC-297", "FR-040-AC-6", "FR-040-CON-1")]
+#[trace("FR-040-AC-6", "FR-040-CON-1")]
 fn tc_297_a_relative_path_entry_never_supplies_gitsign_or_git() {
     let fixture = fixture_with_commit();
     // Programs inside the repository that would report a valid signature.
@@ -1112,7 +1112,7 @@ fn tc_297_a_relative_path_entry_never_supplies_gitsign_or_git() {
 }
 
 #[test]
-#[trace("TC-299", "FR-036-AC-1", "FR-036-CON-1")]
+#[trace("FR-036-AC-1", "FR-036-CON-1")]
 fn tc_299_a_relative_path_entry_never_supplies_git_or_ssh_keygen_on_the_ssh_path() {
     let (fixture, key) = ssh_fixture();
     let repo = fixture.repo();
@@ -1176,15 +1176,7 @@ fn tc_299_a_relative_path_entry_never_supplies_git_or_ssh_keygen_on_the_ssh_path
 
 #[test]
 #[cfg(feature = "real-tool-tests")]
-#[trace(
-    "TC-292",
-    "TC-1013",
-    "TC-1014",
-    "TC-1015",
-    "TC-1016",
-    "FR-040-AC-15",
-    "FR-040-AC-20"
-)]
+#[trace("FR-040-AC-15", "FR-040-AC-20")]
 fn tc_292_real_gitsign_verifies_a_public_signed_commit_and_tag() {
     let (Ok(repository), Ok(commit), Ok(tag), Ok(identity), Ok(issuer)) = (
         std::env::var("FR_040_LIVE_REPOSITORY"),
@@ -1413,7 +1405,7 @@ fn machine_error(fixture: &Fixture, body: &Value, path: &Path) -> Value {
 }
 
 #[test]
-#[trace("TC-1041", "FR-040-AC-25", "FR-040-CON-3")]
+#[trace("FR-040-AC-25", "FR-040-CON-3")]
 fn tc_1041_only_an_exact_registry_entry_maps_the_accepted_identity() {
     let fixture = fixture_with_commit();
     forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
@@ -1463,7 +1455,7 @@ fn tc_1041_only_an_exact_registry_entry_maps_the_accepted_identity() {
 }
 
 #[test]
-#[trace("TC-1042", "FR-040-AC-26")]
+#[trace("FR-040-AC-26")]
 fn tc_1042_a_principal_in_gitsign_is_refused_before_git_starts_and_never_echoed() {
     let fixture = fixture_with_commit();
     let empty = fixture.root().join("empty");
@@ -1674,7 +1666,7 @@ fn ssh_signed_fixture() -> (Fixture, PathBuf) {
 }
 
 #[test]
-#[trace("TC-1043", "TC-1038", "FR-040-AC-27", "FR-037-AC-20")]
+#[trace("FR-040-AC-27", "FR-037-AC-20")]
 fn tc_1043_an_unusable_identity_registry_is_refused_and_starts_no_verifier() {
     let cms = fixture_with_commit();
     forged_tag(&cms, "v-cms", "tag message", CMS_BLOCK);
@@ -1717,7 +1709,7 @@ fn tc_1043_an_unusable_identity_registry_is_refused_and_starts_no_verifier() {
 }
 
 #[test]
-#[trace("TC-1044", "TC-1037", "FR-040-AC-28", "FR-037-AC-19")]
+#[trace("FR-040-AC-28", "FR-037-AC-19")]
 fn tc_1044_the_registry_is_read_from_the_committed_revision_not_the_working_tree() {
     let fixture = fixture_with_commit();
     let repo = fixture.repo();
@@ -1778,7 +1770,7 @@ fn tc_1044_the_registry_is_read_from_the_committed_revision_not_the_working_tree
 }
 
 #[test]
-#[trace("TC-1045", "FR-040-AC-29")]
+#[trace("FR-040-AC-29")]
 fn tc_1045_the_mapped_principal_depends_only_on_the_registry_revision() {
     let fixture = fixture_with_commit();
     let repo = fixture.repo();
@@ -1844,7 +1836,7 @@ fn tc_1045_the_mapped_principal_depends_only_on_the_registry_revision() {
 }
 
 #[test]
-#[trace("TC-1046", "TC-1040", "FR-040-AC-30", "FR-037-AC-22")]
+#[trace("FR-040-AC-30", "FR-037-AC-22")]
 fn tc_1046_a_git_failure_while_reading_the_registry_is_unverifiable_not_invalid() {
     // Not a repository.
     let fixture = fixture_with_commit();
@@ -1881,7 +1873,7 @@ fn tc_1046_a_git_failure_while_reading_the_registry_is_unverifiable_not_invalid(
 }
 
 #[test]
-#[trace("TC-1046", "TC-1040", "FR-040-AC-30", "FR-037-AC-22")]
+#[trace("FR-040-AC-30", "FR-037-AC-22")]
 fn tc_1046_a_git_that_times_out_while_reading_the_registry_is_unverifiable() {
     // The real 60 second process bound: no production knob shortens it.
     let fixture = fixture_with_commit();
@@ -1894,7 +1886,7 @@ fn tc_1046_a_git_that_times_out_while_reading_the_registry_is_unverifiable() {
 }
 
 #[test]
-#[trace("TC-1047", "TC-1039", "FR-040-AC-31", "FR-037-AC-21")]
+#[trace("FR-040-AC-31", "FR-037-AC-21")]
 fn tc_1047_every_verdict_carries_the_commit_the_registry_revision_resolved_to() {
     let fixture = fixture_with_commit();
     let repo = fixture.repo();
@@ -1966,7 +1958,7 @@ fn tc_1047_every_verdict_carries_the_commit_the_registry_revision_resolved_to() 
 }
 
 #[test]
-#[trace("TC-1047", "FR-040-AC-31", "FR-040-AC-12")]
+#[trace("FR-040-AC-31", "FR-040-AC-12")]
 fn tc_1047_an_ssh_verdict_carries_the_registry_commit_and_its_unchanged_signer() {
     let (fixture, path) = ssh_signed_fixture();
     let registry_commit = tip(&fixture.repo(), "registry");
@@ -1980,7 +1972,7 @@ fn tc_1047_an_ssh_verdict_carries_the_registry_commit_and_its_unchanged_signer()
 }
 
 #[test]
-#[trace("TC-1038", "FR-037-AC-20")]
+#[trace("FR-037-AC-20")]
 fn tc_1038_an_ill_formed_address_never_starts_git_and_a_colon_revision_addresses_nothing() {
     let fixture = fixture_with_commit();
     let empty = fixture.root().join("empty");
@@ -2004,7 +1996,7 @@ fn tc_1038_an_ill_formed_address_never_starts_git_and_a_colon_revision_addresses
 }
 
 #[test]
-#[trace("TC-1187", "FR-084-AC-5")]
+#[trace("FR-084-AC-5")]
 fn an_accepted_gitsign_tag_reports_no_evidenced_gesture() {
     let fixture = fixture();
     forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);

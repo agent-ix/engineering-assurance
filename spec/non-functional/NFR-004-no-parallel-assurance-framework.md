@@ -40,8 +40,8 @@ ix-flow instead of replacing eight local frameworks with a ninth one.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| NFR-004-AC-1 | The issue #5 package adds no duplicate authoritative record family. | Test (TC-068) |
-| NFR-004-AC-2 | Producer execution exists only in the bounded FR-019 module, and the package contains no generic stdout verdict scraper, evidence persistence, or automatic human decision path. | Test (TC-059, TC-127) |
+| NFR-004-AC-1 | The issue #5 package adds no duplicate authoritative record family. | Test |
+| NFR-004-AC-2 | Producer execution exists only in the bounded FR-019 module, and the package contains no generic stdout verdict scraper, evidence persistence, or automatic human decision path. | Test |
 
 ## Verification
 

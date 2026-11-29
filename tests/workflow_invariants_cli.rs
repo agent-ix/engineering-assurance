@@ -50,7 +50,7 @@ fn observation_request() -> Value {
     })
 }
 
-#[trace("TC-106", "FR-016-AC-2", "FR-016-CON-3")]
+#[trace("FR-016-AC-2", "FR-016-CON-3")]
 #[test]
 fn tc_106_cli_emits_one_ordered_versioned_result() {
     let output = run(&observation_request());
@@ -67,7 +67,7 @@ fn tc_106_cli_emits_one_ordered_versioned_result() {
     assert_eq!(result["outcomes"][0]["status"], "passed");
 }
 
-#[trace("TC-106", "FR-016-AC-2", "FR-016-CON-3")]
+#[trace("FR-016-AC-2", "FR-016-CON-3")]
 #[test]
 fn tc_106_cli_refuses_malformed_requests_as_machine_errors() {
     for encoded in [b"{not-json".to_vec(), vec![b' '; 8 * 1024 * 1024 + 1]] {

@@ -82,11 +82,11 @@ the same bounded executor through a process boundary.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-029-AC-1 | A valid request run through the real binary writes exactly one newline-terminated canonical result line with the result protocol, the producer provenance, timing, bounded process evidence and a `completed` state carrying the adapter observation (Linux), exits 0, and the line equals its own RFC 8785 canonicalization. | Test (TC-214) |
-| FR-029-AC-2 | An unreadable, non-conforming, unknown-field or structurally invalid request yields the matching typed machine error, exit status 2 and no producer launch. | Test (TC-215) |
-| FR-029-AC-3 | A request naming a response binding other than the built-in adapter yields a result with state `refused` and reason `adapter_binding`, and an unavailable or timed-out producer yields its own closed state, each with exit 0. | Test (TC-216) |
-| FR-029-AC-4 | `--schema request` and `--schema result` write the published schemas; the published request schema accepts the real request and refuses a mutant for each required field, and the result schema accepts the real result line. | Test (TC-217) |
-| FR-029-AC-5 | A consumer runs the installed binary from an unrelated directory with an empty environment, with no Cargo project or library linkage. | Test (TC-218) |
+| FR-029-AC-1 | A valid request run through the real binary writes exactly one newline-terminated canonical result line with the result protocol, the producer provenance, timing, bounded process evidence and a `completed` state carrying the adapter observation (Linux), exits 0, and the line equals its own RFC 8785 canonicalization. | Test |
+| FR-029-AC-2 | An unreadable, non-conforming, unknown-field or structurally invalid request yields the matching typed machine error, exit status 2 and no producer launch. | Test |
+| FR-029-AC-3 | A request naming a response binding other than the built-in adapter yields a result with state `refused` and reason `adapter_binding`, and an unavailable or timed-out producer yields its own closed state, each with exit 0. | Test |
+| FR-029-AC-4 | `--schema request` and `--schema result` write the published schemas; the published request schema accepts the real request and refuses a mutant for each required field, and the result schema accepts the real result line. | Test |
+| FR-029-AC-5 | A consumer runs the installed binary from an unrelated directory with an empty environment, with no Cargo project or library linkage. | Test |
 
 ## Dependencies
 

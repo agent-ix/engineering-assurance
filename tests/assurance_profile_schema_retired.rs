@@ -19,7 +19,7 @@ fn validator() -> jsonschema::Validator {
         .expect("packaged schema compiles")
 }
 
-#[trace("TC-173", "FR-025-AC-8")]
+#[trace("FR-025-AC-8")]
 #[test]
 fn retired_profile_accepts_historical_spelling_only() {
     let validator = validator();

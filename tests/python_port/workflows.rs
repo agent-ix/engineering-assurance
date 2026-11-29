@@ -109,7 +109,7 @@ fn assert_ix_flow_loads(search: &Path, id_prefix: &str, tmp: &Path) {
 }
 
 #[test]
-#[trace("TC-027", "FR-005-AC-2")]
+#[trace("FR-005-AC-2")]
 fn every_terminal_transition_is_human_gated() {
     for definition in definitions().values() {
         let terminal: BTreeSet<&str> = definition["phases"]
@@ -140,7 +140,7 @@ fn every_terminal_transition_is_human_gated() {
 }
 
 #[test]
-#[trace("TC-030", "FR-005-AC-5")]
+#[trace("FR-005-AC-5")]
 fn terminal_gate_override_fails() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let result = run_invariant(
@@ -160,7 +160,7 @@ fn terminal_gate_override_fails() {
 }
 
 #[test]
-#[trace("TC-160", "FR-025-AC-2")]
+#[trace("FR-025-AC-2")]
 fn adjacent_measurement_promotion_passes() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let request = json!({
@@ -195,15 +195,15 @@ fn adjacent_measurement_promotion_passes() {
 }
 
 #[test]
-#[trace("TC-035", "FR-007-AC-1")]
-#[trace("TC-040", "NFR-003-AC-3")]
+#[trace("FR-007-AC-1")]
+#[trace("NFR-003-AC-3")]
 fn ix_flow_can_load_every_definition() {
     let tmp = tempfile::tempdir().expect("tempdir");
     assert_ix_flow_loads(&pilot(), "test", tmp.path());
 }
 
 #[test]
-#[trace("TC-036", "FR-007-AC-2")]
+#[trace("FR-007-AC-2")]
 fn pilot_and_canonical_workflows_are_equivalent() {
     let pilot = definitions();
     let mut canonical = load_definitions(&canonical().join("workflows"));
@@ -218,13 +218,13 @@ fn pilot_and_canonical_workflows_are_equivalent() {
 /// The pilot path keeps exactly the four workflows present before promotion:
 /// a fifth, or a missing one, fails.
 #[test]
-#[trace("TC-043", "FR-007-AC-4", "FR-007-CON-1")]
+#[trace("FR-007-AC-4", "FR-007-CON-1")]
 fn compatible_pilot_inventory_is_exact() {
     assert_eq!(names(&definitions()), expected_names());
 }
 
 #[test]
-#[trace("TC-036", "FR-007-AC-2")]
+#[trace("FR-007-AC-2")]
 fn pilot_invariant_surface_delegates_to_canonical() {
     let compatibility = read(&pilot().join("scripts/invariants.js"));
     let target = compatibility
@@ -248,8 +248,8 @@ fn pilot_invariant_surface_delegates_to_canonical() {
 }
 
 #[test]
-#[trace("TC-011", "FR-002-AC-3")]
-#[trace("TC-035", "FR-007-AC-1")]
+#[trace("FR-002-AC-3")]
+#[trace("FR-007-AC-1")]
 fn ix_flow_can_load_every_canonical_definition() {
     let tmp = tempfile::tempdir().expect("tempdir");
     assert_ix_flow_loads(&canonical(), "canonical", tmp.path());
@@ -259,7 +259,7 @@ fn ix_flow_can_load_every_canonical_definition() {
 /// policy as run items, and an accepted verdict still reaches `promoted` only
 /// through the human-gated terminal transition that human decisions own.
 #[test]
-#[trace("TC-164", "FR-025-AC-6")]
+#[trace("FR-025-AC-6")]
 fn measurement_promotion_declares_checker_and_policy_items() {
     let all = definitions();
     let definition = &all["measurement-promotion"];
@@ -317,7 +317,7 @@ fn measurement_promotion_declares_checker_and_policy_items() {
 /// Through the pilot surface ix-flow loads, a `require` policy for the proposed
 /// stage refuses a rejected checker result with a typed code.
 #[test]
-#[trace("TC-164", "FR-025-AC-3")]
+#[trace("FR-025-AC-3")]
 fn required_checker_refuses_rejected_promotion() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let evidence = json!({

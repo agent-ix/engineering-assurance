@@ -25,7 +25,7 @@ fn result_paths(
 }
 
 #[test]
-#[trace("TC-120", "FR-017-AC-6", "FR-017-CON-3")]
+#[trace("FR-017-AC-6", "FR-017-CON-3")]
 fn safe_unique_membership_matches_retained_extra_and_missing_behavior() {
     let cases = [
         (
@@ -94,7 +94,7 @@ fn safe_unique_membership_matches_retained_extra_and_missing_behavior() {
 }
 
 #[test]
-#[trace("TC-120", "FR-017-AC-6", "FR-017-CON-3")]
+#[trace("FR-017-AC-6", "FR-017-CON-3")]
 fn unsafe_and_duplicate_members_are_typed_without_unsafe_path_disclosure() {
     let maximum_path = "a".repeat(4_096);
     let overlong = "a".repeat(4_097);
@@ -172,7 +172,7 @@ fn unsafe_and_duplicate_members_are_typed_without_unsafe_path_disclosure() {
 }
 
 #[test]
-#[trace("TC-120", "FR-017-AC-6", "FR-017-CON-3")]
+#[trace("FR-017-AC-6", "FR-017-CON-3")]
 fn findings_are_canonical_and_input_permutation_invariant() {
     let expected = strings(&["b.txt", "a.txt", "missing/z.txt"]);
     let observed = strings(&[
@@ -227,7 +227,7 @@ fn findings_are_canonical_and_input_permutation_invariant() {
 }
 
 #[test]
-#[trace("TC-120", "FR-017-AC-6", "FR-017-CON-3")]
+#[trace("FR-017-AC-6", "FR-017-CON-3")]
 fn population_ceiling_accepts_maximum_and_refuses_over_maximum() {
     let maximum: Vec<_> = (0..MAX_PACKAGE_MEMBERS)
         .map(|index| format!("members/{index:05}.txt"))

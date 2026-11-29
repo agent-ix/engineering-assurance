@@ -469,7 +469,7 @@ mod tests {
     static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3")]
+    #[trace("FR-017-AC-3")]
     fn tc_111_rollback_removes_only_invocation_owned_top_level_destinations() {
         let sequence = TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(

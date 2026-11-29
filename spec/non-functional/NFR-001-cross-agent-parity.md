@@ -41,9 +41,9 @@ maintenance in the owning module.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| NFR-001-AC-1 | All four supported host surfaces resolve the canonical skill from both supported installation sources. | Test (TC-038) |
-| NFR-001-AC-2 | All six promoted workflows have identical canonical bytes across hosts and installation sources. | Test (TC-038) |
-| NFR-001-AC-3 | No host manifest contains an agent-specific copy of behavioral onboarding content. | Test (TC-038) |
+| NFR-001-AC-1 | All four supported host surfaces resolve the canonical skill from both supported installation sources. | Test |
+| NFR-001-AC-2 | All six promoted workflows have identical canonical bytes across hosts and installation sources. | Test |
+| NFR-001-AC-3 | No host manifest contains an agent-specific copy of behavioral onboarding content. | Test |
 
 ## Verification
 

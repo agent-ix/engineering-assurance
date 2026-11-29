@@ -776,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1154", "FR-060-AC-2")]
+    #[trace("FR-060-AC-2")]
     fn merge_commit_statements_name_the_source_merge_and_reviewed_head() {
         let git = GitFixture::new();
         let base = git.commit(&[], "base");
@@ -816,7 +816,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1155", "FR-060-AC-4")]
+    #[trace("FR-060-AC-4")]
     fn open_and_closed_pull_requests_are_refused_before_signing_or_publishing() {
         struct CountingSigner(Cell<usize>);
         impl ApprovalStatementSigner for CountingSigner {
@@ -851,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1156", "FR-060-AC-5")]
+    #[trace("FR-060-AC-5")]
     fn an_identical_tree_does_not_make_a_different_review_head_count() {
         let git = GitFixture::new();
         let base = git.commit(&[], "base");
@@ -892,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1157", "FR-060-AC-6")]
+    #[trace("FR-060-AC-6")]
     fn a_three_commit_rebase_writes_subjects_for_the_rebased_tip_only() {
         let git = GitFixture::new();
         let base = git.commit(&[], "base");
@@ -947,7 +947,6 @@ mod tests {
     }
 
     #[trace(
-        "TC-969",
         "FR-058-AC-1",
         "FR-058-AC-3",
         "FR-058-AC-4",
@@ -1049,7 +1048,7 @@ mod tests {
         assert_eq!(result.role_verdict, before_merge);
     }
 
-    #[trace("TC-587", "FR-058-AC-6")]
+    #[trace("FR-058-AC-6")]
     #[test]
     fn review_without_either_required_marker_yields_no_statement() {
         for body in [
@@ -1099,7 +1098,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-969", "FR-065-AC-7")]
+    #[trace("FR-065-AC-7")]
     #[test]
     fn stale_head_approval_is_omitted_from_post_merge_statements() {
         let policy = role_policy();
@@ -1139,7 +1138,7 @@ mod tests {
         assert!(statements.iter().all(|item| item.account.id != "101"));
     }
 
-    #[trace("TC-969", "FR-060-AC-3")]
+    #[trace("FR-060-AC-3")]
     #[test]
     fn subsecond_approval_timestamp_is_refused_before_sink_handoff() {
         let policy = role_policy();
@@ -1171,7 +1170,7 @@ mod tests {
         assert!(sink.0.borrow().is_empty());
     }
 
-    #[trace("TC-968", "FR-065-AC-3")]
+    #[trace("FR-065-AC-3")]
     #[test]
     fn writer_and_publisher_workflow_identity_policies_are_independent() {
         let payload = b"statement payload";
@@ -1214,7 +1213,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-971", "FR-065-AC-9", "FR-058-AC-9")]
+    #[trace("FR-065-AC-9", "FR-058-AC-9")]
     #[test]
     fn private_repository_approval_records_stay_off_public_log() {
         let policy = role_policy();
@@ -1278,7 +1277,7 @@ mod tests {
         assert_eq!(private_record_signer.public_calls.get(), 0);
     }
 
-    #[trace("TC-588", "FR-058-AC-8")]
+    #[trace("FR-058-AC-8")]
     #[test]
     fn public_approval_record_contains_only_the_statement_digest() {
         let policy = role_policy();
@@ -1365,7 +1364,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-971", "FR-065-AC-9")]
+    #[trace("FR-065-AC-9")]
     #[test]
     fn leak_refusal_retains_private_form_without_public_calls() {
         let policy = role_policy();
@@ -1438,7 +1437,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-117", "NFR-005-AC-2")]
+    #[trace("NFR-005-AC-2")]
     fn fixture_reader_uses_exact_approval_query_contract() {
         let reader = Reader::default();
         assert_eq!(

@@ -71,12 +71,12 @@ I/O-freedom audit.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-031-AC-1 | A valid package is published at its candidate and attempt path, reads back equal, and leaves no sidecar; an invalid package writes nothing; a missing store root is refused. | Test (TC-225) |
-| FR-031-AC-2 | Publishing the same package again reports `AlreadyPresent`, resolves to the same path, and leaves the bytes and directory unchanged. | Test (TC-226) |
-| FR-031-AC-3 | Reusing an attempt with a changed fact is a conflict; the original object is not replaced; after it the attempt reads as a conflict, and the original writer's identical retry is a conflict too. | Test (TC-227) |
-| FR-031-AC-4 | Eight concurrent writers of non-identical packages for one attempt produce at most one `Written`, no outcome other than `Written` or conflict, and a conflict thereafter for every reader; eight identical writers produce one `Written`, no error and a readable object. | Test (TC-228) |
-| FR-031-AC-5 | The reader refuses an object copied under another attempt or candidate, a truncated object, a directory, a missing object, and a symbolic link; a corrupt or directory occupant of an attempt's path is reported as such and leaves no conflict marker. | Test (TC-229) |
-| FR-031-AC-6 | Two attempts of one candidate, and one attempt id under two candidates, coexist as independent verified objects. | Test (TC-230) |
+| FR-031-AC-1 | A valid package is published at its candidate and attempt path, reads back equal, and leaves no sidecar; an invalid package writes nothing; a missing store root is refused. | Test |
+| FR-031-AC-2 | Publishing the same package again reports `AlreadyPresent`, resolves to the same path, and leaves the bytes and directory unchanged. | Test |
+| FR-031-AC-3 | Reusing an attempt with a changed fact is a conflict; the original object is not replaced; after it the attempt reads as a conflict, and the original writer's identical retry is a conflict too. | Test |
+| FR-031-AC-4 | Eight concurrent writers of non-identical packages for one attempt produce at most one `Written`, no outcome other than `Written` or conflict, and a conflict thereafter for every reader; eight identical writers produce one `Written`, no error and a readable object. | Test |
+| FR-031-AC-5 | The reader refuses an object copied under another attempt or candidate, a truncated object, a directory, a missing object, and a symbolic link; a corrupt or directory occupant of an attempt's path is reported as such and leaves no conflict marker. | Test |
+| FR-031-AC-6 | Two attempts of one candidate, and one attempt id under two candidates, coexist as independent verified objects. | Test |
 
 ## Dependencies
 

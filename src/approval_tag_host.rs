@@ -661,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1158", "FR-085-AC-7")]
+    #[trace("FR-085-AC-7")]
     fn the_host_is_given_300_seconds_with_a_gesture_and_60_without() {
         for gesture in [
             SigningGesture::DeviceTouch,
@@ -686,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1159", "FR-085-AC-13")]
+    #[trace("FR-085-AC-13")]
     fn restore_failure_propagates_through_approval_tag_and_removes_the_ref() {
         if let Some(root) = std::env::var_os(RESTORE_FIXTURE) {
             restore_failure_scenario(std::path::Path::new(&root));

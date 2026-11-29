@@ -31,9 +31,9 @@ operator as the owner of consequential choices.
 
 | ID | Criteria | Validation |
 |----|----------|------------|
-| StR-001-VC-1 | Across the required evaluation scenarios, onboarding inventories existing decisions and measurements before proposing any artifact. | Test (TC-001) |
-| StR-001-VC-2 | When no applicable profile is justified, onboarding records that outcome and creates no generic profile. | Test (TC-002) |
-| StR-001-VC-3 | Every terminal workflow outcome is selected by the named human decision owner. | Test (TC-003) |
+| StR-001-VC-1 | Across the required evaluation scenarios, onboarding inventories existing decisions and measurements before proposing any artifact. | Test |
+| StR-001-VC-2 | When no applicable profile is justified, onboarding records that outcome and creates no generic profile. | Test |
+| StR-001-VC-3 | Every terminal workflow outcome is selected by the named human decision owner. | Test |
 
 ## Stakeholders
 

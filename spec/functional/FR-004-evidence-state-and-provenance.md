@@ -56,13 +56,13 @@ onboarding.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-004-AC-1 | Valid producer output is `observed` and includes the module, plugin, skill, workflow, executable, schema, and producer tuple plus command observation, elapsed time, and exit outcome. | Test (TC-020) |
-| FR-004-AC-2 | An invocation failure is `unavailable` and retains the observed failure category. | Test (TC-021) |
-| FR-004-AC-3 | A deferred producer is `not_computed` and names a next action or owner. | Test (TC-022) |
-| FR-004-AC-4 | An excluded producer is `not_applicable` and includes the decision-boundary rationale. | Test (TC-023) |
-| FR-004-AC-5 | Malformed output or a missing or invalid applicable version remains a validation failure and is not counted as observed evidence. | Test (TC-024) |
-| FR-004-AC-6 | Persisted or reported evidence uses Quoin's evidence and policy surface rather than a module-local substitute. | Test (TC-025) |
-| FR-004-AC-7 | Every considered producer has exactly one of `observed`, `unavailable`, `not_computed`, or `not_applicable`; zero, duplicate, and conflicting states fail validation. | Test (TC-046) |
+| FR-004-AC-1 | Valid producer output is `observed` and includes the module, plugin, skill, workflow, executable, schema, and producer tuple plus command observation, elapsed time, and exit outcome. | Test |
+| FR-004-AC-2 | An invocation failure is `unavailable` and retains the observed failure category. | Test |
+| FR-004-AC-3 | A deferred producer is `not_computed` and names a next action or owner. | Test |
+| FR-004-AC-4 | An excluded producer is `not_applicable` and includes the decision-boundary rationale. | Test |
+| FR-004-AC-5 | Malformed output or a missing or invalid applicable version remains a validation failure and is not counted as observed evidence. | Test |
+| FR-004-AC-6 | Persisted or reported evidence uses Quoin's evidence and policy surface rather than a module-local substitute. | Test |
+| FR-004-AC-7 | Every considered producer has exactly one of `observed`, `unavailable`, `not_computed`, or `not_applicable`; zero, duplicate, and conflicting states fail validation. | Test |
 
 ## Dependencies
 

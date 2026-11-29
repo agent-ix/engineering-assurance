@@ -13,7 +13,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use jsonschema::Validator;
-use regex::Regex;
 use serde_json::{Value, json};
 
 use super::common::{
@@ -177,7 +176,7 @@ fn dr(rule: Value) -> Vec<String> {
 }
 
 #[test]
-#[trace("TC-194", "FR-003-AC-7")]
+#[trace("FR-003-AC-7")]
 fn dialect_detector_accepts_every_spelling_and_refuses_other_drafts() {
     for uri in draft_07_uris() {
         for declared in [uri.clone(), format!("{uri}#")] {
@@ -204,7 +203,7 @@ fn dialect_detector_accepts_every_spelling_and_refuses_other_drafts() {
 }
 
 #[test]
-#[trace("TC-194", "FR-003-AC-7")]
+#[trace("FR-003-AC-7")]
 fn every_schema_uses_the_forms_of_the_dialect_it_declares() {
     // `definitions`/array-form `dependencies` are draft-07; `$defs`/
     // `dependentRequired` are 2019-09+. A file that mixes them validates
@@ -236,7 +235,7 @@ fn every_schema_uses_the_forms_of_the_dialect_it_declares() {
 }
 
 #[test]
-#[trace("TC-194", "FR-003-AC-7")]
+#[trace("FR-003-AC-7")]
 fn module_inventory_is_exact() {
     let data = manifest();
     let names = |key: &str| -> Vec<String> {
@@ -265,7 +264,7 @@ fn module_inventory_is_exact() {
 }
 
 #[test]
-#[trace("TC-115", "FR-017-AC-4", "StR-003-VC-5")]
+#[trace("FR-017-AC-4", "StR-003-VC-5")]
 fn only_the_configuration_package_entry_point_remains_python() {
     let sources: Vec<String> = glob_ext(&package_root(), "py")
         .iter()
@@ -290,7 +289,7 @@ fn launches_program(value: &Value) -> bool {
 }
 
 #[test]
-#[trace("TC-115", "StR-003-VC-5", "FR-017-AC-4", "FR-017-CON-2")]
+#[trace("StR-003-VC-5", "FR-017-AC-4", "FR-017-CON-2")]
 fn host_configuration_is_declarative_or_dispatches_to_the_native_cli() {
     let repository = root();
 
@@ -338,7 +337,7 @@ fn host_configuration_is_declarative_or_dispatches_to_the_native_cli() {
 }
 
 #[test]
-#[trace("TC-195", "FR-003-AC-8")]
+#[trace("FR-003-AC-8")]
 fn every_schema_and_skeleton_is_valid() {
     for artifact in manifest()["artifact_types"].as_array().unwrap() {
         let schema_path = package_root().join(artifact["frontmatter_schema_ref"].as_str().unwrap());
@@ -353,7 +352,7 @@ fn every_schema_and_skeleton_is_valid() {
 }
 
 #[test]
-#[trace("TC-163", "FR-025-AC-1")]
+#[trace("FR-025-AC-1")]
 fn profile_measurement_policy_is_closed_and_uses_plan_stages() {
     let contract = schema("assurance-profile-frontmatter.schema");
     let plan = schema("measurement-plan-frontmatter.schema");
@@ -404,7 +403,7 @@ fn profile_measurement_policy_is_closed_and_uses_plan_stages() {
 /// how: by a person, by another agent, or mechanically. Below gate it may
 /// stay silent, and no other provenance is admitted at any stage.
 #[test]
-#[trace("TC-203", "FR-024-AC-11")]
+#[trace("FR-024-AC-11")]
 fn ground_truth_kind_is_required_only_for_gate_stage() {
     let gate = |kind: Option<&str>| {
         let mut plan = json!({
@@ -442,7 +441,7 @@ fn ground_truth_kind_is_required_only_for_gate_stage() {
 }
 
 #[test]
-#[trace("TC-139", "FR-020-AC-1")]
+#[trace("FR-020-AC-1")]
 fn objective_is_optional_and_target_requires_a_bound() {
     let contract = schema("measurement-plan-frontmatter.schema");
     assert!(!strs(&contract["required"]).contains(&"objective"));
@@ -481,7 +480,7 @@ fn objective_is_optional_and_target_requires_a_bound() {
 }
 
 #[test]
-#[trace("TC-139", "FR-020-AC-1")]
+#[trace("FR-020-AC-1")]
 fn measurement_plan_skeleton_shows_a_valid_objective() {
     let skeleton = frontmatter(&skeleton_path("MeasurementPlan.md"));
     let direction = skeleton["objective"]["direction"].as_str().unwrap();
@@ -493,7 +492,7 @@ fn measurement_plan_skeleton_shows_a_valid_objective() {
 }
 
 #[test]
-#[trace("TC-166", "FR-026-AC-1")]
+#[trace("FR-026-AC-1")]
 fn objective_steering_fields_are_optional_advisory_and_range_checked() {
     let contract = schema("measurement-plan-frontmatter.schema");
     let objective_schema = &contract["$defs"]["objective"];
@@ -567,7 +566,7 @@ fn objective_steering_fields_are_optional_advisory_and_range_checked() {
 }
 
 #[test]
-#[trace("TC-244", "FR-033-AC-1")]
+#[trace("FR-033-AC-1")]
 fn cross_profile_comparison_is_an_optional_boolean() {
     let errors = |value: Value| plan_errors(json!({ "cross_profile_comparison": value }));
     assert_eq!(plan_errors(json!({})), [] as [std::string::String; 0]);
@@ -585,7 +584,7 @@ fn cross_profile_comparison_is_an_optional_boolean() {
 }
 
 #[test]
-#[trace("TC-246", "FR-034-AC-1")]
+#[trace("FR-034-AC-1")]
 fn paired_run_is_an_optional_closed_relation_object() {
     let errors = |value: Value| plan_errors(json!({ "paired_run": value }));
     assert_eq!(plan_errors(json!({})), [] as [std::string::String; 0]);
@@ -618,7 +617,7 @@ fn paired_run_is_an_optional_closed_relation_object() {
 }
 
 #[test]
-#[trace("TC-247", "FR-035-AC-1")]
+#[trace("FR-035-AC-1")]
 fn population_set_and_exemption_are_optional_closed_declarations() {
     let errors = |over: Value| statistical_design_errors(None, over);
     assert_eq!(errors(json!({})), [] as [std::string::String; 0]);
@@ -650,7 +649,7 @@ fn population_set_and_exemption_are_optional_closed_declarations() {
 }
 
 #[test]
-#[trace("TC-170", "FR-026-AC-5")]
+#[trace("FR-026-AC-5")]
 fn measurement_plan_skeleton_shows_the_steering_fields() {
     let skeleton = frontmatter(&skeleton_path("MeasurementPlan.md"));
     let objective = &skeleton["objective"];
@@ -677,8 +676,8 @@ fn measurement_plan_skeleton_shows_the_steering_fields() {
 }
 
 #[test]
-#[trace("TC-144", "FR-021-AC-1")]
-#[trace("TC-192", "FR-021-AC-13")]
+#[trace("FR-021-AC-1")]
+#[trace("FR-021-AC-13")]
 fn decision_rule_is_a_closed_comparator_with_exactly_one_reference() {
     let contract = schema("measurement-plan-frontmatter.schema");
     let rule = &contract["$defs"]["decision_rule"];
@@ -858,7 +857,7 @@ fn decision_rule_is_a_closed_comparator_with_exactly_one_reference() {
 }
 
 #[test]
-#[trace("TC-188", "FR-021-AC-12")]
+#[trace("FR-021-AC-12")]
 fn margin_mode_refusals_and_acceptance_run_through_the_validator() {
     for mode in ["relative", "absolute"] {
         assert!(
@@ -910,7 +909,7 @@ fn margin_mode_refusals_and_acceptance_run_through_the_validator() {
 }
 
 #[test]
-#[trace("TC-144", "FR-021-AC-9")]
+#[trace("FR-021-AC-9")]
 fn decision_rule_agrees_with_objective_direction_and_estimator() {
     fn rule(comparator: &str, reference: Option<Value>) -> Value {
         merged(
@@ -984,7 +983,7 @@ fn decision_rule_agrees_with_objective_direction_and_estimator() {
 }
 
 #[test]
-#[trace("TC-171", "FR-021-AC-10")]
+#[trace("FR-021-AC-10")]
 fn decision_rule_external_reference_baseline_has_no_estimator_restriction() {
     //
     // `external-reference` is a checker-resolved value from outside the plan
@@ -1031,7 +1030,7 @@ fn decision_rule_external_reference_baseline_has_no_estimator_restriction() {
 }
 
 #[test]
-#[trace("TC-145", "FR-021-AC-2")]
+#[trace("FR-021-AC-2")]
 fn estimator_is_a_closed_vocabulary() {
     let contract = schema("measurement-plan-frontmatter.schema");
     let design = &contract["$defs"]["statistical_design"]["properties"];
@@ -1068,7 +1067,7 @@ fn estimator_is_a_closed_vocabulary() {
 }
 
 #[test]
-#[trace("TC-145", "FR-021-AC-2")]
+#[trace("FR-021-AC-2")]
 fn measurement_plan_skeleton_shows_a_structured_decision_rule() {
     let skeleton = frontmatter(&skeleton_path("MeasurementPlan.md"));
     let design = &skeleton["statistical_design"];
@@ -1107,7 +1106,7 @@ fn case_paths(cases: &Value, key: &str) -> Vec<Value> {
 }
 
 #[test]
-#[trace("TC-154", "FR-024-AC-1")]
+#[trace("FR-024-AC-1")]
 fn protected_apparatus_is_a_unique_list_of_safe_relative_paths() {
     let contract = schema("measurement-plan-frontmatter.schema");
     assert!(!strs(&contract["required"]).contains(&"protected_apparatus"));
@@ -1151,7 +1150,7 @@ fn protected_apparatus_is_a_unique_list_of_safe_relative_paths() {
 }
 
 #[test]
-#[trace("TC-155", "FR-024-AC-2")]
+#[trace("FR-024-AC-2")]
 fn negative_controls_are_closed_and_required_at_gate_stage() {
     let contract = schema("measurement-plan-frontmatter.schema");
     let kinds_value = &contract["$defs"]["negative_control"]["properties"]["kind"]["enum"];
@@ -1232,7 +1231,7 @@ fn negative_controls_are_closed_and_required_at_gate_stage() {
 }
 
 #[test]
-#[trace("TC-155", "FR-024-AC-8")]
+#[trace("FR-024-AC-8")]
 fn procedure_and_apparatus_edit_plans_require_protected_apparatus() {
     let control = json!({"kind": "suppressed-observation", "description": "d"});
     let edit = json!({"kind": "apparatus-edit", "description": "d"});
@@ -1295,7 +1294,7 @@ fn procedure_and_apparatus_edit_plans_require_protected_apparatus() {
 }
 
 #[test]
-#[trace("TC-159", "FR-024-AC-6")]
+#[trace("FR-024-AC-6")]
 fn measurement_plan_skeleton_shows_apparatus_and_negative_controls() {
     let skeleton = frontmatter(&skeleton_path("MeasurementPlan.md"));
     assert!(
@@ -1341,7 +1340,7 @@ fn argument_with_top_claim(over: Value) -> Value {
 }
 
 #[test]
-#[trace("TC-143", "FR-023-AC-1", "FR-023-AC-2", "FR-023-AC-3")]
+#[trace("FR-023-AC-1", "FR-023-AC-2", "FR-023-AC-3")]
 fn supported_claim_must_reference_evidence() {
     let v = validator(&schema("assurance-argument-frontmatter.schema"));
     let evidence = "ix://example/juniper/evidence/request-loss-run";
@@ -1390,7 +1389,7 @@ fn supported_claim_must_reference_evidence() {
 }
 
 #[test]
-#[trace("TC-143", "FR-023-AC-1")]
+#[trace("FR-023-AC-1")]
 fn onboarding_checklist_reports_the_nested_evidence_refs_condition() {
     //
     // `onboard-report` derives conditional requirements from a schema's `allOf`.
@@ -1412,7 +1411,7 @@ fn onboarding_checklist_reports_the_nested_evidence_refs_condition() {
 }
 
 #[test]
-#[trace("TC-112", "FR-017-AC-4")]
+#[trace("FR-017-AC-4")]
 fn packages_are_private_and_have_no_release_configuration() {
     let repo = root();
     let npm: Value = serde_json::from_str(&read(&repo.join("package.json"))).unwrap();
@@ -1601,7 +1600,7 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
 }
 
 #[test]
-#[trace("TC-112", "FR-017-AC-4")]
+#[trace("FR-017-AC-4")]
 fn package_and_release_publication_or_automatic_workflow_triggers_are_refused() {
     let reusable_attestation = concat!(
         "on:\n  workflow_call:\n    inputs:\n      tag: {type: string}\n",
@@ -1708,7 +1707,7 @@ fn package_and_release_publication_or_automatic_workflow_triggers_are_refused() 
         assert_eq!(
             tc112_workflow_violations("fixture.yml", &github_cli_release_operation),
             BTreeSet::from(["release_publish"]),
-            "TC-112 must reject `{release_command}`"
+            "`{release_command}` must be rejected"
         );
     }
 
@@ -1730,7 +1729,7 @@ fn package_and_release_publication_or_automatic_workflow_triggers_are_refused() 
 }
 
 #[test]
-#[trace("TC-112", "FR-017-AC-4")]
+#[trace("FR-017-AC-4")]
 fn non_manual_review_gate_workflow_requires_exact_path_and_opt_in_guard() {
     let guarded = concat!(
         "on:\n  pull_request:\njobs:\n  review-gate:\n",
@@ -1757,7 +1756,7 @@ fn ci_workflow() -> Value {
 }
 
 #[test]
-#[trace("TC-112", "FR-017-AC-4")]
+#[trace("FR-017-AC-4")]
 fn hosted_ci_is_manual_only() {
     // Program invariant: opening or updating a PR must not dispatch hosted CI.
     let workflow = ci_workflow();
@@ -1771,7 +1770,7 @@ fn hosted_ci_is_manual_only() {
 }
 
 #[test]
-#[trace("TC-006", "FR-001-AC-3")]
+#[trace("FR-001-AC-3")]
 fn quire_accepts_every_skeleton_without_diagnostics() {
     let executable = std::env::var_os("QUIRE_BIN")
         .filter(|v| !v.is_empty())
@@ -1816,53 +1815,8 @@ fn quire_accepts_every_skeleton_without_diagnostics() {
     );
 }
 
-/// Test-case ids named by requirement coverage rows (`| FR-n | AC | TC.. |`)
-/// that have no row of their own in the Test Case Summary table.
-fn dangling_test_case_references(matrix: &str) -> BTreeSet<String> {
-    let defined_re = Regex::new(r"^\|\s*(TC-\d+)\s*\|").unwrap();
-    let coverage_re = Regex::new(r"^\|\s*(?:FR|NFR|StR|US)-[\w-]+\s*\|[^|]+\|([^|]+)\|").unwrap();
-    let tc_re = Regex::new(r"TC-\d+").unwrap();
-    let defined: BTreeSet<&str> = matrix
-        .lines()
-        .filter_map(|line| defined_re.captures(line))
-        .map(|c| c.get(1).unwrap().as_str())
-        .collect();
-    matrix
-        .lines()
-        .filter_map(|line| coverage_re.captures(line))
-        .flat_map(|row| {
-            tc_re
-                .find_iter(row.get(1).unwrap().as_str())
-                .map(|m| m.as_str().to_owned())
-                .collect::<Vec<_>>()
-        })
-        .filter(|tc| !defined.contains(tc.as_str()))
-        .collect()
-}
-
 #[test]
-#[trace("TC-205", "NFR-005-AC-5")]
-fn every_matrix_test_reference_has_a_test_case_row() {
-    let matrix = read(&root().join("spec").join("tests.md"));
-    let dangling = dangling_test_case_references(&matrix);
-    assert!(
-        dangling.is_empty(),
-        "coverage rows name absent test cases: {dangling:?}"
-    );
-
-    // The check can fail: a coverage row naming an absent test case is caught,
-    // and a padded test-case row still counts as present.
-    let probe = format!(
-        "{matrix}\n| FR-999 | FR-999-AC-1 | TC-998, TC-1001 | x |\n| TC-998  | padded | Unit | P1 | FR-999-AC-1 | x |\n"
-    );
-    assert_eq!(
-        dangling_test_case_references(&probe),
-        BTreeSet::from(["TC-1001".to_owned()])
-    );
-}
-
-#[test]
-#[trace("TC-195", "FR-003-AC-8")]
+#[trace("FR-003-AC-8")]
 fn review_by_date_time_is_enforced_by_the_pattern_alone() {
     //
     // The validator asserts no `format` by default for 2020-12, like quire, so

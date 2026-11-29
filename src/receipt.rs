@@ -1257,7 +1257,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-597", "TC-602", "FR-076-AC-1", "FR-076-AC-6")]
+    #[trace("FR-076-AC-1", "FR-076-AC-6")]
     #[test]
     fn receipt_note_round_trips_three_json_lines_without_private_text() {
         let encoded = bundle_set().encode_note().expect("bounded note encoding");
@@ -1266,7 +1266,7 @@ mod tests {
         assert_eq!(ReceiptBundleSet::parse_note(&encoded), Ok(bundle_set()));
     }
 
-    #[trace("TC-617", "FR-078-AC-7")]
+    #[trace("FR-078-AC-7")]
     #[test]
     fn receipt_note_reader_identifies_statements_by_predicate_type() {
         let mut lines = bundle_set().encode_note().unwrap();
@@ -1285,7 +1285,7 @@ mod tests {
         assert_eq!(ReceiptBundleSet::parse_note(&lines), Ok(bundle_set()));
     }
 
-    #[trace("TC-617", "FR-078-AC-7")]
+    #[trace("FR-078-AC-7")]
     #[test]
     fn grouped_receipt_notes_bind_each_summary_to_its_input_digests() {
         let older = bundle_set_with("older", "2026-11-13T00:00:00Z");
@@ -1325,7 +1325,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-612", "TC-617", "FR-078-AC-2", "FR-078-AC-7")]
+    #[trace("FR-078-AC-2", "FR-078-AC-7")]
     #[test]
     fn all_invalid_groups_report_the_latest_summary_result() {
         let older = bundle_set_with("older", "2026-11-13T00:00:00Z");
@@ -1378,7 +1378,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-611", "FR-078-AC-1")]
+    #[trace("FR-078-AC-1")]
     #[test]
     fn receipt_verification_distinguishes_passed_and_failed_records() {
         let verifier = FixtureVerifier {
@@ -1441,7 +1441,7 @@ mod tests {
         ));
     }
 
-    #[trace("TC-586", "FR-074-AC-4")]
+    #[trace("FR-074-AC-4")]
     #[test]
     fn changing_a_test_result_without_updating_the_summary_digest_is_rejected() {
         let (mut bundles, reader, role_policy) = valid_receipt_fixture(Status::Passed);
@@ -1477,7 +1477,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-613", "FR-078-AC-3")]
+    #[trace("FR-078-AC-3")]
     #[test]
     fn a_failed_test_result_cannot_be_certified_by_a_passing_change_and_summary() {
         let (mut bundles, reader, role_policy) = valid_receipt_fixture(Status::Passed);
@@ -1539,7 +1539,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-613", "FR-078-AC-3")]
+    #[trace("FR-078-AC-3")]
     #[test]
     fn verification_separates_subject_signature_and_closed_schema_failures() {
         let source = SourceWorkflowPolicy {
@@ -1631,7 +1631,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-678", "FR-064-AC-1")]
+    #[trace("FR-064-AC-1")]
     #[test]
     fn a_receipt_over_another_commit_object_digest_is_refused() {
         let (bundles, reader, role_policy) = valid_receipt_fixture(Status::Passed);
@@ -1663,7 +1663,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-614", "FR-078-AC-4")]
+    #[trace("FR-078-AC-4")]
     #[test]
     fn claimed_approval_without_a_retained_statement_is_a_mismatch() {
         let (bundles, _retained_reader, role_policy) = valid_receipt_fixture(Status::Passed);
@@ -1702,7 +1702,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-614", "FR-078-AC-4")]
+    #[trace("FR-078-AC-4")]
     #[test]
     fn approval_rows_bind_each_required_role_to_one_verified_statement_digest() {
         let (valid, reader, role_policy) = valid_two_role_fixture();
@@ -1764,7 +1764,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-614", "FR-078-AC-4")]
+    #[trace("FR-078-AC-4")]
     #[test]
     fn empty_private_store_fails_closed_as_unverifiable() {
         let (mut bundles, _retained_reader, role_policy) = valid_receipt_fixture(Status::Passed);
@@ -1814,7 +1814,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-598", "FR-076-AC-2")]
+    #[trace("FR-076-AC-2")]
     #[test]
     fn oversized_receipt_note_is_refused() {
         let oversized = ReceiptBundleSet {
@@ -1824,7 +1824,7 @@ mod tests {
         assert_eq!(oversized.encode_note(), Err(ReceiptNoteError::TooLarge));
     }
 
-    #[trace("TC-615", "FR-078-AC-5")]
+    #[trace("FR-078-AC-5")]
     #[test]
     fn verify_result_requires_closed_reason_only_for_unverifiable() {
         let missing_reason = ReceiptVerifyResult {
@@ -1854,7 +1854,7 @@ mod tests {
         assert!(!is_valid_verify_result(&misplaced));
     }
 
-    #[trace("TC-608", "TC-610", "FR-075-AC-5", "FR-077-AC-5", "FR-077-AC-7")]
+    #[trace("FR-075-AC-5", "FR-077-AC-5", "FR-077-AC-7")]
     #[test]
     fn missing_receipts_use_platform_push_time_and_first_parent_cutoff() {
         let history = [
@@ -1900,14 +1900,7 @@ mod tests {
         );
     }
 
-    #[trace(
-        "TC-604",
-        "TC-605",
-        "TC-606",
-        "FR-077-AC-1",
-        "FR-077-AC-2",
-        "FR-077-AC-3"
-    )]
+    #[trace("FR-077-AC-1", "FR-077-AC-2", "FR-077-AC-3")]
     #[test]
     fn missing_receipt_report_distinguishes_absent_invalid_unknown_and_failed() {
         let history = [
@@ -1965,7 +1958,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-605", "FR-077-AC-2")]
+    #[trace("FR-077-AC-2")]
     #[test]
     fn verified_failed_receipt_is_reported_even_within_the_grace_window() {
         let history = [
@@ -2003,7 +1996,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-609", "FR-077-AC-6")]
+    #[trace("FR-077-AC-6")]
     #[test]
     fn verified_first_parent_history_produces_an_empty_missing_list() {
         let history = [ReceiptHistoryEntry {
@@ -2018,7 +2011,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-607", "FR-077-AC-4")]
+    #[trace("FR-077-AC-4")]
     #[test]
     fn missing_receipt_check_refuses_side_branch_adoption_point() {
         let history = [ReceiptHistoryEntry {

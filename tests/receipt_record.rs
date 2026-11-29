@@ -559,7 +559,7 @@ fn statement_payload(bundle: &Value) -> Vec<u8> {
     envelope.payload.as_ref().to_vec()
 }
 
-#[trace("TC-583", "FR-074-AC-1", "FR-076-AC-5")]
+#[trace("FR-074-AC-1", "FR-076-AC-5")]
 #[test]
 fn passing_input_produces_three_public_log_signed_statements_with_linked_summary() {
     let subject = subject();
@@ -661,7 +661,7 @@ fn passing_input_produces_three_public_log_signed_statements_with_linked_summary
     );
 }
 
-#[trace("TC-590", "FR-075-AC-1")]
+#[trace("FR-075-AC-1")]
 #[test]
 fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_commit() {
     let (subject, tree, retained_input) = make_squash_merge_subject();
@@ -1007,7 +1007,7 @@ fn publish_public_receipt_for_teams(
     (result, events, private_records, public_records)
 }
 
-#[trace("TC-600", "FR-076-AC-4")]
+#[trace("FR-076-AC-4")]
 #[test]
 fn a_private_ticket_reference_is_retained_but_refused_before_publication() {
     let subject = subject();
@@ -1069,7 +1069,7 @@ fn assert_receipt_summary_links(
     );
 }
 
-#[trace("TC-998", "FR-064-AC-25")]
+#[trace("FR-064-AC-25")]
 #[test]
 fn receipt_publication_refuses_a_valid_signature_from_the_wrong_workflow_identity() {
     let subject = subject();
@@ -1143,7 +1143,7 @@ fn receipt_publication_refuses_a_valid_signature_from_the_wrong_workflow_identit
     assert!(!events.borrow().contains(&"log-send"));
 }
 
-#[trace("TC-1002", "FR-064-AC-14")]
+#[trace("FR-064-AC-14")]
 #[test]
 fn receipt_source_policy_accepts_default_branch_and_rejects_tag_for_same_signer() {
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -1193,7 +1193,7 @@ fn receipt_source_policy_accepts_default_branch_and_rejects_tag_for_same_signer(
     );
 }
 
-#[trace("TC-584", "FR-074-AC-2")]
+#[trace("FR-074-AC-2")]
 #[test]
 fn failed_gate_is_recorded_with_failed_summary() {
     let subject = subject();
@@ -1254,7 +1254,7 @@ fn failed_gate_is_recorded_with_failed_summary() {
 
 #[trace("FR-074-AC-5", "FR-074-AC-6")]
 #[test]
-#[trace("TC-1184", "FR-074-AC-5", "FR-074-AC-6")]
+#[trace("FR-074-AC-5", "FR-074-AC-6")]
 fn private_store_retains_full_private_form_before_signing_passed_and_failed_receipts() {
     let subject = subject();
     for (exit_code, expected_status) in [(0, Status::Passed), (1, Status::Failed)] {
@@ -1284,7 +1284,7 @@ fn private_store_retains_full_private_form_before_signing_passed_and_failed_rece
 
 #[trace("FR-074-AC-6")]
 #[test]
-#[trace("TC-1184", "FR-074-AC-6")]
+#[trace("FR-074-AC-6")]
 fn private_receipt_signer_failure_never_calls_the_public_log() {
     let subject = subject();
     let statements = receipt_statements_for_gate(&subject, 0);
@@ -1339,7 +1339,7 @@ fn private_receipt_signer_failure_never_calls_the_public_log() {
 
 #[trace("FR-074-AC-7", "FR-075-AC-7")]
 #[test]
-#[trace("TC-1184", "FR-074-AC-7", "FR-075-AC-7")]
+#[trace("FR-074-AC-7", "FR-075-AC-7")]
 fn public_private_store_and_none_sinks_are_refused_before_retention() {
     let subject = subject();
     for (visibility, sink, expected_error) in [
@@ -1400,7 +1400,7 @@ fn public_private_store_and_none_sinks_are_refused_before_retention() {
     }
 }
 
-#[trace("TC-585", "FR-074-AC-3", "FR-075-AC-2")]
+#[trace("FR-074-AC-3", "FR-075-AC-2")]
 #[test]
 fn absent_receipt_input_and_approvals_yield_a_failed_record() {
     let subject = subject();

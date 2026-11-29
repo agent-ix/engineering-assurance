@@ -103,10 +103,6 @@ fn assert_gate_job_boundary(jobs: &Value) -> String {
     assert!(gate_text.contains("evidence export-test-result"));
     assert!(gate_text.contains("receipt-gate-results/v1"));
     assert!(
-        gate_text.contains("TC-560"),
-        "the executed gate carries its declared TC-560 trace"
-    );
-    assert!(
         gate_text.contains("exitCode"),
         "gate outcomes use the published receipt camelCase contract"
     );
@@ -419,7 +415,7 @@ fn run_receipt_notes_job(
 }
 
 #[cfg(unix)]
-#[trace("TC-599", "FR-076-AC-3")]
+#[trace("FR-076-AC-3")]
 #[test]
 fn receipt_note_jobs_merge_stale_pushes_and_fail_after_six_rejections() {
     let script = receipt_notes_workflow_script();
@@ -605,7 +601,7 @@ fn assert_rejected_note_push_exhausts_retries() {
 }
 
 #[cfg(unix)]
-#[trace("TC-595", "FR-075-AC-6")]
+#[trace("FR-075-AC-6")]
 #[test]
 fn adversarial_receipt_gate_cannot_read_signing_tokens_or_use_signer() {
     let root = tempfile::tempdir().expect("temporary fixture root");
@@ -648,7 +644,7 @@ fn adversarial_receipt_gate_cannot_read_signing_tokens_or_use_signer() {
     );
 }
 
-#[trace("TC-560", "TC-563", "FR-070-AC-4", "FR-070-AC-7", "FR-070-AC-15")]
+#[trace("FR-070-AC-4", "FR-070-AC-7", "FR-070-AC-15")]
 #[test]
 fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job() {
     let workflow = workflow("change-receipt.yml");
@@ -705,7 +701,7 @@ fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job(
     assert_receipt_policy_and_suite();
 }
 
-#[trace("TC-592", "FR-075-AC-3")]
+#[trace("FR-075-AC-3")]
 #[test]
 fn failed_receipt_run_does_not_write_to_the_default_branch() {
     let workflow = workflow("change-receipt.yml");
@@ -735,7 +731,7 @@ fn failed_receipt_run_does_not_write_to_the_default_branch() {
     assert!(!note_script.contains("git checkout"));
 }
 
-#[trace("TC-593", "FR-075-AC-4")]
+#[trace("FR-075-AC-4")]
 #[test]
 fn receipt_gates_read_the_policy_from_the_protected_base_checkout() {
     let workflow = workflow("change-receipt.yml");
@@ -764,7 +760,7 @@ fn receipt_gates_read_the_policy_from_the_protected_base_checkout() {
     assert!(!run.contains("source / \".engineering-assurance/receipt-policy.json\""));
 }
 
-#[trace("TC-594", "FR-075-AC-5")]
+#[trace("FR-075-AC-5")]
 #[test]
 fn commits_before_adoption_skip_receipt_record_and_note_jobs() {
     let receipt_workflow = workflow("change-receipt.yml");
@@ -808,7 +804,7 @@ fn commits_before_adoption_skip_receipt_record_and_note_jobs() {
     );
 }
 
-#[trace("TC-559", "FR-070-AC-3")]
+#[trace("FR-070-AC-3")]
 #[test]
 fn action_reference_structure_rejects_missing_or_malformed_components() {
     for valid in [
@@ -846,7 +842,7 @@ fn action_reference_structure_rejects_missing_or_malformed_components() {
     }
 }
 
-#[trace("TC-991", "FR-070-AC-16")]
+#[trace("FR-070-AC-16")]
 #[test]
 fn main_receipt_caller_is_absent_without_protected_policies() {
     let policy_root = repository_root().join(".engineering-assurance");
@@ -868,7 +864,7 @@ fn main_receipt_caller_is_absent_without_protected_policies() {
     );
 }
 
-#[trace("TC-1125", "FR-070-AC-14", "FR-081-AC-10")]
+#[trace("FR-070-AC-14", "FR-081-AC-10")]
 #[test]
 fn tag_receipt_workflow_has_the_declared_trigger_jobs_permissions_and_trigger_inputs() {
     let reusable = workflow("tag-receipt.yml");
@@ -1019,7 +1015,7 @@ fn assert_record_job_is_isolated_for_tags(jobs: &Value) {
     );
 }
 
-#[trace("TC-1126", "FR-081-AC-1")]
+#[trace("FR-081-AC-1")]
 #[test]
 fn checked_out_source_cli_reports_its_package_version_and_exposes_both_tag_receipt_commands() {
     let cli = env!("CARGO_BIN_EXE_engineering-assurance");

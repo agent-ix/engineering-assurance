@@ -57,7 +57,7 @@ fn crates(root: &Path, args: &[&str]) -> BTreeSet<String> {
 /// is the resolution a consumer that depends on the crate without naming a
 /// feature gets for this package. The binary still needs `full`.
 #[test]
-#[trace("TC-197", "FR-014-AC-9", "FR-028-AC-3")]
+#[trace("FR-014-AC-9", "FR-028-AC-3")]
 fn tc_197_default_features_are_empty_and_resolve_nothing_optional() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let default = crates(root, &[]);

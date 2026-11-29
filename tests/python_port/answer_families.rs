@@ -42,7 +42,7 @@ fn constant() -> Value {
 }
 
 #[test]
-#[trace("TC-240", "FR-021-AC-16")]
+#[trace("FR-021-AC-16")]
 fn answer_families_are_required_with_a_constant_predictor_and_a_valid_list() {
     assert_eq!(
         errors(&constant(), Some(json!(["weakness_kind", "coverage"]))),
@@ -68,7 +68,7 @@ fn answer_families_are_required_with_a_constant_predictor_and_a_valid_list() {
 }
 
 #[test]
-#[trace("TC-240", "FR-021-AC-16")]
+#[trace("FR-021-AC-16")]
 fn answer_families_are_refused_with_any_other_baseline_or_a_threshold_rule() {
     let families = Some(json!(["a", "b"]));
     for baseline in ["prior-collection", "best-seen", "external-reference"] {
@@ -85,7 +85,7 @@ fn answer_families_are_refused_with_any_other_baseline_or_a_threshold_rule() {
 }
 
 #[test]
-#[trace("TC-242", "FR-021-AC-18")]
+#[trace("FR-021-AC-18")]
 fn skeleton_and_onboarding_state_the_answer_families_rule() {
     let skeleton = read(&package_root().join("skeletons/MeasurementPlan.md"));
     assert!(skeleton.contains("answer_families: [weakness_kind, coverage]"));
@@ -143,7 +143,7 @@ fn skeleton_and_onboarding_state_the_answer_families_rule() {
 }
 
 #[test]
-#[trace("TC-245", "FR-021-AC-20")]
+#[trace("FR-021-AC-20")]
 fn skeleton_and_onboarding_warn_to_preserve_prose_in_interpretation() {
     let skeleton = read(&package_root().join("skeletons/MeasurementPlan.md"));
     let (_, interpretation) = skeleton

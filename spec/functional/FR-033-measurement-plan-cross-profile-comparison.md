@@ -41,7 +41,7 @@ validation.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-033-AC-1 | The MeasurementPlan frontmatter schema accepts `cross_profile_comparison: true`, `false`, and its absence, and rejects a string, number, null, array or object value. | Test (TC-244) |
+| FR-033-AC-1 | The MeasurementPlan frontmatter schema accepts `cross_profile_comparison: true`, `false`, and its absence, and rejects a string, number, null, array or object value. | Test |
 
 ## Dependencies
 

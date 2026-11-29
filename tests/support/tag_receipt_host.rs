@@ -253,7 +253,7 @@ fn statement_of(result: &Value) -> Value {
 }
 
 #[test]
-#[trace("TC-1114", "FR-081-AC-1")]
+#[trace("FR-081-AC-1")]
 fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -322,7 +322,7 @@ fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
 }
 
 #[test]
-#[trace("TC-1115", "FR-081-AC-2")]
+#[trace("FR-081-AC-2")]
 fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -375,7 +375,7 @@ fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
 }
 
 #[test]
-#[trace("TC-1134", "FR-081-AC-2")]
+#[trace("FR-081-AC-2")]
 fn protected_policy_lookup_distinguishes_absence_from_git_read_failures() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -418,7 +418,7 @@ fn protected_policy_lookup_distinguishes_absence_from_git_read_failures() {
 }
 
 #[test]
-#[trace("TC-1116", "FR-081-AC-3")]
+#[trace("FR-081-AC-3")]
 fn pushed_at_is_the_platform_push_time_never_the_tagger_date() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -433,7 +433,7 @@ fn pushed_at_is_the_platform_push_time_never_the_tagger_date() {
 }
 
 #[test]
-#[trace("TC-1117", "FR-081-AC-4")]
+#[trace("FR-081-AC-4")]
 fn record_ids_are_copied_in_message_order_and_unreadable_trailers_carry_none() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -479,7 +479,7 @@ fn record_ids_are_copied_in_message_order_and_unreadable_trailers_carry_none() {
 }
 
 #[test]
-#[trace("TC-1118", "FR-081-AC-10", "FR-081-AC-11")]
+#[trace("FR-081-AC-10", "FR-081-AC-11")]
 fn a_public_write_is_leak_checked_and_a_private_one_never_uses_the_public_log() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -614,7 +614,7 @@ fn remote_note(remote: &Path, commit: &str) -> Vec<String> {
 }
 
 #[test]
-#[trace("TC-1119", "FR-081-AC-5", "FR-081-AC-7")]
+#[trace("FR-081-AC-5", "FR-081-AC-7")]
 fn the_same_object_is_stored_once_and_a_new_object_adds_an_entry_to_the_tag_notes_only() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, clone) = remote_and_clone(directory.path(), "work");
@@ -653,7 +653,7 @@ fn the_same_object_is_stored_once_and_a_new_object_adds_an_entry_to_the_tag_note
 }
 
 #[test]
-#[trace("TC-1120", "FR-081-AC-6")]
+#[trace("FR-081-AC-6")]
 fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, clone) = remote_and_clone(directory.path(), "work");
@@ -726,7 +726,7 @@ fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
 }
 
 #[test]
-#[trace("TC-1121", "FR-081-AC-6")]
+#[trace("FR-081-AC-6")]
 fn two_runs_for_two_tags_on_one_commit_both_end_with_their_entries() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, first) = remote_and_clone(directory.path(), "work-1");
@@ -982,7 +982,7 @@ fn findings_of(repo: &Path, accepted: &Value, invalid: &[&Value]) -> Vec<(Findin
 }
 
 #[test]
-#[trace("TC-1122", "FR-082-AC-1", "FR-082-AC-2", "FR-082-AC-3", "FR-082-AC-6")]
+#[trace("FR-082-AC-1", "FR-082-AC-2", "FR-082-AC-3", "FR-082-AC-6")]
 fn the_repository_comparison_finds_a_deleted_changed_and_unreceipted_tag() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -1041,7 +1041,7 @@ fn tag_message_force(repo: &Path, name: &str, message: &str) {
 }
 
 #[test]
-#[trace("TC-1123", "FR-082-AC-4")]
+#[trace("FR-082-AC-4")]
 fn a_bad_signature_an_unparsable_line_and_an_unlisted_signer_are_invalid_not_missing() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -1114,7 +1114,7 @@ fn a_bad_signature_an_unparsable_line_and_an_unlisted_signer_are_invalid_not_mis
 }
 
 #[test]
-#[trace("TC-1192", "FR-082-AC-13", "FR-082-AC-14")]
+#[trace("FR-082-AC-13", "FR-082-AC-14")]
 fn an_invalid_tag_finding_has_commit_and_reason_but_no_ref_or_tag() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());

@@ -8,15 +8,8 @@ use std::{fs, process::Command};
 use ix_trace_rs::trace;
 use tempfile::TempDir;
 
-fn fixture_root(marker: Option<&str>) -> TempDir {
-    let root = TempDir::new().expect("fixture root must be available");
-    fs::create_dir_all(root.path().join("spec")).expect("spec directory must be creatable");
-    fs::write(
-        root.path().join("spec/tests.md"),
-        marker.unwrap_or("# Test matrix\n| Status |\n| --- |\n| pass |\n"),
-    )
-    .expect("test matrix must be writable");
-    root
+fn fixture_root() -> TempDir {
+    TempDir::new().expect("fixture root must be available")
 }
 
 fn quire_fixture(root: &TempDir) -> std::path::PathBuf {
@@ -36,9 +29,9 @@ fn quire_fixture(root: &TempDir) -> std::path::PathBuf {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_cli_accepts_typed_complete_traceability_only_evidence() {
-    let root = fixture_root(None);
+    let root = fixture_root();
     let quire = quire_fixture(&root);
     let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
         .args([
@@ -58,26 +51,5 @@ fn tc_111_cli_accepts_typed_complete_traceability_only_evidence() {
     assert_eq!(
         String::from_utf8(output.stdout).expect("stdout must be UTF-8"),
         "integration evidence passed: traceability complete\n"
-    );
-}
-
-#[test]
-#[trace("TC-111", "FR-017-AC-3")]
-fn tc_111_cli_refuses_non_passing_matrix_markers_after_complete_coverage() {
-    let root = fixture_root(Some("# Test matrix\n🚧\n"));
-    let quire = quire_fixture(&root);
-    let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args([
-            "integration-evidence",
-            "--root",
-            root.path().to_str().expect("root must be UTF-8"),
-            "--quire",
-            quire.to_str().expect("quire fixture must be UTF-8"),
-        ])
-        .output()
-        .expect("integration-evidence command must terminate");
-    assert_eq!(output.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("integration_evidence_matrix_invalid")
     );
 }

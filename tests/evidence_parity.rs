@@ -194,7 +194,7 @@ fn parity_cases() -> Vec<ProducerAttempt> {
     ]
 }
 
-#[trace("TC-100", "FR-015-AC-1", "StR-003-VC-3")]
+#[trace("FR-015-AC-1", "StR-003-VC-3")]
 #[test]
 fn tc_100_evidence_classification_preserves_accepted_state_fixtures() {
     let results = parity_cases()[..4]
@@ -216,8 +216,8 @@ fn tc_100_evidence_classification_preserves_accepted_state_fixtures() {
     );
 }
 
-#[trace("TC-102", "FR-015-AC-2")]
-#[trace("TC-046", "FR-004-AC-7")]
+#[trace("FR-015-AC-2")]
+#[trace("FR-004-AC-7")]
 #[test]
 fn tc_102_evidence_availability_states_remain_distinct() {
     let states = parity_cases()[..4]
@@ -253,8 +253,8 @@ fn tc_102_evidence_availability_states_remain_distinct() {
     }
 }
 
-#[trace("TC-103", "FR-015-AC-3")]
-#[trace("TC-024", "FR-004-AC-5")]
+#[trace("FR-015-AC-3")]
+#[trace("FR-004-AC-5")]
 #[test]
 fn tc_103_evidence_malformed_and_missing_provenance_fail_explicitly() {
     let results = parity_cases()[4..22]
@@ -275,7 +275,7 @@ fn tc_103_evidence_malformed_and_missing_provenance_fail_explicitly() {
     );
 }
 
-#[trace("TC-100", "FR-015-AC-1", "StR-003-VC-3")]
+#[trace("FR-015-AC-1", "StR-003-VC-3")]
 #[test]
 fn tc_100_accepted_and_generated_json_values_are_classified_valid() {
     let raw_values = generated_identity_corpus();
@@ -287,7 +287,7 @@ fn tc_100_accepted_and_generated_json_values_are_classified_valid() {
     }
 }
 
-#[trace("TC-103", "FR-015-AC-3")]
+#[trace("FR-015-AC-3")]
 #[test]
 fn tc_103_non_finite_and_overflowing_numeric_identity_inputs_are_refused() {
     for token in ["NaN", "Infinity", "-Infinity"] {
@@ -313,7 +313,7 @@ fn tc_103_non_finite_and_overflowing_numeric_identity_inputs_are_refused() {
     }
 }
 
-#[trace("TC-103", "FR-015-AC-3")]
+#[trace("FR-015-AC-3")]
 #[test]
 fn tc_103_version_identity_rejects_blank_and_unprintable_tokens_and_accepts_the_rest() {
     assert_eq!(
@@ -335,7 +335,7 @@ fn tc_103_version_identity_rejects_blank_and_unprintable_tokens_and_accepts_the_
     }
 }
 
-#[trace("TC-020", "FR-004-AC-1")]
+#[trace("FR-004-AC-1")]
 #[test]
 fn tc_020_observed_evidence_retains_the_governing_tuple_and_operator_observation() {
     // An `observed` record is the only state that asserts a producer actually
@@ -360,7 +360,7 @@ fn tc_020_observed_evidence_retains_the_governing_tuple_and_operator_observation
     assert_eq!(untraceable.availability, None);
 }
 
-#[trace("TC-021", "FR-004-AC-2")]
+#[trace("FR-004-AC-2")]
 #[test]
 fn tc_021_unavailable_evidence_retains_the_observed_failure_category() {
     // A producer that could not be invoked is the case most likely to be
@@ -395,8 +395,8 @@ fn tc_021_unavailable_evidence_retains_the_observed_failure_category() {
     assert_eq!(uncategorized.availability, None);
 }
 
-#[trace("TC-022", "FR-004-AC-3")]
-#[trace("TC-023", "FR-004-AC-4")]
+#[trace("FR-004-AC-3")]
+#[trace("FR-004-AC-4")]
 #[test]
 fn tc_022_and_tc_023_deferred_and_excluded_producers_name_their_reason() {
     // `not_computed` and `not_applicable` are the two states a reader cannot
@@ -439,7 +439,7 @@ fn tc_022_and_tc_023_deferred_and_excluded_producers_name_their_reason() {
     assert_eq!(unexplained.availability, None);
 }
 
-#[trace("TC-025", "FR-004-AC-6")]
+#[trace("FR-004-AC-6")]
 #[test]
 fn tc_025_observed_evidence_delegates_its_record_to_quoin() {
     // Evidence that is retained or reported belongs to Quoin. Requiring the

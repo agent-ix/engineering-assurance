@@ -255,7 +255,7 @@ fn rewrite_tag(fixture: &Fixture, name: &str, edit: impl Fn(&str) -> String) {
 }
 
 #[test]
-#[trace("TC-316", "FR-041-AC-1", "FR-041-CON-1", "FR-041-AC-11")]
+#[trace("FR-041-AC-1", "FR-041-CON-1", "FR-041-AC-11")]
 fn tc_316_a_bound_signed_tag_with_a_meaning_is_approved() {
     let fixture = fixture();
     let message = approval(&[
@@ -288,7 +288,7 @@ fn tc_316_a_bound_signed_tag_with_a_meaning_is_approved() {
 }
 
 #[test]
-#[trace("TC-970", "FR-065-AC-8")]
+#[trace("FR-065-AC-8")]
 fn a_valid_person_signed_approval_tag_does_not_replace_platform_reviews() {
     let fixture = fixture();
     signed_tag(&fixture, "a", "v-approval", &good_message());
@@ -318,7 +318,7 @@ fn a_valid_person_signed_approval_tag_does_not_replace_platform_reviews() {
 }
 
 #[test]
-#[trace("TC-317", "FR-041-AC-11")]
+#[trace("FR-041-AC-11")]
 fn tc_317_unrelated_trailers_keep_the_unchanged_signature_verdict() {
     let fixture = fixture();
     signed_tag(
@@ -356,7 +356,7 @@ fn tc_317_unrelated_trailers_keep_the_unchanged_signature_verdict() {
 }
 
 #[test]
-#[trace("TC-318", "FR-041-AC-2")]
+#[trace("FR-041-AC-2")]
 fn tc_318_a_digest_differing_by_one_character_is_the_wrong_record() {
     let fixture = fixture();
     signed_tag(
@@ -386,7 +386,7 @@ fn tc_318_a_digest_differing_by_one_character_is_the_wrong_record() {
 }
 
 #[test]
-#[trace("TC-319", "FR-041-AC-3")]
+#[trace("FR-041-AC-3")]
 fn tc_319_id_mismatch_missing_and_repeated_trailers_are_the_wrong_record() {
     let fixture = fixture();
     let id_line = format!("Approved-Record-Id: {RECORD_ID}");
@@ -458,7 +458,7 @@ fn tc_319_id_mismatch_missing_and_repeated_trailers_are_the_wrong_record() {
 }
 
 #[test]
-#[trace("TC-320", "FR-041-AC-4")]
+#[trace("FR-041-AC-4")]
 fn tc_320_a_good_signature_by_an_unlisted_key_is_an_untrusted_signer() {
     let fixture = fixture();
     signed_tag(
@@ -480,7 +480,7 @@ fn tc_320_a_good_signature_by_an_unlisted_key_is_an_untrusted_signer() {
 }
 
 #[test]
-#[trace("TC-321", "FR-041-AC-5")]
+#[trace("FR-041-AC-5")]
 fn tc_321_a_missing_or_blank_meaning_is_not_approved() {
     let fixture = fixture();
     let id_line = format!("Approved-Record-Id: {RECORD_ID}");
@@ -540,7 +540,7 @@ fn tc_321_a_missing_or_blank_meaning_is_not_approved() {
 }
 
 #[test]
-#[trace("TC-322", "FR-041-AC-6")]
+#[trace("FR-041-AC-6")]
 fn tc_322_bad_unsigned_lightweight_and_unresolved_tags_are_never_approved() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -588,7 +588,7 @@ fn tc_322_bad_unsigned_lightweight_and_unresolved_tags_are_never_approved() {
 }
 
 #[test]
-#[trace("TC-323", "FR-041-AC-7")]
+#[trace("FR-041-AC-7")]
 fn tc_323_trailers_on_the_commit_do_not_bind_and_a_commit_is_not_a_tag() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -637,7 +637,7 @@ fn tc_323_trailers_on_the_commit_do_not_bind_and_a_commit_is_not_a_tag() {
 }
 
 #[test]
-#[trace("TC-324", "FR-041-AC-13")]
+#[trace("FR-041-AC-13")]
 fn tc_324_a_message_of_only_trailer_lines_has_no_subject_and_binds_nothing() {
     let fixture = fixture();
     signed_tag(&fixture, "a", "v-only", &full_trailers().join("\n"));
@@ -657,7 +657,7 @@ fn tc_324_a_message_of_only_trailer_lines_has_no_subject_and_binds_nothing() {
 }
 
 #[test]
-#[trace("TC-325", "FR-041-AC-14")]
+#[trace("FR-041-AC-14")]
 fn tc_325_the_trust_input_is_echoed_and_names_the_approver() {
     let fixture = fixture();
     // Mallory signs and the caller's own file maps her key.
@@ -696,7 +696,7 @@ fn tc_325_the_trust_input_is_echoed_and_names_the_approver() {
 }
 
 #[test]
-#[trace("TC-326", "FR-041-AC-15")]
+#[trace("FR-041-AC-15")]
 fn tc_326_a_message_git_cannot_read_is_unverifiable_not_a_wrong_record() {
     let fixture = fixture();
     signed_tag(&fixture, "a", "v-signed", &good_message());
@@ -726,7 +726,7 @@ fn tc_326_a_message_git_cannot_read_is_unverifiable_not_a_wrong_record() {
 }
 
 #[test]
-#[trace("TC-1201", "FR-041-AC-37")]
+#[trace("FR-041-AC-37")]
 fn tc_1201_result_without_trust_inputs_still_carries_producer_identity() {
     let fixture = fixture();
     pin_allowed_signers(&fixture);
@@ -744,7 +744,7 @@ fn tc_1201_result_without_trust_inputs_still_carries_producer_identity() {
 }
 
 #[test]
-#[trace("TC-327", "FR-041-AC-10")]
+#[trace("FR-041-AC-10")]
 fn tc_327_invalid_requests_are_machine_errors_and_never_start_git() {
     let fixture = fixture();
     signed_tag(&fixture, "a", "v-signed", &good_message());
@@ -855,7 +855,7 @@ fn forged_signed_tag(fixture: &Fixture, key: &str, name: &str, message: &[u8]) {
 }
 
 #[test]
-#[trace("TC-330", "FR-041-AC-15", "FR-041-CON-1")]
+#[trace("FR-041-AC-15", "FR-041-CON-1")]
 fn tc_330_a_nul_or_non_utf8_message_is_unreadable_and_never_approves() {
     let fixture = fixture();
     // The digest a trusting reader would see before the NUL is the request's.
@@ -911,7 +911,7 @@ fn signed_tag_at(fixture: &Fixture, key: &str, name: &str, message: &str, date: 
 }
 
 #[test]
-#[trace("TC-334", "FR-041-AC-16", "FR-041-AC-21")]
+#[trace("FR-041-AC-16", "FR-041-AC-21")]
 fn tc_334_an_approval_carries_person_meaning_and_utc_signing_time_together() {
     let fixture = fixture();
     // Local +0530 and -0800 offsets both normalize to UTC.
@@ -967,7 +967,7 @@ fn tc_334_an_approval_carries_person_meaning_and_utc_signing_time_together() {
 }
 
 #[test]
-#[trace("TC-335", "FR-041-AC-19")]
+#[trace("FR-041-AC-19")]
 fn tc_335_a_status_other_than_approved_carries_no_signing_time() {
     let fixture = fixture();
     signed_tag_at(
@@ -1022,7 +1022,7 @@ fn tc_335_a_status_other_than_approved_carries_no_signing_time() {
 }
 
 #[test]
-#[trace("TC-1008", "FR-041-AC-22", "FR-041-CON-4")]
+#[trace("FR-041-AC-22", "FR-041-CON-4")]
 fn tc_336_approval_reports_the_exact_annotated_tag_object() {
     let fixture = fixture();
     signed_tag(&fixture, "a", "v-bound", &good_message());
@@ -1037,7 +1037,7 @@ fn tc_336_approval_reports_the_exact_annotated_tag_object() {
 }
 
 #[test]
-#[trace("TC-1009", "FR-041-AC-23", "FR-041-AC-24", "FR-041-CON-4")]
+#[trace("FR-041-AC-23", "FR-041-AC-24", "FR-041-CON-4")]
 fn tc_337_moving_the_tag_ref_after_message_read_keeps_verification_on_the_loaded_object() {
     let fixture = fixture();
     signed_tag(&fixture, "a", "v-race", &good_message());
@@ -1127,7 +1127,7 @@ fn tc_337_moving_the_tag_ref_after_message_read_keeps_verification_on_the_loaded
 }
 
 #[test]
-#[trace("TC-1010", "FR-041-AC-25")]
+#[trace("FR-041-AC-25")]
 fn tc_338_allowed_signers_changes_after_capture_do_not_change_the_verified_trust_snapshot() {
     let fixture = fixture();
     signed_tag(&fixture, "a", "v-trust", &good_message());
@@ -1233,7 +1233,7 @@ fn pin_allowed_signers(fixture: &Fixture) {
 }
 
 #[test]
-#[trace("TC-1181", "FR-041-AC-34", "FR-037-AC-24", "FR-037-AC-25")]
+#[trace("FR-041-AC-34", "FR-037-AC-24", "FR-037-AC-25")]
 fn a_committed_allowed_signers_source_fixes_the_trust_identity() {
     let fixture = fixture();
     pin_allowed_signers(&fixture);
@@ -1291,7 +1291,7 @@ fn a_committed_allowed_signers_source_fixes_the_trust_identity() {
 }
 
 #[test]
-#[trace("TC-1181", "FR-037-AC-24", "FR-041-AC-10")]
+#[trace("FR-037-AC-24", "FR-041-AC-10")]
 fn a_committed_allowed_signers_source_is_refused_as_the_trust_source_rules_say() {
     let fixture = fixture();
     pin_allowed_signers(&fixture);
@@ -1340,7 +1340,7 @@ fn a_committed_allowed_signers_source_is_refused_as_the_trust_source_rules_say()
 }
 
 #[test]
-#[trace("TC-1183", "FR-041-AC-35")]
+#[trace("FR-041-AC-35")]
 fn trust_is_absent_only_when_git_failed_reading_the_allowed_signers_source() {
     let fixture = fixture();
     pin_allowed_signers(&fixture);
@@ -1417,7 +1417,7 @@ fn expire_alice(fixture: &Fixture) {
 }
 
 #[test]
-#[trace("TC-1180", "FR-041-AC-36", "FR-041-AC-31", "FR-037-AC-23")]
+#[trace("FR-041-AC-36", "FR-041-AC-31", "FR-037-AC-23")]
 fn a_backdated_tag_is_judged_by_the_recorded_git_version() {
     let fixture = fixture();
     expire_alice(&fixture);
@@ -1445,7 +1445,7 @@ fn a_backdated_tag_is_judged_by_the_recorded_git_version() {
 }
 
 #[test]
-#[trace("TC-1182", "FR-041-AC-32")]
+#[trace("FR-041-AC-32")]
 fn a_key_expired_before_signing_and_verification_is_untrusted_on_any_git() {
     let fixture = fixture();
     expire_alice(&fixture);
@@ -1462,7 +1462,7 @@ fn a_key_expired_before_signing_and_verification_is_untrusted_on_any_git() {
 }
 
 #[test]
-#[trace("TC-1182", "FR-041-AC-27", "FR-043-AC-27")]
+#[trace("FR-041-AC-27", "FR-043-AC-27")]
 fn an_ssh_approval_has_a_claimed_time_and_no_trusted_time_however_backdated() {
     let fixture = fixture();
     signed_tag_at(

@@ -106,7 +106,7 @@ fn install_fake_release_role_tool(runner_temp: &Path, bin_dir: &Path, capture: &
     fs::set_permissions(&tool, permissions).expect("make fake EA executable");
 }
 
-#[trace("TC-559", "TC-622", "FR-070-AC-3", "NFR-011-AC-1", "NFR-011-AC-2")]
+#[trace("FR-070-AC-3", "NFR-011-AC-1", "NFR-011-AC-2")]
 #[test]
 fn signing_jobs_run_no_agent_or_repository_code() {
     let reusable = reusable_workflow();
@@ -190,7 +190,7 @@ fn signing_jobs_run_no_agent_or_repository_code() {
     }
 }
 
-#[trace("TC-623", "NFR-011-AC-3")]
+#[trace("NFR-011-AC-3")]
 #[test]
 fn signing_jobs_use_the_github_workflow_identity() {
     let workflow = reusable_workflow();
@@ -230,12 +230,6 @@ fn signing_jobs_use_the_github_workflow_identity() {
 }
 
 #[trace(
-    "TC-557",
-    "TC-562",
-    "TC-667",
-    "TC-668",
-    "TC-559",
-    "TC-1216",
     "FR-070-AC-1",
     "FR-070-AC-3",
     "FR-070-AC-6",
@@ -268,7 +262,7 @@ fn reusable_release_workflow_checks_tag_and_fails_closed_before_signing_without_
 }
 
 #[cfg(unix)]
-#[trace("TC-1217", "FR-067-AC-1", "FR-067-AC-4", "FR-067-AC-5")]
+#[trace("FR-067-AC-1", "FR-067-AC-4", "FR-067-AC-5")]
 #[test]
 fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
     let workflow = reusable_workflow();
@@ -364,7 +358,7 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
     assert_eq!(request["tag"], "v1.2.3");
 }
 
-#[trace("TC-665", "FR-070-AC-9")]
+#[trace("FR-070-AC-9")]
 #[test]
 fn reusable_workflow_downloads_named_release_and_evidence_artifacts_without_an_ea_caller() {
     let workflow = reusable_workflow();
@@ -412,7 +406,7 @@ fn reusable_workflow_downloads_named_release_and_evidence_artifacts_without_an_e
 }
 
 #[cfg(unix)]
-#[trace("TC-667", "FR-070-AC-11", "FR-070-AC-10")]
+#[trace("FR-070-AC-11", "FR-070-AC-10")]
 #[test]
 fn nonempty_invalid_evidence_is_refused_before_the_role_source_failure() {
     use std::os::unix::fs::PermissionsExt;
@@ -526,7 +520,6 @@ fn nonempty_invalid_evidence_is_refused_before_the_role_source_failure() {
 
 #[cfg(unix)]
 #[trace(
-    "TC-553",
     "FR-069-AC-1",
     "FR-069-AC-4",
     "FR-069-AC-5",
@@ -657,7 +650,7 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
 }
 
 #[cfg(unix)]
-#[trace("TC-670", "FR-069-AC-4")]
+#[trace("FR-069-AC-4")]
 #[test]
 fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
     use std::os::unix::fs::PermissionsExt;
@@ -916,7 +909,7 @@ fn assert_attest_job(workflow: &Value) {
     );
 }
 
-#[trace("TC-669", "FR-070-AC-13")]
+#[trace("FR-070-AC-13")]
 #[test]
 fn reusable_workflow_installs_exact_quoin_version_from_explicit_npmjs_registry() {
     let workflow = reusable_workflow();
@@ -970,7 +963,7 @@ fn step_script(workflow: &Value, job: &str, name: &str) -> String {
 }
 
 #[cfg(unix)]
-#[trace("TC-532", "FR-066-AC-3", "FR-066-AC-6")]
+#[trace("FR-066-AC-3", "FR-066-AC-6")]
 #[test]
 fn sbom_step_hands_on_syfts_document_through_the_executor_byte_for_byte() {
     let workflow = reusable_workflow();
@@ -1028,7 +1021,7 @@ fn sbom_step_hands_on_syfts_document_through_the_executor_byte_for_byte() {
 }
 
 #[cfg(unix)]
-#[trace("TC-530", "TC-548", "FR-066-AC-1", "FR-068-AC-2")]
+#[trace("FR-066-AC-1", "FR-068-AC-2")]
 #[test]
 fn summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary() {
     let workflow = reusable_workflow();
@@ -1135,7 +1128,7 @@ fn link_commands(bin: &Path, names: &[&str]) {
 }
 
 #[cfg(unix)]
-#[trace("TC-1226", "FR-070-AC-17")]
+#[trace("FR-070-AC-17")]
 #[test]
 fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
     let workflow = reusable_workflow();

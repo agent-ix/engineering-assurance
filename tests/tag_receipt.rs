@@ -212,7 +212,7 @@ fn findings(judged: &[Judged]) -> Vec<(FindingStatus, bool)> {
 }
 
 #[test]
-#[trace("TC-1102", "FR-081-AC-1")]
+#[trace("FR-081-AC-1")]
 fn the_statement_has_one_git_tag_subject_and_exactly_the_closed_predicate_members() {
     let value = serde_json::to_value(statement("refs/tags/approve-1", &id('a'), &id('c')))
         .expect("encodes");
@@ -248,7 +248,7 @@ fn the_statement_has_one_git_tag_subject_and_exactly_the_closed_predicate_member
 }
 
 #[test]
-#[trace("TC-1103", "FR-081-AC-4")]
+#[trace("FR-081-AC-4")]
 fn record_ids_keep_message_order_and_unreadable_trailers_carry_none() {
     let two = RecordTrailers::from_values(vec!["b".to_owned(), "a".to_owned()]);
     assert!(two.readable);
@@ -266,7 +266,7 @@ fn record_ids_keep_message_order_and_unreadable_trailers_carry_none() {
 }
 
 #[test]
-#[trace("TC-1104", "FR-081-AC-2")]
+#[trace("FR-081-AC-2")]
 fn the_tag_receipts_member_is_a_closed_object_with_bounds() {
     let accepted =
         json!({"ref": "refs/tags/a-1", "tag_object": id('a'), "accepted_by": "p", "reason": "r"});
@@ -307,7 +307,7 @@ fn the_tag_receipts_member_is_a_closed_object_with_bounds() {
 }
 
 #[test]
-#[trace("TC-1105", "FR-081-AC-8")]
+#[trace("FR-081-AC-8")]
 fn a_receipt_verifies_only_through_a_tag_identity_and_matching_certificate_claims() {
     let reference = "refs/tags/approve-1";
     let bundle = signed(&statement(reference, &id('a'), &id('c')));
@@ -361,7 +361,7 @@ fn a_receipt_verifies_only_through_a_tag_identity_and_matching_certificate_claim
 }
 
 #[test]
-#[trace("TC-1106", "FR-081-AC-9", "FR-082-AC-4")]
+#[trace("FR-081-AC-9", "FR-082-AC-4")]
 fn a_bad_signature_schema_or_subject_gives_its_own_reason() {
     let reference = "refs/tags/approve-1";
     let list = signers();
@@ -449,7 +449,7 @@ fn a_bad_signature_schema_or_subject_gives_its_own_reason() {
 }
 
 #[test]
-#[trace("TC-1107", "FR-081-AC-5")]
+#[trace("FR-081-AC-5")]
 fn an_identical_entry_is_not_doubled_and_a_new_object_adds_one_and_keeps_the_first() {
     let first = signed(&statement("refs/tags/approve-1", &id('a'), &id('c')));
     let NoteUpdate::Updated(note) = add_entry(None, &first).expect("first entry") else {
@@ -483,7 +483,7 @@ fn an_identical_entry_is_not_doubled_and_a_new_object_adds_one_and_keeps_the_fir
 }
 
 #[test]
-#[trace("TC-1108", "FR-081-AC-6")]
+#[trace("FR-081-AC-6")]
 fn a_note_over_one_mebibyte_is_refused() {
     let entry = signed(&statement("refs/tags/approve-1", &id('a'), &id('c')));
     let line = serde_json::to_string(&entry).expect("json");
@@ -501,7 +501,7 @@ fn a_note_over_one_mebibyte_is_refused() {
 }
 
 #[test]
-#[trace("TC-1109", "FR-082-AC-1", "FR-082-AC-2", "FR-082-AC-3", "FR-082-AC-5")]
+#[trace("FR-082-AC-1", "FR-082-AC-2", "FR-082-AC-3", "FR-082-AC-5")]
 fn each_receipt_is_judged_on_its_own_object_id() {
     let policy = policy(&json!([]));
     let one = Candidate::Verified(receipt("approve-1", 'a', 'c', &[]));
@@ -573,7 +573,7 @@ fn each_receipt_is_judged_on_its_own_object_id() {
 }
 
 #[test]
-#[trace("TC-1110", "FR-082-AC-4")]
+#[trace("FR-082-AC-4")]
 fn an_invalid_receipt_is_listed_and_never_judged_missing_or_accepted() {
     let invalid = |reason| {
         Candidate::Invalid(InvalidReceipt {
@@ -597,7 +597,7 @@ fn an_invalid_receipt_is_listed_and_never_judged_missing_or_accepted() {
 }
 
 #[test]
-#[trace("TC-1111", "FR-082-AC-6")]
+#[trace("FR-082-AC-6")]
 fn a_prefix_tag_without_a_receipt_for_its_current_object_is_unreceipted() {
     let policy = policy(&json!([]));
     let current = tags(&[("approve-1", 'a'), ("release-9", 'a'), ("other-1", 'a')]);
@@ -632,7 +632,7 @@ fn a_prefix_tag_without_a_receipt_for_its_current_object_is_unreceipted() {
 }
 
 #[test]
-#[trace("TC-1112", "FR-082-AC-10", "FR-082-AC-12")]
+#[trace("FR-082-AC-10", "FR-082-AC-12")]
 fn an_acceptance_matches_exactly_and_a_null_object_only_a_tag_absent_finding() {
     let accept = |name: &str, object: Option<char>| {
         json!({
@@ -691,7 +691,7 @@ fn an_acceptance_matches_exactly_and_a_null_object_only_a_tag_absent_finding() {
 }
 
 #[test]
-#[trace("TC-1113", "FR-082-AC-8")]
+#[trace("FR-082-AC-8")]
 fn the_comparison_reads_no_attestation_and_no_attestation_reader_reads_a_receipt() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let read = |name: &str| std::fs::read_to_string(root.join(name)).expect("source");

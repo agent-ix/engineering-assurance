@@ -39,8 +39,8 @@ fn registry_refusal(registry: &Value) -> SemanticErrorKind {
 }
 
 #[test]
-#[trace("TC-150", "FR-022-AC-1")]
-#[trace("TC-150", "FR-022-AC-5")]
+#[trace("FR-022-AC-1")]
+#[trace("FR-022-AC-5")]
 fn tc_150_wire_names_round_trip_and_the_contract_publishes_exactly_them() {
     let listed: Vec<&str> = ClaimStrength::ALL
         .into_iter()
@@ -130,7 +130,7 @@ fn tc_150_wire_names_round_trip_and_the_contract_publishes_exactly_them() {
     );
 
     // The foreign-language copies list the same names in all three languages.
-    // (Byte identity with the generator is TC-100's comparison over the whole
+    // (Byte identity with the generator is the parity test over the whole
     // generated directory.)
     let generated = root().join("engineering_assurance/fixtures/verification-semantics/generated");
     for (name, prefix, suffix) in [
@@ -148,7 +148,7 @@ fn tc_150_wire_names_round_trip_and_the_contract_publishes_exactly_them() {
 }
 
 #[test]
-#[trace("TC-151", "FR-022-AC-2")]
+#[trace("FR-022-AC-2")]
 fn tc_151_decoding_refuses_every_label_outside_the_vocabulary() {
     for label in [
         json!("Proven"),
@@ -212,7 +212,7 @@ impl Consumer {
 }
 
 #[test]
-#[trace("TC-152", "FR-022-AC-3")]
+#[trace("FR-022-AC-3")]
 fn tc_152_no_consumer_can_order_rank_or_default_a_claim_strength() {
     // The in-crate trait-absence probe fails the library build if `PartialOrd`
     // or `Ord` is ever derived. This is the consumer-side view of the same
@@ -260,7 +260,7 @@ fn tc_152_no_consumer_can_order_rank_or_default_a_claim_strength() {
 }
 
 #[test]
-#[trace("TC-153", "FR-022-AC-4", "FR-022-CON-1")]
+#[trace("FR-022-AC-4", "FR-022-CON-1")]
 fn tc_153_a_minimal_downstream_uses_claim_strength_without_the_full_feature() {
     let consumer = Consumer::new();
     let output = consumer.check(

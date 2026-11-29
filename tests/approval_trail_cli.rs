@@ -309,7 +309,7 @@ fn entry<'a>(trail: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
-#[trace("TC-1202", "FR-043-AC-26")]
+#[trace("FR-043-AC-26")]
 fn tc_1202_empty_trail_carries_producer_identity() {
     let fixture = fixture();
     let result = trail(&fixture);
@@ -321,7 +321,7 @@ fn tc_1202_empty_trail_carries_producer_identity() {
 }
 
 #[test]
-#[trace("TC-352", "FR-043-AC-1", "FR-043-CON-3")]
+#[trace("FR-043-AC-1", "FR-043-CON-3")]
 fn tc_352_an_approval_and_a_later_revocation_are_listed_in_time_order() {
     let fixture = fixture();
     // The later tag sorts first by name and is created first.
@@ -367,7 +367,7 @@ fn tc_352_an_approval_and_a_later_revocation_are_listed_in_time_order() {
 }
 
 #[test]
-#[trace("TC-353", "FR-043-AC-2", "FR-043-CON-3")]
+#[trace("FR-043-AC-2", "FR-043-CON-3")]
 fn tc_353_failed_and_untrusted_approvals_are_listed_with_their_verdict() {
     let fixture = fixture();
     let date = "2026-05-01T09:00:00+0000";
@@ -445,7 +445,7 @@ fn tc_353_failed_and_untrusted_approvals_are_listed_with_their_verdict() {
 }
 
 #[test]
-#[trace("TC-1179", "FR-086-AC-6")]
+#[trace("FR-086-AC-6")]
 fn trail_carries_declared_and_undeclared_gestures_from_approval_verify() {
     let fixture = fixture();
     signed_tag(
@@ -480,7 +480,7 @@ fn trail_carries_declared_and_undeclared_gestures_from_approval_verify() {
 }
 
 #[test]
-#[trace("TC-354", "FR-043-AC-3")]
+#[trace("FR-043-AC-3")]
 fn tc_354_other_records_and_non_approval_tags_are_not_listed() {
     let fixture = fixture();
     let date = "2026-05-01T09:00:00+0000";
@@ -505,7 +505,7 @@ fn tc_354_other_records_and_non_approval_tags_are_not_listed() {
 }
 
 #[test]
-#[trace("TC-355", "FR-043-AC-4", "FR-043-CON-1")]
+#[trace("FR-043-AC-4", "FR-043-CON-1")]
 fn tc_355_each_entry_is_the_approval_verify_result_for_its_tag() {
     let fixture = fixture();
     let date = "2026-05-01T09:00:00-0800";
@@ -567,7 +567,7 @@ fn tc_355_each_entry_is_the_approval_verify_result_for_its_tag() {
 }
 
 #[test]
-#[trace("TC-356", "FR-043-AC-5")]
+#[trace("FR-043-AC-5")]
 fn tc_356_entries_without_a_time_follow_the_timed_ones_by_tag_name() {
     let fixture = fixture();
     let unsigned = message(RECORD_ID, DIGEST, Some("approved"));
@@ -604,7 +604,7 @@ fn tc_356_entries_without_a_time_follow_the_timed_ones_by_tag_name() {
 }
 
 #[test]
-#[trace("TC-357", "FR-043-AC-6")]
+#[trace("FR-043-AC-6")]
 fn tc_357_more_than_ten_thousand_tags_are_truncated_and_say_so() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -627,7 +627,7 @@ fn tc_357_more_than_ten_thousand_tags_are_truncated_and_say_so() {
 }
 
 #[test]
-#[trace("TC-358", "FR-043-AC-7")]
+#[trace("FR-043-AC-7")]
 fn tc_358_hostile_tag_names_are_listed_and_run_nothing() {
     let fixture = fixture();
     signed_tag(
@@ -714,7 +714,7 @@ fn forged_signed_tag(fixture: &Fixture, key: &str, name: &str, message: &[u8]) {
 }
 
 #[test]
-#[trace("TC-359", "FR-043-AC-8")]
+#[trace("FR-043-AC-8")]
 fn tc_359_a_signed_tag_whose_message_cannot_be_read_is_listed_as_unreadable() {
     let fixture = fixture();
     signed_tag(
@@ -740,7 +740,7 @@ fn tc_359_a_signed_tag_whose_message_cannot_be_read_is_listed_as_unreadable() {
 }
 
 #[test]
-#[trace("TC-363", "FR-043-AC-14")]
+#[trace("FR-043-AC-14")]
 fn tc_363_a_tag_with_a_non_utf8_name_is_listed_escaped() {
     use std::os::unix::ffi::OsStrExt;
     let fixture = fixture();
@@ -777,7 +777,7 @@ fn tc_363_a_tag_with_a_non_utf8_name_is_listed_escaped() {
 }
 
 #[test]
-#[trace("TC-364", "FR-043-AC-15")]
+#[trace("FR-043-AC-15")]
 fn tc_364_a_tag_over_the_output_bound_is_listed_with_the_approval_verify_reason() {
     let fixture = fixture();
     let mut message = vec![b'x'; 9 * 1024 * 1024];
@@ -810,7 +810,7 @@ fn tc_364_a_tag_over_the_output_bound_is_listed_with_the_approval_verify_reason(
 }
 
 #[test]
-#[trace("TC-366", "FR-043-AC-17")]
+#[trace("FR-043-AC-17")]
 fn tc_366_entries_carry_the_verified_tag_object_id() {
     let fixture = fixture();
     signed_tag(
@@ -838,7 +838,7 @@ fn tc_366_entries_carry_the_verified_tag_object_id() {
 }
 
 #[test]
-#[trace("TC-367", "FR-043-AC-18")]
+#[trace("FR-043-AC-18")]
 fn tc_367_the_table_replaces_terminal_and_bidi_characters() {
     let fixture = fixture();
     let name = "a\u{202e}b\u{85}c\u{200b}d";
@@ -867,7 +867,7 @@ fn tc_367_the_table_replaces_terminal_and_bidi_characters() {
 }
 
 #[test]
-#[trace("TC-360", "FR-043-AC-9")]
+#[trace("FR-043-AC-9")]
 fn tc_360_the_table_lists_the_trail_for_people() {
     let fixture = fixture();
     signed_tag(
@@ -966,7 +966,7 @@ fn tc_360_the_table_lists_the_trail_for_people() {
 }
 
 #[test]
-#[trace("TC-361", "FR-043-AC-10")]
+#[trace("FR-043-AC-10")]
 fn tc_361_invalid_requests_and_repositories_are_machine_errors() {
     let fixture = fixture();
     let long = "a".repeat(257);
@@ -1046,7 +1046,7 @@ fn sha256_of(bytes: &[u8]) -> String {
 }
 
 #[test]
-#[trace("TC-1178", "FR-043-AC-26", "FR-043-AC-27")]
+#[trace("FR-043-AC-26", "FR-043-AC-27")]
 fn the_trail_trust_is_read_once_and_each_entry_carries_the_trusted_time_members() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -1121,7 +1121,7 @@ fn the_trail_trust_is_read_once_and_each_entry_carries_the_trusted_time_members(
 }
 
 #[test]
-#[trace("TC-1101", "FR-043-AC-24")]
+#[trace("FR-043-AC-24")]
 fn tc_368_a_request_without_tag_receipts_is_checked_false_and_incomplete() {
     let fixture = fixture();
     signed_tag(
@@ -1142,7 +1142,7 @@ fn tc_368_a_request_without_tag_receipts_is_checked_false_and_incomplete() {
 }
 
 #[test]
-#[trace("TC-1101", "FR-043-AC-24")]
+#[trace("FR-043-AC-24")]
 fn tc_368_a_malformed_tag_receipts_member_is_refused() {
     let fixture = fixture();
     let good_member = tag_receipts_member(&fixture, &["approve-"], &json!([]));
@@ -1168,7 +1168,7 @@ fn tc_368_a_malformed_tag_receipts_member_is_refused() {
 }
 
 #[test]
-#[trace("TC-1101", "FR-043-AC-28")]
+#[trace("FR-043-AC-28")]
 fn tc_368_an_absent_notes_ref_is_checked_and_each_prefix_tag_is_unreceipted() {
     let fixture = fixture();
     let date = "2026-05-01T09:00:00+0000";

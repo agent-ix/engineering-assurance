@@ -91,7 +91,7 @@ fn clause_source_url(row: &ClauseSourceRow) -> String {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn retained_text_finding_and_exception_correspondence_is_fixed() {
     let private_unix = format!("/{}/person/private/file.txt", "home");
     let private_root = format!("/{}/private/file.txt", "root");
@@ -140,7 +140,7 @@ fn retained_text_finding_and_exception_correspondence_is_fixed() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn retained_path_exceptions_are_exact() {
     let tokens: Vec<String> = Vec::new();
     let registry_url = [concat!("https:", "//github.com/rust-lang/crates.io-index")].concat();
@@ -197,7 +197,7 @@ fn retained_path_exceptions_are_exact() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn unapproved_url_findings_keep_line_numbers() {
     let tokens: Vec<String> = Vec::new();
     let external_url = ["https://example.invalid/source"].concat();
@@ -218,7 +218,7 @@ fn unapproved_url_findings_keep_line_numbers() {
 }
 
 #[test]
-#[trace("TC-1051", "FR-091-AC-1")]
+#[trace("FR-091-AC-1")]
 fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
     let original = serde_json::from_str::<serde_json::Value>(TEST_TOOL_REGISTRY)
         .expect("test tool registry JSON");
@@ -333,7 +333,7 @@ fn assert_unreviewed_registry_mutations_are_rejected(original: &serde_json::Valu
 }
 
 #[test]
-#[trace("TC-1052", "FR-091-AC-2")]
+#[trace("FR-091-AC-2")]
 fn registered_download_urls_require_the_exact_path_version_and_digest() {
     let registry = serde_json::from_str::<serde_json::Value>(TEST_TOOL_REGISTRY)
         .expect("test tool registry JSON");
@@ -398,7 +398,7 @@ fn registered_download_urls_require_the_exact_path_version_and_digest() {
 }
 
 #[test]
-#[trace("TC-1053", "FR-091-AC-3")]
+#[trace("FR-091-AC-3")]
 fn syft_installer_reads_the_registry_and_checks_the_archive_before_installing() {
     let version_read = SYFT_INSTALLER.find("entry version");
     let url_read = SYFT_INSTALLER.find("entry source_url");
@@ -422,7 +422,7 @@ fn syft_installer_reads_the_registry_and_checks_the_archive_before_installing() 
 }
 
 #[test]
-#[trace("TC-618", "FR-079-AC-1")]
+#[trace("FR-079-AC-1")]
 fn attestation_predicate_uris_are_allowed_in_markdown_and_rust() {
     let tokens: Vec<String> = Vec::new();
     let approval = ["https://schemas.agent-ix.ai/attestation/approval/v1"].concat();
@@ -438,7 +438,7 @@ fn attestation_predicate_uris_are_allowed_in_markdown_and_rust() {
 }
 
 #[test]
-#[trace("TC-619", "FR-079-AC-2")]
+#[trace("FR-079-AC-2")]
 fn attestation_schema_allowlist_rejects_lookalike_hosts() {
     let tokens: Vec<String> = Vec::new();
     let subdomain =
@@ -458,7 +458,7 @@ fn attestation_schema_allowlist_rejects_lookalike_hosts() {
 }
 
 #[test]
-#[trace("TC-620", "FR-079-AC-3")]
+#[trace("FR-079-AC-3")]
 fn attestation_schema_allowlist_requires_https_and_attestation_path() {
     let tokens: Vec<String> = Vec::new();
     let other_path = [concat!("https:", "//schemas.agent-ix.ai/other/approval/v1")].concat();
@@ -479,7 +479,7 @@ fn attestation_schema_allowlist_requires_https_and_attestation_path() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn removed_onboarding_script_path_has_no_url_exemption() {
     // The retired JavaScript path must no longer have a special exemption.
     let tokens: Vec<String> = Vec::new();
@@ -512,7 +512,7 @@ fn removed_onboarding_script_path_has_no_url_exemption() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn project_metadata_agent_ix_exemption_refuses_look_alike_orgs() {
     // No prior test exercised this branch at all. The bare org URL (the
     // plugin manifests' own `author.url`) and any URL under it must both be
@@ -559,7 +559,7 @@ fn project_metadata_agent_ix_exemption_refuses_look_alike_orgs() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn official_clause_source_urls_match_spec_at_archive_paths() {
     let tokens: Vec<String> = Vec::new();
     for row in clause_source_rows_from_spec() {
@@ -578,7 +578,7 @@ fn official_clause_source_urls_match_spec_at_archive_paths() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn clause_source_paths_refuse_unrelated_lookalike_and_standards_urls() {
     let tokens: Vec<String> = Vec::new();
     let rows = clause_source_rows_from_spec();
@@ -608,7 +608,7 @@ fn clause_source_paths_refuse_unrelated_lookalike_and_standards_urls() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn eur_lex_legal_notice_is_limited_to_gdpr_and_ai_act_paths() {
     let tokens: Vec<String> = Vec::new();
     let rows = clause_source_rows_from_spec();
@@ -633,7 +633,7 @@ fn eur_lex_legal_notice_is_limited_to_gdpr_and_ai_act_paths() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn query_bearing_clause_sources_refuse_missing_or_altered_queries() {
     let tokens: Vec<String> = Vec::new();
     for row in clause_source_rows_from_spec()
@@ -659,7 +659,7 @@ fn query_bearing_clause_sources_refuse_missing_or_altered_queries() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn whole_file_boundaries_are_typed_and_short_circuit_content() {
     let cases = [
         (
@@ -764,7 +764,7 @@ fn whole_file_boundaries_are_typed_and_short_circuit_content() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn unsafe_paths_refuse_before_classification_and_findings_leak_no_match() {
     let unsafe_paths = [
         "",
@@ -796,7 +796,7 @@ fn unsafe_paths_refuse_before_classification_and_findings_leak_no_match() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn python_line_boundaries_and_unicode_casefold_are_preserved() {
     let boundaries = [
         "\n", "\r", "\r\n", "\u{000b}", "\u{000c}", "\u{001c}", "\u{001d}", "\u{001e}", "\u{0085}",
@@ -820,7 +820,7 @@ fn python_line_boundaries_and_unicode_casefold_are_preserved() {
 }
 
 #[test]
-#[trace("TC-119", "FR-028-AC-4")]
+#[trace("FR-028-AC-4")]
 fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
     let dependency = ["https://github.com/agent-ix/ix-cli-kit"].concat();
     let tokens = Vec::new();
@@ -847,7 +847,7 @@ fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
 }
 
 #[test]
-#[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn gmp_annex_11_urls_are_admitted_only_at_their_member_paths_and_query() {
     let tokens: Vec<String> = Vec::new();
     let pdf = [
@@ -896,7 +896,7 @@ fn gmp_annex_11_urls_are_admitted_only_at_their_member_paths_and_query() {
 }
 
 #[test]
-#[trace("TC-1222", "FR-079-AC-5")]
+#[trace("FR-079-AC-5")]
 fn a_url_written_to_escape_the_url_rule_is_refused() {
     for disguised in [
         r#"concat!("https:", "//host.example.test")"#,
@@ -921,7 +921,7 @@ fn a_url_written_to_escape_the_url_rule_is_refused() {
 }
 
 #[test]
-#[trace("TC-1223", "FR-079-AC-6")]
+#[trace("FR-079-AC-6")]
 fn identifier_urls_are_admitted_by_exact_value_in_source_and_workflow_files() {
     let admitted = |path: &str, line: &str| findings(path, line.as_bytes(), &[]).is_empty();
     for identifier in [

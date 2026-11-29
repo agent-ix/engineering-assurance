@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-016", "FR-003-AC-3")]
+    #[trace("FR-003-AC-3")]
     fn tc_016_local_source_installation_resolves_from_the_installed_tree() {
         let (repository, schema_root, registry_root) = fixture();
 
@@ -400,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-131", "FR-017-AC-8", "FR-017-CON-3", "FR-014-AC-2")]
+    #[trace("FR-017-AC-8", "FR-017-CON-3", "FR-014-AC-2")]
     fn tc_131_qualifies_the_explicit_module_bundle() {
         let (repository, schema_root, registry_root) = fixture();
         let result = execute(repository.path(), schema_root.path(), registry_root.path())
@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-131", "FR-017-AC-8", "FR-017-CON-3")]
+    #[trace("FR-017-AC-8", "FR-017-CON-3")]
     fn tc_131_refuses_an_escaping_declared_resource() {
         let (repository, schema_root, registry_root) = fixture();
         let manifest = repository.path().join(MANIFEST_PATH);
@@ -434,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-131", "FR-017-AC-8", "FR-017-CON-3")]
+    #[trace("FR-017-AC-8", "FR-017-CON-3")]
     fn tc_131_refuses_missing_special_and_over_limit_resources() {
         let (repository, schema_root, registry_root) = fixture();
         let schema = repository
@@ -467,7 +467,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[trace("TC-131", "FR-017-AC-8", "FR-017-CON-3")]
+    #[trace("FR-017-AC-8", "FR-017-CON-3")]
     fn tc_131_refuses_a_linked_schema_before_opening_it() {
         use std::os::unix::fs::symlink;
 
@@ -486,7 +486,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[trace("TC-131", "FR-017-AC-8", "FR-017-CON-3")]
+    #[trace("FR-017-AC-8", "FR-017-CON-3")]
     fn tc_131_refuses_linked_repository_schema_and_registry_roots() {
         use std::os::unix::fs::symlink;
 

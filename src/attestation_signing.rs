@@ -1448,7 +1448,7 @@ mod tests {
         .to_string()
     }
 
-    #[trace("TC-676", "FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
+    #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
     #[test]
     fn workflow_identity_document_produces_exact_release_and_caller_policies() {
         let policy = release_identity_document();
@@ -1521,7 +1521,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-678", "FR-064-AC-1", "FR-064-AC-9")]
+    #[trace("FR-064-AC-1", "FR-064-AC-9")]
     #[test]
     fn local_workflow_identity_requires_one_exact_protected_branch_ref() {
         let bytes = serde_json::json!({
@@ -1662,7 +1662,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-683", "FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
+    #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
     #[test]
     fn reusable_workflow_claims_bind_source_repository_workflow_event_and_tag_ref() {
         let verifier = ClaimsFixtureVerifier(release_source_claims());
@@ -1734,7 +1734,6 @@ mod tests {
     }
 
     #[trace(
-        "TC-660",
         "FR-064-AC-2",
         "FR-064-AC-3",
         "FR-064-AC-4",
@@ -1987,7 +1986,7 @@ mod tests {
             .expect("fictional public repositories pass the leak check")
     }
 
-    #[trace("TC-659", "FR-064-AC-3", "NFR-010-M-3")]
+    #[trace("FR-064-AC-3", "NFR-010-M-3")]
     #[test]
     fn rejecting_sigstore_verifier_rejects_policy_payload_and_subject_cases() {
         let verifier = RejectingVerifier;
@@ -2086,7 +2085,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-661", "FR-058-AC-1")]
+    #[trace("FR-058-AC-1")]
     #[test]
     fn statement_serializes_as_plain_in_toto_v1_and_canonicalizes() {
         let statement: StatementV1 = serde_json::from_slice(PAYLOAD).expect("fixture parses");
@@ -2129,7 +2128,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-663", "FR-058-AC-7")]
+    #[trace("FR-058-AC-7")]
     #[test]
     fn ea105_signer_methods_fail_without_oidc_before_service_start() {
         let public_record = PublicRecord::from_json(
@@ -2190,7 +2189,7 @@ mod tests {
         ))
     }
 
-    #[trace("TC-678", "FR-064-AC-1")]
+    #[trace("FR-064-AC-1")]
     #[test]
     fn a_dsse_bundle_is_bound_through_its_payload_and_a_subject_digest() {
         let with_digest = br#"{"subject":[{"digest":{"gitCommit":"abc","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}]}"#;
@@ -2208,7 +2207,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-678", "FR-064-AC-1")]
+    #[trace("FR-064-AC-1")]
     #[test]
     fn a_message_signature_bundle_is_bound_to_the_payload_bytes() {
         let bundle = unsigned_bundle((
@@ -2224,7 +2223,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-678", "FR-064-AC-1")]
+    #[trace("FR-064-AC-1")]
     #[test]
     fn statements_are_signed_as_statements_and_bytes_as_bytes() {
         let backend = Arc::new(MissingOidcBackend::default());
@@ -2256,7 +2255,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-994", "FR-056-AC-4")]
+    #[trace("FR-056-AC-4")]
     #[test]
     fn record_signing_encodes_the_json_bundle_as_base64_and_keeps_statement_bundles_json() {
         let record = PublicRecord::from_json(
@@ -2284,7 +2283,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-662", "FR-064-AC-2", "FR-064-AC-3", "FR-064-AC-4")]
+    #[trace("FR-064-AC-2", "FR-064-AC-3", "FR-064-AC-4")]
     #[test]
     fn verification_failure_codes_round_trip() {
         for (failure, expected_code) in [

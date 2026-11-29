@@ -131,15 +131,7 @@ fn assert_no_stages(root: &Path) {
     assert!(stages.is_empty(), "staged files remain after refusal");
 }
 
-#[trace(
-    "TC-105",
-    "FR-016-AC-1",
-    "FR-016-CON-4",
-    "TC-004",
-    "FR-001-AC-1",
-    "TC-008",
-    "FR-001-AC-5"
-)]
+#[trace("FR-016-AC-1", "FR-016-CON-4", "FR-001-AC-1", "FR-001-AC-5")]
 #[test]
 fn tc_105_cli_inventory_and_reuse_follow_the_native_contract() {
     let repository = TestDirectory::new("inventory");
@@ -234,14 +226,10 @@ fn tc_105_cli_inventory_and_reuse_follow_the_native_contract() {
 }
 
 #[trace(
-    "TC-001",
     "StR-001-VC-1",
     "FR-001-AC-1",
-    "TC-002",
     "StR-001-VC-2",
     "FR-001-AC-2",
-    "TC-005",
-    "TC-007",
     "FR-001-AC-4"
 )]
 #[test]
@@ -284,7 +272,7 @@ fn tc_001_and_tc_002_cli_inventory_precedes_a_no_write_unjustified_decision() {
     );
 }
 
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4", "TC-006", "FR-001-AC-3")]
+#[trace("FR-016-AC-1", "FR-016-CON-4", "FR-001-AC-3")]
 #[test]
 fn tc_105_cli_authors_one_quire_validated_confined_artifact() {
     let repository = TestDirectory::new("author");
@@ -328,15 +316,7 @@ fn tc_105_cli_authors_one_quire_validated_confined_artifact() {
     assert_no_stages(repository.path());
 }
 
-#[trace(
-    "TC-105",
-    "FR-016-AC-1",
-    "FR-016-CON-4",
-    "TC-045",
-    "FR-001-AC-7",
-    "TC-099",
-    "FR-014-AC-3"
-)]
+#[trace("FR-016-AC-1", "FR-016-CON-4", "FR-001-AC-7", "FR-014-AC-3")]
 #[test]
 fn tc_105_cli_refuses_invalid_or_escaping_publication_without_bytes() {
     let repository = TestDirectory::new("refusals");
@@ -392,7 +372,7 @@ fn tc_105_cli_refuses_invalid_or_escaping_publication_without_bytes() {
     assert_no_stages(repository.path());
 }
 
-#[trace("TC-105", "FR-016-AC-1", "TC-044", "FR-001-AC-6")]
+#[trace("FR-016-AC-1", "FR-001-AC-6")]
 #[test]
 fn tc_044_cli_preserves_an_invalid_applicable_artifact_for_human_selection() {
     let repository = TestDirectory::new("malformed-applicable");
@@ -423,7 +403,7 @@ fn tc_044_cli_preserves_an_invalid_applicable_artifact_for_human_selection() {
 }
 
 #[cfg(unix)]
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4")]
+#[trace("FR-016-AC-1", "FR-016-CON-4")]
 #[test]
 fn tc_105_cli_refuses_a_symlink_target_escape() {
     let repository = TestDirectory::new("symlink-root");
@@ -444,7 +424,7 @@ fn tc_105_cli_refuses_a_symlink_target_escape() {
     assert!(!outside.path().join("AP-escaped.md").exists());
 }
 
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4", "TC-099", "FR-014-AC-3")]
+#[trace("FR-016-AC-1", "FR-016-CON-4", "FR-014-AC-3")]
 #[test]
 fn tc_105_cli_preserves_unavailable_quire_and_rejects_bad_boundaries() {
     let repository = TestDirectory::new("quire-unavailable");
@@ -516,7 +496,7 @@ fn tc_105_cli_preserves_unavailable_quire_and_rejects_bad_boundaries() {
     );
 }
 
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4")]
+#[trace("FR-016-AC-1", "FR-016-CON-4")]
 #[test]
 fn tc_105_cli_keeps_ambiguous_yaml_identity_out_of_artifact_selection() {
     let repository = TestDirectory::new("ambiguous-yaml");

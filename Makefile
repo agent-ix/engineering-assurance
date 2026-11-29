@@ -136,7 +136,7 @@ rust-audit:
 # `doc`; it needs jq for
 # the derivation. No workflow file runs this target
 # directly; CI enforces it through `make rust-foundation-gate` -> `rust-tests`,
-# which runs tests/feature_matrix.rs (TC-190), which runs this target.
+# which runs tests/feature_matrix.rs, which runs this target.
 # The derivation is a `$(shell)` so `make -n` prints the commands without
 # running them; an empty or failed derivation is an error, not a pass. Cargo
 # parallelism is set by CARGO_BUILD_JOBS, so no `+` jobserver prefix (it

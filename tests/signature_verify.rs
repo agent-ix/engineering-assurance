@@ -26,7 +26,7 @@ fn commit(grade: char, verify_accepted: bool, fingerprint: Option<&str>) -> Comm
 }
 
 #[test]
-#[trace("TC-248", "FR-036-AC-9", "FR-036-CON-1")]
+#[trace("FR-036-AC-9", "FR-036-CON-1")]
 fn tc_248_commit_grades_map_to_statuses_and_reasons() {
     let valid = classify_commit(&commit('G', true, Some("SHA256:key")));
     assert_eq!(valid.status, Status::SignedValid);
@@ -99,7 +99,7 @@ fn signed(
 }
 
 #[test]
-#[trace("TC-249", "FR-036-AC-9", "FR-036-CON-1")]
+#[trace("FR-036-AC-9", "FR-036-CON-1")]
 fn tc_249_tag_outcomes_map_in_grading_order() {
     let ssh = SignatureFormat::Ssh;
     let valid = classify_tag(&signed(true, None, ssh));
@@ -133,7 +133,7 @@ fn tc_249_tag_outcomes_map_in_grading_order() {
 }
 
 #[test]
-#[trace("TC-249", "FR-036-AC-9", "FR-036-CON-1")]
+#[trace("FR-036-AC-9", "FR-036-CON-1")]
 fn tc_249_a_tag_object_splits_at_the_signature_header_line() {
     let object = b"object 1\ntype commit\ntag t\n\nmessage\n-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n";
     let split = split_tag_object(object).expect("a signature block");
@@ -169,7 +169,7 @@ fn tc_249_a_tag_object_splits_at_the_signature_header_line() {
 }
 
 #[test]
-#[trace("TC-248", "FR-036-AC-9", "FR-036-CON-1")]
+#[trace("FR-036-AC-9", "FR-036-CON-1")]
 fn tc_248_commit_signature_header_names_its_format() {
     let ssh = b"tree 1\nauthor a\ngpgsig -----BEGIN SSH SIGNATURE-----\n AAAA\n -----END SSH SIGNATURE-----\n\nbody\n";
     assert_eq!(commit_signature_format(ssh), Some(SignatureFormat::Ssh));
@@ -194,7 +194,7 @@ fn tc_248_commit_signature_header_names_its_format() {
 }
 
 #[test]
-#[trace("TC-256", "FR-036-AC-7")]
+#[trace("FR-036-AC-7")]
 fn tc_256_plain_revisions_are_the_only_accepted_ones() {
     assert!(is_plain_revision("HEAD~1"));
     assert!(is_plain_revision(&"a".repeat(MAX_REVISION_BYTES)));
@@ -214,7 +214,7 @@ fn tc_256_plain_revisions_are_the_only_accepted_ones() {
 }
 
 #[test]
-#[trace("TC-273", "FR-037-AC-1", "FR-037-AC-2", "FR-037-CON-1")]
+#[trace("FR-037-AC-1", "FR-037-AC-2", "FR-037-CON-1")]
 fn tc_273_only_an_accepted_key_with_a_principal_is_mapped() {
     let mapped = classify_commit(&commit('G', true, Some("SHA256:key")));
     let signer = mapped.signer.expect("signer");
@@ -258,7 +258,7 @@ fn tc_273_only_an_accepted_key_with_a_principal_is_mapped() {
 }
 
 #[test]
-#[trace("TC-274", "FR-037-AC-5", "FR-037-AC-6", "FR-037-CON-2")]
+#[trace("FR-037-AC-5", "FR-037-AC-6", "FR-037-CON-2")]
 fn tc_274_trailer_output_yields_present_values_in_order_or_missing() {
     let one = signed_off_meaning("Signed-off-meaning: reviewed\n");
     assert_eq!(one.presence, Presence::Present);
@@ -278,7 +278,7 @@ fn tc_274_trailer_output_yields_present_values_in_order_or_missing() {
 }
 
 #[test]
-#[trace("TC-275", "FR-037-AC-8")]
+#[trace("FR-037-AC-8")]
 fn tc_275_a_message_is_everything_after_the_header_block() {
     assert_eq!(
         object_message(b"tree x\nauthor a\n\nsubject\n\nbody\n"),
@@ -334,7 +334,7 @@ fn gitsign(
 }
 
 #[test]
-#[trace("TC-293", "FR-040-AC-10", "FR-040-CON-1")]
+#[trace("FR-040-AC-10", "FR-040-CON-1")]
 fn tc_293_gitsign_outcomes_map_to_statuses_mismatches_and_reasons() {
     let id = trust();
     let (valid, asked) = gitsign(Some(&id), false, &[(Probe::Exact, Run::Exit(0))]);
@@ -439,7 +439,7 @@ fn tc_293_gitsign_outcomes_map_to_statuses_mismatches_and_reasons() {
 }
 
 #[test]
-#[trace("TC-1041", "FR-040-AC-25", "FR-040-CON-3")]
+#[trace("FR-040-AC-25", "FR-040-CON-3")]
 fn tc_1041_an_accepted_identity_no_registry_entry_names_is_valid_and_unmapped() {
     let stranger = GitsignTrust::new(
         identity(),
@@ -455,7 +455,7 @@ fn tc_1041_an_accepted_identity_no_registry_entry_names_is_valid_and_unmapped() 
 }
 
 #[test]
-#[trace("TC-294", "FR-040-AC-9")]
+#[trace("FR-040-AC-9")]
 fn tc_294_cms_headers_are_detected_and_mixed_formats_are_unsupported() {
     let cms = "-----BEGIN SIGNED MESSAGE-----";
     let ssh = "-----BEGIN SSH SIGNATURE-----";
@@ -492,7 +492,7 @@ fn tc_294_cms_headers_are_detected_and_mixed_formats_are_unsupported() {
 }
 
 #[test]
-#[trace("TC-296", "FR-040-AC-11")]
+#[trace("FR-040-AC-11")]
 fn tc_296_gitsign_identity_values_are_bounded() {
     let make =
         |identity: &str, issuer: &str| GitsignIdentity::new(identity.to_owned(), issuer.to_owned());
@@ -513,7 +513,7 @@ fn tc_296_gitsign_identity_values_are_bounded() {
 }
 
 #[test]
-#[trace("TC-1041", "FR-040-AC-25", "FR-040-CON-3")]
+#[trace("FR-040-AC-25", "FR-040-CON-3")]
 fn tc_1041_the_registry_maps_only_by_exact_identity_and_issuer() {
     let registry = IdentityRegistry::new(vec![
         entry("bob@example.test", ISSUER, "Bob Example"),
@@ -539,7 +539,7 @@ fn tc_1041_the_registry_maps_only_by_exact_identity_and_issuer() {
 }
 
 #[test]
-#[trace("TC-1043", "FR-040-AC-27")]
+#[trace("FR-040-AC-27")]
 fn tc_1043_registry_entries_and_size_are_bounded_and_duplicates_refused() {
     let make = |identity: &str, issuer: &str, principal: &str| {
         RegistryEntry::new(identity.to_owned(), issuer.to_owned(), principal.to_owned())
@@ -583,7 +583,7 @@ fn tc_1043_registry_entries_and_size_are_bounded_and_duplicates_refused() {
 }
 
 #[test]
-#[trace("TC-1038", "FR-037-AC-20")]
+#[trace("FR-037-AC-20")]
 fn tc_1038_a_trust_source_address_splits_at_the_first_colon_and_is_bounded() {
     let parsed = TrustSourceAddress::parse("main:spec/registry.json").expect("well formed");
     assert_eq!(
@@ -619,7 +619,7 @@ fn tc_1038_a_trust_source_address_splits_at_the_first_colon_and_is_bounded() {
 }
 
 #[test]
-#[trace("TC-298", "FR-040-AC-17")]
+#[trace("FR-040-AC-17")]
 fn tc_298_config_output_is_read_line_by_line_for_a_gitsign_key() {
     assert!(config_sets_gitsign_key(
         b"core.bare false\ngitsign.fulcioroot /x\n"

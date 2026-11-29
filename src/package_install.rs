@@ -457,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn host_target_normalization_is_closed() {
         assert_eq!(
             normalized_host_target("./engineering_assurance/skills/"),
@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn installed_discovery_and_workflow_failures_are_typed() {
         let accepted = complete_bundle();
         let result = inspect(
@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn installed_resource_boundaries_are_exact() {
         let mut entries = MAX_ARCHIVE_ENTRIES - 1;
         count_entry(&mut entries).unwrap();
@@ -554,7 +554,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn installed_links_are_rejected_without_following() {
         use std::os::unix::fs::symlink;
 

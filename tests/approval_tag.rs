@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 const DIGEST: &str = "sha256:0123abcd";
 
 #[test]
-#[trace("TC-338", "FR-042-AC-3", "FR-042-AC-12")]
+#[trace("FR-042-AC-3", "FR-042-AC-12")]
 fn tc_338_the_message_is_a_subject_then_the_three_trailers_read_back_exactly() {
     let message = compose_message("change-record-17", DIGEST, "reviewed for release", None);
     let paragraphs: Vec<&str> = message.trim_end_matches('\n').split("\n\n").collect();
@@ -42,7 +42,7 @@ fn tc_338_the_message_is_a_subject_then_the_three_trailers_read_back_exactly() {
 }
 
 #[test]
-#[trace("TC-339", "FR-042-AC-4", "FR-042-AC-12")]
+#[trace("FR-042-AC-4", "FR-042-AC-12")]
 fn tc_339_a_meaning_and_a_record_value_must_read_back_unchanged() {
     assert!(is_meaning("reviewed"));
     assert!(is_meaning("approved for release: v1"));
@@ -86,7 +86,7 @@ fn tc_339_a_meaning_and_a_record_value_must_read_back_unchanged() {
 }
 
 #[test]
-#[trace("TC-340", "FR-042-AC-6", "FR-042-AC-12")]
+#[trace("FR-042-AC-6", "FR-042-AC-12")]
 fn tc_340_only_ssh_with_a_key_and_x509_can_sign_a_verifiable_tag() {
     let formats = [
         None,
@@ -125,7 +125,7 @@ fn tc_340_only_ssh_with_a_key_and_x509_can_sign_a_verifiable_tag() {
 }
 
 #[test]
-#[trace("TC-1176", "FR-042-AC-11")]
+#[trace("FR-042-AC-11")]
 fn only_a_tag_with_a_supported_signature_block_counts_as_signed() {
     let head = "object 0123456789abcdef0123456789abcdef01234567\ntype commit\ntag t\ntagger a <a@example.test> 1 +0000\n\nmsg\n";
     assert!(!tag_is_signed(head.as_bytes()));
@@ -140,7 +140,7 @@ fn only_a_tag_with_a_supported_signature_block_counts_as_signed() {
 }
 
 #[test]
-#[trace("TC-1176", "FR-085-AC-3")]
+#[trace("FR-085-AC-3")]
 fn a_declared_gesture_is_the_fourth_trailer_and_reads_back() {
     use engineering_assurance::approval_verify::{
         DeclaredGesture, GESTURE_TRAILER, GestureDeclaration, SigningGesture,

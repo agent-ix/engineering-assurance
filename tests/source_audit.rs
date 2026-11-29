@@ -570,7 +570,7 @@ impl<'ast> Visit<'ast> for AllowedSignersDigestCalls {
     }
 }
 
-#[trace("TC-1060", "FR-037-AC-25", "FR-037-CON-3")]
+#[trace("FR-037-AC-25", "FR-037-CON-3")]
 #[test]
 fn tc_1060_allowed_signers_digest_is_computed_once_for_the_shared_snapshot() {
     let source = repository_source("src/signature_verify_host.rs");
@@ -642,7 +642,7 @@ impl<'ast> Visit<'ast> for ChildProgramUse {
 }
 
 #[test]
-#[trace("TC-101", "FR-014-AC-4", "FR-014-CON-1", "FR-014-CON-2")]
+#[trace("FR-014-AC-4", "FR-014-CON-1", "FR-014-CON-2")]
 fn tc_101_every_library_module_is_capability_confined() {
     // FR-014-AC-4 admits the FR-019 module wholesale (it has its own check
     // below); the FR-027 module is admitted for filesystem access only.
@@ -666,7 +666,6 @@ fn tc_101_every_library_module_is_capability_confined() {
 }
 
 #[trace(
-    "TC-127",
     "FR-014-AC-4",
     "FR-019-AC-5",
     "FR-019-CON-2",
@@ -764,7 +763,7 @@ fn tc_127_producer_execution_owns_the_only_first_party_process_capability() {
 }
 
 #[test]
-#[trace("TC-653", "FR-036-AC-12")]
+#[trace("FR-036-AC-12")]
 fn tc_653_signature_verification_delegates_to_system_verifiers() {
     audit_signature_feature_dependencies();
     audit_full_feature_direct_signature_dependencies();
@@ -773,7 +772,7 @@ fn tc_653_signature_verification_delegates_to_system_verifiers() {
 }
 
 #[test]
-#[trace("TC-653", "FR-036-AC-12")]
+#[trace("FR-036-AC-12")]
 fn tc_653_rejects_a_direct_signature_primitive_dependency() {
     let forbidden = BTreeSet::from(["ring".to_owned()]);
     assert_eq!(
@@ -932,7 +931,7 @@ fn audit_signature_adapter_delegation() {
 }
 
 #[test]
-#[trace("TC-101", "FR-014-AC-4", "FR-014-CON-1", "FR-014-CON-2")]
+#[trace("FR-014-AC-4", "FR-014-CON-1", "FR-014-CON-2")]
 fn tc_101_aliases_are_resolved_while_comments_and_literals_are_inert() {
     let safe = r#"
         // std::process::Command is prose, not a capability.
@@ -989,7 +988,7 @@ fn tc_101_aliases_are_resolved_while_comments_and_literals_are_inert() {
 }
 
 #[test]
-#[trace("TC-101", "FR-014-AC-4")]
+#[trace("FR-014-AC-4")]
 fn tc_101_only_exact_cargo_package_metadata_environment_macros_are_admitted() {
     let admitted = r#"
         const NAME: &str = env!("CARGO_PKG_NAME");
@@ -1017,7 +1016,7 @@ fn tc_101_only_exact_cargo_package_metadata_environment_macros_are_admitted() {
 }
 
 #[test]
-#[trace("TC-101", "FR-014-AC-4")]
+#[trace("FR-014-AC-4")]
 fn tc_101_findings_are_ordered_by_function_category_and_capability() {
     let source = r#"
         fn zeta() { let _ = std::fs::read("candidate"); }
@@ -1039,29 +1038,12 @@ fn tc_101_findings_are_ordered_by_function_category_and_capability() {
 }
 
 #[test]
-#[trace("TC-117", "NFR-005-AC-2")]
-fn tc_117_every_first_party_rust_test_uses_canonical_trace_syntax() {
-    let root = repository_root();
-    let mut files = Vec::new();
-    rust_files(&root.join("src"), &mut files);
-    rust_files(&root.join("tests"), &mut files);
-    files.sort();
-    for path in files {
-        let bytes = fs::read(&path)
-            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
-        let findings = audit_rust_source(&bytes, ATTRIBUTE_TESTS)
-            .unwrap_or_else(|error| panic!("cannot audit {}: {error}", path.display()));
-        assert!(findings.is_empty(), "{}: {findings:?}", path.display());
-    }
-}
-
-#[test]
-#[trace("TC-117", "NFR-005-AC-2")]
+#[trace("NFR-005-AC-2")]
 fn tc_117_missing_aliased_qualified_and_malformed_traces_fail_closed() {
     let qualified = synthetic_source(
         r#"
         #[test]
-        #[ix_trace_rs::TRACE("TC-117", "NFR-005-AC-2")]
+        #[ix_trace_rs::TRACE("NFR-005-AC-2")]
         fn qualified() {}
     "#,
     );
@@ -1078,7 +1060,7 @@ fn tc_117_missing_aliased_qualified_and_malformed_traces_fail_closed() {
         r#"
         use ix_trace_rs::TRACE as tracked;
         #[test]
-        #[tracked("TC-117", "NFR-005-AC-2")]
+        #[tracked("NFR-005-AC-2")]
         fn aliased() {}
     "#,
     );
@@ -1095,7 +1077,7 @@ fn tc_117_missing_aliased_qualified_and_malformed_traces_fail_closed() {
         r#"
         use ix_trace_rs::{TRACE};
         #[test]
-        #[TRACE("TC-117", "NFR-005-AC-2")]
+        #[TRACE("NFR-005-AC-2")]
         fn grouped_import() {}
     "#,
     );
@@ -1116,33 +1098,19 @@ fn tc_117_missing_aliased_qualified_and_malformed_traces_fail_closed() {
         categories(&malformed, ATTRIBUTE_TESTS),
         [
             RustSourceFindingCategory::TraceArgumentsInvalid,
-            RustSourceFindingCategory::TraceTestCaseMissing,
             RustSourceFindingCategory::TraceAcceptanceCriterionMissing,
         ]
     );
 }
 
 #[test]
-#[trace("TC-117", "NFR-005-AC-2")]
-fn tc_117_trace_requires_both_test_case_and_acceptance_identifiers() {
-    let missing_test = synthetic_source(
-        r#"
-        use ix_trace_rs::TRACE;
-        #[test]
-        #[TRACE("NFR-005-AC-2")]
-        fn missing_test() {}
-    "#,
-    );
-    assert_eq!(
-        categories(&missing_test, ATTRIBUTE_TESTS),
-        [RustSourceFindingCategory::TraceTestCaseMissing]
-    );
-
+#[trace("NFR-005-AC-2")]
+fn tc_117_trace_requires_an_acceptance_identifier() {
     let missing_acceptance = synthetic_source(
         r#"
         use ix_trace_rs::TRACE;
         #[test]
-        #[TRACE("TC-117", "not-an-acceptance-id")]
+        #[TRACE("not-an-acceptance-id")]
         fn missing_acceptance() {}
     "#,
     );
@@ -1153,7 +1121,7 @@ fn tc_117_trace_requires_both_test_case_and_acceptance_identifiers() {
 }
 
 #[test]
-#[trace("TC-189", "FR-014-AC-6")]
+#[trace("FR-014-AC-6")]
 fn tc_189_doc_comment_grammar_accepts_trace_lines_and_flags_absent_or_malformed_ones() {
     let conforming = r"
         /// Trace: FR-901, NFR-902
@@ -1199,7 +1167,7 @@ fn tc_189_doc_comment_grammar_accepts_trace_lines_and_flags_absent_or_malformed_
 }
 
 #[test]
-#[trace("TC-189", "FR-014-AC-6")]
+#[trace("FR-014-AC-6")]
 fn tc_189_each_grammar_is_held_exclusively_and_import_findings_are_attribute_only() {
     let doc_only = "/// Trace: FR-901\n#[test] fn tc_908_doc_form() {}";
     // The attribute grammar does not accept the doc form, and the doc grammar
@@ -1217,7 +1185,7 @@ fn tc_189_each_grammar_is_held_exclusively_and_import_findings_are_attribute_onl
         r#"
         use ix_trace_rs::TRACE;
         #[test]
-        #[TRACE("TC-908", "FR-901-AC-1")]
+        #[TRACE("FR-901-AC-1")]
         fn tc_909_attribute_form() {}
     "#,
     );
@@ -1229,7 +1197,7 @@ fn tc_189_each_grammar_is_held_exclusively_and_import_findings_are_attribute_onl
 }
 
 #[test]
-#[trace("TC-189", "FR-014-AC-6")]
+#[trace("FR-014-AC-6")]
 fn tc_189_only_requirement_family_ids_satisfy_a_doc_trace() {
     for accepted in [
         "FR-901",
@@ -1267,7 +1235,7 @@ fn tc_189_only_requirement_family_ids_satisfy_a_doc_trace() {
 }
 
 #[test]
-#[trace("TC-189", "FR-014-AC-6")]
+#[trace("FR-014-AC-6")]
 fn tc_189_doc_trace_carriers_are_outer_docs_and_are_read_line_by_line() {
     let accepted = [
         "#[doc = \" Trace: FR-901\"]\n#[test] fn tc_912_doc_attribute() {}",
@@ -1275,7 +1243,7 @@ fn tc_189_doc_trace_carriers_are_outer_docs_and_are_read_line_by_line() {
         "/**\n * Summary of the case.\n * Trace: FR-901, NFR-902\n */\n#[test] fn tc_914_block() {}",
         "/**\n * Trace: FR-901\n * prose on its own line is not part of the list\n */\n#[test] fn tc_917_prose_after_block_trace() {}",
         "/// Trace: FR-901\n/// Trace: NFR-902\n#[test] fn tc_915_two_lines() {}",
-        "/// Trace: FR-901\n#[test]\n#[trace(\"TC-901\", \"FR-901-AC-1\")]\nfn tc_916_both_forms() {}",
+        "/// Trace: FR-901\n#[test]\n#[trace(\"FR-901-AC-1\")]\nfn tc_916_both_forms() {}",
     ];
     for source in accepted {
         assert_eq!(categories(source, DOC_COMMENT_TESTS), [], "{source}");
@@ -1305,7 +1273,7 @@ fn tc_189_doc_trace_carriers_are_outer_docs_and_are_read_line_by_line() {
 }
 
 #[test]
-#[trace("TC-189", "FR-014-AC-6")]
+#[trace("FR-014-AC-6")]
 fn tc_189_doc_grammar_reports_no_import_finding_for_an_aliased_trace_import() {
     let source = synthetic_source(
         "use ix_trace_rs::TRACE as tracked;\n/// Trace: FR-901\n#[test] fn tc_921_aliased() {}",
@@ -1322,7 +1290,7 @@ fn tc_189_doc_grammar_reports_no_import_finding_for_an_aliased_trace_import() {
 }
 
 #[test]
-#[trace("TC-189", "FR-014-AC-6")]
+#[trace("FR-014-AC-6")]
 fn tc_189_doc_finding_categories_have_stable_wire_names() {
     let findings = audit_rust_source(
         b"#[test] fn tc_922_missing() {}\n/// Trace: TODO-LATER\n#[test] fn tc_923_invalid() {}",
@@ -1340,8 +1308,8 @@ fn tc_189_doc_finding_categories_have_stable_wire_names() {
 }
 
 #[test]
-#[trace("TC-101", "FR-014-AC-4")]
-#[trace("TC-117", "NFR-005-AC-2")]
+#[trace("FR-014-AC-4")]
+#[trace("NFR-005-AC-2")]
 fn source_size_encoding_and_syntax_boundaries_refuse_before_inspection() {
     let exact = vec![b' '; MAX_RUST_SOURCE_BYTES];
     assert_eq!(
@@ -1385,7 +1353,7 @@ fn source_size_encoding_and_syntax_boundaries_refuse_before_inspection() {
 /// `tests/producer_execution.rs`) rather than inventing a second pattern for
 /// the same property.
 #[test]
-#[trace("TC-138", "FR-014-AC-5")]
+#[trace("FR-014-AC-5")]
 fn tc_138_a_minimal_downstream_compiles_only_the_source_audit_feature() {
     let consumer = tempfile::tempdir().expect("consumer root");
     fs::create_dir(consumer.path().join("src")).expect("consumer source directory");
@@ -1515,28 +1483,4 @@ fn cargo_feature_tree(manifest_path: &Path, features: &[&str]) -> String {
         String::from_utf8_lossy(&feature_tree.stderr)
     );
     String::from_utf8(feature_tree.stdout).expect("feature tree must be UTF-8")
-}
-
-#[test]
-#[trace("TC-117", "NFR-005-AC-2")]
-fn tc_117_a_test_case_id_is_tc_and_three_or_more_digits() {
-    for (id, accepted) in [
-        ("TC-117", true),
-        ("TC-1035", true),
-        ("TC-12345", true),
-        ("TC-12", false),
-        ("TC-", false),
-        ("TC-12a", false),
-        ("TC-１１７", false),
-        ("tc-117", false),
-    ] {
-        let source = synthetic_source(&format!(
-            "use ix_trace_rs::TRACE;\n#[test]\n#[TRACE(\"{id}\", \"NFR-005-AC-2\")]\nfn case() {{}}"
-        ));
-        assert_eq!(
-            categories(&source, ATTRIBUTE_TESTS).is_empty(),
-            accepted,
-            "{id}"
-        );
-    }
 }

@@ -47,7 +47,7 @@ fn decision_rows() -> Vec<(String, String)> {
 }
 
 #[test]
-#[trace("TC-087", "FR-013-AC-1")]
+#[trace("FR-013-AC-1")]
 fn every_family_carries_exactly_one_decision() {
     let rows = decision_rows();
     for (families, decision) in rows {
@@ -63,7 +63,7 @@ fn every_family_carries_exactly_one_decision() {
 }
 
 #[test]
-#[trace("TC-088", "FR-013-AC-2")]
+#[trace("FR-013-AC-2")]
 fn the_table_accounts_for_every_recurring_family() {
     let root = root();
     let checkouts = root.parent().expect("repo root has a parent");
@@ -118,7 +118,7 @@ fn the_table_accounts_for_every_recurring_family() {
 }
 
 #[test]
-#[trace("TC-089", "FR-013-AC-3")]
+#[trace("FR-013-AC-3")]
 fn both_prohibitions_are_stated_by_name() {
     assert!(CONTRACT.contains("No repository-local generic evidence schema"));
     assert!(CONTRACT.contains("No universal stdout corroboration"));
@@ -132,7 +132,7 @@ fn both_prohibitions_are_stated_by_name() {
 }
 
 #[test]
-#[trace("TC-090", "FR-013-AC-4")]
+#[trace("FR-013-AC-4")]
 fn domain_validation_and_evidence_intake_have_distinct_owners() {
     assert!(CONTRACT.contains("Domain output validation is not evidence intake"));
     for owner in [
@@ -145,7 +145,7 @@ fn domain_validation_and_evidence_intake_have_distinct_owners() {
 }
 
 #[test]
-#[trace("TC-091", "FR-013-AC-5")]
+#[trace("FR-013-AC-5")]
 fn rollback_is_per_failure_mode_and_never_rewrites_history() {
     assert!(CONTRACT.contains("## Rollback"));
     assert!(CONTRACT.contains("Legacy history is never rewritten in any of these paths."));
@@ -156,7 +156,7 @@ fn rollback_is_per_failure_mode_and_never_rewrites_history() {
 }
 
 #[test]
-#[trace("TC-092", "FR-013-AC-6")]
+#[trace("FR-013-AC-6")]
 fn the_review_checklist_covers_every_required_question() {
     let checklist: Vec<&str> = CONTRACT
         .lines()
@@ -179,7 +179,7 @@ fn the_review_checklist_covers_every_required_question() {
 }
 
 #[test]
-#[trace("TC-093", "FR-013-AC-7")]
+#[trace("FR-013-AC-7")]
 fn the_agent_allocation_covers_all_eight_repositories_once() {
     let allocation = CONTRACT
         .split("## The decision table")
@@ -199,7 +199,7 @@ fn the_agent_allocation_covers_all_eight_repositories_once() {
 }
 
 #[test]
-#[trace("TC-094", "FR-013-AC-8", "FR-013-CON-2", "FR-013-CON-3")]
+#[trace("FR-013-AC-8", "FR-013-CON-2", "FR-013-CON-3")]
 fn migration_claims_no_qualification() {
     assert!(
         CONTRACT.contains("makes no certification, accreditation, authorization, identity, or")

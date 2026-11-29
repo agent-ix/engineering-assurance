@@ -23,7 +23,7 @@ fn ordered(mut keys: Vec<OrderKey<'static>>) -> Vec<&'static str> {
 }
 
 #[test]
-#[trace("TC-351", "FR-043-AC-12", "FR-043-AC-5")]
+#[trace("FR-043-AC-12", "FR-043-AC-5")]
 fn tc_351_the_order_is_time_then_absent_times_then_tag_name() {
     let early = "2020-01-01T00:00:00Z";
     let late = "2026-06-01T12:00:00Z";
@@ -42,7 +42,7 @@ fn tc_351_the_order_is_time_then_absent_times_then_tag_name() {
 }
 
 #[test]
-#[trace("TC-351", "FR-043-AC-12")]
+#[trace("FR-043-AC-12")]
 fn tc_351_a_tag_names_the_record_when_any_id_value_is_byte_equal() {
     let values = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     assert!(names_record(&values(&["r-1"]), "r-1"));
@@ -54,7 +54,7 @@ fn tc_351_a_tag_names_the_record_when_any_id_value_is_byte_equal() {
 }
 
 #[test]
-#[trace("TC-363", "FR-043-AC-14")]
+#[trace("FR-043-AC-14")]
 fn tc_363_names_are_escaped_byte_exactly() {
     assert_eq!(escape_name(b"plain"), ("plain".to_owned(), false));
     assert_eq!(escape_name(b"caf\xe9"), ("caf\\xe9".to_owned(), true));
@@ -67,7 +67,7 @@ fn tc_363_names_are_escaped_byte_exactly() {
 }
 
 #[test]
-#[trace("TC-367", "FR-043-AC-18")]
+#[trace("FR-043-AC-18")]
 fn tc_367_unprintable_covers_controls_and_format_characters() {
     for c in [
         '\u{1b}', '\u{85}', '\u{7f}', '\u{200e}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{200b}',
@@ -81,7 +81,7 @@ fn tc_367_unprintable_covers_controls_and_format_characters() {
 }
 
 #[test]
-#[trace("TC-351", "FR-043-AC-5")]
+#[trace("FR-043-AC-5")]
 fn tc_351_equal_times_and_tags_order_by_object_then_commit_and_tagless_entries_last() {
     let at = Some("2026-06-01T12:00:00Z");
     let entry = |claimed_at, tag, object, commit| OrderKey {

@@ -281,7 +281,7 @@ fn cargo_feature_tree(manifest_path: &Path, features: &[&str]) -> String {
 }
 
 #[test]
-#[trace("TC-176", "FR-019-AC-4")]
+#[trace("FR-019-AC-4")]
 fn tc_176_output_tree_binding_refuses_overlap_and_nesting() {
     let root = tempfile::tempdir().expect("temporary root");
     let mut base = request(root.path(), &["emit"]);
@@ -309,7 +309,7 @@ fn tc_176_output_tree_binding_refuses_overlap_and_nesting() {
 }
 
 #[test]
-#[trace("TC-176", "FR-019-AC-4")]
+#[trace("FR-019-AC-4")]
 fn tc_176_live_output_tree_is_sealed_and_symlinks_refuse() {
     let root = tempfile::tempdir().expect("temporary root");
     let mut request = request(root.path(), &["emit-tree", "mutants.out"]);
@@ -353,7 +353,7 @@ fn tc_176_live_output_tree_is_sealed_and_symlinks_refuse() {
 }
 
 #[test]
-#[trace("TC-176", "FR-019-AC-4")]
+#[trace("FR-019-AC-4")]
 fn tc_176_output_tree_absent_after_execution_fails_only_when_required() {
     let root = tempfile::tempdir().expect("temporary root");
     let mut request = request(root.path(), &["emit", "no-tree"]);
@@ -384,7 +384,7 @@ fn tc_176_output_tree_absent_after_execution_fails_only_when_required() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_completed_result_retains_evidence_and_output_snapshot() {
     let root = tempfile::tempdir().expect("temporary root must be available");
     fs::write(root.path().join("input.txt"), b"accepted").expect("input fixture");
@@ -460,7 +460,7 @@ fn declared_output_request(
 }
 
 #[test]
-#[trace("TC-124", "FR-019-AC-3")]
+#[trace("FR-019-AC-3")]
 fn tc_124_rejected_exit_does_not_expose_written_output_artifact() {
     let root = tempfile::tempdir().expect("temporary root");
     let request = declared_output_request(root.path(), &["write-exit", "report.json", "7"], true);
@@ -490,7 +490,7 @@ fn tc_124_rejected_exit_does_not_expose_written_output_artifact() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_stale_declared_output_is_removed_and_not_observed() {
     let root = tempfile::tempdir().expect("temporary root");
     fs::write(root.path().join("report.json"), b"stale").expect("stale output");
@@ -510,7 +510,7 @@ fn tc_122_stale_declared_output_is_removed_and_not_observed() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_declared_output_written_by_producer_is_observed_with_its_bytes() {
     let root = tempfile::tempdir().expect("temporary root");
     fs::write(root.path().join("report.json"), b"stale").expect("stale output");
@@ -533,7 +533,7 @@ fn tc_122_declared_output_written_by_producer_is_observed_with_its_bytes() {
 }
 
 #[test]
-#[trace("TC-124", "FR-019-AC-3")]
+#[trace("FR-019-AC-3")]
 fn tc_124_symlinked_executable_path_is_unavailable_and_never_launched() {
     let root = tempfile::tempdir().expect("temporary root");
     let link = root.path().join("linked-producer");
@@ -550,7 +550,7 @@ fn tc_124_symlinked_executable_path_is_unavailable_and_never_launched() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_symlink_at_declared_output_is_removed_and_target_untouched() {
     let root = tempfile::tempdir().expect("temporary root");
     fs::write(root.path().join("target.txt"), b"keep").expect("link target");
@@ -577,7 +577,7 @@ fn tc_122_symlink_at_declared_output_is_removed_and_target_untouched() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_directory_at_declared_output_refuses_before_launch() {
     let root = tempfile::tempdir().expect("temporary root");
     fs::create_dir(root.path().join("report.json")).expect("directory at output path");
@@ -593,7 +593,7 @@ fn tc_122_directory_at_declared_output_refuses_before_launch() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_stale_nested_declared_output_is_removed_and_not_observed() {
     let root = tempfile::tempdir().expect("temporary root");
     fs::create_dir(root.path().join("target")).expect("output parent");
@@ -615,7 +615,7 @@ fn tc_122_stale_nested_declared_output_is_removed_and_not_observed() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_nested_declared_output_with_missing_parent_is_skipped() {
     let root = tempfile::tempdir().expect("temporary root");
     let mut request = declared_output_request(root.path(), &["emit", "no-write"], false);
@@ -633,7 +633,7 @@ fn tc_122_nested_declared_output_with_missing_parent_is_skipped() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_symlinked_parent_of_declared_output_refuses_before_launch() {
     let root = tempfile::tempdir().expect("temporary root");
     fs::create_dir(root.path().join("real")).expect("link target directory");
@@ -656,7 +656,7 @@ fn tc_122_symlinked_parent_of_declared_output_refuses_before_launch() {
 }
 
 #[test]
-#[trace("TC-122", "FR-019-AC-1")]
+#[trace("FR-019-AC-1")]
 fn tc_122_noncanonical_adapter_observation_has_no_canonical_bytes() {
     let root = tempfile::tempdir().expect("temporary root");
     let request = request(root.path(), &["emit", "accepted"]);
@@ -676,7 +676,7 @@ fn tc_122_noncanonical_adapter_observation_has_no_canonical_bytes() {
 }
 
 #[test]
-#[trace("TC-123", "FR-019-AC-2", "FR-019-CON-1")]
+#[trace("FR-019-AC-2", "FR-019-CON-1")]
 fn tc_123_invalid_and_mismatched_requests_refuse_without_launch() {
     let root = tempfile::tempdir().expect("temporary root");
     let marker = root.path().join("launched");
@@ -718,7 +718,7 @@ fn tc_123_invalid_and_mismatched_requests_refuse_without_launch() {
 }
 
 #[test]
-#[trace("TC-123", "FR-019-AC-2")]
+#[trace("FR-019-AC-2")]
 fn tc_123_declared_input_mutated_after_preflight_reads_as_verified_bytes() {
     let root = tempfile::tempdir().expect("temporary root");
     let controls = tempfile::tempdir().expect("control root");
@@ -751,7 +751,7 @@ fn tc_123_declared_input_mutated_after_preflight_reads_as_verified_bytes() {
 }
 
 #[test]
-#[trace("TC-123", "FR-019-AC-2")]
+#[trace("FR-019-AC-2")]
 fn tc_123_adapter_cancellation_concurrency_and_environment_bindings_are_closed() {
     let root = tempfile::tempdir().expect("temporary root");
     let request = request(root.path(), &["emit", "accepted"]);
@@ -799,7 +799,7 @@ fn tc_123_adapter_cancellation_concurrency_and_environment_bindings_are_closed()
 }
 
 #[test]
-#[trace("TC-124", "FR-019-AC-3")]
+#[trace("FR-019-AC-3")]
 fn tc_124_all_closed_states_are_distinct_canonical_and_retain_evidence() {
     let root = tempfile::tempdir().expect("temporary root");
     let adapter = adapter();
@@ -896,7 +896,7 @@ fn tc_124_all_closed_states_are_distinct_canonical_and_retain_evidence() {
 }
 
 #[test]
-#[trace("TC-125", "FR-019-AC-4")]
+#[trace("FR-019-AC-4")]
 fn tc_125_exact_input_stream_output_and_nonzero_exit_boundaries_are_enforced() {
     let root = tempfile::tempdir().expect("temporary root");
     fs::write(root.path().join("input"), b"x").expect("input fixture");
@@ -959,7 +959,7 @@ fn tc_125_exact_input_stream_output_and_nonzero_exit_boundaries_are_enforced() {
 }
 
 #[test]
-#[trace("TC-125", "FR-019-AC-4", "FR-019-CON-4")]
+#[trace("FR-019-AC-4", "FR-019-CON-4")]
 fn tc_125_cancellation_reaps_group_and_escape_mutant_fails_containment() {
     let root = tempfile::tempdir().expect("temporary root");
     let controls = tempfile::tempdir().expect("control root");
@@ -1039,7 +1039,7 @@ fn tc_125_cancellation_reaps_group_and_escape_mutant_fails_containment() {
 }
 
 #[test]
-#[trace("TC-125", "FR-019-AC-4", "FR-019-CON-4")]
+#[trace("FR-019-AC-4", "FR-019-CON-4")]
 fn tc_125_timeout_kills_observed_nested_process_group_and_joins_both_readers() {
     let root = tempfile::tempdir().expect("temporary root");
     let controls = tempfile::tempdir().expect("control root");
@@ -1129,7 +1129,7 @@ fn tc_125_timeout_kills_observed_nested_process_group_and_joins_both_readers() {
 }
 
 #[test]
-#[trace("TC-187", "FR-019-AC-13")]
+#[trace("FR-019-AC-13")]
 fn tc_187_producer_finds_its_own_path_sibling_and_reexecution_target() {
     let root = tempfile::tempdir().expect("temporary root must be available");
     let toolchain = tempfile::tempdir().expect("temporary toolchain must be available");
@@ -1165,7 +1165,7 @@ fn tc_187_producer_finds_its_own_path_sibling_and_reexecution_target() {
 }
 
 #[test]
-#[trace("TC-187", "FR-019-AC-13")]
+#[trace("FR-019-AC-13")]
 fn tc_187_script_producer_sees_its_pinned_path_as_dollar_zero() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1187,7 +1187,7 @@ fn tc_187_script_producer_sees_its_pinned_path_as_dollar_zero() {
 }
 
 #[test]
-#[trace("TC-128", "FR-019-AC-7")]
+#[trace("FR-019-AC-7")]
 fn tc_128_minimal_downstream_compiles_only_producer_execution_feature() {
     let consumer = tempfile::tempdir().expect("consumer root");
     fs::create_dir(consumer.path().join("src")).expect("consumer source directory");

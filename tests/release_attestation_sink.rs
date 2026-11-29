@@ -170,7 +170,7 @@ fn with_sink(
     run(&layer, &store, &log, &signer);
 }
 
-#[trace("TC-564", "FR-071-AC-1")]
+#[trace("FR-071-AC-1")]
 #[test]
 fn tc_564_public_release_record_contains_only_the_summary_facts() {
     with_sink(
@@ -226,7 +226,7 @@ fn tc_564_public_release_record_contains_only_the_summary_facts() {
     );
 }
 
-#[trace("TC-565", "FR-071-AC-2")]
+#[trace("FR-071-AC-2")]
 #[test]
 fn tc_565_private_linear_reference_refuses_before_public_signing() {
     let private_issue = Reference::linear_issue("SECRET-7").expect("private issue ref");
@@ -252,7 +252,7 @@ fn tc_565_private_linear_reference_refuses_before_public_signing() {
     );
 }
 
-#[trace("TC-566", "FR-071-AC-3")]
+#[trace("FR-071-AC-3")]
 #[test]
 fn tc_566_public_repository_refuses_the_private_store_before_any_write() {
     with_sink(
@@ -280,7 +280,7 @@ fn tc_566_public_repository_refuses_the_private_store_before_any_write() {
     );
 }
 
-#[trace("TC-567", "FR-071-AC-4")]
+#[trace("FR-071-AC-4")]
 #[test]
 fn tc_567_private_repository_uses_private_signing_and_never_the_public_log() {
     with_sink(
@@ -331,7 +331,7 @@ fn tc_567_private_repository_uses_private_signing_and_never_the_public_log() {
     );
 }
 
-#[trace("TC-568", "FR-071-AC-5")]
+#[trace("FR-071-AC-5")]
 #[test]
 fn tc_568_none_sink_refuses_for_both_visibility_values_without_calls() {
     for visibility in [Visibility::Public, Visibility::Private] {
@@ -361,7 +361,7 @@ fn tc_568_none_sink_refuses_for_both_visibility_values_without_calls() {
     }
 }
 
-#[trace("TC-569", "FR-071-AC-6")]
+#[trace("FR-071-AC-6")]
 #[test]
 fn tc_569_refused_release_retains_private_form_and_not_released_skips_the_sink() {
     let private_issue = Reference::linear_issue("SECRET-7").expect("private issue ref");

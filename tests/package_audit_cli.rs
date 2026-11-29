@@ -43,14 +43,10 @@ fn run(root: &Path) -> std::process::Output {
 
 #[test]
 #[trace(
-    "TC-014",
     "FR-003-AC-1",
-    "TC-015",
     "FR-003-AC-2",
-    "TC-040",
     "NFR-003-AC-1",
     "NFR-003-AC-2",
-    "TC-111",
     "FR-017-AC-3",
     "FR-017-CON-3"
 )]
@@ -86,7 +82,7 @@ fn tc_111_real_wheel_and_npm_archives_install_and_agree() {
 }
 
 #[test]
-#[trace("TC-015", "FR-003-AC-2")]
+#[trace("FR-003-AC-2")]
 fn tc_015_npm_contract_declares_the_audited_payloads() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let contract: NpmPackageContract = serde_json::from_slice(
@@ -111,7 +107,7 @@ fn tc_015_npm_contract_declares_the_audited_payloads() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_non_repository_root_fails_before_package_construction() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let output = run(&root);
@@ -125,7 +121,7 @@ fn tc_111_non_repository_root_fails_before_package_construction() {
 }
 
 #[test]
-#[trace("TC-112", "FR-017-AC-4", "FR-017-CON-2")]
+#[trace("FR-017-AC-4", "FR-017-CON-2")]
 fn tc_112_package_audit_make_target_is_exact_rust_dispatch() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let output = Command::new("make")
@@ -145,7 +141,7 @@ fn tc_112_package_audit_make_target_is_exact_rust_dispatch() {
 }
 
 #[test]
-#[trace("TC-019", "FR-003-AC-6", "TC-037", "FR-007-AC-3")]
+#[trace("FR-003-AC-6", "FR-007-AC-3")]
 fn tc_019_and_tc_037_installation_instructions_remain_distinct_and_ordered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("engineering_assurance/INSTALL.md"))

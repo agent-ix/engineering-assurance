@@ -48,7 +48,7 @@ convention:
    `Objective` and does not gain one now. A decision rule's verdict is
    therefore structurally unable to read the steering fields, whatever they
    contain -- including adversarial values such as `weight: 0` or
-   `budget: 0`. `FR-026-AC-4` / `TC-169` checks this directly: otherwise
+   `budget: 0`. `FR-026-AC-4` checks this directly: otherwise
    identical frontmatter documents carrying the smallest accepted, the
    largest finite, and no steering values are asserted to parse to the same
    decision rule and to reach the identical `DecisionRule::holds` verdict
