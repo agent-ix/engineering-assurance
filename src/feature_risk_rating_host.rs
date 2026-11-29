@@ -261,6 +261,7 @@ fn validate_workflow_request(request: &WorkflowRequest) -> Result<(), FeatureRis
     Ok(())
 }
 
+#[implements("FR-014-AC-3")]
 fn validate_draft_fields(request: &WorkflowRequest) -> Result<(), FeatureRiskRatingError> {
     let required = [
         ("rating_id", request.rating_id.as_deref()),
@@ -1080,6 +1081,7 @@ enum RelationState {
 
 /// The FRs that no `FeatureRiskRating` rates. This is a corpus-level relation, so
 /// it is read from `quire relations`; per-document validation never reports it.
+#[implements("FR-014-AC-3")]
 fn validation_unrated_features(
     repository: &Path,
     quire_executable: &Path,
