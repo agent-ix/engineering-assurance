@@ -469,7 +469,7 @@ fn read_signed_statement(
     Ok(ReadStatement { payload, bundle })
 }
 
-fn sha256_file(path: &Path) -> Result<String, ()> {
+pub(crate) fn sha256_file(path: &Path) -> Result<String, ()> {
     let args: [&OsStr; 2] = [OsStr::new("--"), path.as_os_str()];
     let output = process_host::run(
         OsStr::new("/usr/bin/sha256sum"),

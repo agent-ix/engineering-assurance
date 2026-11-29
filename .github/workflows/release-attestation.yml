@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          printf 'name=verified-release-inputs-%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" >> "$GITHUB_OUTPUT"
+          printf 'name=verified-release-inputs-%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
 
       - name: Check the triggering release tag
         shell: bash
@@ -193,34 +193,15 @@ jobs:
         run: |
           set -euo pipefail
           subject_path="$RUNNER_TEMP/release-artifact-subject.json"
-          python3 - "$subject_path" <<'PY'
-          import hashlib
-          import json
-          import os
-          import sys
-          from pathlib import Path
-
-          root = Path(os.environ["RELEASE_ARTIFACTS_DIR"])
-          subjects = []
-          for path in sorted(root.rglob("*")):
-              if path.is_symlink():
-                  raise SystemExit("release_artifact_subject_invalid")
-              if not path.is_file():
-                  continue
-              digest = hashlib.sha256()
-              with path.open("rb") as artifact:
-                  for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
-                      digest.update(chunk)
-              subjects.append({
-                  "name": path.relative_to(root).as_posix(),
-                  "digest": {"sha256": digest.hexdigest()},
-              })
-          if not subjects:
-              raise SystemExit("release_artifact_subject_invalid")
-          Path(sys.argv[1]).write_text(
-              json.dumps(subjects, separators=(",", ":")), encoding="utf-8"
-          )
-          PY
+          subject_request="$(jq -n \
+            --arg directory "$RELEASE_ARTIFACTS_DIR" \
+            --arg output_path "$subject_path" \
+            '{protocol:"engineering-assurance.artifact-subjects-request/v1",directory:$directory,output_path:$output_path}')"
+          subject_result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" artifact-subjects --request "$subject_request")"
+          if [[ "$(jq -r '.status // "unknown"' <<<"$subject_result")" != "written" ]]; then
+            echo "::error::release_artifact_subject_invalid"
+            exit 1
+          fi
 
           error_path="$RUNNER_TEMP/quoin-test-result.stderr"
           release_commit="$(git -C source rev-parse --verify "refs/tags/${INPUT_TAG}^{commit}")"
@@ -262,29 +243,14 @@ jobs:
             exit "$quoin_status"
           fi
 
-          if ! python3 - "$TEST_RESULT_OUTPUT" "$subject_path" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          try:
-              result = json.loads(Path(sys.argv[1]).read_bytes())
-              expected_subject = json.loads(Path(sys.argv[2]).read_bytes())
-          except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-              raise SystemExit(1)
-
-          statement_type = "https://in-toto.io/Statement/v1"
-          predicate_type = "https://in-toto.io/attestation/test-result/v0.1"
-          valid = (
-              isinstance(result, dict)
-              and result.get("_type") == statement_type
-              and result.get("predicateType") == predicate_type
-              and result.get("subject") == expected_subject
-              and isinstance(result.get("predicate"), dict)
-          )
-          raise SystemExit(0 if valid else 1)
-          PY
-          then
+          if ! jq -n -e \
+            --slurpfile result "$TEST_RESULT_OUTPUT" \
+            --slurpfile subject "$subject_path" \
+            '($result | length) == 1 and ($result[0]
+              | ._type == "https://in-toto.io/Statement/v1"
+              and .predicateType == "https://in-toto.io/attestation/test-result/v0.1"
+              and .subject == $subject[0]
+              and (.predicate | type) == "object")' > /dev/null; then
             echo "::error::test_result_export_invalid"
             exit 1
           fi
@@ -302,7 +268,21 @@ jobs:
           gh release download v1.57.1 \
             --repo anchore/syft \
             --pattern syft_1.57.1_linux_amd64.tar.gz \
+            --pattern syft_1.57.1_checksums.txt \
+            --pattern syft_1.57.1_checksums.txt.sigstore.json \
             --dir "$RUNNER_TEMP/syft"
+          request="$(jq -n \
+            --arg file_path "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt" \
+            --arg bundle_path "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt.sigstore.json" \
+            '{protocol:"engineering-assurance.blob-signature-verify-request/v1",file_path:$file_path,bundle_path:$bundle_path,repository:"anchore/syft",workflow_path:".github/workflows/release.yaml",ref:"refs/heads/main"}')"
+          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" blob-signature-verify --request "$request")"
+          if [[ "$(jq -r '.status // "unknown"' <<<"$result")" != "verified" ]]; then
+            echo "::error::syft_checksums_unverified"
+            exit 1
+          fi
+          (cd "$RUNNER_TEMP/syft" &&
+            awk '$2 == "syft_1.57.1_linux_amd64.tar.gz"' syft_1.57.1_checksums.txt |
+              sha256sum --check --strict --status)
           tar -xzf "$RUNNER_TEMP/syft/syft_1.57.1_linux_amd64.tar.gz" -C "$RUNNER_TEMP/syft" syft
 
       - name: Generate the Syft CycloneDX SBOM

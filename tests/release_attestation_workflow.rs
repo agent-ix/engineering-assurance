@@ -61,11 +61,13 @@ fn install_fake_provenance_verifier(runner_temp: &Path) {
     let tooling = runner_temp.join("ea-tooling");
     fs::create_dir_all(&tooling).expect("EA tooling directory");
     let verifier = tooling.join("engineering-assurance");
-    fs::write(
-        &verifier,
-        "#!/bin/bash\nset -euo pipefail\n[ \"$1\" = release-evidence-verify ]\n[ \"$2\" = --request ]\nrequest=$3\nbundle=$(jq -r .bundle_path <<<\"$request\")\noutput=$(jq -r .verified_bundle_path <<<\"$request\")\ncp -- \"$bundle\" \"$output\"\nprintf '%s\\n' '{\"protocol\":\"engineering-assurance.release-evidence-verify-result/v1\",\"status\":\"verified\"}'\n",
-    )
-    .expect("fake EA provenance verifier");
+    // The subject list comes from the real command; only provenance is faked.
+    let real = format!(
+        "#!/bin/bash\nset -euo pipefail\nif [ \"$1\" = artifact-subjects ]; then exec '{}' \"$@\"; fi\n",
+        env!("CARGO_BIN_EXE_engineering-assurance")
+    );
+    let fake = "[ \"$1\" = release-evidence-verify ]\n[ \"$2\" = --request ]\nrequest=$3\nbundle=$(jq -r .bundle_path <<<\"$request\")\noutput=$(jq -r .verified_bundle_path <<<\"$request\")\ncp -- \"$bundle\" \"$output\"\nprintf '%s\\n' '{\"protocol\":\"engineering-assurance.release-evidence-verify-result/v1\",\"status\":\"verified\"}'\n";
+    fs::write(&verifier, real + fake).expect("fake EA provenance verifier");
     let mut permissions = fs::metadata(&verifier)
         .expect("fake verifier metadata")
         .permissions();
@@ -147,13 +149,24 @@ fn signing_jobs_run_no_agent_or_repository_code() {
         !reusable_steps.is_empty(),
         "the reusable signing job is exercised"
     );
+    // Each run step here is executed with a closed command set by
+    // `summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary`.
+    let run_steps = reusable_steps
+        .iter()
+        .filter(|step| step["run"].is_string())
+        .map(|step| step["name"].as_str().expect("step name"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        run_steps,
+        [
+            "Download trusted Engineering Assurance tooling",
+            "Attest release verification summary"
+        ]
+    );
     for step in reusable_steps {
         if let Some(run) = step["run"].as_str() {
-            assert!(
-                run.contains("$RUNNER_TEMP/ea-tooling"),
-                "a signing step runs only the downloaded tooling"
-            );
-            for repository_code in ["./", "make ", "cargo ", "npm ", "git "] {
+            // What a closed command set cannot catch: paths and sourcing.
+            for repository_code in ["./", "/usr/", "/bin/", "source ", "eval "] {
                 assert!(
                     !run.contains(repository_code),
                     "signing steps do not run repository commands: {repository_code}"
@@ -793,7 +806,7 @@ fn assert_verify_job(workflow: &Value) {
         step["id"] == "attestation-artifact-name"
             && step["run"]
                 .as_str()
-                .is_some_and(|run| run.contains("secrets.token_hex(32)"))
+                .is_some_and(|run| run.contains("openssl rand -hex 32"))
     }));
     let tooling_download = verify_steps
         .iter()
@@ -1055,22 +1068,26 @@ fn summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary() 
     write_executable(
         &bin.join("gh"),
         &format!(
-            "#!/bin/sh\n[ \"$4\" = repos/fictional/product/attestations ] || exit 2\ncat > '{}'\n",
+            "#!/bin/sh\n[ \"$1 $2\" = 'release download' ] && exit 0\n[ \"$4\" = repos/fictional/product/attestations ] || exit 2\ncat > '{}'\n",
             uploaded.display()
         ),
     );
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
-        .expect("PATH joins");
+    // Only these commands exist, so a step that runs anything else fails.
+    link_commands(&bin, &["bash", "cat", "chmod", "jq", "mkdir"]);
+    let download = step_script(
+        &workflow,
+        "attest",
+        "Download trusted Engineering Assurance tooling",
+    );
 
-    let output = Command::new("bash")
-        .args([
-            "-euo",
-            "pipefail",
-            "-c",
-            summary["run"].as_str().expect("summary script"),
-        ])
-        .env("PATH", path)
+    let script = format!(
+        "{download}\n{}",
+        summary["run"].as_str().expect("summary script")
+    );
+    let output = Command::new("/bin/bash")
+        .args(["-euo", "pipefail", "-c", &script])
+        .env_clear()
+        .env("PATH", &bin)
         .env("RUNNER_TEMP", &runner_temp)
         .env("GITHUB_REPOSITORY", "fictional/product")
         .env("EA_TOOLING_TAG", "v1.0.0")
@@ -1101,4 +1118,76 @@ fn summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary() 
     let uploaded: Value =
         serde_json::from_slice(&fs::read(uploaded).expect("upload")).expect("upload JSON");
     assert_eq!(uploaded, serde_json::json!({"bundle": {"signed": true}}));
+}
+
+/// Make exactly the named host commands reachable through `bin`.
+fn link_commands(bin: &Path, names: &[&str]) {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for name in names {
+        let found = std::env::split_paths(&path)
+            .map(|directory| directory.join(name))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| panic!("{name} is on PATH"));
+        std::os::unix::fs::symlink(found, bin.join(name)).expect("link command");
+    }
+}
+
+#[cfg(unix)]
+#[trace("TC-1226", "FR-070-AC-11")]
+#[test]
+fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
+    let workflow = reusable_workflow();
+    let script = step_script(&workflow, "verify", "Install Syft");
+    let run = |signature: &str, listed_content: &str| {
+        let root = tempfile::tempdir().expect("workflow fixture root");
+        let runner_temp = root.path().join("runner-temp");
+        let bin = root.path().join("bin");
+        let published = root.path().join("published");
+        fs::create_dir_all(runner_temp.join("ea-tooling")).expect("tooling");
+        fs::create_dir_all(&bin).expect("fake commands");
+        fs::create_dir_all(&published).expect("published release");
+        fs::write(published.join("syft"), "fixture syft").expect("binary");
+        let shell = |script: &str| {
+            let status = Command::new("bash")
+                .args(["-euo", "pipefail", "-c", script])
+                .current_dir(&published)
+                .status()
+                .expect("fixture shell");
+            assert!(status.success(), "{script}");
+        };
+        // The checksum file is written over the listed content, so a different
+        // listing stands for a tarball that was replaced after signing.
+        shell("tar -czf syft_1.57.1_linux_amd64.tar.gz syft");
+        shell(&format!(
+            "printf '%s  syft_1.57.1_linux_amd64.tar.gz\\n' \"$({listed_content} | sha256sum | cut -d' ' -f1)\" > syft_1.57.1_checksums.txt"
+        ));
+        write_executable(
+            &bin.join("gh"),
+            &format!(
+                "#!/bin/sh\ncp '{0}'/syft_1.57.1_linux_amd64.tar.gz '{0}'/syft_1.57.1_checksums.txt \"$RUNNER_TEMP/syft/\"\n",
+                published.display()
+            ),
+        );
+        write_executable(
+            &runner_temp.join("ea-tooling/engineering-assurance"),
+            &format!(
+                "#!/bin/sh\n[ \"$1\" = blob-signature-verify ] || exit 2\nprintf '%s\\n' '{{\"status\":\"{signature}\"}}'\n"
+            ),
+        );
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
+            .expect("PATH joins");
+        let status = Command::new("bash")
+            .args(["-euo", "pipefail", "-c", &script])
+            .env("PATH", path)
+            .env("RUNNER_TEMP", &runner_temp)
+            .status()
+            .expect("run the production Syft install step");
+        (status.success(), runner_temp.join("syft/syft").exists())
+    };
+
+    let tarball = "cat syft_1.57.1_linux_amd64.tar.gz";
+    assert_eq!(run("verified", tarball), (true, true));
+    assert_eq!(run("verified", "echo other"), (false, false));
+    assert_eq!(run("refused", tarball), (false, false));
 }

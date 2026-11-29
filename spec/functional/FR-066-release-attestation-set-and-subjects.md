@@ -46,6 +46,7 @@ Out of scope: the signed tag and the release record ([FR-047](./FR-047-release-r
 - The release attestation workflow SHALL NOT write a statement of a predicate type outside the four.
 - The release attestation workflow SHALL NOT generate an SBOM with a tool other than Syft.
 - The release verifier SHALL NOT depend on the presence of any of the four statements to report `released`.
+- The release attestation workflow SHALL compute the artifact subject list with the `artifact-subjects` command, which names every file below the artifact directory by its relative path and refuses a symlink or an empty set.
 
 ## Acceptance Criteria
 
@@ -59,6 +60,7 @@ Out of scope: the signed tag and the release record ([FR-047](./FR-047-release-r
 | FR-066-AC-6 | No statement of the set contains the bytes of the snapshot file of the fixture release commit. | Test |
 | FR-066-AC-7 | Static inspection shows the reusable workflow has no build step and receives the artifact files only as a downloaded workflow artifact. | Inspection |
 | FR-066-AC-8 | For an in-toto statement with an artifact `sha256` subject, verification with the matching expected digest yields `verified`; verification with a different expected digest yields `wrong_subject`. | Test |
+| FR-066-AC-9 | The subject list of a directory holds every file by relative path with its SHA-256; a symlink or an empty directory is refused. | Test |
 
 ## Dependencies
 

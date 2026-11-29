@@ -3,7 +3,7 @@
 
 //! FR-014: every capability feature compiles alone with default features off.
 //!
-//! Needs `make` and `python3` on `PATH` (the Makefile derives the list with
+//! Needs `make` and `jq` on `PATH` (the Makefile derives the list with
 //! the latter). Covers `--lib` only, as `make rust-features` does.
 
 use std::{
