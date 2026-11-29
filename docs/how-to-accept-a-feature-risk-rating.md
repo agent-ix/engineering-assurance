@@ -76,7 +76,9 @@ the choice and sign the commit.
      -m "Signed-off-meaning: feature-risk-rating-accepted"
    ```
 
-4. Check the acceptance against the keys you trust:
+4. Check the acceptance against the keys you trust. This example builds the list
+   from a local key file; a verifier should take the keys from its own trusted
+   `allowed_signers` list, never one the signer supplies.
 
    ```sh
    mkdir -p build

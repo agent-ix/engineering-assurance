@@ -35,6 +35,9 @@ printf 'alice@example.test %s\n' "$(cat "$HOME/.ssh/release.pub")" \
   > build/allowed_signers
 ```
 
+This example builds the list from a local key file. A verifier should take the
+keys from its own trusted `allowed_signers` list, never one the signer supplies.
+
 ## Verify a commit
 
 ```sh

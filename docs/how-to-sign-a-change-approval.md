@@ -58,6 +58,9 @@ sign.
      > build/allowed_signers
    ```
 
+   This example builds the list from your own key. A verifier should take the
+   keys from its own trusted `allowed_signers` list, never one the signer supplies.
+
 4. Verify the tag against the record:
 
    ```sh
