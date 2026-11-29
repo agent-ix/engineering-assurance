@@ -2,7 +2,6 @@
 type: how-to
 title: Regulated assurance path
 description: Record a human-owned assurance decision with the public baseline toolchain.
-tool_version: 0.11.1
 ---
 
 # Regulated assurance path
@@ -17,8 +16,7 @@ Baseline and signed Release. Quoin and Quire provide safety records, reports,
 dossier documents, and exports.
 
 The public baseline uses Git, GitHub rulesets and attestations, public Sigstore,
-and stock `ssh-keygen`. Customer-specific integration, licensed content packs,
-and a licensed validation package are outside this repository's baseline.
+and stock `ssh-keygen`.
 
 Engineering Assurance records and verifies inputs. People assign safety
 classes and decide risk acceptance, evidence sufficiency, and release approval.
