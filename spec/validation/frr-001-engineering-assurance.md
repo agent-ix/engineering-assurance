@@ -90,6 +90,8 @@ relationships:
     type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-091"
     type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-092"
+    type: rates_feature
 ---
 # Engineering Assurance proposed high process-risk supplier assessment
 
@@ -144,6 +146,7 @@ The listed features can affect whether engineering evidence is complete, correct
 | FR-086 | approval verification/trail can report the wrong gesture as the signer's evidenced action. |
 | FR-090 | rating verification can accept a proposed record as a human-accepted decision. |
 | FR-091 | a modified source, checksum, license, owner, purpose, or consumer entry can permit an unreviewed test binary to produce evidence treated as valid. |
+| FR-092 | execution-observation verification can report an unsigned, foreign or altered execution record as one a named run signed. |
 
 ## Assurance activities
 
@@ -188,3 +191,4 @@ The listed features can affect whether engineering evidence is complete, correct
 | Verify a tag signed by a software key and assert gesture evidenced none; compare bytes passed to stand-in ssh-keygen with the original armored signature block and inspect for no signature-block rewriting. | FR-084-AC-1–10 |
 | Create tags with and without gesture under a pseudo-terminal; assert process-group/terminal behavior, exact message trailers and result fields, and that signer cancellation/failure writes no tag. | FR-085-AC-1–13 |
 | Verify software-key and declared-gesture tags through both commands; compare declared/evidenced fields and assert status is identical with and without the gesture declaration. | FR-086-AC-1–8 |
+| Verify observation bundles under a stand-in verifier; vary signer workflow, ref, predicate type and subject list, and assert only the exact signed record from a listed observer is verified and a refusal carries one reason alone. | FR-092-AC-1–4 |
