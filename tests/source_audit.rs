@@ -347,6 +347,11 @@ impl<'ast> Visit<'ast> for SignatureVerifierAudit {
         if segments.ends_with(&["SignatureFormat".to_owned(), "Cms".to_owned()]) {
             self.cms_branch_functions.insert(self.function().to_owned());
         }
+        // Path form (`Self::gitsign_run(..)`, or the function taken as a
+        // value); `visit_expr_method_call` covers the `.gitsign_run(..)` form.
+        if let Some(last) = segments.last() {
+            self.record_gitsign_use(last);
+        }
         if let Some(root) = segments.first() {
             self.add_external_root(root.clone());
         }
@@ -392,16 +397,20 @@ impl<'ast> Visit<'ast> for SignatureVerifierAudit {
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        match call.method.to_string().as_str() {
-            "gitsign_verdict" => self.gitsign_verdict_calls.push(self.function().to_owned()),
-            "gitsign_run" => self.gitsign_run_calls.push(self.function().to_owned()),
-            _ => {}
-        }
+        self.record_gitsign_use(&call.method.to_string());
         syn::visit::visit_expr_method_call(self, call);
     }
 }
 
 impl SignatureVerifierAudit {
+    fn record_gitsign_use(&mut self, name: &str) {
+        match name {
+            "gitsign_verdict" => self.gitsign_verdict_calls.push(self.function().to_owned()),
+            "gitsign_run" => self.gitsign_run_calls.push(self.function().to_owned()),
+            _ => {}
+        }
+    }
+
     fn inspect_use_tree(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
         match tree {
             UseTree::Path(path) => {
