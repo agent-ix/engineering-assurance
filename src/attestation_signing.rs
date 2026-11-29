@@ -809,9 +809,10 @@ impl SigstoreBundleVerifier {
 /// What the delegated verifier binds the bundle's signature to.
 ///
 /// A message signature covers the payload bytes themselves. A DSSE envelope
-/// carries its own payload, so the caller's bytes must be that payload; the
-/// delegated verifier then requires one of the statement's own subject digests,
-/// never a digest of the statement.
+/// carries its own payload, so the caller's bytes must be that payload. The
+/// delegated verifier then asks for a subject digest of that same statement,
+/// which binds nothing outside it: checking that the subjects are the ones
+/// expected is the caller's job.
 #[implements("FR-064-AC-1")]
 fn signed_artifact<'a>(
     payload: &'a [u8],
@@ -2188,6 +2189,60 @@ mod tests {
                 SigningFailure::AmbientOidcUnavailable,
                 SigningFailure::AmbientOidcUnavailable,
             ]
+        );
+    }
+
+    fn unsigned_bundle(content: (&str, Value)) -> sigstore_types::Bundle {
+        let mut bundle = serde_json::json!({
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "verificationMaterial": {"certificate": {"rawBytes": "AA=="}, "tlogEntries": []},
+        });
+        bundle[content.0] = content.1;
+        sigstore_types::Bundle::from_json(&bundle.to_string()).expect("bundle parses")
+    }
+
+    fn envelope_over(payload: &[u8]) -> sigstore_types::Bundle {
+        unsigned_bundle((
+            "dsseEnvelope",
+            serde_json::json!({
+                "payloadType": "application/vnd.in-toto+json",
+                "payload": STANDARD.encode(payload),
+                "signatures": [{"sig": "AA=="}],
+            }),
+        ))
+    }
+
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn a_dsse_bundle_is_bound_through_its_payload_and_a_subject_digest() {
+        let with_digest = br#"{"subject":[{"digest":{"gitCommit":"abc","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}]}"#;
+        let bundle = envelope_over(with_digest);
+        assert!(signed_artifact(with_digest, &bundle).is_ok());
+        assert_eq!(
+            signed_artifact(b"other bytes", &bundle).err(),
+            Some(VerificationFailure::InvalidSignature)
+        );
+
+        let commit_only = br#"{"subject":[{"digest":{"gitCommit":"abc"}}]}"#;
+        assert_eq!(
+            signed_artifact(commit_only, &envelope_over(commit_only)).err(),
+            Some(VerificationFailure::InvalidStatement)
+        );
+    }
+
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn a_message_signature_bundle_is_bound_to_the_payload_bytes() {
+        let bundle = unsigned_bundle((
+            "messageSignature",
+            serde_json::json!({
+                "messageDigest": {"algorithm": "SHA2_256", "digest": STANDARD.encode([0_u8; 32])},
+                "signature": "AA==",
+            }),
+        ));
+        let artifact = signed_artifact(b"signed bytes", &bundle).expect("artifact");
+        assert!(
+            matches!(artifact, sigstore_types::Artifact::Blob(bytes) if bytes == b"signed bytes")
         );
     }
 
