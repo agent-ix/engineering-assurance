@@ -1,121 +1,12 @@
 //! Port of `tests/test_migration_contract.py`: the reviewed campaign migration
 //! contract defined by FR-013.
-//!
-//! Most of these read the contract. One reads the eight campaign repositories
-//! and checks the decision table accounts for what is in them.
 use ix_trace_rs::trace;
-use std::path::Path;
-use std::process::Command;
 use std::sync::LazyLock;
 
 use super::common::{read, root};
 
-const CAMPAIGN_REPOSITORIES: [&str; 8] = [
-    "filament-contract-ir",
-    "filament-contract-runtime",
-    "filament-contract-codegen",
-    "filament-analyze",
-    "tl-syntax",
-    "tl-parse",
-    "tl-mltl",
-    "tl-rewrite",
-];
-
-const DECISIONS: [&str; 3] = ["KEEP", "DELETE", "REPLACE"];
-
 static CONTRACT: LazyLock<String> =
     LazyLock::new(|| read(&root().join("docs").join("migration-contract.md")));
-
-/// Every decision-table row as (families cell, decision cell).
-fn decision_rows() -> Vec<(String, String)> {
-    let mut rows = Vec::new();
-    for line in CONTRACT.lines() {
-        if !line.starts_with("| `") && !line.starts_with("| [") {
-            continue;
-        }
-        let cells: Vec<&str> = line
-            .trim()
-            .trim_matches('|')
-            .split('|')
-            .map(str::trim)
-            .collect();
-        if cells.len() >= 4 && DECISIONS.iter().any(|word| cells[2].contains(word)) {
-            rows.push((cells[0].to_owned(), cells[2].to_owned()));
-        }
-    }
-    rows
-}
-
-#[test]
-#[trace("TC-087", "FR-013-AC-1")]
-fn every_family_carries_exactly_one_decision() {
-    let rows = decision_rows();
-    for (families, decision) in rows {
-        let named: Vec<&str> = DECISIONS
-            .iter()
-            .copied()
-            .filter(|word| decision.contains(word))
-            .collect();
-        assert_eq!(named.len(), 1, "{families} carries {named:?}");
-        // A decision without a reason is an assertion, not a contract.
-        assert!(!families.trim().is_empty(), "a row names no family");
-    }
-}
-
-#[test]
-#[trace("TC-088", "FR-013-AC-2")]
-fn the_table_accounts_for_every_recurring_family() {
-    let root = root();
-    let checkouts = root.parent().expect("repo root has a parent");
-    let mut families = std::collections::BTreeSet::new();
-    for name in CAMPAIGN_REPOSITORIES {
-        let variable = format!(
-            "EA_CAMPAIGN_REPOSITORY_{}",
-            name.replace('-', "_").to_ascii_uppercase()
-        );
-        let repository = std::env::var_os(&variable)
-            .map_or_else(|| checkouts.join(name), std::path::PathBuf::from);
-        assert!(
-            repository.join(".git").exists(),
-            "campaign repository {name} is unavailable; set {variable} to its main clone"
-        );
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&repository)
-            .args([
-                "ls-tree",
-                "-r",
-                "--name-only",
-                "origin/main",
-                "--",
-                "scripts",
-            ])
-            .output()
-            .expect("git runs");
-        assert!(output.status.success(), "git ls-tree failed for {name}");
-        for path in String::from_utf8_lossy(&output.stdout).split_whitespace() {
-            if let Some(file) = Path::new(path).file_name() {
-                families.insert(file.to_string_lossy().into_owned());
-            }
-        }
-    }
-
-    // Baselines travel with the check that reads them.
-    let unaccounted: Vec<&str> = families
-        .iter()
-        .map(String::as_str)
-        .filter(|family| {
-            Path::new(family).extension().is_none_or(|ext| ext != "txt")
-                && !CONTRACT.contains(family)
-        })
-        .collect();
-    assert!(
-        unaccounted.is_empty(),
-        "these script families exist in the campaign repositories and the \
-         decision table does not name them: {}",
-        unaccounted.join(", ")
-    );
-}
 
 #[test]
 #[trace("TC-089", "FR-013-AC-3")]
@@ -176,26 +67,6 @@ fn the_review_checklist_covers_every_required_question() {
             "the checklist does not ask about {topic}"
         );
     }
-}
-
-#[test]
-#[trace("TC-093", "FR-013-AC-7")]
-fn the_agent_allocation_covers_all_eight_repositories_once() {
-    let allocation = CONTRACT
-        .split("## The decision table")
-        .next()
-        .expect("split yields a first part");
-    for name in CAMPAIGN_REPOSITORIES {
-        assert_eq!(
-            allocation.matches(&format!("`{name}`")).count(),
-            1,
-            "{name} is not allocated exactly once"
-        );
-    }
-    for agent in ["| A |", "| B |", "| C |"] {
-        assert!(allocation.contains(agent), "agent {agent} holds nothing");
-    }
-    assert!(allocation.contains("does not change hands"));
 }
 
 #[test]

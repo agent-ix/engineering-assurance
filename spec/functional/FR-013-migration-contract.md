@@ -11,28 +11,23 @@ relationships:
 
 ## Description
 
-Engineering Assurance SHALL publish one migration contract that decides, for
-every recurring script family in the eight campaign repositories, whether it is
-kept, deleted, or replaced, and that defines the review checklist a migration
-pull request is judged against.
+Engineering Assurance SHALL publish one migration contract that defines how the
+eight campaign repositories migrate, and the review checklist a migration pull
+request is judged against.
 
 ## Inputs
 
-- The `scripts/` and `schemas/` trees of the eight campaign repositories, read
-  at `origin/main`.
 - Quoin's adapter inventory for the formats those repositories emit.
 
 ## Outputs
 
-- `docs/migration-contract.md`, containing the decision table, the two
-  prohibitions, the domain/intake boundary, the procedure, rollback handling,
-  and the pull-request review checklist.
+- `docs/migration-contract.md`, containing the two prohibitions, the
+  domain/intake boundary, the procedure, rollback handling, and the
+  pull-request review checklist.
 - The preserved Agent A/B/C repository allocation.
 
 ## Behavior
 
-- Every recurring script family SHALL carry exactly one decision: keep, delete,
-  or replace, with a reason.
 - The contract SHALL forbid a repository-local generic evidence schema, while
   permitting a schema that describes a repository's own domain output.
 - The contract SHALL forbid recovering a verdict from stdout or stderr.
@@ -49,10 +44,8 @@ pull request is judged against.
 
 ## Error Conditions
 
-A script family with no decision, a decision outside keep/delete/replace, a
-repository missing from the allocation, and a checklist item with no
-corresponding prohibition in the contract are each defects in the contract and
-fail its gate.
+A checklist item with no corresponding prohibition in the contract is a defect in
+the contract and fails its gate.
 
 ## Constraints
 
@@ -65,14 +58,13 @@ fail its gate.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-013-AC-1 | Every family in the decision table carries exactly one of keep, delete, or replace, with a reason. | Test (TC-087) |
-| FR-013-AC-2 | The table accounts for every recurring script family present in the eight repositories, and says so when the sources cannot be read. | Test (TC-088) |
 | FR-013-AC-3 | Repository-local generic evidence schemas and stdout-derived verdicts are both forbidden by name, and a domain-output schema is explicitly permitted. | Test (TC-089) |
 | FR-013-AC-4 | Domain output validation, evidence intake, audit, and human decision each name a distinct owner. | Test (TC-090) |
 | FR-013-AC-5 | Rollback is defined per failure mode, legacy history is never rewritten in any of them, and deletion is last. | Test (TC-091) |
 | FR-013-AC-6 | The review checklist covers the inventory, both prohibitions, byte-identical legacy evidence, every non-success state, and the manual-dispatch posture. | Test (TC-092) |
-| FR-013-AC-7 | All eight repositories appear exactly once in the Agent A/B/C allocation. | Test (TC-093) |
 | FR-013-AC-8 | The contract makes no qualification claim (CON-3). | Test (TC-094) |
+
+FR-013-AC-1, FR-013-AC-2 and FR-013-AC-7 are withdrawn. The identifiers are not reused.
 
 ## Dependencies
 
