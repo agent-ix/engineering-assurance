@@ -15,6 +15,15 @@ Record approvals against the head commit and merge result reported by the pull r
 
 Load the role policy, submitted reviews, account types, and approver names from the approval source. Prepare a statement signer, record sink, and record IDs.
 
+The writer and record sink are Rust library modules behind Cargo features, and the `engineering-assurance` release binary does not expose them to your code. Depend on the library at the release tag with the `full` feature, which includes `approval-gate` and `record-sink`:
+
+```toml
+[dependencies]
+engineering-assurance = { git = "https://github.com/agent-ix/engineering-assurance", tag = "v0.11.1", features = ["full"] }
+```
+
+`full` also turns on `serde_json/arbitrary_precision` for your whole build.
+
 ## Steps
 
 1. Read the pull request lifecycle state from the source. Use `PullRequestState::Open` while it is open and `PullRequestState::Closed` when it closed without merging.
