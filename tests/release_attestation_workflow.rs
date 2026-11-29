@@ -106,6 +106,7 @@ fn install_fake_release_role_tool(runner_temp: &Path, bin_dir: &Path, capture: &
 
 #[trace("TC-559", "TC-622", "FR-070-AC-3", "NFR-011-AC-1", "NFR-011-AC-2")]
 #[test]
+#[trace("NFR-011-M-2")]
 fn signing_jobs_run_no_agent_or_repository_code() {
     let reusable = reusable_workflow();
     let signing_jobs = [(&reusable["jobs"]["attest"], "reusable workflow")];
@@ -170,6 +171,7 @@ fn signing_jobs_run_no_agent_or_repository_code() {
 
 #[trace("TC-623", "NFR-011-AC-3")]
 #[test]
+#[trace("NFR-011-M-3")]
 fn signing_jobs_use_the_github_workflow_identity() {
     let workflow = reusable_workflow();
     let job = &workflow["jobs"]["attest"];
