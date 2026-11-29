@@ -1,4 +1,4 @@
-.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
+.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration gitsign-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
 
 EVAL_AGENT ?= codex
 EVAL_RUN ?= canary
@@ -11,17 +11,26 @@ EVAL_AGGREGATE_REPORT ?=
 EVAL_WORKSPACE_ROOT ?=
 MANIFEST_SCHEMA_ROOT ?=
 MANIFEST_REGISTRY_ROOT ?=
-PYTHON ?= python3
 QUIRE ?= quire
 QUIRE_MODULE_ARGS ?=
 CARGO ?= cargo
-LOCKED_BUILD ?= locked-build.sh
+# Optional build wrapper, run as `$(LOCKED_BUILD) <target-dir> cargo ...`.
+LOCKED_BUILD ?=
+real_tool_cargo_test = $(if $(LOCKED_BUILD),$(LOCKED_BUILD) "$(1)") $(CARGO) test --locked --features full,real-tool-tests -j 4
 
+# Every real external-tool lane; each runs even when another fails. A missing
+# tool or input fails its lane. Syft needs EA_TEST_SYFT; OSV-Scanner needs
+# EA_TEST_OSV_SCANNER and EA_TEST_OSV_DB; gitsign needs v0.18.0 on PATH and the
+# FR_040_LIVE_* and FR_041_LIVE_* inputs.
 real-tool-test:
-	LOCKED_BUILD="$(LOCKED_BUILD)" LOCKED_BUILD_DEFAULT="$(if $(filter file,$(origin LOCKED_BUILD)),1,0)" CARGO="$(CARGO)" python3 scripts/real_tool_test.py
+	$(MAKE) -k syft-integration osv-scanner-integration gitsign-integration
 
-lint:
-	$(PYTHON) -m ruff check .
+gitsign-integration:
+	$(call real_tool_cargo_test,$(CURDIR)/target) --no-fail-fast \
+		--test signature_verify_gitsign --test approval_verify_gitsign \
+		-- --include-ignored --test-threads=4
+
+lint: rust-format rust-clippy
 
 content-rights-tree:
 	CARGO_BUILD_JOBS=2 cargo run --locked --quiet --features full -- content-rights-tree --root .
@@ -52,7 +61,7 @@ syft-preflight:
 	echo "Syft integration preflight accepted $$version"
 
 syft-integration: syft-preflight
-	$(LOCKED_BUILD) "$(CURDIR)/target/syft-integration" $(CARGO) test --locked --features full,real-tool-tests -j 4 --test syft_producer_cli -- --test-threads=4
+	$(call real_tool_cargo_test,$(CURDIR)/target/syft-integration) --test syft_producer_cli -- --test-threads=4
 
 osv-scanner-integration:
 	@case "$$EA_TEST_OSV_SCANNER" in /*) test -f "$$EA_TEST_OSV_SCANNER" && test -x "$$EA_TEST_OSV_SCANNER" ;; *) false ;; esac || { \
@@ -69,7 +78,7 @@ osv-scanner-integration:
 		echo "EA_TEST_OSV_DB must contain osv-scalibr/<ecosystem>/all.zip" >&2; \
 		exit 2; \
 	}
-	$(LOCKED_BUILD) "$(CURDIR)/target" $(CARGO) test --locked --features full,real-tool-tests -j 4 --test osv_scanner_producer_cli -- --test-threads=4
+	$(call real_tool_cargo_test,$(CURDIR)/target) --test osv_scanner_producer_cli -- --test-threads=4
 
 converter-integration:
 	@case "$$EA_TEST_PANDOC" in /*) test -x "$$EA_TEST_PANDOC" ;; *) false ;; esac || { \
