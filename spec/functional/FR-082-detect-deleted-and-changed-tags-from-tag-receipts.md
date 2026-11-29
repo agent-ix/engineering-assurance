@@ -82,7 +82,8 @@ commands (they write nothing; the evidence is the receipt set CI wrote).
 
 - The tag comparison SHALL list a `missing_tag` with reason `tag_absent` for each verified receipt whose `refs/tags/<name>` does not exist.
 - The tag comparison SHALL list a `missing_tag` with reason `tag_changed` and `current_object` for each verified receipt whose ref names a different object id.
-- The tag comparison SHALL pass a receipt whose ref names the receipted object id.
+- The tag comparison SHALL pass a receipt whose ref names the receipted object id and whose subject `sha256` equals the SHA-256 of the raw bytes of that live object.
+- The tag comparison SHALL list a `missing_tag` with reason `tag_changed` for a receipt whose ref names the receipted object id with a different SHA-256.
 - The tag comparison SHALL judge each receipt on its own object id.
 - The tag comparison SHALL NOT drop an earlier receipt because a later receipt exists for the same ref.
 - The tag comparison SHALL list a receipt that does not verify as `invalid_receipt` with its reason.
@@ -90,9 +91,9 @@ commands (they write nothing; the evidence is the receipt set CI wrote).
 - An `invalid_receipt` finding SHALL NOT carry a ref or tag name because the candidate content is untrusted.
 - The commands SHALL read and verify stored tag receipt notes only when the receipt policy contains `tag_receipts`.
 - The tag comparison SHALL NOT judge a receipt that does not verify as missing.
-- The tag comparison SHALL list each current tag that starts with a policy prefix and has no verified receipt for its current object id as `tag_no_receipt`.
+- The tag comparison SHALL list each current tag that starts with a policy prefix and has no verified receipt for its current object id and digest as `tag_no_receipt`.
 - The tag comparison SHALL read an absent notes ref as an empty receipt set.
-- The tag comparison SHALL be a pure function of the verified receipts, the current tag set and the `tag_receipts` policy member, with no I/O.
+- The tag comparison SHALL be a pure function of the verified receipts, the current tag set, the digests of the live objects the receipts name and the `tag_receipts` policy member, with no I/O.
 - The tag comparison SHALL report a `missing_tag` or `tag_no_receipt` finding that an `accepted_tags` entry matches on `ref` and `tag_object` with the status `accepted`, `finding`, the entry's `accepted_by` and `accepted_reason`.
 - The tag comparison SHALL NOT accept an `invalid_receipt`.
 - The tag comparison SHALL NOT match a null `tag_object` to any finding other than `tag_absent`.
@@ -120,6 +121,7 @@ commands (they write nothing; the evidence is the receipt set CI wrote).
 | FR-082-AC-11 | A `receipt-missing` result gives every finding `kind`, so a tag `invalid_receipt` has `kind` `tag` and a commit `invalid_receipt` has `kind` `change`, and a tag finding holds the members listed in the description. | Test |
 | FR-082-AC-13 | An `invalid_receipt` tag finding carries the note commit and reason. | Test |
 | FR-082-AC-14 | An `invalid_receipt` tag finding omits `ref` and tag name; verified `missing_tag` and `tag_no_receipt` findings continue to carry their refs. | Test |
+| FR-082-AC-15 | A verified receipt for the live tag object whose `sha256` is not the SHA-256 of that object lists `missing_tag` with reason `tag_changed`; one with the right digest lists nothing. | Test |
 
 ## Dependencies
 

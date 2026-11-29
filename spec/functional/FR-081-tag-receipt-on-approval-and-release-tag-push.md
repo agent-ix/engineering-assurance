@@ -62,7 +62,9 @@ scheme `https`, host `schemas.agent-ix.ai` and path `/attestation/tag-receipt/v1
 no document needs to be hosted there. It has one subject: `name` equal to the full ref name `refs/tags/<tag>` and
 `digest` with exactly two members: `gitTag`, the id of the tag object the ref named when pushed (for a lightweight tag
 that is the commit id), and `sha256`, the SHA-256 of the raw bytes of that object, which the delegated verifier binds
-and which a reader does not recompute because a moved tag can leave the object unreadable. The predicate has exactly these members: `repository` (exact `owner/name`), `ref` (equal to the
+and which [FR-082](./FR-082-detect-deleted-and-changed-tags-from-tag-receipts.md) compares with the live object when the ref
+still names it (a deleted tag may leave no object to read).
+The predicate has exactly these members: `repository` (exact `owner/name`), `ref` (equal to the
 subject name), `tag_object` (equal to the `gitTag` digest), `commit` (the id the tag peels to, which is the commit
 that carries the note), `pushed_at` (the platform's push time as a UTC instant, taken from the trigger context and
 never from a tagger, author or committer date), `trailers_readable` (boolean) and `record_ids`. `record_ids` is the

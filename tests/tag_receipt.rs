@@ -14,7 +14,7 @@ use engineering_assurance::attestation_signing::{
 use engineering_assurance::tag_receipt::{
     Candidate, FindingStatus, InvalidReason, InvalidReceipt, Judged, MissingTagReason, NoteUpdate,
     RecordTrailers, SignerSet, TagFinding, TagReceipt, TagReceiptError, TagReceiptPolicy,
-    TagReceiptStatement, add_entry, compare, is_receipted, note_lines, verify_line,
+    TagReceiptStatement, add_entry, is_receipted, note_lines, verify_line,
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
@@ -165,6 +165,7 @@ fn receipt(name: &str, object: char, commit: char, record_ids: &[&str]) -> TagRe
     TagReceipt {
         reference: format!("refs/tags/{name}"),
         tag_object: id(object),
+        object_sha256: "e".repeat(64),
         commit: id(commit),
         pushed_at: "2026-11-20T10:00:00Z".to_owned(),
         trailers_readable: true,
@@ -183,6 +184,23 @@ fn tags(entries: &[(&str, char)]) -> BTreeMap<String, String> {
     entries
         .iter()
         .map(|(name, object)| (format!("refs/tags/{name}"), id(*object)))
+        .collect()
+}
+
+/// The comparison with every fixture object live under the fixture digest.
+fn compare(
+    candidates: &[Candidate],
+    current: &BTreeMap<String, String>,
+    policy: &TagReceiptPolicy,
+) -> Vec<Judged> {
+    engineering_assurance::tag_receipt::compare(candidates, current, &live(), policy)
+}
+
+/// The live digests that match every fixture receipt.
+fn live() -> BTreeMap<String, String> {
+    ['a', 'b', 'c']
+        .into_iter()
+        .map(|object| (id(object), "e".repeat(64)))
         .collect()
 }
 
@@ -599,8 +617,18 @@ fn a_prefix_tag_without_a_receipt_for_its_current_object_is_unreceipted() {
     // A tag that gains its receipt is not listed.
     let receipted = [Candidate::Verified(receipt("approve-1", 'a', 'c', &[]))];
     assert_eq!(compare(&receipted, &current, &policy).len(), 1);
-    assert!(is_receipted(&receipted, "refs/tags/approve-1", &id('a')));
-    assert!(!is_receipted(&receipted, "refs/tags/approve-1", &id('b')));
+    assert!(is_receipted(
+        &receipted,
+        "refs/tags/approve-1",
+        &id('a'),
+        &live()
+    ));
+    assert!(!is_receipted(
+        &receipted,
+        "refs/tags/approve-1",
+        &id('b'),
+        &live()
+    ));
 }
 
 #[test]
@@ -681,4 +709,35 @@ fn the_comparison_reads_no_attestation_and_no_attestation_reader_reads_a_receipt
         assert!(!source.contains("tag_receipt"), "{name}");
         assert!(!source.contains("assurance-tag-receipts"), "{name}");
     }
+}
+
+#[test]
+#[trace("FR-082-AC-15")]
+fn a_receipt_whose_digest_is_not_the_live_object_digest_reports_a_changed_tag() {
+    let policy = policy(&json!([]));
+    let current = tags(&[("approve-1", 'a')]);
+    let mut wrong = receipt("approve-1", 'a', 'c', &[]);
+    wrong.object_sha256 = "f".repeat(64);
+    let judged = compare(&[Candidate::Verified(wrong.clone())], &current, &policy);
+    assert!(matches!(
+        &judged[0].finding,
+        TagFinding::MissingTag { reason: MissingTagReason::TagChanged, current_object: Some(object), .. }
+            if *object == id('a')
+    ));
+    assert!(judged[0].is_open());
+    assert!(!is_receipted(
+        &[Candidate::Verified(wrong)],
+        "refs/tags/approve-1",
+        &id('a'),
+        &live()
+    ));
+    // A live object with no reported digest is not receipted either.
+    let right = [Candidate::Verified(receipt("approve-1", 'a', 'c', &[]))];
+    assert!(!is_receipted(
+        &right,
+        "refs/tags/approve-1",
+        &id('a'),
+        &BTreeMap::new()
+    ));
+    assert_eq!(compare(&right, &current, &policy), [] as [Judged; 0]);
 }

@@ -399,6 +399,8 @@ pub struct TagReceipt {
     pub reference: String,
     /// The tag object id the ref named when pushed.
     pub tag_object: String,
+    /// The SHA-256 of the raw bytes of that object, as signed.
+    pub object_sha256: String,
     /// The commit that carries the note.
     pub commit: String,
     /// The platform's push time.
@@ -526,9 +528,14 @@ pub fn verify_line(line: Option<&Value>, commit: &str, sets: &[SignerSet<'_>]) -
     {
         return invalid(InvalidReason::WrongSubject);
     }
+    // `is_schema_valid` required the member.
+    let Some(object_sha256) = subject.digest.get("sha256").cloned() else {
+        return invalid(InvalidReason::PredicateInvalid);
+    };
     Candidate::Verified(TagReceipt {
         reference: predicate.reference,
         tag_object: predicate.tag_object,
+        object_sha256,
         commit: predicate.commit,
         pushed_at: predicate.pushed_at,
         trailers_readable: predicate.trailers_readable,
@@ -691,17 +698,36 @@ impl Judged {
     }
 }
 
-/// Whether a verified receipt names `reference` at exactly `object`.
+/// Whether a verified receipt names `reference` at exactly `object` and signed
+/// the digest of that live object, as `object_digests` (object id to the
+/// SHA-256 of its raw bytes) reports it.
 #[must_use]
-pub fn is_receipted(candidates: &[Candidate], reference: &str, object: &str) -> bool {
+pub fn is_receipted(
+    candidates: &[Candidate],
+    reference: &str,
+    object: &str,
+    object_digests: &BTreeMap<String, String>,
+) -> bool {
     candidates.iter().any(|candidate| {
         matches!(candidate, Candidate::Verified(receipt)
-            if receipt.reference == reference && receipt.tag_object == object)
+            if receipt.reference == reference && receipt.tag_object == object
+                && is_live_object(receipt, object, object_digests))
     })
 }
 
+/// Whether `object` is the object the receipt signed: the same id and the same
+/// SHA-256 over its bytes. An object with no reported digest is not.
+fn is_live_object(
+    receipt: &TagReceipt,
+    object: &str,
+    object_digests: &BTreeMap<String, String>,
+) -> bool {
+    receipt.tag_object == object && object_digests.get(object) == Some(&receipt.object_sha256)
+}
+
 /// The one comparison of FR-082, a pure function of the candidate receipts,
-/// the current tag set (full ref name to object id) and the policy.
+/// the current tag set (full ref name to object id), the digests of the live
+/// objects the receipts name and the policy.
 ///
 /// Each receipt is judged on its own object id. A receipt that does not
 /// verify is listed and never judged missing. The findings are in a fixed
@@ -710,6 +736,7 @@ pub fn is_receipted(candidates: &[Candidate], reference: &str, object: &str) -> 
 pub fn compare(
     candidates: &[Candidate],
     current_tags: &BTreeMap<String, String>,
+    object_digests: &BTreeMap<String, String>,
     policy: &TagReceiptPolicy,
 ) -> Vec<Judged> {
     let mut judged = Vec::new();
@@ -722,7 +749,7 @@ pub fn compare(
             Candidate::Verified(receipt) => {
                 let (reason, current_object) = match current_tags.get(&receipt.reference) {
                     None => (MissingTagReason::TagAbsent, None),
-                    Some(object) if *object == receipt.tag_object => continue,
+                    Some(object) if is_live_object(receipt, object, object_digests) => continue,
                     Some(object) => (MissingTagReason::TagChanged, Some(object.clone())),
                 };
                 let accepted = policy
@@ -745,7 +772,7 @@ pub fn compare(
     }
     for (reference, object) in current_tags {
         let name = reference.strip_prefix(TAG_REF_PREFIX).unwrap_or(reference);
-        if policy.covers(name) && !is_receipted(candidates, reference, object) {
+        if policy.covers(name) && !is_receipted(candidates, reference, object, object_digests) {
             judged.push(Judged {
                 finding: TagFinding::TagNoReceipt {
                     reference: reference.clone(),

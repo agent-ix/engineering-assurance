@@ -2546,6 +2546,7 @@ mod tests {
         engineering_assurance::tag_receipt::TagReceipt {
             reference: format!("refs/tags/{name}"),
             tag_object: object.to_string().repeat(40),
+            object_sha256: "e".repeat(64),
             commit: commit.to_string().repeat(40),
             pushed_at: "2026-11-20T10:00:00Z".to_owned(),
             trailers_readable: true,

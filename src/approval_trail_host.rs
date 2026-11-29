@@ -41,7 +41,8 @@ use crate::signature_verify_host::{
     load_listed_tag, validate_gitsign, verify_loaded_tag,
 };
 use crate::tag_receipt_host::{
-    ProductionVerifiers, Trust as TagTrust, VerifierSource, current_tags, read_candidates,
+    ProductionVerifiers, Trust as TagTrust, VerifierSource, current_tags, live_object_digests,
+    read_candidates,
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.approval-trail-request/v1";
@@ -603,17 +604,19 @@ fn tag_section(
     let candidates =
         read_candidates(&request.repository, &trust).map_err(|_| ApprovalTrailError::Repository)?;
     let tags = current_tags(&request.repository).map_err(|_| ApprovalTrailError::Repository)?;
+    let digests = live_object_digests(&request.repository, &candidates, &tags)
+        .map_err(|_| ApprovalTrailError::Repository)?;
     let belonging: Vec<Candidate> = candidates
         .iter()
         .filter(|candidate| belongs(candidate, &request.record_id))
         .cloned()
         .collect();
-    let judged = compare_tags(&belonging, &tags, policy);
+    let judged = compare_tags(&belonging, &tags, &digests, policy);
     let mut complete = true;
     let mut out = Vec::with_capacity(entries.len() + judged.len());
     for mut entry in entries {
         let reference = format!("refs/tags/{}", entry.tag);
-        let state = if is_receipted(&candidates, &reference, &entry.object) {
+        let state = if is_receipted(&candidates, &reference, &entry.object, &digests) {
             ReceiptState {
                 tag_receipt: ReceiptStateKind::Verified,
                 accepted_by: None,

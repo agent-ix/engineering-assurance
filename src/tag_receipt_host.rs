@@ -38,6 +38,7 @@ use engineering_assurance::{
         TagReceiptPolicy, TagReceiptStatement, add_entry, compare, note_lines, verify_line,
     },
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -874,6 +875,36 @@ pub(crate) fn current_tags(
     Ok(tags)
 }
 
+/// The SHA-256 of the raw bytes of every live tag object a verified receipt
+/// names, by object id. A receipt of a lightweight tag names the commit.
+#[implements("FR-082-AC-15")]
+pub(crate) fn live_object_digests(
+    repository: &Path,
+    candidates: &[Candidate],
+    current_tags: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, TagReceiptHostError> {
+    let mut digests = BTreeMap::new();
+    for candidate in candidates {
+        let Candidate::Verified(receipt) = candidate else {
+            continue;
+        };
+        if current_tags.get(&receipt.reference) != Some(&receipt.tag_object)
+            || digests.contains_key(&receipt.tag_object)
+        {
+            continue;
+        }
+        let kind = if receipt.tag_object == receipt.commit {
+            "commit"
+        } else {
+            "tag"
+        };
+        let digest = git_object_digest(repository, kind, &receipt.tag_object)
+            .map_err(|_| TagReceiptHostError::Git)?;
+        digests.insert(receipt.tag_object.clone(), digest);
+    }
+    Ok(digests)
+}
+
 /// The tag findings of FR-082 for the whole repository.
 pub(crate) fn repository_findings(
     repository: &Path,
@@ -884,7 +915,8 @@ pub(crate) fn repository_findings(
     let trust = Trust::new(identities, source)?;
     let candidates = read_candidates(repository, &trust)?;
     let tags = current_tags(repository)?;
-    Ok(compare(&candidates, &tags, policy))
+    let digests = live_object_digests(repository, &candidates, &tags)?;
+    Ok(compare(&candidates, &tags, &digests, policy))
 }
 
 /// The reason of a tag finding: why a receipted tag is missing, or why a

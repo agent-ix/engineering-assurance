@@ -874,6 +874,22 @@ pub(crate) fn policy(accepted: &Value) -> TagReceiptPolicy {
         .expect("policy")
 }
 
+/// The digest of the object `id` as the workflow computes it; a fixture id that
+/// names no object gets a fixed stand-in.
+fn live_or_stand_in(repo: &Path, id: &str) -> String {
+    for kind in ["tag", "commit"] {
+        let output = Command::new("git")
+            .args(["cat-file", kind, id])
+            .current_dir(repo)
+            .output()
+            .expect("git");
+        if output.status.success() {
+            return engineering_assurance::attestation_signing::git_object_sha256(&output.stdout);
+        }
+    }
+    "e".repeat(64)
+}
+
 /// Writes one receipt line for `reference` at `tag_object` on `commit`; the
 /// statement is exactly what the workflow would sign.
 pub(crate) fn write_receipt(
@@ -895,7 +911,7 @@ pub(crate) fn write_receipt(
         SOURCE_REPOSITORY,
         reference,
         tag_object,
-        &"e".repeat(64),
+        &live_or_stand_in(repo, tag_object),
         commit,
         "2026-11-20T10:00:00Z",
         trailers,
