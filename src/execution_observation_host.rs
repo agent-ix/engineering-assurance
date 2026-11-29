@@ -495,6 +495,8 @@ mod tests {
         serde_json::from_slice(&line).expect("result JSON")
     }
 
+    type Change = fn(&mut AuthenticatedRunClaims);
+
     fn accepting() -> Verifier {
         Verifier {
             outcome: Ok(()),
@@ -601,7 +603,7 @@ mod tests {
         let fixture = Fixture::new("execution_observer");
         let request = fixture.request(PREDICATE_TYPE, 1);
         let gh = fixture.gh(true);
-        let changes: [(fn(&mut AuthenticatedRunClaims), &str); 4] = [
+        let changes: [(Change, &str); 4] = [
             (
                 |claims| claims.workflow.source_repository_ref = Some("refs/heads/topic".into()),
                 "untrusted_signer",
@@ -625,11 +627,11 @@ mod tests {
             ),
         ];
         for (change, reason) in changes {
-            let mut changed = claims();
-            change(&mut changed);
+            let mut other = claims();
+            change(&mut other);
             let verifier = Verifier {
                 outcome: Ok(()),
-                claims: Some(changed),
+                claims: Some(other),
             };
             assert_refused(&run(&request, &gh, &verifier), reason);
         }

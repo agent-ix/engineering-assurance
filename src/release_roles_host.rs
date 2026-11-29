@@ -159,7 +159,7 @@ pub(crate) fn evaluate(
         merged_pull_request: &pull_request,
         merged_commit: &request.commit,
     };
-    let verified = verify_approval_statements(
+    let statements = verify_approval_statements(
         &store,
         destination,
         lookup,
@@ -167,10 +167,10 @@ pub(crate) fn evaluate(
         &protected.role_policy,
         verifier.as_ref(),
     );
-    if let Some(error) = statement_failure(verified.status, verified.reason) {
+    if let Some(error) = statement_failure(statements.status, statements.reason) {
         return Err(error);
     }
-    if let Some(error) = role_failure(&verified.role_verdict) {
+    if let Some(error) = role_failure(&statements.role_verdict) {
         return Err(error);
     }
     Ok(pull_request)
@@ -209,7 +209,7 @@ fn protected_policy(request: &Request, gh: &OsStr) -> Result<ProtectedPolicy, Re
         &base_commit,
         ".engineering-assurance/workflow-identities.json",
     )
-    .map_err(|_| ReleaseRolesError::Policy)?;
+    .map_err(|()| ReleaseRolesError::Policy)?;
     let identity_document =
         WorkflowIdentityDocument::parse(&identities).map_err(|_| ReleaseRolesError::Policy)?;
     let role_bytes = receipt_host::git_show_base_file(
@@ -217,7 +217,7 @@ fn protected_policy(request: &Request, gh: &OsStr) -> Result<ProtectedPolicy, Re
         &base_commit,
         ".engineering-assurance/approval-policy.json",
     )
-    .map_err(|_| ReleaseRolesError::Policy)?;
+    .map_err(|()| ReleaseRolesError::Policy)?;
     if role_bytes.len() > MAX_POLICY_BYTES {
         return Err(ReleaseRolesError::Policy);
     }
@@ -227,7 +227,7 @@ fn protected_policy(request: &Request, gh: &OsStr) -> Result<ProtectedPolicy, Re
         &base_commit,
         ".engineering-assurance/sinks.json",
     )
-    .map_err(|_| ReleaseRolesError::Policy)?;
+    .map_err(|()| ReleaseRolesError::Policy)?;
     let sink_config = SinkConfig::parse(&sink_bytes).map_err(|_| ReleaseRolesError::Policy)?;
     let visibility = if private {
         Visibility::Private

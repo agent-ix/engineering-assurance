@@ -17,7 +17,7 @@ Tracked by Linear EA-97. [Quoin FR-186](ix://agent-ix/quoin/FR-186) is authorita
 
 Engineering Assurance authenticates and transports the source-signed provenance. The Quoin exporter alone evaluates run-record integrity and absence under Quoin FR-185 and FR-186; the Engineering Assurance verifier does not reinterpret those inputs or outcomes. An absent required provenance envelope prevents the release workflow from producing a release statement.
 
-The `verify` job has read-only repository permission and no signing permission. It accepts the Quoin-produced statement only when its subject matches the workflow-computed subject, then passes that result unchanged to the attestation job. The attestation job signs only the result accepted by the verify job, in accordance with [FR-051](./FR-051-release-evidence-snapshot-placement.md).
+The `verify` job has read-only repository permission and no signing permission. It accepts the Quoin-produced statement only when its subject matches the workflow-computed subject, then passes the predicate member of that result, with its values unchanged, to the attestation job. The attestation action signs it under the Test Result predicate type over the artifact subjects. The attestation job signs only the result accepted by the verify job, in accordance with [FR-051](./FR-051-release-evidence-snapshot-placement.md).
 
 ## Behavior
 

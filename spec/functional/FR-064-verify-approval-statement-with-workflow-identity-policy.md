@@ -79,6 +79,7 @@ Out of scope: the git-signature `approval-verify` command of
 ## Behavior
 
 - The statement verifier SHALL return `verified` only for a statement with a valid signature.
+- The statement verifier SHALL bind a DSSE bundle to the bytes it is given only when they are its payload, through a subject digest of that statement.
 - The statement verifier SHALL return `verified` only for a signing identity that matches a listed entry on every member.
 - The statement verifier SHALL return `untrusted_signer` for a valid signature by an identity the policy does not list.
 - The statement verifier SHALL return `untrusted_signer` for a listed workflow signed at a ref other than the listed ref.

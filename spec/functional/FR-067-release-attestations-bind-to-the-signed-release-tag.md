@@ -32,6 +32,8 @@ The workflow then evaluates the role policy ([FR-061](./FR-061-role-policy-and-d
 - A repository whose resolved sink is `none` never reaches this step: the workflow already failed with `release_attestation_private_store_required` ([FR-071](./FR-071-release-attestations-publish-through-the-sinks.md)), which is checked first.
 - Otherwise the statements are verified under [FR-064](./FR-064-verify-approval-statement-with-workflow-identity-policy.md) and evaluated with the function of [FR-061](./FR-061-role-policy-and-distinct-individuals.md); an unsatisfied evaluation, including `approval_role_unstaffed`, writes nothing and reports the evaluation's named result.
 
+The `release-roles` command and the `attestation-verify` command run the same role evaluation; neither accepts a caller's verdict or statements. A private store that nothing was ever written to retains no statement, so it yields `release_roles_statements_pending`.
+
 The verification summary names the tag in its resource and the release commit as a subject ([FR-068](./FR-068-verification-summary-signed-by-the-pinned-workflow.md)). A verifier that rereads the tag, and finds it altered, moved or re-signed by another key, gets a different `release-verify` result and rejects the set.
 
 ## Behavior

@@ -181,6 +181,75 @@ fn git(repository: &Path, arguments: &[&str]) -> String {
     run("git", repository, &all)
 }
 
+/// The protected workflow identities of the fictional repository.
+fn workflow_identities() -> Vec<u8> {
+    json!({
+        "protocol": "engineering-assurance.workflow-identities/v1",
+        "identities": [
+            {"role": "record_publisher", "issuer": "i", "repository": REPOSITORY,
+             "workflow_path": ".github/workflows/publish.yml", "ref": "refs/heads/main"},
+            {"role": "statement_writer", "issuer": "i", "repository": REPOSITORY,
+             "workflow_path": ".github/workflows/writer.yml", "ref": "refs/heads/main"},
+            {"role": "release_attester", "issuer": "i", "repository": EA,
+             "workflow_path": EA_WORKFLOW, "ref": EA_REF, "source_repository": REPOSITORY,
+             "source_workflow_path": ".github/workflows/release.yml", "event": "push",
+             "source_ref_prefix": "refs/tags/v"}
+        ]
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn policy_files(
+    public_key: &str,
+    identities: &[u8],
+    required_roles: &[&str],
+    unstaffed: &[&str],
+) -> [(&'static str, Vec<u8>); 4] {
+    let mut roles = serde_json::Map::new();
+    let mut individuals = serde_json::Map::new();
+    for (index, role) in required_roles.iter().enumerate() {
+        let person = format!("person{index}");
+        let staffed = !unstaffed.contains(role);
+        roles.insert(
+            (*role).to_owned(),
+            if staffed { json!([person]) } else { json!([]) },
+        );
+        individuals.insert(
+            person,
+            json!([{"source": "github", "id": format!("{}", 1234 + index)}]),
+        );
+    }
+    [
+        (
+            "allowed_signers",
+            format!("{OWNER} {public_key}").into_bytes(),
+        ),
+        ("workflow-identities.json", identities.to_vec()),
+        (
+            "approval-policy.json",
+            json!({
+                "protocol": "engineering-assurance.approval-policy/v1",
+                "required_roles": required_roles,
+                "individuals": individuals,
+                "roles": roles
+            })
+            .to_string()
+            .into_bytes(),
+        ),
+        (
+            "sinks.json",
+            json!({
+                "protocol": "engineering-assurance.sink-config/v1",
+                "sink": "private_store",
+                "private_store": {"destination": "fictional/private-records"}
+            })
+            .to_string()
+            .into_bytes(),
+        ),
+    ]
+}
+
 struct Release {
     root: tempfile::TempDir,
     commit: String,
@@ -201,63 +270,8 @@ impl Release {
         let repository = root.path().join("repo");
         let policy_directory = repository.join(".engineering-assurance");
         fs::create_dir_all(&policy_directory).expect("policy directory");
-        let identities = json!({
-            "protocol": "engineering-assurance.workflow-identities/v1",
-            "identities": [
-                {"role": "record_publisher", "issuer": "i", "repository": REPOSITORY,
-                 "workflow_path": ".github/workflows/publish.yml", "ref": "refs/heads/main"},
-                {"role": "statement_writer", "issuer": "i", "repository": REPOSITORY,
-                 "workflow_path": ".github/workflows/writer.yml", "ref": "refs/heads/main"},
-                {"role": "release_attester", "issuer": "i", "repository": EA,
-                 "workflow_path": EA_WORKFLOW, "ref": EA_REF, "source_repository": REPOSITORY,
-                 "source_workflow_path": ".github/workflows/release.yml", "event": "push",
-                 "source_ref_prefix": "refs/tags/v"}
-            ]
-        })
-        .to_string()
-        .into_bytes();
-        let mut roles = serde_json::Map::new();
-        let mut individuals = serde_json::Map::new();
-        for (index, role) in required_roles.iter().enumerate() {
-            let person = format!("person{index}");
-            let staffed = !unstaffed.contains(role);
-            roles.insert(
-                (*role).to_owned(),
-                if staffed { json!([person]) } else { json!([]) },
-            );
-            individuals.insert(
-                person,
-                json!([{"source": "github", "id": format!("{}", 1234 + index)}]),
-            );
-        }
-        let files = [
-            (
-                "allowed_signers",
-                format!("{OWNER} {public_key}").into_bytes(),
-            ),
-            ("workflow-identities.json", identities.clone()),
-            (
-                "approval-policy.json",
-                json!({
-                    "protocol": "engineering-assurance.approval-policy/v1",
-                    "required_roles": required_roles,
-                    "individuals": individuals,
-                    "roles": roles
-                })
-                .to_string()
-                .into_bytes(),
-            ),
-            (
-                "sinks.json",
-                json!({
-                    "protocol": "engineering-assurance.sink-config/v1",
-                    "sink": "private_store",
-                    "private_store": {"destination": "fictional/private-records"}
-                })
-                .to_string()
-                .into_bytes(),
-            ),
-        ];
+        let identities = workflow_identities();
+        let files = policy_files(&public_key, &identities, required_roles, unstaffed);
         for (name, bytes) in files {
             fs::write(policy_directory.join(name), bytes).expect("policy file");
         }
@@ -278,7 +292,11 @@ impl Release {
             ),
         )
         .expect("record");
-        fs::write(repository.join("snapshot.json"), "{}\n").expect("snapshot");
+        fs::write(
+            repository.join("snapshot.json"),
+            "{\"m\":\"snapshot-bytes\"}\n",
+        )
+        .expect("snapshot");
         git(&repository, &["add", "."]);
         git(&repository, &["commit", "-q", "-m", "release"]);
         let commit = git(&repository, &["rev-parse", "HEAD"]);
@@ -367,9 +385,9 @@ impl Release {
         fake_gh(self.root.path(), &responses)
     }
 
-    fn merged(&self) -> Option<Value> {
-        Some(json!([{"number": 27, "merged_at": "2026-11-27T00:00:00Z",
-                     "merge_commit_sha": self.commit}]))
+    fn merged(&self) -> Value {
+        json!([{"number": 27, "merged_at": "2026-11-27T00:00:00Z",
+                     "merge_commit_sha": self.commit}])
     }
 
     /// Retain one published approval of `role` by the policy's `index`th person.
@@ -413,7 +431,7 @@ impl Release {
         let statement = json!({
             "_type": engineering_assurance::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {"gitCommit": self.commit}}],
-            "predicateType": url("").replace("github.com/", "schemas.agent-ix.ai/attestation/approval/v1"),
+            "predicateType": concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1"),
             "predicate": {
                 "source": "github",
                 "approver": format!("github:{}", 1234 + u32::from(index)),
@@ -583,7 +601,7 @@ impl Release {
     }
 
     fn verify_set(&self, request: &[u8]) -> Result<Value, &'static str> {
-        let gh = self.gh(self.merged());
+        let gh = self.gh(Some(self.merged()));
         attestation_verify_host::execute_with(request, &self.sources(&gh))
             .map(|line| serde_json::from_slice(&line).expect("result"))
             .map_err(|error| error.code())
@@ -601,7 +619,7 @@ impl Release {
 fn statements_pending_then_the_same_release_attests_and_verifies() {
     let release = Release::new(&["release_owner"], &[]);
     assert_eq!(
-        release.roles(release.merged()),
+        release.roles(Some(release.merged())),
         Err("release_roles_statements_pending")
     );
     let request = release.attestation_set();
@@ -613,7 +631,7 @@ fn statements_pending_then_the_same_release_attests_and_verifies() {
     release.approve("release_owner", 0);
 
     assert_eq!(
-        release.roles(release.merged()),
+        release.roles(Some(release.merged())),
         Ok(format!("{REPOSITORY}#27"))
     );
     let result = release.verify_set(&request).expect("set verifies");
@@ -632,6 +650,7 @@ fn statements_pending_then_the_same_release_attests_and_verifies() {
     assert_eq!(names, ["one.tar.gz", "two.tar.gz", "git-commit"]);
     assert_eq!(summary["subject"][2]["digest"]["gitCommit"], release.commit);
     assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
+    assert!(!summary.to_string().contains("snapshot-bytes"));
 }
 
 #[trace("FR-067-AC-4")]
@@ -641,14 +660,14 @@ fn a_missing_or_unstaffed_role_is_named() {
     partial.approve("developer", 0);
     partial.approve("release_owner", 1);
     assert_eq!(
-        partial.roles(partial.merged()),
+        partial.roles(Some(partial.merged())),
         Err("release_roles_unsatisfied")
     );
 
     let unstaffed = Release::new(&["release_owner", "security"], &["security"]);
     unstaffed.approve("release_owner", 0);
     assert_eq!(
-        unstaffed.roles(unstaffed.merged()),
+        unstaffed.roles(Some(unstaffed.merged())),
         Err("approval_role_unstaffed")
     );
 }
@@ -670,7 +689,7 @@ fn only_the_merged_commit_finds_statements_and_a_failed_lookup_is_retryable() {
         Err("release_roles_no_pull_request")
     );
     // A squash merge, or the tip of a rebase merge, is the merge result.
-    assert!(release.roles(release.merged()).is_ok());
+    assert!(release.roles(Some(release.merged())).is_ok());
 }
 
 #[trace("FR-067-AC-9")]
@@ -687,6 +706,6 @@ fn a_moved_or_unsigned_tag_fails_the_set_despite_satisfied_roles() {
     assert_eq!(release.verify_set(&request), Err("release_not_verified"));
 
     release.tag(false);
-    assert!(release.roles(release.merged()).is_ok());
+    assert!(release.roles(Some(release.merged())).is_ok());
     assert_eq!(release.verify_set(&request), Err("release_not_verified"));
 }

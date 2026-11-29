@@ -14,8 +14,8 @@ use std::{
 };
 
 use engineering_assurance::attestation_signing::{
-    BundleVerifier, SigstoreBundleVerifier, StatementV1, SubjectV1, TransparencyRequirement,
-    VerificationFailure, WorkflowIdentityDocument, WorkflowRole,
+    BundleVerifier, StatementV1, SubjectV1, VerificationFailure, WorkflowIdentityDocument,
+    WorkflowRole,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -114,25 +114,16 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseEvidenceError> {
     }
     let policy = protected_source_signer(&request)?;
     let bundle = read_bounded_file(&request.bundle_path, MAX_BUNDLE_BYTES)
-        .map_err(|_| ReleaseEvidenceError::ProvenanceInvalid)?;
+        .map_err(|()| ReleaseEvidenceError::ProvenanceInvalid)?;
     let subjects_bytes = read_bounded_file(&request.subject_path, MAX_DOCUMENT_BYTES)
-        .map_err(|_| ReleaseEvidenceError::BindingInvalid)?;
+        .map_err(|()| ReleaseEvidenceError::BindingInvalid)?;
     let subjects: Vec<SubjectV1> = serde_json::from_slice(&subjects_bytes)
         .map_err(|_| ReleaseEvidenceError::BindingInvalid)?;
     if subjects.is_empty() || subjects.len() > 4096 || !subject_set_is_unique(&subjects) {
         return Err(ReleaseEvidenceError::BindingInvalid);
     }
-    let root_json = match policy.transparency {
-        TransparencyRequirement::PublicLog => {
-            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT
-        }
-        TransparencyRequirement::TimestampOnly => {
-            sigstore_verify::trust_root::SIGSTORE_GITHUB_TRUSTED_ROOT
-        }
-    };
-    let root = sigstore_verify::trust_root::TrustedRoot::from_json(root_json)
-        .map_err(|_| ReleaseEvidenceError::Policy)?;
-    let verifier = SigstoreBundleVerifier::new(&root).map_err(|_| ReleaseEvidenceError::Policy)?;
+    let verifier =
+        receipt_host::sigstore_verifier(policy.transparency).ok_or(ReleaseEvidenceError::Policy)?;
     verify_execution_provenance(&bundle, &subjects, &request.commit, &policy, &verifier)
         .map_err(map_verification_failure)?;
 
@@ -208,46 +199,20 @@ fn protected_source_signer(
     request: &Request,
 ) -> Result<engineering_assurance::attestation_signing::WorkflowIdentityPolicy, ReleaseEvidenceError>
 {
-    let repository_info =
-        receipt_host::gh_api_json(&format!("repos/{}", request.github_repository))
-            .map_err(|_| ReleaseEvidenceError::Policy)?;
-    if repository_info
-        .get("default_branch")
-        .and_then(Value::as_str)
-        != Some(request.base_branch.as_str())
-    {
-        return Err(ReleaseEvidenceError::Policy);
-    }
-    let private = repository_info
-        .get("private")
-        .and_then(Value::as_bool)
-        .ok_or(ReleaseEvidenceError::Policy)?;
-    let branch = receipt_host::gh_api_json(&format!(
-        "repos/{}/branches/{}",
-        request.github_repository, request.base_branch
-    ))
-    .map_err(|_| ReleaseEvidenceError::Policy)?;
-    if branch.get("protected").and_then(Value::as_bool) != Some(true) {
-        return Err(ReleaseEvidenceError::Policy);
-    }
-    let base_commit = branch
-        .pointer("/commit/sha")
-        .and_then(Value::as_str)
-        .filter(|sha| receipt_host::is_full_object_id(sha))
-        .ok_or(ReleaseEvidenceError::Policy)?;
+    let base = receipt_host::protected_base(
+        OsStr::new("gh"),
+        &request.github_repository,
+        &request.base_branch,
+    )
+    .map_err(|()| ReleaseEvidenceError::Policy)?;
     let identity_bytes = receipt_host::git_show_base_file(
         &request.repository,
-        base_commit,
+        &base.commit,
         ".engineering-assurance/workflow-identities.json",
     )
-    .map_err(|_| ReleaseEvidenceError::Policy)?;
+    .map_err(|()| ReleaseEvidenceError::Policy)?;
     let identities = WorkflowIdentityDocument::parse(&identity_bytes)
         .map_err(|_| ReleaseEvidenceError::Policy)?;
-    let transparency = if private {
-        TransparencyRequirement::TimestampOnly
-    } else {
-        TransparencyRequirement::PublicLog
-    };
     identities
         .source_signer_policy(
             WorkflowRole::ReleaseAttester,
@@ -255,7 +220,7 @@ fn protected_source_signer(
             &request.signer_workflow_path,
             &request.signer_ref,
             &format!("refs/tags/{}", request.tag),
-            transparency,
+            base.transparency,
         )
         .ok_or(ReleaseEvidenceError::Policy)
 }
@@ -457,10 +422,7 @@ mod tests {
     }
 
     fn run_fixture_git(repository: &Path, arguments: &[&str]) -> process_host::CompletedProcess {
-        let arguments = arguments
-            .iter()
-            .map(|argument| OsStr::new(argument))
-            .collect::<Vec<_>>();
+        let arguments = arguments.iter().map(OsStr::new).collect::<Vec<_>>();
         run_git(repository, &arguments).expect("git fixture command completes")
     }
 
@@ -597,6 +559,62 @@ mod tests {
                 }
             ),
             Err(ProvenanceFailure::Binding)
+        );
+    }
+
+    /// The retained release evidence of one real tag run, named by the
+    /// environment and never committed here.
+    #[trace("FR-069-AC-2", "FR-069-AC-5", "FR-069-AC-6")]
+    #[test]
+    #[ignore = "needs a downloaded release-evidence artifact in EA_RELEASE_EVIDENCE_DIR"]
+    fn a_real_release_evidence_bundle_verifies_and_tampering_is_refused() {
+        let variable = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is set"));
+        let directory = PathBuf::from(variable("EA_RELEASE_EVIDENCE_DIR"));
+        let repository = variable("EA_RELEASE_EVIDENCE_REPOSITORY");
+        let reference = format!("refs/tags/{}", variable("EA_RELEASE_EVIDENCE_TAG"));
+        let bundle = fs::read(directory.join("execution-provenance.dsse.json"))
+            .expect("retained provenance bundle");
+        let mut document: Value = serde_json::from_slice(&bundle).expect("bundle JSON");
+        let payload = STANDARD
+            .decode(
+                document["dsseEnvelope"]["payload"]
+                    .as_str()
+                    .expect("DSSE payload"),
+            )
+            .expect("base64 payload");
+        let statement: StatementV1 = serde_json::from_slice(&payload).expect("statement");
+        let commit = statement.predicate["sourceRevision"]
+            .as_str()
+            .expect("source revision")
+            .to_owned();
+        let policy = WorkflowIdentityPolicy {
+            repository,
+            workflow_path: ".github/workflows/native-release-build.yml".to_owned(),
+            references: BTreeSet::from([reference]),
+            issuer: ISSUER.to_owned(),
+            transparency: TransparencyRequirement::PublicLog,
+        };
+        let verifier = receipt_host::sigstore_verifier(policy.transparency).expect("verifier");
+        let verify = |bundle: &[u8], policy: &WorkflowIdentityPolicy| {
+            verify_execution_provenance(bundle, &statement.subject, &commit, policy, &verifier)
+        };
+
+        assert_eq!(verify(&bundle, &policy), Ok(()));
+
+        // One changed byte that keeps the statement's meaning.
+        let mut tampered = payload.clone();
+        tampered.push(b' ');
+        document["dsseEnvelope"]["payload"] = Value::from(STANDARD.encode(tampered));
+        let tampered = serde_json::to_vec(&document).expect("tampered bundle");
+        assert_eq!(verify(&tampered, &policy), Err(ProvenanceFailure::Invalid));
+
+        let other = WorkflowIdentityPolicy {
+            workflow_path: ".github/workflows/tag-attestation.yml".to_owned(),
+            ..policy
+        };
+        assert_eq!(
+            verify(&bundle, &other),
+            Err(ProvenanceFailure::UntrustedSigner)
         );
     }
 }

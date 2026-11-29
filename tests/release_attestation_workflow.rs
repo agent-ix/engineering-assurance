@@ -148,10 +148,19 @@ fn signing_jobs_run_no_agent_or_repository_code() {
         "the reusable signing job is exercised"
     );
     for step in reusable_steps {
-        assert!(
-            step.get("run").is_none(),
-            "signing steps do not run repository commands"
-        );
+        if let Some(run) = step["run"].as_str() {
+            assert!(
+                run.contains("$RUNNER_TEMP/ea-tooling"),
+                "a signing step runs only the downloaded tooling"
+            );
+            for repository_code in ["./", "make ", "cargo ", "npm ", "git "] {
+                assert!(
+                    !run.contains(repository_code),
+                    "signing steps do not run repository commands: {repository_code}"
+                );
+            }
+            continue;
+        }
         let reference = step["uses"].as_str().expect("signing step action");
         assert!(
             !reference.starts_with("./"),
@@ -274,12 +283,8 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
         .expect("attest steps");
     let attestation_names = attest_steps
         .iter()
-        .filter(|step| {
-            step["uses"]
-                .as_str()
-                .is_some_and(|reference| reference.starts_with("actions/attest@"))
-        })
-        .map(|step| step["name"].as_str().expect("attestation name"))
+        .filter_map(|step| step["name"].as_str())
+        .filter(|name| name.starts_with("Attest "))
         .collect::<Vec<_>>();
     assert_eq!(
         attestation_names,
@@ -321,6 +326,7 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
             .env("BASE_BRANCH", "main")
             .env("GH_TOKEN", "read-only-test-token")
             .env("ROLE_RESULT_STATUS", status)
+            .env("GITHUB_OUTPUT", root.path().join("github-output"))
             .output()
             .expect("run production role step");
         assert_eq!(output.status.code(), expected_exit, "status={status}");
@@ -624,11 +630,15 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        fs::read(workspace.join("attestation-inputs/test-result.json"))
+    let statement: Value = serde_json::from_str(expected).expect("fixture statement");
+    let predicate: Value = serde_json::from_slice(
+        &fs::read(workspace.join("attestation-inputs/test-result.json"))
             .expect("attestation input exists"),
-        expected.as_bytes(),
-        "the failed Quoin result is retained byte for byte for signing"
+    )
+    .expect("predicate JSON");
+    assert_eq!(
+        predicate, statement["predicate"],
+        "the failed Quoin result is signed unchanged"
     );
     assert_eq!(
         fs::read(captured_provenance).expect("Quoin received verified provenance"),
@@ -864,15 +874,16 @@ fn assert_attest_job(workflow: &Value) {
         })
     );
     let attest_steps = attest["steps"].as_array().expect("attest steps");
-    assert_eq!(attest_steps.len(), 6);
+    assert_eq!(attest_steps.len(), 7);
     for step in attest_steps {
-        let reference = step["uses"].as_str().expect("action reference");
+        let Some(reference) = step["uses"].as_str() else {
+            continue;
+        };
         assert!(
             is_structural_action_reference(reference),
             "attestation action reference has a valid owner/repository/path@ref shape: {reference}"
         );
     }
-    assert!(attest_steps.iter().all(|step| step.get("run").is_none()));
     assert!(
         attest_steps
             .iter()
@@ -882,7 +893,9 @@ fn assert_attest_job(workflow: &Value) {
             .all(|step| step["with"]["create-storage-record"] == false)
     );
     assert!(attest_steps.iter().any(|step| {
-        step["with"]["predicate-type"] == concat!("https:", "//slsa.dev/verification_summary/v1")
+        step["run"]
+            .as_str()
+            .is_some_and(|run| run.contains("release-summary --request"))
     }));
     assert_eq!(
         attest_steps[1]["with"]["name"],
@@ -919,4 +932,175 @@ fn reusable_workflow_installs_exact_quoin_version_from_explicit_npmjs_registry()
     assert!(!run.contains("${{"), "input is passed through env");
     assert!(!run.contains("latest"), "the published version is exact");
     assert!(!run.contains("caller"), "the caller binary is not used");
+}
+
+#[cfg(unix)]
+fn write_executable(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let staged = path.with_extension("staged");
+    fs::write(&staged, script).expect("stand-in script");
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).expect("executable");
+    fs::rename(&staged, path).expect("install stand-in");
+}
+
+fn step_script(workflow: &Value, job: &str, name: &str) -> String {
+    workflow["jobs"][job]["steps"]
+        .as_array()
+        .expect("job steps")
+        .iter()
+        .find(|step| step["name"] == name)
+        .unwrap_or_else(|| panic!("step {name} exists"))["run"]
+        .as_str()
+        .expect("step script")
+        .to_owned()
+}
+
+#[cfg(unix)]
+#[trace("FR-066-AC-3", "FR-066-AC-6")]
+#[test]
+fn sbom_step_hands_on_syfts_document_through_the_executor_byte_for_byte() {
+    let workflow = reusable_workflow();
+    let root = tempfile::tempdir().expect("workflow fixture root");
+    let workspace = root.path().join("workspace");
+    let runner_temp = root.path().join("runner-temp");
+    fs::create_dir_all(workspace.join("release-artifacts")).expect("artifacts");
+    fs::create_dir_all(workspace.join("source")).expect("source checkout");
+    fs::write(workspace.join("release-artifacts/one.tar.gz"), "one").expect("artifact");
+    fs::write(workspace.join("source/snapshot.json"), "snapshot-bytes").expect("snapshot");
+    fs::create_dir_all(runner_temp.join("ea-tooling")).expect("tooling");
+    fs::create_dir_all(runner_temp.join("syft")).expect("syft");
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+        runner_temp.join("ea-tooling/engineering-assurance"),
+    )
+    .expect("real producer executor");
+    let invocations = root.path().join("syft-invocations");
+    let document = r#"{"bomFormat":"CycloneDX",  "specVersion":"1.6","serialNumber":"urn:x"}"#;
+    // The stand-in sees only the scanned artifacts.
+    write_executable(
+        &runner_temp.join("syft/syft"),
+        &format!(
+            "#!/bin/sh\necho \"$1 $2\" >> '{}'\n[ -f scan/one.tar.gz ] || exit 3\n[ ! -e scan/snapshot.json ] || exit 4\nprintf '%s' '{document}' > out/sbom.cdx.json\n",
+            invocations.display()
+        ),
+    );
+
+    let output = Command::new("bash")
+        .args([
+            "-euo",
+            "pipefail",
+            "-c",
+            &step_script(&workflow, "verify", "Generate the Syft CycloneDX SBOM"),
+        ])
+        .current_dir(&workspace)
+        .env("RUNNER_TEMP", &runner_temp)
+        .output()
+        .expect("run the production SBOM step");
+
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.join("attestation-inputs/sbom.cdx.json")).expect("SBOM"),
+        document
+    );
+    assert_eq!(
+        fs::read_to_string(invocations).expect("Syft ran"),
+        "scan dir:scan\n"
+    );
+}
+
+#[cfg(unix)]
+#[trace("FR-066-AC-1", "FR-068-AC-2")]
+#[test]
+fn summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary() {
+    let workflow = reusable_workflow();
+    let attest = workflow["jobs"]["attest"]["steps"]
+        .as_array()
+        .expect("attest steps");
+    let summary = attest
+        .iter()
+        .find(|step| step["name"] == "Attest release verification summary")
+        .expect("summary step");
+    for (variable, expression) in [
+        ("RELEASE_COMMIT", "needs.verify.outputs.release_commit"),
+        ("RELEASE_STATUS", "needs.verify.outputs.release_status"),
+        ("ROLE_STATUS", "needs.verify.outputs.role_status"),
+        ("PROVENANCE_BUNDLE", "steps.provenance.outputs.bundle-path"),
+        ("SBOM_BUNDLE", "steps.sbom.outputs.bundle-path"),
+        (
+            "TEST_RESULT_BUNDLE",
+            "steps.test-result.outputs.bundle-path",
+        ),
+    ] {
+        assert_eq!(summary["env"][variable], format!("${{{{ {expression} }}}}"));
+    }
+
+    let root = tempfile::tempdir().expect("workflow fixture root");
+    let runner_temp = root.path().join("runner-temp");
+    let bin = root.path().join("bin");
+    fs::create_dir_all(runner_temp.join("ea-tooling")).expect("tooling");
+    fs::create_dir_all(&bin).expect("fake commands");
+    let request = root.path().join("request.json");
+    let uploaded = root.path().join("uploaded.json");
+    write_executable(
+        &runner_temp.join("ea-tooling/engineering-assurance"),
+        &format!(
+            "#!/bin/bash\nset -euo pipefail\n[ \"$1\" = release-summary ]\nprintf '%s' \"$3\" > '{}'\nprintf '%s' '{{\"signed\":true}}' > \"$(jq -r .output_bundle <<<\"$3\")\"\nprintf '%s\\n' '{{\"status\":\"signed\"}}'\n",
+            request.display()
+        ),
+    );
+    write_executable(
+        &bin.join("gh"),
+        &format!(
+            "#!/bin/sh\n[ \"$4\" = repos/fictional/product/attestations ] || exit 2\ncat > '{}'\n",
+            uploaded.display()
+        ),
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
+        .expect("PATH joins");
+
+    let output = Command::new("bash")
+        .args([
+            "-euo",
+            "pipefail",
+            "-c",
+            summary["run"].as_str().expect("summary script"),
+        ])
+        .env("PATH", path)
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("GITHUB_REPOSITORY", "fictional/product")
+        .env("EA_TOOLING_TAG", "v1.0.0")
+        .env("INPUT_TAG", "v1.2.3")
+        .env("BASE_BRANCH", "main")
+        .env("PRIVATE_REPOSITORY", "false")
+        .env("RELEASE_COMMIT", "a".repeat(40))
+        .env("RELEASE_STATUS", "released")
+        .env("ROLE_STATUS", "satisfied")
+        .env("PROVENANCE_BUNDLE", "provenance.bundle")
+        .env("SBOM_BUNDLE", "sbom.bundle")
+        .env("TEST_RESULT_BUNDLE", "test-result.bundle")
+        .output()
+        .expect("run the production summary step");
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let request: Value =
+        serde_json::from_slice(&fs::read(request).expect("request")).expect("request JSON");
+    assert_eq!(request["transparency"], "public_log");
+    assert_eq!(request["release_status"], "released");
+    assert_eq!(request["role_status"], "satisfied");
+    assert_eq!(request["signer_ref"], "refs/tags/v1.0.0");
+    assert_eq!(request["test_result_bundle"], "test-result.bundle");
+    let uploaded: Value =
+        serde_json::from_slice(&fs::read(uploaded).expect("upload")).expect("upload JSON");
+    assert_eq!(uploaded, serde_json::json!({"bundle": {"signed": true}}));
 }
