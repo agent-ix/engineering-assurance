@@ -85,6 +85,7 @@ Out of scope: the git-signature `approval-verify` command of
 - The statement verifier SHALL return `untrusted_signer` for a listed workflow signed at a ref other than the listed ref.
 - The statement verifier SHALL return `wrong_subject` when the statement's subject, pull request or merged commit
   differs from the caller's request.
+- The statement verifier SHALL return `wrong_subject` for a subject that lacks the SHA-256 of the raw merged commit object or carries another.
 - The statement verifier SHALL return `predicate_invalid` for a predicate that breaks the closed schema.
 - The statement verifier SHALL return `unverifiable` with the reason `input_unreadable` when the verification inputs cannot be read.
 - The statement verifier SHALL return `unverifiable` with the reason `publish_refused` for a statement the leak check refused, which the private store retains.

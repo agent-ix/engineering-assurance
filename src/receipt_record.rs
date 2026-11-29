@@ -484,6 +484,7 @@ fn validated_test_statement(
             subject.name == input.subject.repository
                 && subject.digest.get("gitCommit") == Some(&input.subject.commit)
                 && subject.digest.get("gitTree") == Some(&input.subject.tree)
+                && subject.digest.get("sha256") == Some(&input.subject.commit_sha256)
         });
     if statement.type_ != STATEMENT_V1_TYPE
         || statement.predicate_type != TEST_RESULT_PREDICATE
@@ -586,6 +587,7 @@ fn build_receipt_change_record(
         subject: crate::change_record::ChangeSubjectInput {
             repository: input.subject.repository.clone(),
             merged_commit: input.subject.commit.clone(),
+            merged_commit_sha256: input.subject.commit_sha256.clone(),
             merged_tree: input.subject.tree.clone(),
         },
         session: retained.and_then(|value| value.session.clone()),
@@ -613,6 +615,7 @@ fn build_receipt_summary(
             digest: BTreeMap::from([
                 ("gitCommit".to_owned(), input.subject.commit.clone()),
                 ("gitTree".to_owned(), input.subject.tree.clone()),
+                ("sha256".to_owned(), input.subject.commit_sha256.clone()),
             ]),
         }],
         predicate_type: VERIFICATION_SUMMARY_PREDICATE.to_owned(),
@@ -720,6 +723,7 @@ pub fn verified_receipt_approvals(
         repository: &subject.repository,
         merged_pull_request: &subject.merged_pull_request,
         merged_commit: &subject.commit,
+        merged_commit_sha256: &subject.commit_sha256,
     };
     let Ok(retained) = reader.lookup_approval_statements(destination, lookup) else {
         return unavailable_role_decisions(policy);

@@ -195,6 +195,17 @@ fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signin
     );
 }
 
+fn commit_object_sha256(source: &Path, commit: &str) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(source)
+        .args(["cat-file", "commit", commit])
+        .output()
+        .expect("commit object");
+    assert!(output.status.success());
+    engineering_assurance::attestation_signing::git_object_sha256(&output.stdout)
+}
+
 fn invoke_receipt_record(
     temp: &TempDir,
     source: &Path,
@@ -218,7 +229,7 @@ fn invoke_receipt_record(
     let test_result = temp.path().join("test-result.json");
     fs::write(&test_result, json!({
         "_type": concat!("https:", "//in-toto.io/Statement/v1"),
-        "subject": [{"name": "fictional/project", "digest": {"gitCommit": commit, "gitTree": tree}}],
+        "subject": [{"name": "fictional/project", "digest": {"gitCommit": commit, "gitTree": tree, "sha256": commit_object_sha256(source, commit)}}],
         "predicateType": concat!("https:", "//in-toto.io/attestation/test-result/v0.1"),
         "predicate": {"result": "PASSED", "configuration": {}, "passedTests": ["tc_fixture"], "warnedTests": [], "failedTests": []}
     }).to_string()).expect("Test Result");

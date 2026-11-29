@@ -5,9 +5,18 @@
 
 use std::{env, fs};
 
-use engineering_assurance::attestation_signing::{
-    BundleVerifier, ExpectedSubject, SigstoreBundleVerifier, SubjectKind, TransparencyRequirement,
-    VerificationFailure, VerificationStatus, WorkflowIdentityPolicy, verify_statement,
+use engineering_assurance::{
+    approval_gate::parse_policy,
+    approval_statement::{
+        ApprovalStatementLookup, ApprovalStatementPublishOutcome, ApprovalStatementReadError,
+        ApprovalStatementStatus, RetainedApprovalStatement, verify_approval_statements,
+    },
+    attestation_signing::{
+        BundleVerifier, ExpectedSubject, SigstoreBundleVerifier, SubjectKind,
+        TransparencyRequirement, VerificationFailure, VerificationStatus, WorkflowIdentityPolicy,
+        git_object_sha256, verify_statement,
+    },
+    record_sink::sink::ApprovalStatementReader,
 };
 use ix_trace_rs::trace;
 
@@ -106,5 +115,92 @@ fn verifies_a_real_dsse_bundle_and_refuses_changed_payload_bytes() {
     assert_eq!(
         verifier.verify(&payload, &bundle, &other_workflow),
         Err(VerificationFailure::UntrustedSigner)
+    );
+}
+
+struct OneStatement(RetainedApprovalStatement);
+
+impl ApprovalStatementReader for OneStatement {
+    fn lookup_approval_statements(
+        &self,
+        _destination: &str,
+        _lookup: ApprovalStatementLookup<'_>,
+    ) -> Result<Vec<RetainedApprovalStatement>, ApprovalStatementReadError> {
+        Ok(vec![self.0.clone()])
+    }
+}
+
+/// An approval statement signed by the statement writer verifies through the
+/// production verifier against the raw commit object it names. The bundle, the
+/// commit object and the signer are the caller's; none is committed here.
+#[test]
+#[trace("FR-064-AC-1", "FR-064-AC-3")]
+#[ignore = "needs a real approval bundle named by EA_APPROVAL_BUNDLE_PATH"]
+fn verifies_a_real_approval_statement_bundle_against_its_commit_object() {
+    let variable = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} is configured"));
+    let bundle = fs::read_to_string(variable("EA_APPROVAL_BUNDLE_PATH")).expect("bundle");
+    let parsed = sigstore_types::Bundle::from_json(&bundle).expect("bundle parses");
+    let sigstore_types::SignatureContent::DsseEnvelope(envelope) = parsed.content else {
+        panic!("EA_APPROVAL_BUNDLE_PATH must name a DSSE bundle");
+    };
+    let commit_object =
+        fs::read(variable("EA_APPROVAL_COMMIT_OBJECT_PATH")).expect("raw commit object");
+    let commit_sha256 = git_object_sha256(&commit_object);
+    let (transparency, root) = if variable("EA_APPROVAL_TRANSPARENCY") == "timestamp_only" {
+        (
+            TransparencyRequirement::TimestampOnly,
+            sigstore_verify::trust_root::SIGSTORE_GITHUB_TRUSTED_ROOT,
+        )
+    } else {
+        (
+            TransparencyRequirement::PublicLog,
+            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT,
+        )
+    };
+    let root = sigstore_verify::trust_root::TrustedRoot::from_json(root).expect("root parses");
+    let verifier = SigstoreBundleVerifier::new(&root).expect("verifier builds");
+    let policy = WorkflowIdentityPolicy {
+        repository: variable("EA_APPROVAL_SIGNER_REPOSITORY"),
+        workflow_path: variable("EA_APPROVAL_SIGNER_WORKFLOW_PATH"),
+        references: [variable("EA_APPROVAL_SIGNER_REF")].into(),
+        issuer: concat!("https:", "//token.actions.githubusercontent.com").to_owned(),
+        transparency,
+    };
+    let roles = parse_policy(
+        br#"{"protocol":"engineering-assurance.approval-policy/v1",
+             "required_roles":["developer"],"individuals":{},"roles":{"developer":[]}}"#,
+    )
+    .expect("role policy");
+    let reader = OneStatement(RetainedApprovalStatement {
+        statement_bytes: envelope.payload.as_ref().to_vec(),
+        signature_bundle: bundle,
+        publish_outcome: ApprovalStatementPublishOutcome::Published,
+    });
+    let (repository, pull_request, commit) = (
+        variable("EA_APPROVAL_REPOSITORY"),
+        variable("EA_APPROVAL_PULL_REQUEST"),
+        variable("EA_APPROVAL_COMMIT"),
+    );
+    let status = |digest: &str| {
+        verify_approval_statements(
+            &reader,
+            "unused",
+            ApprovalStatementLookup {
+                repository: &repository,
+                merged_pull_request: &pull_request,
+                merged_commit: &commit,
+                merged_commit_sha256: digest,
+            },
+            &policy,
+            &roles,
+            &verifier,
+        )
+        .status
+    };
+
+    assert_eq!(status(&commit_sha256), ApprovalStatementStatus::Verified);
+    assert_eq!(
+        status(&"0".repeat(64)),
+        ApprovalStatementStatus::WrongSubject
     );
 }

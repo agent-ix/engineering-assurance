@@ -21,7 +21,7 @@ relationships:
 
 ## Description
 
-Tracked by Linear EA-98. A per-change receipt carries one custom predicate, `change-record/v1`. Its type is the URI with scheme `https`, host `schemas.agent-ix.ai` and path `/attestation/change-record/v1`; the URI is an identity string and no document needs to be hosted there. The statement is a closed schema ([NFR-008](../non-functional/NFR-008-closed-schemas.md)) with one subject: the repository, the merged commit as a git commit digest and the merged tree as a git tree digest, so the receipt survives a squash merge.
+Tracked by Linear EA-98. A per-change receipt carries one custom predicate, `change-record/v1`. Its type is the URI with scheme `https`, host `schemas.agent-ix.ai` and path `/attestation/change-record/v1`; the URI is an identity string and no document needs to be hosted there. The statement is a closed schema ([NFR-008](../non-functional/NFR-008-closed-schemas.md)) with one subject: the repository, the merged commit as a git commit digest, the merged tree as a git tree digest and the SHA-256 of the raw merged commit object, so the receipt survives a squash merge and the delegated verifier can bind it.
 
 The predicate is written to be stored beside the code (git notes, [FR-076](./FR-076-receipt-storage-in-git-notes.md)), so it holds no ticket text, criteria text or model name. Those go to the private form ([FR-056](./FR-056-public-and-private-record-split.md)) and the predicate carries the hash that binds it. Every digest in this predicate, except `artifact_digest`, is `sha256:` followed by 64 lowercase hexadecimal characters computed over the RFC 8785 canonical bytes of the named JSON document; for the members below the named documents are the approval statement, the test-result statement, the agent BOM and the full private form. The private form's `change_record` is the text-bearing change record without the predicate's `private_form` member, so no digest contains itself. The predicate members are:
 
@@ -43,6 +43,7 @@ The predicate lists one `approvals` entry for every required role of the policy,
 
 - The receipt writer SHALL write the change-record predicate with exactly the members this requirement lists.
 - The receipt writer SHALL give the statement the merged commit and the merged tree as its subject.
+- The receipt writer SHALL give that subject the SHA-256 of the raw merged commit object as its `sha256` digest.
 - The receipt writer SHALL list one approvals entry for each role the role policy requires.
 - The receipt writer SHALL write `statement_digest` in an approvals entry if and only if its verdict is `covered`.
 - The receipt writer SHALL set `status` to `failed` when any approvals entry is `missing`.

@@ -851,6 +851,14 @@ fn signed_artifact<'a>(
     Err(VerificationFailure::InvalidStatement)
 }
 
+/// The SHA-256 of a raw Git object body, the bytes `git cat-file <type> <id>`
+/// prints. Statements carry it beside the Git object id, so that the
+/// delegated verifier has a subject digest it can bind.
+#[must_use]
+pub fn git_object_sha256(content: &[u8]) -> String {
+    sigstore_verify::crypto::sha256(content).to_hex()
+}
+
 /// Verify a signed statement and then compare one string-valued subject digest.
 ///
 /// # Errors
@@ -1002,20 +1010,23 @@ pub fn sign_statement_bytes_with_public_log(
     canonical_statement: &[u8],
 ) -> Result<String, SigningFailure> {
     let payload = canonical_statement.to_vec();
-    run_signing_thread(move || async move {
-        sign_after_ambient_oidc(detect_ambient_oidc(), |identity_token| async move {
-            let context = SigningContext::for_instance(SigstoreInstance::PublicGood)
-                .await
-                .map_err(|_| SigningFailure::SigningFailed)?;
-            let bundle = context
-                .signer(identity_token)
-                .sign_raw_statement(&payload)
-                .await
-                .map_err(|_| SigningFailure::SigningFailed)?;
-            bundle.to_json().map_err(|_| SigningFailure::SigningFailed)
-        })
-        .await
+    run_signing_thread(move || async move { sign_public_statement(&payload).await })
+}
+
+#[cfg(feature = "full")]
+async fn sign_public_statement(statement: &[u8]) -> Result<String, SigningFailure> {
+    sign_after_ambient_oidc(detect_ambient_oidc(), |identity_token| async move {
+        let context = SigningContext::for_instance(SigstoreInstance::PublicGood)
+            .await
+            .map_err(|_| SigningFailure::SigningFailed)?;
+        let bundle = context
+            .signer(identity_token)
+            .sign_raw_statement(statement)
+            .await
+            .map_err(|_| SigningFailure::SigningFailed)?;
+        bundle.to_json().map_err(|_| SigningFailure::SigningFailed)
     })
+    .await
 }
 
 /// Sign the bytes protected by the public-path proof.
@@ -1094,8 +1105,14 @@ pub struct SigstoreSigner {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg(feature = "full")]
 enum SigningPath {
+    /// A signature over bytes, recorded in the public log.
     PublicLog,
+    /// A signature over bytes, in no public log.
     NoPublicLog,
+    /// A DSSE envelope over an in-toto statement, recorded in the public log.
+    PublicLogStatement,
+    /// A DSSE envelope over an in-toto statement, in no public log.
+    NoPublicLogStatement,
 }
 
 #[cfg(feature = "full")]
@@ -1114,6 +1131,10 @@ impl SigningBackend for SigstoreSigningBackend {
             match signing_path {
                 SigningPath::PublicLog => sign_public_payload(&payload).await,
                 SigningPath::NoPublicLog => sign_private_payload(&payload).await,
+                SigningPath::PublicLogStatement => sign_public_statement(&payload).await,
+                SigningPath::NoPublicLogStatement => {
+                    sign_statement_without_public_log(&payload).await
+                }
             }
         })
     }
@@ -1210,7 +1231,14 @@ impl Signer for SigstoreSigner {
         &self,
         proof: &PublicStatementProof<'_>,
     ) -> Result<String, SinkSigningFailed> {
-        self.sign_and_remember(proof.statement_bytes(), SigningPath::PublicLog)
+        self.sign_and_remember(proof.statement_bytes(), SigningPath::PublicLogStatement)
+    }
+
+    fn sign_statement_without_public_log(
+        &self,
+        statement: &[u8],
+    ) -> Result<String, SinkSigningFailed> {
+        self.sign_and_remember(statement, SigningPath::NoPublicLogStatement)
     }
 
     fn sign_without_public_log(&self, canonical: &[u8]) -> Result<String, SinkSigningFailed> {
@@ -2160,6 +2188,22 @@ mod tests {
                 SigningFailure::AmbientOidcUnavailable,
                 SigningFailure::AmbientOidcUnavailable,
             ]
+        );
+    }
+
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn statements_are_signed_as_statements_and_bytes_as_bytes() {
+        let backend = Arc::new(MissingOidcBackend::default());
+        let signer = SigstoreSigner::with_backend(backend.clone());
+        let _ = Signer::sign_statement_without_public_log(&signer, b"{}");
+        let _ = Signer::sign_without_public_log(&signer, b"bytes");
+        assert_eq!(
+            *backend
+                .paths
+                .lock()
+                .expect("signing paths remain available"),
+            [SigningPath::NoPublicLogStatement, SigningPath::NoPublicLog]
         );
     }
 

@@ -23,7 +23,7 @@ relationships:
 
 ## Description
 
-Tracked by Linear EA-98. A receipt is the evidence for one commit that landed on the default branch. It has three statements, each signed by the change-receipt workflow identity (the `receipt_writer` entry of [FR-064](./FR-064-verify-approval-statement-with-workflow-identity-policy.md)): the change-record statement ([FR-072](./FR-072-change-record-predicate.md)), the test-result statement of the gates the workflow re-ran (the shape of [FR-069](./FR-069-test-result-export-is-consumed-as-data.md)), and one verification summary whose result is `PASSED` or `FAILED` and whose input attestations are the other two, each by the digest of its RFC 8785 canonical bytes. The agent BOM is not a statement: it is bound by digest in the change record and kept in the private form ([FR-073](./FR-073-agent-bom-in-cyclonedx-1-7.md)). The signature is made through the delegated stack ([NFR-010](../non-functional/NFR-010-no-cryptography-of-our-own.md)) and never by an agent ([NFR-011](../non-functional/NFR-011-signing-jobs-run-no-agent.md)).
+Tracked by Linear EA-98. A receipt is the evidence for one commit that landed on the default branch. It has three statements, each signed by the change-receipt workflow identity (the `receipt_writer` entry of [FR-064](./FR-064-verify-approval-statement-with-workflow-identity-policy.md)): the change-record statement ([FR-072](./FR-072-change-record-predicate.md)), the test-result statement of the gates the workflow re-ran (the shape of [FR-069](./FR-069-test-result-export-is-consumed-as-data.md)), and one verification summary whose result is `PASSED` or `FAILED` and whose input attestations are the other two, each by the digest of its RFC 8785 canonical bytes. The agent BOM is not a statement: it is bound by digest in the change record and kept in the private form ([FR-073](./FR-073-agent-bom-in-cyclonedx-1-7.md)). The signature is made through the delegated stack as a DSSE envelope ([NFR-010](../non-functional/NFR-010-no-cryptography-of-our-own.md)) and never by an agent ([NFR-011](../non-functional/NFR-011-signing-jobs-run-no-agent.md)).
 
 A failing change gets a receipt too. A failed gate, an incomplete role set, a missing contract or a leak-check refusal produce a receipt with `status` `failed` and the matching failure codes, and a verification summary with result `FAILED`; a failure is never dropped to look like a pass. A commit with no receipt is itself the finding ([FR-077](./FR-077-missing-receipt-check.md)).
 
@@ -32,6 +32,7 @@ The full private form goes to the private store first ([FR-056](./FR-056-public-
 ## Behavior
 
 - The receipt workflow SHALL write the change-record statement, the test-result statement and the verification summary for each commit.
+- The receipt workflow SHALL give each of the three statements the SHA-256 of the raw commit object as a subject digest.
 - The receipt workflow SHALL sign all three statements with its own workflow identity.
 - The receipt workflow SHALL set the verification summary result to `FAILED` when the change record has status `failed`.
 - The receipt workflow SHALL write a receipt for a failing change.

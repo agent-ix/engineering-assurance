@@ -201,6 +201,10 @@ pub(crate) fn approval_from_statement(
                     .digest
                     .get("gitCommit")
                     .is_some_and(|commit| commit == lookup.merged_commit)
+                && subject
+                    .digest
+                    .get("sha256")
+                    .is_some_and(|digest| digest == lookup.merged_commit_sha256)
         }
         _ => false,
     };
@@ -317,6 +321,7 @@ fn first_unverifiable_reason(statuses: &[StatementStatus]) -> Option<ApprovalSta
 
 #[cfg(test)]
 mod tests {
+    const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use std::{cell::RefCell, collections::BTreeSet};
 
     use ix_trace_rs::trace;
@@ -332,6 +337,7 @@ mod tests {
         repository: "fictional/project",
         merged_pull_request: "fictional/project#12",
         merged_commit: "merge-commit",
+        merged_commit_sha256: MERGED_SHA256,
     };
 
     struct Stored {
@@ -451,7 +457,10 @@ mod tests {
             "_type": crate::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{
                 "name": LOOKUP.repository,
-                "digest": {"gitCommit": LOOKUP.merged_commit}
+                "digest": {
+                    "gitCommit": LOOKUP.merged_commit,
+                    "sha256": LOOKUP.merged_commit_sha256
+                }
             }],
             "predicateType": APPROVAL_PREDICATE_TYPE,
             "predicate": {
@@ -958,6 +967,31 @@ mod tests {
             ]),
             (ApprovalStatementStatus::SignatureInvalid, None)
         );
+    }
+
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn a_subject_needs_both_the_commit_id_and_the_commit_object_digest() {
+        let original: Value =
+            serde_json::from_slice(&statement("1", "both-digests").statement_bytes)
+                .expect("fixture parses");
+        let judge = |payload: &Value| {
+            approval_from_statement(
+                &serde_json::to_vec(payload).expect("fixture serializes"),
+                LOOKUP,
+            )
+            .map(drop)
+        };
+        assert_eq!(judge(&original), Ok(()));
+        for digest in [
+            json!({"gitCommit": LOOKUP.merged_commit}),
+            json!({"sha256": LOOKUP.merged_commit_sha256}),
+            json!({"gitCommit": LOOKUP.merged_commit, "sha256": "0".repeat(64)}),
+        ] {
+            let mut payload = original.clone();
+            payload["subject"][0]["digest"] = digest;
+            assert_eq!(judge(&payload), Err(VerificationFailure::WrongSubject));
+        }
     }
 
     #[trace("TC-964", "FR-058-AC-1")]

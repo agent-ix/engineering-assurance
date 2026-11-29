@@ -60,9 +60,10 @@ and writes no receipt. The complete failure codes of this requirement are `tag_r
 The statement is a closed schema ([NFR-008](../non-functional/NFR-008-closed-schemas.md)). Its type is the URI with
 scheme `https`, host `schemas.agent-ix.ai` and path `/attestation/tag-receipt/v1`; the URI is an identity string and
 no document needs to be hosted there. It has one subject: `name` equal to the full ref name `refs/tags/<tag>` and
-`digest` with the single member `gitTag`, the id of the tag object the ref named when pushed (for a lightweight tag
-that is the commit id). The predicate has exactly these members: `repository` (exact `owner/name`), `ref` (equal to the
-subject name), `tag_object` (equal to the subject digest), `commit` (the id the tag peels to, which is the commit
+`digest` with exactly two members: `gitTag`, the id of the tag object the ref named when pushed (for a lightweight tag
+that is the commit id), and `sha256`, the SHA-256 of the raw bytes of that object, which the delegated verifier binds
+and which a reader does not recompute because a moved tag can leave the object unreadable. The predicate has exactly these members: `repository` (exact `owner/name`), `ref` (equal to the
+subject name), `tag_object` (equal to the `gitTag` digest), `commit` (the id the tag peels to, which is the commit
 that carries the note), `pushed_at` (the platform's push time as a UTC instant, taken from the trigger context and
 never from a tagger, author or committer date), `trailers_readable` (boolean) and `record_ids`. `record_ids` is the
 list of every `Approved-Record-Id` trailer value of the tag message, copied byte for byte in message order, and it is
@@ -110,6 +111,7 @@ change receipt of FR-074, and the release attestation (FR-066, FR-067), which th
 - The tag receipt workflow SHALL read the receipt policy from the protected base branch.
 - The tag receipt workflow SHALL write nothing and end successfully when the tag name starts with no policy prefix.
 - The tag receipt workflow SHALL sign one statement with the workflow identity of the `receipt_writer` role whose subject is the full tag ref name and the tag object id.
+- The tag receipt workflow SHALL sign the statement as a DSSE envelope.
 - The tag receipt workflow SHALL take `pushed_at` from the platform's trigger context and never from a date inside the tag or commit.
 - The tag receipt workflow SHALL copy every `Approved-Record-Id` trailer value of the tag message into `record_ids` byte for byte.
 - The tag receipt workflow SHALL set `trailers_readable` false with an empty `record_ids` when the trailers cannot be read.
@@ -139,7 +141,7 @@ change receipt of FR-074, and the release attestation (FR-066, FR-067), which th
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-081-AC-1 | A push of an annotated tag whose name starts with a policy prefix yields one note on the peeled commit under `refs/notes/assurance-tag-receipts` with one signed bundle whose statement has the subject is `refs/tags/<name>` and `gitTag` the tag object id, and whose predicate holds exactly the members `repository`, `ref`, `tag_object`, `commit`, `pushed_at`, `trailers_readable` and `record_ids`. | Test |
+| FR-081-AC-1 | A push of an annotated tag whose name starts with a policy prefix yields one note on the peeled commit under `refs/notes/assurance-tag-receipts` with one signed bundle whose statement has the subject is `refs/tags/<name>`, `gitTag` the tag object id and `sha256` the digest of that raw object, and whose predicate holds exactly the members `repository`, `ref`, `tag_object`, `commit`, `pushed_at`, `trailers_readable` and `record_ids`. | Test |
 | FR-081-AC-2 | A tag name that starts with no policy prefix ends the run successfully and writes no note; a receipt policy with no `tag_receipts` member writes no receipt for any tag; a malformed `tag_receipts` member fails with `tag_receipt_policy_invalid` and a tag name that is not valid UTF-8 fails with `tag_receipt_ref_name_invalid`. | Test |
 | FR-081-AC-3 | A fixture tag whose tagger date is far in the future gets `pushed_at` equal to the platform's push time of the fixture trigger, not the tagger date. | Test |
 | FR-081-AC-4 | A tag with two `Approved-Record-Id` trailers yields `record_ids` holding both values in message order; a tag with none yields an empty list and `trailers_readable` true; a tag whose message holds a NUL byte, more than 64 values, or a value over 256 bytes yields `trailers_readable` false and an empty list. | Test |

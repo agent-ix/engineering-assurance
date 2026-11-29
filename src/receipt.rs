@@ -266,6 +266,8 @@ pub struct ExpectedReceiptSubject {
     pub repository: String,
     /// Full Git commit object id.
     pub commit: String,
+    /// SHA-256 of the raw commit object.
+    pub commit_sha256: String,
     /// Full Git tree object id.
     pub tree: String,
     /// Merged pull-request reference used to query approval statement proofs.
@@ -519,11 +521,7 @@ fn verify_receipt_predicates(
     let change_statement = parse_change_record(change_payload)?;
     if change_statement.predicate_type != PREDICATE_TYPE
         || validate_predicate(&change_statement.predicate).is_err()
-        || !change_statement_has_subject(
-            &change_statement.subject,
-            &context.subject.repository,
-            &context.subject.tree,
-        )
+        || !change_statement_has_subject(&change_statement.subject, context.subject)
     {
         return Err(ReceiptVerificationError::PredicateInvalid);
     }
@@ -534,11 +532,7 @@ fn verify_receipt_predicates(
             .map_err(|_| ReceiptVerificationError::PredicateInvalid)?,
     )?;
     if test_statement.predicate_type != crate::attestation_verify::TEST_RESULT_PREDICATE
-        || !statement_has_subject(
-            &test_statement.subject,
-            &context.subject.repository,
-            &context.subject.tree,
-        )
+        || !statement_has_subject(&test_statement.subject, context.subject)
         || (test_result.result == "FAILED" && change_statement.predicate.status != Status::Failed)
     {
         return Err(ReceiptVerificationError::PredicateInvalid);
@@ -549,13 +543,10 @@ fn verify_receipt_predicates(
     if summary_statement.type_ != crate::attestation_signing::STATEMENT_V1_TYPE
         || summary_statement.predicate_type
             != crate::attestation_verify::VERIFICATION_SUMMARY_PREDICATE
-        || !summary_statement.subject.iter().any(|subject| {
-            subject.name == context.subject.repository
-                && subject
-                    .digest
-                    .get("gitTree")
-                    .is_some_and(|actual| actual == &context.subject.tree)
-        })
+        || !summary_statement
+            .subject
+            .iter()
+            .any(|subject| binds_commit(&subject.name, &subject.digest, context.subject))
         || summary_statement.predicate.input_attestations.len() != 2
         || summary_statement
             .predicate
@@ -602,6 +593,7 @@ fn verify_receipt_approvals(
         repository: &context.subject.repository,
         merged_pull_request: &context.subject.merged_pull_request,
         merged_commit: &context.subject.commit,
+        merged_commit_sha256: &context.subject.commit_sha256,
     };
     let retained = match context
         .approval_reader
@@ -789,32 +781,34 @@ fn parse_change_record(payload: &[u8]) -> Result<ChangeStatement, ReceiptVerific
     serde_json::from_slice(payload).map_err(|_| ReceiptVerificationError::PredicateInvalid)
 }
 
+/// Whether one subject names the repository and carries both the commit's tree
+/// and the SHA-256 of its raw commit object.
+fn binds_commit(
+    name: &str,
+    digest: &std::collections::BTreeMap<String, String>,
+    expected: &ExpectedReceiptSubject,
+) -> bool {
+    name == expected.repository
+        && digest.get("gitTree") == Some(&expected.tree)
+        && digest.get("sha256") == Some(&expected.commit_sha256)
+}
+
 fn statement_has_subject(
     subjects: &[crate::attestation_signing::SubjectV1],
-    repository: &str,
-    tree: &str,
+    expected: &ExpectedReceiptSubject,
 ) -> bool {
-    subjects.iter().any(|subject| {
-        subject.name == repository
-            && subject
-                .digest
-                .get("gitTree")
-                .is_some_and(|actual| actual == tree)
-    })
+    subjects
+        .iter()
+        .any(|subject| binds_commit(&subject.name, &subject.digest, expected))
 }
 
 fn change_statement_has_subject(
     subjects: &[crate::change_record::StatementSubject],
-    repository: &str,
-    tree: &str,
+    expected: &ExpectedReceiptSubject,
 ) -> bool {
-    subjects.iter().any(|subject| {
-        subject.name == repository
-            && subject
-                .digest
-                .get("gitTree")
-                .is_some_and(|actual| actual == tree)
-    })
+    subjects
+        .iter()
+        .any(|subject| binds_commit(&subject.name, &subject.digest, expected))
 }
 
 pub(crate) fn validate_test_result(
@@ -1067,7 +1061,7 @@ mod tests {
         let pull_request = format!("{FIXTURE_REPOSITORY}#1");
         let approval_statement = serde_json::to_vec(&json!({
             "_type": crate::attestation_signing::STATEMENT_V1_TYPE,
-            "subject": [{"name": repository, "digest": {"gitCommit": commit}}],
+            "subject": [{"name": repository, "digest": {"gitCommit": commit, "sha256": "e".repeat(64)}}],
             "predicateType": crate::approval_statement::APPROVAL_PREDICATE_TYPE,
             "predicate": {
                 "source": "github",
@@ -1087,7 +1081,7 @@ mod tests {
             "_type": crate::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{
                 "name": repository,
-                "digest": {"gitCommit": commit, "gitTree": tree}
+                "digest": {"gitCommit": commit, "gitTree": tree, "sha256": "e".repeat(64)}
             }],
             "predicateType": crate::attestation_verify::TEST_RESULT_PREDICATE,
             "predicate": {
@@ -1104,7 +1098,7 @@ mod tests {
             "_type": crate::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{
                 "name": repository,
-                "digest": {"gitCommit": commit, "gitTree": tree}
+                "digest": {"gitCommit": commit, "gitTree": tree, "sha256": "e".repeat(64)}
             }],
             "predicateType": crate::change_record::PREDICATE_TYPE,
             "predicate": {
@@ -1129,7 +1123,7 @@ mod tests {
             "_type": crate::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{
                 "name": repository,
-                "digest": {"gitCommit": commit, "gitTree": tree}
+                "digest": {"gitCommit": commit, "gitTree": tree, "sha256": "e".repeat(64)}
             }],
             "predicateType": crate::attestation_verify::VERIFICATION_SUMMARY_PREDICATE,
             "predicate": {
@@ -1352,6 +1346,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             commit: "a".repeat(40),
             tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
             merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
         };
         let signer = WorkflowIdentityPolicy {
@@ -1409,6 +1404,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             commit: "a".repeat(40),
             tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
             merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
         };
         for (change_status, expected_status) in [
@@ -1458,6 +1454,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             commit: "a".repeat(40),
             tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
             merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
         };
         let signer = WorkflowIdentityPolicy {
@@ -1523,6 +1520,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             commit: "a".repeat(40),
             tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
             merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
         };
         let signer = WorkflowIdentityPolicy {
@@ -1562,6 +1560,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             commit: "a".repeat(40),
             tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
             merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
         };
         let (bundles, reader, role_policy) = valid_receipt_fixture(Status::Passed);
@@ -1632,6 +1631,38 @@ mod tests {
         );
     }
 
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn a_receipt_over_another_commit_object_digest_is_refused() {
+        let (bundles, reader, role_policy) = valid_receipt_fixture(Status::Passed);
+        let verifier = FixtureVerifier {
+            rejected_bundles: BTreeSet::new(),
+            invalid_bundles: BTreeSet::new(),
+            mismatched_claims: false,
+        };
+        let subject = ExpectedReceiptSubject {
+            repository: FIXTURE_REPOSITORY.to_owned(),
+            commit: "a".repeat(40),
+            tree: "b".repeat(40),
+            commit_sha256: "0".repeat(64),
+            merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
+        };
+        let signer = WorkflowIdentityPolicy {
+            repository: FIXTURE_REPOSITORY.to_owned(),
+            workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
+            references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
+            transparency: TransparencyRequirement::PublicLog,
+        };
+        let source = fixture_source_policy();
+        let context =
+            verification_context(&verifier, &reader, &subject, &signer, &source, &role_policy);
+        assert_eq!(
+            verify_receipt(&bundles, &context),
+            Err(ReceiptVerificationError::PredicateInvalid)
+        );
+    }
+
     #[trace("TC-614", "FR-078-AC-4")]
     #[test]
     fn claimed_approval_without_a_retained_statement_is_a_mismatch() {
@@ -1646,6 +1677,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             commit: "a".repeat(40),
             tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
             merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
         };
         let signer = WorkflowIdentityPolicy {
@@ -1683,6 +1715,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             commit: "a".repeat(40),
             tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
             merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
         };
         let signer = WorkflowIdentityPolicy {
@@ -1756,6 +1789,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             commit: "a".repeat(40),
             tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
             merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
         };
         let signer = WorkflowIdentityPolicy {

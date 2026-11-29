@@ -24,6 +24,7 @@ Tracked by Linear EA-98. The `receipt-verify` command verifies the receipt of on
 - The receipt verifier SHALL verify the signature of each bundle through the delegated stack.
 - The receipt verifier SHALL return `untrusted_signer` when the signer does not match the `receipt_writer` entry on every member.
 - The receipt verifier SHALL return `wrong_subject` when the subject commit or tree differs from the requested commit.
+- The receipt verifier SHALL reject a receipt statement whose subject lacks the SHA-256 of the raw commit object or carries another.
 - The receipt verifier SHALL return `predicate_invalid` when the predicate breaks its closed schema.
 - The receipt verifier SHALL return `approvals_mismatch` when an approvals entry claims a role that the verified statements do not cover.
 - The receipt verifier SHALL return `verified_failed` for a valid receipt whose status is `failed`.

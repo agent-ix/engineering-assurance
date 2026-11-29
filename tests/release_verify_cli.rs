@@ -378,6 +378,7 @@ fn verified_approval_statement_fixture(head_commit: &str) -> String {
         pull_request: &pull_request,
         head_commit,
         merged_commit: head_commit,
+        merged_commit_sha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
     };
     let (_, written) = write_approval_statements(
         &FixtureRecordSink,
@@ -402,6 +403,7 @@ fn verified_approval_statement_fixture(head_commit: &str) -> String {
         repository: APPROVAL_FIXTURE_REPOSITORY,
         merged_pull_request: &pull_request,
         merged_commit: head_commit,
+        merged_commit_sha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
     };
     let identity_policy = WorkflowIdentityPolicy {
         repository: APPROVAL_FIXTURE_REPOSITORY.into(),

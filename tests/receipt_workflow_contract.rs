@@ -110,7 +110,7 @@ fn assert_gate_job_boundary(jobs: &Value) -> String {
         gate_text.contains("exitCode"),
         "gate outcomes use the published receipt camelCase contract"
     );
-    assert!(gate_text.contains(" archive \"$INPUT_COMMIT\""));
+    assert!(gate_text.contains("cat-file commit \"$INPUT_COMMIT\""));
     assert!(gate_text.contains("sha256sum"));
     assert!(jobs["gates"]["permissions"].get("id-token").is_none());
     assert!(jobs["gates"].get("secrets").is_none());

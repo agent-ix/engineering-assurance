@@ -232,6 +232,10 @@ impl Signer for StandInSigner {
         self.bundle(proof.signed_bytes())
     }
 
+    fn sign_statement_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
+        self.sign_without_public_log(canonical)
+    }
+
     fn sign_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
         *self.non_public_calls.borrow_mut() += 1;
         self.bundle(canonical)
@@ -1535,7 +1539,10 @@ impl<'ast> syn::visit::Visit<'ast> for Boundary {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         if matches!(
             call.method.to_string().as_str(),
-            "sign_for_public_log" | "sign_without_public_log" | "signed_payload"
+            "sign_for_public_log"
+                | "sign_without_public_log"
+                | "sign_statement_without_public_log"
+                | "signed_payload"
         ) {
             self.calls
                 .push((call.method.to_string(), field_path(&call.receiver)));
@@ -1709,6 +1716,7 @@ fn tc_651_signing_is_delegated_and_record_sink_has_only_its_declared_dependencie
             "sign_for_public_log",
             "sign_statement_for_public_log",
             "sign_without_public_log",
+            "sign_statement_without_public_log",
             "sign_record_without_public_log",
             "signed_payload",
             "verification_bundle"
@@ -1729,7 +1737,7 @@ fn tc_651_signing_is_delegated_and_record_sink_has_only_its_declared_dependencie
                 Some("self".to_owned())
             ),
             (
-                "sign_without_public_log".to_owned(),
+                "sign_statement_without_public_log".to_owned(),
                 Some("self.public_log.ports.signer".to_owned())
             ),
             (

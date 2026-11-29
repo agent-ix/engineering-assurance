@@ -389,10 +389,13 @@ fn load_record_evidence(
     if !is_full_object_id(&tree) {
         return Err(ReceiptHostError::RecordRequest);
     }
+    let commit_sha256 = git_object_digest(&request.repository, "commit", &request.commit)
+        .map_err(|_| ReceiptHostError::RecordRequest)?;
     let subject = ExpectedReceiptSubject {
         repository: request.github_repository.clone(),
         commit: request.commit.clone(),
         tree,
+        commit_sha256,
         merged_pull_request: pull_request.clone(),
     };
     let private_destination = protected
@@ -1490,10 +1493,13 @@ fn verify_groups_for_commit(
         return Err(UnverifiableReason::NoteUnreadable);
     }
     let reader = StatementsNotRetainedReader;
+    let commit_sha256 = git_object_digest(&request.repository, "commit", commit)
+        .map_err(|_| UnverifiableReason::NoteUnreadable)?;
     let subject = ExpectedReceiptSubject {
         repository: request.github_repository.clone(),
         commit: commit.to_owned(),
         tree: tree.to_owned(),
+        commit_sha256,
         merged_pull_request: request.merged_pull_request.clone(),
     };
     let context = ReceiptVerificationContext {
@@ -1908,6 +1914,16 @@ pub(crate) fn git_output(repository: &Path, arguments: &[&str]) -> Result<Vec<u8
     }
 }
 
+/// SHA-256 of the raw body of one Git object, with replace refs ignored.
+pub(crate) fn git_object_digest(
+    repository: &Path,
+    kind: &str,
+    id: &str,
+) -> Result<String, GitError> {
+    git_output(repository, &["--no-replace-objects", "cat-file", kind, id])
+        .map(|content| engineering_assurance::attestation_signing::git_object_sha256(&content))
+}
+
 pub(crate) fn git_with_input(
     repository: &Path,
     arguments: &[&str],
@@ -1968,6 +1984,7 @@ pub(crate) fn git_command(
 
 #[cfg(test)]
 mod tests {
+    const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use ix_trace_rs::trace;
     use std::fs;
 
@@ -2364,6 +2381,7 @@ mod tests {
                         repository: "fictional/project",
                         merged_pull_request: "fictional/project#1",
                         merged_commit: &"a".repeat(40),
+                        merged_commit_sha256: MERGED_SHA256,
                     },
                 )
                 .unwrap(),

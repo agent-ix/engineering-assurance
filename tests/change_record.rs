@@ -64,6 +64,7 @@ fn fixture() -> PredicateInput {
             repository: "fictional/project".to_owned(),
             merged_commit: "a".repeat(40),
             merged_tree: "b".repeat(40),
+            merged_commit_sha256: "e".repeat(64),
         },
         session: Some(session()),
         private_form,

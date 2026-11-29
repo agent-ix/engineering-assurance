@@ -203,6 +203,10 @@ fn is_object_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && is_object_id(value)
+}
+
 fn is_utc_instant(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 20
@@ -243,7 +247,8 @@ pub struct TagReceiptStatement {
     /// The in-toto statement type.
     #[serde(rename = "_type")]
     pub type_: String,
-    /// The one subject, the tag ref and its object id.
+    /// The one subject: the tag ref, its object id and the SHA-256 of that
+    /// raw object.
     pub subject: Vec<SubjectV1>,
     /// The predicate type.
     #[serde(rename = "predicateType")]
@@ -295,6 +300,7 @@ impl TagReceiptStatement {
         repository: &str,
         reference: &str,
         tag_object: &str,
+        object_sha256: &str,
         commit: &str,
         pushed_at: &str,
         trailers: RecordTrailers,
@@ -303,7 +309,10 @@ impl TagReceiptStatement {
             type_: STATEMENT_V1_TYPE.to_owned(),
             subject: vec![SubjectV1 {
                 name: reference.to_owned(),
-                digest: BTreeMap::from([("gitTag".to_owned(), tag_object.to_owned())]),
+                digest: BTreeMap::from([
+                    ("gitTag".to_owned(), tag_object.to_owned()),
+                    ("sha256".to_owned(), object_sha256.to_owned()),
+                ]),
             }],
             predicate_type: TAG_RECEIPT_PREDICATE_TYPE.to_owned(),
             predicate: TagReceiptPredicate {
@@ -328,15 +337,19 @@ impl TagReceiptStatement {
     }
 
     /// Whether the statement keeps every rule of the closed schema that the
-    /// type system does not: the types, the one `gitTag` digest, the shapes of
+    /// type system does not: the types, the `gitTag` and `sha256` digests, the shapes of
     /// the ids and the instant, and the bounds of the trailer values.
     fn is_schema_valid(&self) -> bool {
         let predicate = &self.predicate;
         self.type_ == STATEMENT_V1_TYPE
             && self.predicate_type == TAG_RECEIPT_PREDICATE_TYPE
             && self.subject.len() == 1
-            && self.subject[0].digest.len() == 1
+            && self.subject[0].digest.len() == 2
             && self.subject[0].digest.contains_key("gitTag")
+            && self.subject[0]
+                .digest
+                .get("sha256")
+                .is_some_and(|digest| is_sha256(digest))
             && predicate.reference.starts_with(TAG_REF_PREFIX)
             && is_object_id(&predicate.tag_object)
             && is_object_id(&predicate.commit)

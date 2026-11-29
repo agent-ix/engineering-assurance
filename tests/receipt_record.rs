@@ -48,6 +48,7 @@ const REPO: &str = "fictional/project";
 const PR: &str = "fictional/project#17";
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TREE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const COMMIT_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
 #[derive(Default)]
 struct Store {
@@ -292,6 +293,10 @@ impl Signer for TestSigner {
         self.bundle(proof.statement_bytes(), "public-statement-sign")
     }
 
+    fn sign_statement_without_public_log(&self, bytes: &[u8]) -> Result<String, SigningFailed> {
+        self.sign_without_public_log(bytes)
+    }
+
     fn sign_without_public_log(&self, bytes: &[u8]) -> Result<String, SigningFailed> {
         if self.private_signing_fails {
             self.events.borrow_mut().push("private-sign");
@@ -389,7 +394,7 @@ fn test_result(failed: bool) -> Value {
         "_type": STATEMENT_V1_TYPE,
         "subject": [{
             "name": REPO,
-            "digest": {"gitCommit": COMMIT, "gitTree": TREE}
+            "digest": {"gitCommit": COMMIT, "gitTree": TREE, "sha256": COMMIT_SHA256}
         }],
         "predicateType": TEST_RESULT_PREDICATE,
         "predicate": {
@@ -441,6 +446,7 @@ fn subject() -> ExpectedReceiptSubject {
         repository: REPO.to_owned(),
         commit: COMMIT.to_owned(),
         tree: TREE.to_owned(),
+        commit_sha256: COMMIT_SHA256.to_owned(),
         merged_pull_request: PR.to_owned(),
     }
 }
@@ -687,6 +693,7 @@ fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_comm
     let mut exported_test_result = test_result(false);
     exported_test_result["subject"][0]["digest"]["gitCommit"] = json!(subject.commit);
     exported_test_result["subject"][0]["digest"]["gitTree"] = json!(tree);
+    exported_test_result["subject"][0]["digest"]["sha256"] = json!(subject.commit_sha256);
     let gates = ReceiptGateResults {
         protocol: RECEIPT_GATE_RESULTS_PROTOCOL.to_owned(),
         commit: subject.commit.clone(),
@@ -814,6 +821,7 @@ fn make_squash_merge_subject() -> (ExpectedReceiptSubject, String, ReceiptInput)
         repository: REPO.to_owned(),
         commit,
         tree: tree.clone(),
+        commit_sha256: COMMIT_SHA256.to_owned(),
         merged_pull_request: pull_request.clone(),
     };
     let mut retained_input = input();
@@ -906,7 +914,7 @@ fn verified_squash_merge_approvals(
     .map(|(role, individual, account_id)| {
         let statement = json!({
             "_type": STATEMENT_V1_TYPE,
-            "subject": [{"name": REPO, "digest": {"gitCommit": subject.commit}}],
+            "subject": [{"name": REPO, "digest": {"gitCommit": subject.commit, "sha256": subject.commit_sha256}}],
             "predicateType": "https://schemas.agent-ix.ai/attestation/approval/v1",
             "predicate": {
                 "source": "github",

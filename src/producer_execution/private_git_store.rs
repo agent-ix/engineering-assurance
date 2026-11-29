@@ -1012,6 +1012,7 @@ fn create_checkout_parents(root: &Path, parent: &Path) -> Result<(), StoreError>
 
 #[cfg(test)]
 mod tests {
+    const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use std::{
         collections::BTreeMap,
         hash::{Hash, Hasher},
@@ -2078,6 +2079,7 @@ mod tests {
             repository: REPOSITORY,
             merged_pull_request: PULL_REQUEST,
             merged_commit: MERGED_COMMIT,
+            merged_commit_sha256: MERGED_SHA256,
         };
         assert!(
             private_store
@@ -2189,6 +2191,7 @@ mod tests {
                         repository: REPOSITORY,
                         merged_pull_request: PULL_REQUEST,
                         merged_commit: MERGED_COMMIT,
+                        merged_commit_sha256: MERGED_SHA256,
                     },
                 )
                 .is_err()
@@ -2267,6 +2270,7 @@ mod tests {
                         repository: REPOSITORY,
                         merged_pull_request: PULL_REQUEST,
                         merged_commit: MERGED_COMMIT,
+                        merged_commit_sha256: MERGED_SHA256,
                     },
                 )
                 .is_err()
@@ -2780,6 +2784,7 @@ mod tests {
             repository: REPOSITORY,
             merged_pull_request: PULL_REQUEST,
             merged_commit: MERGED_COMMIT,
+            merged_commit_sha256: MERGED_SHA256,
         }
     }
 
@@ -2789,16 +2794,19 @@ mod tests {
                 repository: REPOSITORY,
                 merged_pull_request: "acme/ledger#43",
                 merged_commit: MERGED_COMMIT,
+                merged_commit_sha256: MERGED_SHA256,
             },
             ApprovalStatementLookup {
                 repository: "different/repository",
                 merged_pull_request: PULL_REQUEST,
                 merged_commit: MERGED_COMMIT,
+                merged_commit_sha256: MERGED_SHA256,
             },
             ApprovalStatementLookup {
                 repository: REPOSITORY,
                 merged_pull_request: PULL_REQUEST,
                 merged_commit: "ffffffffffffffffffffffffffffffffffffffff",
+                merged_commit_sha256: MERGED_SHA256,
             },
         ] {
             assert_eq!(

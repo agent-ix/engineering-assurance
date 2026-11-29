@@ -169,6 +169,9 @@ pub struct ApprovalStatementLookup<'a> {
     pub merged_pull_request: &'a str,
     /// The merged commit object id.
     pub merged_commit: &'a str,
+    /// SHA-256 of the raw merged commit object, from
+    /// [`crate::attestation_signing::git_object_sha256`].
+    pub merged_commit_sha256: &'a str,
 }
 
 /// Whether the statement's publishing operation succeeded or was refused.
@@ -343,6 +346,22 @@ pub trait Signer {
     ///
     /// [`SigningFailed`] when the stack fails.
     fn sign_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed>;
+
+    /// Signs one canonical in-toto statement as a DSSE envelope, writing to no
+    /// public log. Receipt verifiers read only DSSE envelopes.
+    ///
+    /// Implementations that do not sign statements fail closed.
+    ///
+    /// # Errors
+    ///
+    /// [`SigningFailed`] when signing is unavailable or fails.
+    #[cfg(feature = "attestation-verify")]
+    fn sign_statement_without_public_log(
+        &self,
+        _statement: &[u8],
+    ) -> Result<String, SigningFailed> {
+        Err(SigningFailed)
+    }
 
     /// Signs the public-form payload for a private-store record. The result is
     /// serialized in the public form's padded-base64 signature field.
@@ -843,7 +862,7 @@ impl<'a> SinkLayer<'a> {
                 .public_log
                 .ports
                 .signer
-                .sign_without_public_log(statement)
+                .sign_statement_without_public_log(statement)
                 .map_err(|_| refuse(ErrorCode::SigningFailed));
         }
 

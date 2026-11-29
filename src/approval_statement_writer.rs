@@ -18,7 +18,7 @@ use crate::{
     record_sink::{
         form::{
             GitObjectId, Hashes, PrivateRecord, PublicProtocol, PublicRecord, Record, RecordId,
-            RecordKind, References, Subject, Timestamps, Verdict, Verdicts,
+            RecordKind, References, Sha256Digest, Subject, Timestamps, Verdict, Verdicts,
         },
         sink::{RecordSink, SinkResult},
     },
@@ -65,6 +65,8 @@ pub struct MergedPullRequest<'a> {
     pub head_commit: &'a str,
     /// Commit produced on the base branch.
     pub merged_commit: &'a str,
+    /// SHA-256 of the raw merged commit object.
+    pub merged_commit_sha256: &'a str,
 }
 
 /// The source-reported lifecycle state of a pull request.
@@ -231,6 +233,8 @@ fn validate_merge(merged: MergedPullRequest<'_>) -> Result<(), StatementWriteErr
     Subject::repo(merged.repository).map_err(|_| StatementWriteError::Metadata)?;
     GitObjectId::try_from(merged.head_commit).map_err(|_| StatementWriteError::Metadata)?;
     GitObjectId::try_from(merged.merged_commit).map_err(|_| StatementWriteError::Metadata)?;
+    Sha256Digest::try_from(format!("sha256:{}", merged.merged_commit_sha256))
+        .map_err(|_| StatementWriteError::Metadata)?;
     let Some((repository, number)) = merged.pull_request.rsplit_once('#') else {
         return Err(StatementWriteError::Metadata);
     };
@@ -353,7 +357,10 @@ fn build_statement(
         type_: STATEMENT_V1_TYPE.to_owned(),
         subject: vec![SubjectV1 {
             name: merged.repository.to_owned(),
-            digest: BTreeMap::from([("gitCommit".to_owned(), merged.merged_commit.to_owned())]),
+            digest: BTreeMap::from([
+                ("gitCommit".to_owned(), merged.merged_commit.to_owned()),
+                ("sha256".to_owned(), merged.merged_commit_sha256.to_owned()),
+            ]),
         }],
         predicate_type: APPROVAL_PREDICATE_TYPE.to_owned(),
         predicate: BTreeMap::from([
@@ -421,6 +428,7 @@ fn approval_record(
 
 #[cfg(test)]
 mod tests {
+    const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use std::{
         cell::{Cell, RefCell},
         collections::{BTreeMap, BTreeSet, HashMap},
@@ -742,6 +750,7 @@ mod tests {
             repository: REPOSITORY,
             merged_pull_request: PULL_REQUEST,
             merged_commit: MERGED,
+            merged_commit_sha256: MERGED_SHA256,
         }
     }
 
@@ -790,6 +799,7 @@ mod tests {
                 pull_request: PULL_REQUEST,
                 head_commit: &head,
                 merged_commit: &merged,
+                merged_commit_sha256: MERGED_SHA256,
             },
             &reviews,
             &ids,
@@ -799,6 +809,7 @@ mod tests {
         for statement in statements {
             let value: Value = serde_json::from_slice(&statement.statement_bytes).unwrap();
             assert_eq!(value["subject"][0]["digest"]["gitCommit"], merged);
+            assert_eq!(value["subject"][0]["digest"]["sha256"], MERGED_SHA256);
             assert_eq!(value["predicate"]["merged_commit"], merged);
             assert_eq!(value["predicate"]["head_commit"], head);
         }
@@ -867,6 +878,7 @@ mod tests {
                 pull_request: PULL_REQUEST,
                 head_commit: &pushed,
                 merged_commit: &squash,
+                merged_commit_sha256: MERGED_SHA256,
             },
             &reviews,
             &[],
@@ -916,6 +928,7 @@ mod tests {
                 pull_request: PULL_REQUEST,
                 head_commit: &head,
                 merged_commit: &rebased_tip,
+                merged_commit_sha256: MERGED_SHA256,
             },
             &reviews,
             &ids,
@@ -960,6 +973,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &approvals,
@@ -1067,6 +1081,7 @@ mod tests {
                         pull_request: PULL_REQUEST,
                         head_commit: HEAD,
                         merged_commit: MERGED,
+                        merged_commit_sha256: MERGED_SHA256,
                     }),
                     policy: &policy,
                     approvals: &normalized,
@@ -1109,6 +1124,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &review_set,
@@ -1142,6 +1158,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &review_set,
@@ -1235,6 +1252,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &approvals,
@@ -1296,6 +1314,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &reviews,
@@ -1389,6 +1408,7 @@ mod tests {
                     pull_request: "acme/secret#41",
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &[private_repository_approval],

@@ -85,6 +85,17 @@ pub(crate) fn rev(repo: &Path, name: &str) -> String {
     git(repo, &["rev-parse", name]).trim().to_owned()
 }
 
+/// The SHA-256 of the raw tag object that `name` points at.
+fn tag_object_sha256(repo: &Path, name: &str) -> String {
+    let output = Command::new("git")
+        .args(["cat-file", "tag", name])
+        .current_dir(repo)
+        .output()
+        .expect("git");
+    assert!(output.status.success());
+    engineering_assurance::attestation_signing::git_object_sha256(&output.stdout)
+}
+
 /// An unsigned annotated tag object written as is, so a message the porcelain
 /// refuses (a NUL byte) can be tested.
 fn forged_tag(repo: &Path, name: &str, message: &[u8]) {
@@ -162,6 +173,10 @@ impl Signer for FakeSigner {
     ) -> Result<String, SigningFailed> {
         self.public_calls.set(self.public_calls.get() + 1);
         self.bundle(proof.statement_bytes())
+    }
+
+    fn sign_statement_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
+        self.sign_without_public_log(canonical)
     }
 
     fn sign_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
@@ -256,7 +271,10 @@ fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
     assert_eq!(statement["subject"][0]["name"], "refs/tags/approve-1");
     assert_eq!(
         statement["subject"][0]["digest"],
-        json!({"gitTag": rev(&repo, "refs/tags/approve-1")})
+        json!({
+            "gitTag": rev(&repo, "refs/tags/approve-1"),
+            "sha256": tag_object_sha256(&repo, "refs/tags/approve-1")
+        })
     );
     assert_ne!(
         rev(&repo, "refs/tags/approve-1"),
@@ -520,6 +538,7 @@ fn statement_bundle(reference: &str, tag_object: &str, commit: &str) -> Value {
         SOURCE_REPOSITORY,
         reference,
         tag_object,
+        &"e".repeat(64),
         commit,
         "2026-11-20T10:00:00Z",
         engineering_assurance::tag_receipt::RecordTrailers::from_values(vec!["rec-1".to_owned()]),
@@ -879,6 +898,7 @@ pub(crate) fn write_receipt(
         SOURCE_REPOSITORY,
         reference,
         tag_object,
+        &"e".repeat(64),
         commit,
         "2026-11-20T10:00:00Z",
         trailers,

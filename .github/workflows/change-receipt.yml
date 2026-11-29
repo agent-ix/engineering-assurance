@@ -285,13 +285,12 @@ jobs:
           fi
 
           commit_tree="$(git -C source rev-parse "${INPUT_COMMIT}^{tree}")"
-          source_sha256="$(git -C source archive "$INPUT_COMMIT" | sha256sum | cut -d' ' -f1)"
-          python3 - "$RUNNER_TEMP/receipt-subject.json" "$GITHUB_REPOSITORY" "$INPUT_COMMIT" "$commit_tree" "$source_sha256" <<'PY'
-          import json, sys
-          from pathlib import Path
-          subject = [{"name":sys.argv[2], "digest":{"sha256":sys.argv[5], "gitCommit":sys.argv[3], "gitTree":sys.argv[4]}}]
-          Path(sys.argv[1]).write_text(json.dumps(subject, separators=(",", ":")))
-          PY
+          commit_sha256="$(git -C source --no-replace-objects cat-file commit "$INPUT_COMMIT" | sha256sum | cut -d' ' -f1)"
+          jq -n -c \
+            --arg name "$GITHUB_REPOSITORY" --arg sha256 "$commit_sha256" \
+            --arg commit "$INPUT_COMMIT" --arg tree "$commit_tree" \
+            '[{name: $name, digest: {sha256: $sha256, gitCommit: $commit, gitTree: $tree}}]' \
+            > "$RUNNER_TEMP/receipt-subject.json"
           "$QUOIN_CLI" evidence export-test-result \
             --subject "$RUNNER_TEMP/receipt-subject.json" \
             --output "$RUNNER_TEMP/receipt-evidence/test-result.json" \

@@ -28,7 +28,8 @@ head commit is a predicate member. The statement is the post-merge record of an 
 taken on the platform reviews ([FR-065](./FR-065-workflow-roles-and-relation-to-signed-release-tags.md)).
 
 The statement has the in-toto statement type, one subject (the repository and the merged commit as its git commit
-digest), the approval predicate type and the predicate below. The predicate type is the URI with scheme `https`, host
+digest, with the SHA-256 of the raw merged commit object beside it so that the delegated verifier can bind the
+subject), the approval predicate type and the predicate below. The predicate type is the URI with scheme `https`, host
 `schemas.agent-ix.ai` and path `/attestation/approval/v1`; it is an identity string and no document needs to be hosted
 at that address. The code change that implements this requirement writes the literal URI after the content-rights
 check admits the organization's own `schemas.agent-ix.ai/attestation/` prefix. The statement and predicate are closed
@@ -62,6 +63,7 @@ approval statements (EA-98).
 
 - The statement writer SHALL produce one statement per counted approval.
 - The statement writer SHALL set the statement subject to the repository and the merged commit.
+- The statement writer SHALL give the subject the SHA-256 of the raw merged commit object as its `sha256` digest.
 - The statement writer SHALL set the predicate type to the URI with scheme `https`, host `schemas.agent-ix.ai` and path
   `/attestation/approval/v1`.
 - The statement writer SHALL serialize each statement to RFC 8785 canonical JSON bytes before passing those bytes to
@@ -78,7 +80,7 @@ approval statements (EA-98).
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-058-AC-1 | A statement written for a fixture approval has exactly the predicate members `source`, `approver`, `approver_name`, `role`, `meaning`, `signed_at`, `head_commit`, `pull_request` and `merged_commit`, the approval predicate type, and a subject naming the repository and the merged commit. | Test |
+| FR-058-AC-1 | A statement written for a fixture approval has exactly the predicate members `source`, `approver`, `approver_name`, `role`, `meaning`, `signed_at`, `head_commit`, `pull_request` and `merged_commit`, the approval predicate type, and a subject naming the repository and the merged commit by both its git commit digest and its commit object SHA-256. | Test |
 | FR-058-AC-2 | A statement or predicate carrying an unknown member fails schema validation. | Test |
 | FR-058-AC-3 | `approver` equals `github:` followed by the fixture account's numeric id; a fixture account renamed between two reviews keeps the same `approver`. | Test |
 | FR-058-AC-4 | `signed_at` equals the source timestamp normalized to UTC, and differs from the time at which the statement was written. | Test |

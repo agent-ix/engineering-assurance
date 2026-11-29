@@ -95,6 +95,10 @@ impl Signer for TestSigner {
         Ok(self.bundle(proof.statement_bytes(), "public-statement"))
     }
 
+    fn sign_statement_without_public_log(&self, bytes: &[u8]) -> Result<String, SigningFailed> {
+        self.sign_without_public_log(bytes)
+    }
+
     fn sign_without_public_log(&self, bytes: &[u8]) -> Result<String, SigningFailed> {
         if self.private_signing_fails {
             self.calls.borrow_mut().push("private-failed");

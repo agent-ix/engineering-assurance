@@ -51,6 +51,7 @@ fn statement(reference: &str, tag_object: &str, commit: &str) -> TagReceiptState
         REPOSITORY,
         reference,
         tag_object,
+        &"e".repeat(64),
         commit,
         "2026-11-20T10:00:00Z",
         RecordTrailers::from_values(vec!["rec-1".to_owned()]),
@@ -199,7 +200,10 @@ fn the_statement_has_one_git_tag_subject_and_exactly_the_closed_predicate_member
         .expect("encodes");
     assert_eq!(value["subject"].as_array().map(Vec::len), Some(1));
     assert_eq!(value["subject"][0]["name"], "refs/tags/approve-1");
-    assert_eq!(value["subject"][0]["digest"], json!({"gitTag": id('a')}));
+    assert_eq!(
+        value["subject"][0]["digest"],
+        json!({"gitTag": id('a'), "sha256": "e".repeat(64)})
+    );
     assert_eq!(
         value["predicateType"],
         concat!("https:", "//schemas.agent-ix.ai/attestation/tag-receipt/v1")

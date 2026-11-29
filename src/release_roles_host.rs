@@ -154,10 +154,14 @@ pub(crate) fn evaluate(
         "git",
     )
     .map_err(|_| ReleaseRolesError::SourceUnavailable)?;
+    let merged_commit_sha256 =
+        receipt_host::git_object_digest(&request.repository, "commit", &request.commit)
+            .map_err(|_| ReleaseRolesError::SourceUnavailable)?;
     let lookup = ApprovalStatementLookup {
         repository: &request.github_repository,
         merged_pull_request: &pull_request,
         merged_commit: &request.commit,
+        merged_commit_sha256: &merged_commit_sha256,
     };
     let statements = verify_approval_statements(
         &store,

@@ -385,6 +385,16 @@ impl Release {
         fake_gh(self.root.path(), &responses)
     }
 
+    fn commit_object_sha256(&self) -> String {
+        let output = Command::new("git")
+            .args(["cat-file", "commit", &self.commit])
+            .current_dir(self.root.path().join("repo"))
+            .output()
+            .expect("commit object");
+        assert!(output.status.success());
+        engineering_assurance::attestation_signing::git_object_sha256(&output.stdout)
+    }
+
     fn merged(&self) -> Value {
         json!([{"number": 27, "merged_at": "2026-11-27T00:00:00Z",
                      "merge_commit_sha": self.commit}])
@@ -430,7 +440,8 @@ impl Release {
         .expect("public form");
         let statement = json!({
             "_type": engineering_assurance::attestation_signing::STATEMENT_V1_TYPE,
-            "subject": [{"name": REPOSITORY, "digest": {"gitCommit": self.commit}}],
+            "subject": [{"name": REPOSITORY, "digest": {
+                "gitCommit": self.commit, "sha256": self.commit_object_sha256()}}],
             "predicateType": concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1"),
             "predicate": {
                 "source": "github",

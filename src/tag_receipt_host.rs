@@ -43,8 +43,9 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::receipt_host::{
-    GitError, GitHubVisibility, gh_api_json, git_command, git_output, git_show_base_file,
-    git_with_input, is_full_object_id, run_host_tool, valid_branch, valid_github_repository,
+    GitError, GitHubVisibility, gh_api_json, git_command, git_object_digest, git_output,
+    git_show_base_file, git_with_input, is_full_object_id, run_host_tool, valid_branch,
+    valid_github_repository,
 };
 use crate::signature_verify_host::{load_listed_tag, run_git};
 
@@ -323,6 +324,7 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
 /// The pushed tag as git holds it.
 struct ReadTag {
     object: String,
+    object_sha256: String,
     commit: String,
     trailers: RecordTrailers,
 }
@@ -352,9 +354,10 @@ fn rev_parse(repository: &Path, expression: &str) -> Result<String, TagReceiptHo
 
 fn read_tag(repository: &Path, name: &str) -> Result<ReadTag, TagReceiptHostError> {
     let reference = format!("refs/tags/{name}");
-    let (object, trailers) = match load_listed_tag(repository, name, Path::new("/dev/null")) {
+    let (object, kind, trailers) = match load_listed_tag(repository, name, Path::new("/dev/null")) {
         Ok(Some(loaded)) => (
             loaded.id().to_owned(),
+            "tag",
             loaded
                 .trailers()
                 .map_or_else(RecordTrailers::unreadable, |parsed| {
@@ -364,13 +367,17 @@ fn read_tag(repository: &Path, name: &str) -> Result<ReadTag, TagReceiptHostErro
         // A lightweight tag has no message: its object is the commit.
         Ok(None) => (
             rev_parse(repository, &reference)?,
+            "commit",
             RecordTrailers::from_values(Vec::new()),
         ),
         Err(_) => return Err(TagReceiptHostError::InputMismatch),
     };
     let commit = rev_parse(repository, &format!("{reference}^{{commit}}"))?;
+    let object_sha256 =
+        git_object_digest(repository, kind, &object).map_err(|_| TagReceiptHostError::Git)?;
     Ok(ReadTag {
         object,
+        object_sha256,
         commit,
         trailers,
     })
@@ -459,6 +466,7 @@ fn record_with(
         &request.github_repository,
         &reference,
         &tag.object,
+        &tag.object_sha256,
         &tag.commit,
         &push_time(request.pushed_at_unix)?,
         tag.trailers.clone(),
@@ -466,7 +474,7 @@ fn record_with(
     let canonical = statement.canonical_bytes()?;
     let bundle = if protected.private {
         signer
-            .sign_without_public_log(&canonical)
+            .sign_statement_without_public_log(&canonical)
             .map_err(|_| TagReceiptHostError::SigningUnavailable)?
     } else {
         let record = leak_check_record(

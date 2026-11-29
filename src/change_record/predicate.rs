@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
-use crate::record_sink::form::{GitObjectId, PrivateRecord, Reference};
+use crate::record_sink::form::{GitObjectId, PrivateRecord, Reference, Sha256Digest};
 
 /// Predicate type URI for `change-record/v1`.
 pub const PREDICATE_TYPE: &str = concat!(
@@ -236,6 +236,8 @@ pub struct ChangeSubjectInput {
     pub repository: String,
     /// Squash-merged commit object id.
     pub merged_commit: String,
+    /// SHA-256 of the raw merged commit object.
+    pub merged_commit_sha256: String,
     /// Tree object id of the merged commit.
     pub merged_tree: String,
 }
@@ -341,6 +343,10 @@ pub fn build_change_record(mut input: PredicateInput) -> Result<BuiltChangeRecor
             digest: BTreeMap::from([
                 ("gitCommit".to_owned(), commit.into()),
                 ("gitTree".to_owned(), tree.into()),
+                (
+                    "sha256".to_owned(),
+                    input.subject.merged_commit_sha256.clone(),
+                ),
             ]),
         }],
         predicate_type: PREDICATE_TYPE.to_owned(),
@@ -376,6 +382,8 @@ fn validated_subject(
         .map_err(|_| PredicateError::Invalid)?;
     let tree =
         GitObjectId::try_from(subject.merged_tree.as_str()).map_err(|_| PredicateError::Invalid)?;
+    Sha256Digest::try_from(format!("sha256:{}", subject.merged_commit_sha256))
+        .map_err(|_| PredicateError::Invalid)?;
     Ok((repository, commit, tree))
 }
 
