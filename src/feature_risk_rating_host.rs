@@ -577,6 +577,7 @@ fn validate_rated_by(rated_by: &str, allowed_signers: &str) -> Result<(), Featur
     Ok(())
 }
 
+#[implements("FR-090-AC-2")]
 fn render_rating_document(repository_id: &str, draft: &RatingDraft) -> String {
     let relationship =
         |id: &str, kind: &str| format!("  - target: ix://{repository_id}/{id}\n    type: {kind}\n");
@@ -604,6 +605,7 @@ fn render_rating_document(repository_id: &str, draft: &RatingDraft) -> String {
 
 /// Runs the configured `quire validate` on the rendered rating, so a document
 /// the `FeatureRiskRating` archetype refuses is never presented for acceptance.
+#[implements("FR-090-AC-2")]
 fn validate_rendered_rating(
     repository: &Path,
     quire_executable: &Path,
