@@ -25,7 +25,7 @@ use crate::{
 };
 
 pub(crate) const APPROVAL_PREDICATE_TYPE: &str =
-    concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1");
+    "https://schemas.agent-ix.ai/attestation/approval/v1";
 
 pub use crate::record_sink::sink::{
     ApprovalStatementLookup, ApprovalStatementPublishOutcome, ApprovalStatementReadError,
@@ -321,6 +321,7 @@ fn first_unverifiable_reason(statuses: &[StatementStatus]) -> Option<ApprovalSta
 
 #[cfg(test)]
 mod tests {
+    use crate::identifiers::GITHUB_ACTIONS_ISSUER;
     const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use std::{cell::RefCell, collections::BTreeSet};
 
@@ -415,7 +416,7 @@ mod tests {
             repository: "fictional/project".to_owned(),
             workflow_path: ".github/workflows/statement-writer.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
-            issuer: concat!("https:", "//token.actions.githubusercontent.com").to_owned(),
+            issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         }
     }
@@ -969,7 +970,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-064-AC-1")]
+    #[trace("TC-960", "FR-064-AC-1")]
     #[test]
     fn a_subject_needs_both_the_commit_id_and_the_commit_object_digest() {
         let original: Value =
@@ -1041,10 +1042,9 @@ mod tests {
         let mut payload: Value =
             serde_json::from_slice(&statement("1", "workflow-approver").statement_bytes)
                 .expect("fixture parses");
-        payload["predicate"]["approver"] = json!(concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/statement-writer.yml@refs/heads/main"
-        ));
+        payload["predicate"]["approver"] = json!(
+            "https://github.com/fictional/project/.github/workflows/statement-writer.yml@refs/heads/main"
+        );
         let bytes = serde_json::to_vec(&payload).expect("changed fixture serializes");
         let retained = RetainedApprovalStatement {
             statement_bytes: bytes.clone(),
@@ -1110,10 +1110,8 @@ mod tests {
                     .expect("fixture parses");
             payload["predicate"] = predicate;
             if payload["predicate"]["unexpected"].is_null() {
-                payload["predicateType"] = json!(concat!(
-                    "https:",
-                    "//schemas.agent-ix.ai/attestation/not-approval/v1"
-                ));
+                payload["predicateType"] =
+                    json!("https://schemas.agent-ix.ai/attestation/not-approval/v1");
             }
             let bytes = serde_json::to_vec(&payload).expect("changed fixture serializes");
             let reader = reader_for(vec![(

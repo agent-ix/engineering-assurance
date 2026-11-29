@@ -24,8 +24,7 @@ use crate::{
     },
 };
 
-const APPROVAL_PREDICATE_TYPE: &str =
-    concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1");
+const APPROVAL_PREDICATE_TYPE: &str = "https://schemas.agent-ix.ai/attestation/approval/v1";
 
 /// Signs one canonical in-toto statement with the workflow's signing identity.
 pub trait ApprovalStatementSigner {
@@ -428,6 +427,7 @@ fn approval_record(
 
 #[cfg(test)]
 mod tests {
+    use crate::identifiers::GITHUB_ACTIONS_ISSUER;
     const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use std::{
         cell::{Cell, RefCell},
@@ -740,7 +740,7 @@ mod tests {
             repository: REPOSITORY.into(),
             workflow_path: workflow_path.into(),
             references: BTreeSet::from(["refs/heads/main".into()]),
-            issuer: concat!("https:", "//token.actions.githubusercontent.com").into(),
+            issuer: GITHUB_ACTIONS_ISSUER.into(),
             transparency: TransparencyRequirement::PublicLog,
         }
     }
@@ -1232,7 +1232,7 @@ mod tests {
         let private_selection = SinkSelection {
             sink: SinkKind::PrivateStore,
             source: SelectionSource::Default,
-            public_log_endpoint: Some(concat!("https:", "//transparency.invalid").into()),
+            public_log_endpoint: Some("https://transparency.invalid".into()),
             private_store_destination: Some("agent-ix/approval-records".into()),
             public_linear_teams: Vec::new(),
         };
@@ -1293,7 +1293,7 @@ mod tests {
         let selection = SinkSelection {
             sink: SinkKind::PublicLog,
             source: SelectionSource::Configured,
-            public_log_endpoint: Some(concat!("https:", "//transparency.invalid").into()),
+            public_log_endpoint: Some("https://transparency.invalid".into()),
             private_store_destination: Some("agent-ix/approval-records".into()),
             public_linear_teams: Vec::new(),
         };
@@ -1387,7 +1387,7 @@ mod tests {
         let public_selection = SinkSelection {
             sink: SinkKind::PublicLog,
             source: SelectionSource::Configured,
-            public_log_endpoint: Some(concat!("https:", "//transparency.invalid").into()),
+            public_log_endpoint: Some("https://transparency.invalid".into()),
             private_store_destination: Some("agent-ix/approval-records".into()),
             public_linear_teams: Vec::new(),
         };

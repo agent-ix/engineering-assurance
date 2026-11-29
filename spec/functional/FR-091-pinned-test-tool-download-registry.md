@@ -31,10 +31,10 @@ unknown fields SHALL be rejected.
 The content-rights check SHALL admit a registered source URL only in the
 registry or one of the entry's listed consumer paths. A direct release URL at
 another path, an unregistered version, or a consumer line that does not carry
-the registry digest SHALL be rejected. The validator and installation
-workflow SHALL compare the registry with independently pinned reviewed
-metadata and reject any changed field. The installer SHALL read the version,
-URL, and digest from that validated entry and verify the downloaded bytes
+the registry digest SHALL be rejected. The validator SHALL compare the registry
+with independently pinned reviewed metadata and reject any changed field. The
+installer SHALL read the version,
+URL, and digest from the registry entry and verify the downloaded bytes
 before installing the executable.
 
 ## Acceptance Criteria

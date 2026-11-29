@@ -39,7 +39,7 @@ const ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34";
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const PUBLISHER: &str = "acme/ledger";
-const ENDPOINT: &str = concat!("https", "://log.example.test/api/v1");
+const ENDPOINT: &str = "https://log.example.test/api/v1";
 const DESTINATION: &str = "agent-ix/private-records";
 
 // ---- stand-ins -----------------------------------------------------------
@@ -718,7 +718,7 @@ fn tc_632_invalid_and_incomplete_configurations_are_refused() {
         json!({"public_log": null}),
         json!({"public_log": {"endpoint": null}}),
         json!({"private_store": {"destination": null}}),
-        json!({"public_log": {"endpoint": concat!("http", "://log.example.test")}}),
+        json!({"public_log": {"endpoint": "http://log.example.test"}}),
         json!({"public_log": {"endpoint": "https://"}}),
         json!({"public_log": {"endpoint": ENDPOINT, "extra": true}}),
         json!({"private_store": {"destination": ""}}),

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const CERTIFICATE_IDENTITY: &str = "alice@example.test";
-const OIDC_ISSUER: &str = concat!("https:", "//issuer.example.test");
+const OIDC_ISSUER: &str = "https://issuer.example.test";
 const GITSIGN_STAND_IN: &str = r#"#!/bin/sh
 d=${0%/*}
 identity_any=0

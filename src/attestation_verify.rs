@@ -7,6 +7,7 @@
 //! This module checks the authenticated statements' exact subjects and the
 //! standard verification-summary predicate; it implements no cryptography.
 
+use crate::identifiers::github_url;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
@@ -18,16 +19,10 @@ use crate::attestation_signing::{
     VerificationFailure, VerificationStatus, WorkflowIdentityPolicy, verify_statement_with_source,
 };
 
-/// SLSA Provenance v1 predicate type.
-pub const PROVENANCE_PREDICATE: &str = concat!("https:", "//slsa.dev/provenance/v1");
-/// `CycloneDX` BOM predicate type.
-pub const CYCLONEDX_PREDICATE: &str = concat!("https:", "//cyclonedx.org/bom");
-/// in-toto Test Result v0.1 predicate type.
-pub const TEST_RESULT_PREDICATE: &str =
-    concat!("https:", "//in-toto.io/attestation/test-result/v0.1");
-/// SLSA Verification Summary v1 predicate type.
-pub const VERIFICATION_SUMMARY_PREDICATE: &str =
-    concat!("https:", "//slsa.dev/verification_summary/v1");
+pub use crate::identifiers::{
+    CYCLONEDX_PREDICATE, PROVENANCE_PREDICATE, TEST_RESULT_PREDICATE,
+    VERIFICATION_SUMMARY_PREDICATE,
+};
 
 /// A signed in-toto statement and its Sigstore bundle.
 #[derive(Clone, Copy, Debug)]
@@ -192,19 +187,17 @@ pub(crate) struct InputDigest {
 /// The identity URI of a reusable verifier workflow at its pinned ref.
 #[must_use]
 pub fn verifier_id(signer_repository: &str, workflow_path: &str, signer_ref: &str) -> String {
-    format!(
-        "{}{}github.com/{signer_repository}/{workflow_path}@{signer_ref}",
-        "https:", "//"
-    )
+    github_url(format_args!(
+        "{signer_repository}/{workflow_path}@{signer_ref}",
+    ))
 }
 
 /// The role-policy URI a release summary names.
 #[must_use]
 pub fn policy_uri(repository: &str, base_branch: &str) -> String {
-    format!(
-        "{}{}github.com/{repository}/blob/{base_branch}/.engineering-assurance/approval-policy.json",
-        "https:", "//"
-    )
+    github_url(format_args!(
+        "{repository}/blob/{base_branch}/.engineering-assurance/approval-policy.json",
+    ))
 }
 
 /// The release facts a verification summary states, apart from what it reads
@@ -322,7 +315,7 @@ pub fn build_verification_summary(
 }
 
 fn resource_uri(repository: &str, tag: &str) -> String {
-    format!("{}{}github.com/{repository}/tree/{tag}", "https:", "//")
+    github_url(format_args!("{repository}/tree/{tag}",))
 }
 
 fn artifact_subjects(
@@ -611,7 +604,7 @@ mod tests {
             "predicate": {
                 "verifier": {"id":"fictional-workflow"},
                 "timeVerified":"2026-11-13T10:00:00Z",
-                "resourceUri":concat!("https:", "//github.com/fictional/release/tree/v1.2.3"),
+                "resourceUri":"https://github.com/fictional/release/tree/v1.2.3",
                 "policy":{"uri":"fictional-policy"},
                 "inputAttestations":[
                     {"uri":PROVENANCE_PREDICATE, "digest":{"sha256":input_digests[0]}},
@@ -649,21 +642,15 @@ mod tests {
     fn tc_674_summary_binds_three_input_statements_by_canonical_digest() {
         let input_payloads = [
             concat!(
-                r#"{"predicateType":"https:"#,
-                r#"//slsa.dev/provenance/v1","subject":[],"predicate":{"build":1},"_type":"https:"#,
-                r#"//in-toto.io/Statement/v1"}"#
+                r#"{"predicateType":"https://slsa.dev/provenance/v1","subject":[],"predicate":{"build":1},"_type":"https://in-toto.io/Statement/v1"}"#
             )
             .as_bytes(),
             concat!(
-                r#"{ "_type":"https:"#,
-                r#"//in-toto.io/Statement/v1", "subject":[], "predicateType":"https:"#,
-                r#"//cyclonedx.org/bom", "predicate":{"serial":"bom-1"} }"#
+                r#"{ "_type":"https://in-toto.io/Statement/v1", "subject":[], "predicateType":"https://cyclonedx.org/bom", "predicate":{"serial":"bom-1"} }"#
             )
             .as_bytes(),
             concat!(
-                r#"{"predicate":{"passedTests":3,"result":"PASSED"},"predicateType":"https:"#,
-                r#"//in-toto.io/attestation/test-result/v0.1","subject":[],"_type":"https:"#,
-                r#"//in-toto.io/Statement/v1"}"#
+                r#"{"predicate":{"passedTests":3,"result":"PASSED"},"predicateType":"https://in-toto.io/attestation/test-result/v0.1","subject":[],"_type":"https://in-toto.io/Statement/v1"}"#
             )
             .as_bytes(),
         ];
@@ -680,9 +667,7 @@ mod tests {
         assert_eq!(validate_summary(&statement.predicate, &expected), Ok(()));
 
         let changed_payload = concat!(
-            r#"{"predicate":{"build":2},"predicateType":"https:"#,
-            r#"//slsa.dev/provenance/v1","subject":[],"_type":"https:"#,
-            r#"//in-toto.io/Statement/v1"}"#
+            r#"{"predicate":{"build":2},"predicateType":"https://slsa.dev/provenance/v1","subject":[],"_type":"https://in-toto.io/Statement/v1"}"#
         )
         .as_bytes();
         let changed_digest = canonical_digest(changed_payload, |bytes| {
@@ -733,10 +718,8 @@ mod tests {
         );
 
         let mut changed_resource = summary_json(&expected.input_digests);
-        changed_resource["predicate"]["resourceUri"] = json!(concat!(
-            "https:",
-            "//github.com/fictional/release/tree/v9.9.9"
-        ));
+        changed_resource["predicate"]["resourceUri"] =
+            json!("https://github.com/fictional/release/tree/v9.9.9");
         let statement: VerificationSummaryStatement =
             serde_json::from_value(changed_resource).expect("schema remains valid");
         assert_eq!(
@@ -881,7 +864,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-068-AC-2", "FR-068-AC-6")]
+    #[trace("TC-548", "TC-552", "FR-068-AC-2", "FR-068-AC-6")]
     fn summary_passes_only_when_verdicts_and_the_test_result_pass() {
         let digest = "a".repeat(64);
         for release_verified in [false, true] {
@@ -909,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-066-AC-5", "FR-068-AC-4")]
+    #[trace("TC-534", "TC-550", "FR-066-AC-5", "FR-068-AC-4")]
     fn no_summary_is_built_over_other_subjects_or_an_unverified_input() {
         let verdicts = ReleaseVerdicts {
             release_verified: true,

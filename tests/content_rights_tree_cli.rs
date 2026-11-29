@@ -88,12 +88,8 @@ fn json(output: &Output) -> Value {
 #[trace("TC-621", "FR-079-AC-4")]
 fn full_tree_check_accepts_the_attestation_predicates() {
     let repository = TestRepository::new("attestation-predicates");
-    let approval = ["https:", "//schemas.agent-ix.ai/attestation/approval/v1"].concat();
-    let change_record = [
-        "https:",
-        "//schemas.agent-ix.ai/attestation/change-record/v1",
-    ]
-    .concat();
+    let approval = ["https://schemas.agent-ix.ai/attestation/approval/v1"].concat();
+    let change_record = ["https://schemas.agent-ix.ai/attestation/change-record/v1"].concat();
     repository.write("predicates.md", format!("{approval}\n").as_bytes());
     repository.write(
         "src/predicates.rs",
@@ -120,7 +116,7 @@ fn tc_111_git_population_inspects_tracked_untracked_and_links_but_not_ignored_fi
     let repository = TestRepository::new("population");
     repository.write(".gitignore", b"ignored.md\n");
     repository.write("tracked.md", b"ordinary\n");
-    let protected_and_url = ["STRASSE\n", "https:", "//example.invalid/source\n"].concat();
+    let protected_and_url = ["STRASSE\n", "https://example.invalid/source\n"].concat();
     repository.write("untracked.md", protected_and_url.as_bytes());
     let ignored_location = ["/", "home", "/private/ignored\n"].concat();
     repository.write("ignored.md", ignored_location.as_bytes());
@@ -178,7 +174,7 @@ fn tc_113_retained_correspondence_cases_survive_final_removal() {
     assert!(accepted.status.success());
     assert_eq!(json(&accepted)["outcome"], "accepted");
 
-    let protected_and_url = ["STRASSE\n", "https:", "//example.invalid/source\n"].concat();
+    let protected_and_url = ["STRASSE\n", "https://example.invalid/source\n"].concat();
     repository.write("candidate.md", protected_and_url.as_bytes());
     #[cfg(unix)]
     std::os::unix::fs::symlink("ordinary.md", repository.path().join("linked.md"))

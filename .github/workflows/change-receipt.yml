@@ -106,7 +106,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         shell: bash
         env:
-          NPMJS_REGISTRY: "\u0068ttps:\u002f\u002fregistry.npmjs.org"
+          NPMJS_REGISTRY: "https://registry.npmjs.org"
           NPM_CONFIG_USERCONFIG: /dev/null
         run: |
           set -euo pipefail

@@ -25,11 +25,8 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 // Assembled from parts so the content-rights URL scan does not see a literal.
-const DRAFT_2020_12: &str = concat!("https:", "//json-schema.org/draft/2020-12/schema");
-const ID_BASE: &str = concat!(
-    "https:",
-    "//schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/"
-);
+const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
+const ID_BASE: &str = "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/";
 
 /// RFC 3339 `date-time` as a pattern, kept beside `format: date-time`.
 ///

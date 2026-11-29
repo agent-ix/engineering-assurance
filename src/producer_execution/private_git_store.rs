@@ -49,9 +49,8 @@ pub const WORKFLOW_IDENTITIES_PATH: &str = ".engineering-assurance/workflow-iden
 const BRANCH: &str = "engineering-assurance-private-records";
 const PROTOCOL: &str = "engineering-assurance.private-store-outcome/v1";
 const ENVELOPE_PROTOCOL: &str = "engineering-assurance.private-store-signed-outcome/v1";
-const STATEMENT_TYPE: &str = concat!("https:", "//in-toto.io/Statement/v1");
-const APPROVAL_PREDICATE_TYPE: &str =
-    concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1");
+use crate::identifiers::STATEMENT_V1_TYPE as STATEMENT_TYPE;
+const APPROVAL_PREDICATE_TYPE: &str = "https://schemas.agent-ix.ai/attestation/approval/v1";
 const MAX_GIT_OUTPUT: usize = 16 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PUSH_ATTEMPTS: usize = 5;
@@ -1038,7 +1037,7 @@ mod tests {
     const REPOSITORY: &str = "acme/ledger";
     const PULL_REQUEST: &str = "acme/ledger#42";
     static NEXT_CHECKOUT: AtomicUsize = AtomicUsize::new(0);
-    const OIDC_ISSUER: &str = concat!("https:", "//token.actions.githubusercontent.com");
+    const OIDC_ISSUER: &str = crate::identifiers::GITHUB_ACTIONS_ISSUER;
     type FixturePayloads = Arc<Mutex<BTreeMap<String, (Vec<u8>, String)>>>;
 
     fn identity_policy(repository: &str) -> Vec<u8> {

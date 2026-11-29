@@ -30,7 +30,7 @@ pub const TAG_RECEIPT_NOTES_REF: &str = "refs/notes/assurance-tag-receipts";
 pub const MAX_TAG_RECEIPT_NOTE_BYTES: usize = 1024 * 1024;
 /// The predicate type of a tag receipt statement; an identity string only.
 pub const TAG_RECEIPT_PREDICATE_TYPE: &str =
-    concat!("https:", "//schemas.agent-ix.ai/attestation/tag-receipt/v1");
+    "https://schemas.agent-ix.ai/attestation/tag-receipt/v1";
 /// Most `Approved-Record-Id` values a readable receipt carries.
 pub const MAX_RECORD_IDS: usize = 64;
 /// Longest `Approved-Record-Id` value a readable receipt carries, in bytes.

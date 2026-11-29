@@ -4,6 +4,7 @@
 //! Authenticate one signed execution observation and report what its signing
 //! certificate says about the run that produced it (FR-092).
 
+use engineering_assurance::identifiers::github_url;
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -271,10 +272,7 @@ fn observation(
     claims: AuthenticatedRunClaims,
     statement: StatementV1,
 ) -> Result<Observation, Refusal> {
-    let repository_uri = format!(
-        "{}{}github.com/{}",
-        "https:", "//", request.github_repository
-    );
+    let repository_uri = github_url(format_args!("{}", request.github_repository));
     let config_uri = format!("{repository_uri}/{}@{base_ref}", policy.workflow_path);
     let workflow = claims.workflow;
     if workflow.source_repository_uri.as_deref() != Some(repository_uri.as_str())
@@ -324,7 +322,9 @@ fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, fs, process::Command};
+    use std::{cell::Cell, fs};
+
+    use crate::test_support::run_in;
 
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use engineering_assurance::attestation_signing::AuthenticatedWorkflowClaims;
@@ -337,7 +337,7 @@ mod tests {
     const WORKFLOW: &str = ".github/workflows/evidence-observation.yml";
 
     fn url(tail: &str) -> String {
-        format!("{}{}github.com/{tail}", "https:", "//")
+        github_url(tail)
     }
 
     #[derive(Clone)]
@@ -409,15 +409,9 @@ mod tests {
             )
             .expect("policy");
             let git = |arguments: &[&str]| {
-                let output = Command::new("git")
-                    .arg("-C")
-                    .arg(&repository)
-                    .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-                    .args(arguments)
-                    .output()
-                    .expect("git runs");
-                assert!(output.status.success(), "{arguments:?}: {output:?}");
-                String::from_utf8(output.stdout)
+                let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+                all.extend_from_slice(arguments);
+                String::from_utf8(run_in("git", &repository, &all))
                     .expect("utf-8")
                     .trim()
                     .to_owned()
@@ -504,7 +498,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-092-AC-1", "FR-092-AC-4")]
+    #[trace("TC-1218", "FR-092-AC-1", "FR-092-AC-4")]
     #[test]
     fn a_verified_observation_reports_the_certificate_run_and_signed_predicate() {
         let fixture = Fixture::new("execution_observer");
@@ -537,7 +531,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-092-AC-2")]
+    #[trace("TC-1219", "FR-092-AC-2")]
     #[test]
     fn only_a_listed_observer_on_a_protected_base_branch_is_trusted() {
         let listed = Fixture::new("execution_observer");
@@ -567,7 +561,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-092-AC-3")]
+    #[trace("TC-1220", "FR-092-AC-3")]
     #[test]
     fn an_unknown_predicate_other_subjects_or_a_raw_document_is_refused() {
         let fixture = Fixture::new("execution_observer");
@@ -597,7 +591,7 @@ mod tests {
         assert_refused(&run(&request, &gh, &accepting()), "bundle_unreadable");
     }
 
-    #[trace("FR-092-AC-4")]
+    #[trace("TC-1221", "FR-092-AC-4")]
     #[test]
     fn certificate_claims_for_another_ref_repository_or_run_are_refused() {
         let fixture = Fixture::new("execution_observer");

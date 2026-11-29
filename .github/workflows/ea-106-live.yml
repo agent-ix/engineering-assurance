@@ -23,8 +23,7 @@ jobs:
           printf '%s' 'fictional EA-106 public-good integration artifact' > live-fixture/artifact.bin
           digest=$(sha256sum live-fixture/artifact.bin | cut -d ' ' -f 1)
           {
-            printf '%s' '{"_type":"https:'
-            printf '%s' '//in-toto.io/Statement/v1","predicate":{},"predicateType":"urn:example:predicate:v1","subject":[{"digest":{"sha256":"'
+            printf '%s' '{"_type":"https://in-toto.io/Statement/v1","predicate":{},"predicateType":"urn:example:predicate:v1","subject":[{"digest":{"sha256":"'
             printf '%s' "$digest"
             printf '%s' '"},"name":"fixture-artifact"}]}'
           } > live-fixture/statement.json

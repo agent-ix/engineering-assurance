@@ -17,6 +17,7 @@
 //! timestamp-only verification is selected only for a trusted instance policy
 //! whose signing service does not operate a transparency log.
 
+use crate::identifiers::github_url;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(feature = "full")]
@@ -42,8 +43,7 @@ use crate::record_sink::sink::{Signer, SigningFailed as SinkSigningFailed};
 #[cfg(feature = "full")]
 use sigstore_sign::{SigningContext, SigstoreInstance};
 
-/// The in-toto Statement v1 type URI.
-pub const STATEMENT_V1_TYPE: &str = concat!("https:", "//in-toto.io/Statement/v1");
+pub use crate::identifiers::STATEMENT_V1_TYPE;
 
 /// A plain serde representation of an in-toto Statement v1.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -110,10 +110,10 @@ pub struct WorkflowIdentityPolicy {
 
 impl WorkflowIdentityPolicy {
     fn identity_uri(&self, reference: &str) -> String {
-        format!(
-            "{}{}github.com/{}/{}@{}",
-            "https:", "//", self.repository, self.workflow_path, reference
-        )
+        github_url(format_args!(
+            "{}/{}@{}",
+            self.repository, self.workflow_path, reference
+        ))
     }
 
     fn matches_identity(&self, identity: &sigstore_verify::SubjectAltName) -> bool {
@@ -649,15 +649,12 @@ impl SourceWorkflowPolicy {
             return None;
         }
         Some(AuthenticatedWorkflowClaims {
-            source_repository_uri: Some(format!(
-                "{}{}github.com/{}",
-                "https:", "//", self.repository
-            )),
+            source_repository_uri: Some(github_url(format_args!("{}", self.repository))),
             source_repository_ref: Some(source_ref.to_owned()),
-            build_config_uri: Some(format!(
-                "{}{}github.com/{}/{}@{}",
-                "https:", "//", self.repository, self.workflow_path, source_ref
-            )),
+            build_config_uri: Some(github_url(format_args!(
+                "{}/{}@{}",
+                self.repository, self.workflow_path, source_ref
+            ))),
             build_trigger: Some(self.event.clone()),
         })
     }
@@ -1414,6 +1411,7 @@ impl StatementEncodingError {
 #[cfg(all(test, feature = "full"))]
 mod tests {
     use super::*;
+    use crate::identifiers::GITHUB_ACTIONS_ISSUER;
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1425,20 +1423,16 @@ mod tests {
     use ix_trace_rs::trace;
 
     const PAYLOAD: &[u8] = concat!(
-        r#"{"_type":"https:"#,
-        r#"//in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https:"#,
-        r#"//schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456","sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"name":"fictional/project"}]}"#
+        r#"{"_type":"https://in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https://schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456","sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"name":"fictional/project"}]}"#
     )
     .as_bytes();
     const NO_SHA256_PAYLOAD: &[u8] = concat!(
-        r#"{"_type":"https:"#,
-        r#"//in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https:"#,
-        r#"//schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456"},"name":"fictional/project"}]}"#
+        r#"{"_type":"https://in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https://schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456"},"name":"fictional/project"}]}"#
     )
     .as_bytes();
     const BUNDLE: &str = "fixture-bundle";
 
-    const TEST_OIDC_ISSUER: &str = concat!("https:", "//", "token.actions.githubusercontent.com");
+    const TEST_OIDC_ISSUER: &str = crate::identifiers::GITHUB_ACTIONS_ISSUER;
 
     fn release_identity_document() -> String {
         serde_json::json!({
@@ -1486,10 +1480,9 @@ mod tests {
                 "refs/tags/v1.2.3",
             )
             .expect("matching caller policy exists");
-        let source_repository_uri = format!("{}{}github.com/fictional/product", "https:", "//");
+        let source_repository_uri = format!("https://github.com/fictional/product",);
         let build_config = format!(
-            "{}{}github.com/fictional/product/.github/workflows/release.yml@refs/tags/v2.0.0",
-            "https:", "//"
+            "https://github.com/fictional/product/.github/workflows/release.yml@refs/tags/v2.0.0",
         );
         assert!(caller.matches(&AuthenticatedWorkflowClaims {
             source_repository_uri: Some(source_repository_uri.clone()),
@@ -1590,10 +1583,10 @@ mod tests {
                 return Err(VerificationFailure::InvalidSignature);
             }
             let accepted = policy.references.iter().any(|reference| {
-                format!(
-                    "{}{}github.com/{}/{}@{}",
-                    "https:", "//", policy.repository, policy.workflow_path, reference
-                ) == self.identity
+                github_url(format_args!(
+                    "{}/{}@{}",
+                    policy.repository, policy.workflow_path, reference
+                )) == self.identity
             });
             if !accepted || policy.issuer != self.issuer {
                 return Err(VerificationFailure::UntrustedSigner);
@@ -1607,7 +1600,7 @@ mod tests {
             repository: "fictional/project".to_owned(),
             workflow_path: ".github/workflows/attest.yml".to_owned(),
             references: ["refs/heads/main".to_owned()].into(),
-            issuer: concat!("https:", "//token.actions.githubusercontent.com").to_owned(),
+            issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         }
     }
@@ -1654,16 +1647,11 @@ mod tests {
 
     fn release_source_claims() -> AuthenticatedWorkflowClaims {
         AuthenticatedWorkflowClaims {
-            source_repository_uri: Some(
-                concat!("https:", "//github.com/agent-ix/quoin").to_owned(),
-            ),
+            source_repository_uri: Some("https://github.com/agent-ix/quoin".to_owned()),
             source_repository_ref: Some("refs/tags/v1.2.3".to_owned()),
             build_config_uri: Some(
-                concat!(
-                    "https:",
-                    "//github.com/agent-ix/quoin/.github/workflows/release.yml@refs/tags/v1.2.3"
-                )
-                .to_owned(),
+                "https://github.com/agent-ix/quoin/.github/workflows/release.yml@refs/tags/v1.2.3"
+                    .to_owned(),
             ),
             build_trigger: Some("push".to_owned()),
         }
@@ -1701,8 +1689,7 @@ mod tests {
         );
 
         let mut other_source = release_source_claims();
-        other_source.source_repository_uri =
-            Some(concat!("https:", "//github.com/other/quoin").to_owned());
+        other_source.source_repository_uri = Some("https://github.com/fictional/other".to_owned());
         let verifier = ClaimsFixtureVerifier(other_source);
         assert_eq!(
             verify_statement_with_source(
@@ -1719,10 +1706,7 @@ mod tests {
         for (field, value) in [
             (
                 "caller workflow",
-                concat!(
-                    "https:",
-                    "//github.com/agent-ix/quoin/.github/workflows/other.yml@refs/tags/v1.2.3"
-                ),
+                "https://github.com/agent-ix/quoin/.github/workflows/other.yml@refs/tags/v1.2.3",
             ),
             ("event", "schedule"),
             ("branch", "refs/heads/main"),
@@ -1734,8 +1718,7 @@ mod tests {
                 _ => {
                     claims.source_repository_ref = Some(value.to_owned());
                     claims.build_config_uri = Some(format!(
-                        "{}{}github.com/agent-ix/quoin/.github/workflows/release.yml@{value}",
-                        "https:", "//"
+                        "https://github.com/agent-ix/quoin/.github/workflows/release.yml@{value}",
                     ));
                 }
             }
@@ -2115,7 +2098,7 @@ mod tests {
         assert_eq!(statement.type_, STATEMENT_V1_TYPE);
         assert_eq!(
             statement.predicate_type,
-            concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1")
+            "https://schemas.agent-ix.ai/attestation/approval/v1"
         );
         assert_eq!(
             statement
@@ -2212,7 +2195,7 @@ mod tests {
         ))
     }
 
-    #[trace("FR-064-AC-1")]
+    #[trace("TC-678", "FR-064-AC-1")]
     #[test]
     fn a_dsse_bundle_is_bound_through_its_payload_and_a_subject_digest() {
         let with_digest = br#"{"subject":[{"digest":{"gitCommit":"abc","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}]}"#;
@@ -2230,7 +2213,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-064-AC-1")]
+    #[trace("TC-678", "FR-064-AC-1")]
     #[test]
     fn a_message_signature_bundle_is_bound_to_the_payload_bytes() {
         let bundle = unsigned_bundle((
@@ -2246,7 +2229,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-064-AC-1")]
+    #[trace("TC-678", "FR-064-AC-1")]
     #[test]
     fn statements_are_signed_as_statements_and_bytes_as_bytes() {
         let backend = Arc::new(MissingOidcBackend::default());

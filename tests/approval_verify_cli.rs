@@ -779,7 +779,7 @@ fn tc_327_invalid_requests_are_machine_errors_and_never_start_git() {
             "gitsign dash",
             gitsign(json!({
                 "certificate_identity": "-x",
-                "certificate_oidc_issuer": concat!("https:", "//issuer.example.test"),
+                "certificate_oidc_issuer": "https://issuer.example.test",
                 "principal": "p",
             })),
         ),
@@ -1385,7 +1385,7 @@ fn trust_is_absent_only_when_git_failed_reading_the_allowed_signers_source() {
     gitsign["repository"] = json!(not_a_repository.display().to_string());
     gitsign["gitsign"] = json!({
         "certificate_identity": "someone@example.test",
-        "certificate_oidc_issuer": concat!("https:", "//issuer.example.test"),
+        "certificate_oidc_issuer": "https://issuer.example.test",
     });
     gitsign["identity_registry"] = json!("pin:registry.json");
     let registry_failed = result(&gitsign);

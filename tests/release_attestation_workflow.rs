@@ -587,9 +587,7 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
     .expect("source-signed provenance bundle");
 
     let expected = concat!(
-        r#"{"_type":"https:"#,
-        r#"//in-toto.io/Statement/v1","predicateType":"https:"#,
-        r#"//in-toto.io/attestation/test-result/v0.1","subject":[{"name":"release.tar.gz","digest":{"sha256":"d2d6e318f1a072f52024a0106e41569293204d8eefa047f2584d35e8cc261e76"}}],"predicate":{"result":"FAILED","failedTests":[{"name":"retained-check","result":"FAILED"}]}}"#
+        r#"{"_type":"https://in-toto.io/Statement/v1","predicateType":"https://in-toto.io/attestation/test-result/v0.1","subject":[{"name":"release.tar.gz","digest":{"sha256":"d2d6e318f1a072f52024a0106e41569293204d8eefa047f2584d35e8cc261e76"}}],"predicate":{"result":"FAILED","failedTests":[{"name":"retained-check","result":"FAILED"}]}}"#
     );
     let fixture_result = root.path().join("fixture-test-result.json");
     fs::write(&fixture_result, expected.as_bytes()).expect("Quoin result fixture");
@@ -688,8 +686,8 @@ fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
         fs::write(
             &fixture_result,
             serde_json::json!({
-                "_type": concat!("https:", "//in-toto.io/Statement/v1"),
-                "predicateType": concat!("https:", "//in-toto.io/attestation/test-result/v0.1"),
+                "_type": "https://in-toto.io/Statement/v1",
+                "predicateType": "https://in-toto.io/attestation/test-result/v0.1",
                 "subject": [{
                     "name": "release.tar.gz",
                     "digest": {"sha256": "not-the-workflow-computed-digest"}
@@ -916,7 +914,7 @@ fn reusable_workflow_installs_exact_quoin_version_from_explicit_npmjs_registry()
         .expect("Quoin installer exists");
     assert_eq!(
         install["env"]["NPMJS_REGISTRY"],
-        concat!("https:", "//registry.npmjs.org")
+        "https://registry.npmjs.org"
     );
     assert_eq!(install["env"]["NPM_CONFIG_USERCONFIG"], "/dev/null");
     assert_eq!(
@@ -957,7 +955,7 @@ fn step_script(workflow: &Value, job: &str, name: &str) -> String {
 }
 
 #[cfg(unix)]
-#[trace("FR-066-AC-3", "FR-066-AC-6")]
+#[trace("TC-532", "FR-066-AC-3", "FR-066-AC-6")]
 #[test]
 fn sbom_step_hands_on_syfts_document_through_the_executor_byte_for_byte() {
     let workflow = reusable_workflow();
@@ -1015,7 +1013,7 @@ fn sbom_step_hands_on_syfts_document_through_the_executor_byte_for_byte() {
 }
 
 #[cfg(unix)]
-#[trace("FR-066-AC-1", "FR-068-AC-2")]
+#[trace("TC-530", "TC-548", "FR-066-AC-1", "FR-068-AC-2")]
 #[test]
 fn summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary() {
     let workflow = reusable_workflow();

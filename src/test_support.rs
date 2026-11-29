@@ -4,10 +4,12 @@
 //! Stand-ins shared by the binary's host-adapter unit tests.
 
 use std::{
+    ffi::OsStr,
     fmt::Write as _,
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde_json::Value;
@@ -28,4 +30,31 @@ pub(crate) fn fake_gh(directory: &Path, responses: &[(&str, Value)]) -> PathBuf 
     fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).expect("executable");
     fs::rename(&staged, &executable).expect("install fake gh");
     executable
+}
+
+/// Run a fixture program in `directory` without user Git configuration and
+/// return what it printed. Child programs go through the one process host.
+pub(crate) fn run_in(program: &str, directory: &Path, arguments: &[&str]) -> Vec<u8> {
+    let arguments = arguments.iter().map(OsStr::new).collect::<Vec<_>>();
+    let output = crate::process_host::run_configured(
+        OsStr::new(program),
+        &arguments,
+        Some(directory),
+        &[
+            (OsStr::new("GIT_CONFIG_NOSYSTEM"), OsStr::new("1")),
+            (OsStr::new("GIT_CONFIG_GLOBAL"), OsStr::new("/dev/null")),
+        ],
+        &[],
+        crate::process_host::ProcessLimits {
+            timeout: Duration::from_secs(60),
+            max_output_bytes: 8 * 1024 * 1024,
+        },
+    )
+    .expect("fixture program runs");
+    assert!(
+        output.status.success(),
+        "{program} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
 }

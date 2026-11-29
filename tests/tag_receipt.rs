@@ -4,6 +4,7 @@
 //! Contract tests for the pure tag receipt module: the statement, its
 //! verification, the note edit and the one comparison (FR-081, FR-082).
 
+use engineering_assurance::identifiers::github_url;
 use std::collections::{BTreeMap, BTreeSet};
 
 use engineering_assurance::attestation_signing::{
@@ -64,12 +65,11 @@ fn signed(statement: &TagReceiptStatement) -> Value {
 
 fn claims(reference: &str, trigger: &str, repository: &str) -> AuthenticatedWorkflowClaims {
     AuthenticatedWorkflowClaims {
-        source_repository_uri: Some(format!("{}{}github.com/{repository}", "https:", "//")),
+        source_repository_uri: Some(github_url(repository)),
         source_repository_ref: Some(reference.to_owned()),
-        build_config_uri: Some(format!(
-            "{}{}github.com/{repository}/{SOURCE_WORKFLOW}@{reference}",
-            "https:", "//"
-        )),
+        build_config_uri: Some(github_url(format_args!(
+            "{repository}/{SOURCE_WORKFLOW}@{reference}"
+        ))),
         build_trigger: Some(trigger.to_owned()),
     }
 }
@@ -206,7 +206,7 @@ fn the_statement_has_one_git_tag_subject_and_exactly_the_closed_predicate_member
     );
     assert_eq!(
         value["predicateType"],
-        concat!("https:", "//schemas.agent-ix.ai/attestation/tag-receipt/v1")
+        "https://schemas.agent-ix.ai/attestation/tag-receipt/v1"
     );
     let members: BTreeSet<&str> = value["predicate"]
         .as_object()
@@ -478,7 +478,7 @@ fn a_note_over_one_mebibyte_is_refused() {
         Err(TagReceiptError::NoteTooLarge)
     );
     // Nothing in an oversized note is trusted on read either.
-    note.extend_from_slice(&vec![b'x'; 1024]);
+    note.extend_from_slice(&vec![b'x'; line.len() + 1]);
     assert_eq!(note_lines(&note), vec![None]);
 }
 

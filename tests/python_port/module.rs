@@ -21,16 +21,17 @@ use super::common::{
     schema, schema_errors, yaml,
 };
 
-// Assembled from parts so the content-rights URL scan does not see a literal.
 fn draft_07_uris() -> Vec<String> {
-    ["http:", "https:"]
-        .iter()
-        .map(|s| format!("{s}//json-schema.org/draft-07/schema"))
-        .collect()
+    [
+        "http://json-schema.org/draft-07/schema",
+        "https://json-schema.org/draft-07/schema",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 fn draft_2020_12_uri() -> String {
-    format!("{}{}", "https:", "//json-schema.org/draft/2020-12/schema")
+    "https://json-schema.org/draft/2020-12/schema".to_owned()
 }
 
 fn dialect(declared: Option<&Value>) -> Option<&'static str> {
@@ -189,14 +190,10 @@ fn dialect_detector_accepts_every_spelling_and_refuses_other_drafts() {
     }
     assert_eq!(dialect(Some(&json!(draft_2020_12_uri()))), Some("2020-12"));
     let others = [
-        Some(json!(format!(
-            "{}{}",
-            "https:", "//json-schema.org/draft/2019-09/schema"
-        ))),
-        Some(json!(format!(
-            "{}{}",
-            "http:", "//json-schema.org/draft-04/schema#"
-        ))),
+        Some(json!(
+            "https://json-schema.org/draft/2019-09/schema".to_owned()
+        )),
+        Some(json!("http://json-schema.org/draft-04/schema#".to_owned())),
         None,
     ];
     for declared in others {

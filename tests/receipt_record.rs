@@ -3,6 +3,7 @@
 
 //! Receipt statement production and sink selection (FR-074, FR-075).
 
+use engineering_assurance::identifiers::github_url;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -139,13 +140,9 @@ struct TestVerifier {
 }
 
 fn workflow_identity(repository: &str) -> String {
-    format!(
-        concat!(
-            "https:",
-            "//github.com/{}/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        repository
-    )
+    github_url(format_args!(
+        "{repository}/.github/workflows/change-receipt.yml@refs/heads/main"
+    ))
 }
 
 fn receipt_signer_policy(
@@ -156,7 +153,7 @@ fn receipt_signer_policy(
         repository: repository.to_owned(),
         workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
         references: BTreeSet::from(["refs/heads/main".to_owned()]),
-        issuer: concat!("https:", "//token.actions.githubusercontent.com").to_owned(),
+        issuer: "https://token.actions.githubusercontent.com".to_owned(),
         transparency,
     }
 }
@@ -243,10 +240,10 @@ impl BundleVerifier for TestVerifier {
             .ok_or(VerificationFailure::InvalidSignature)?;
         let expected = policy.references.iter().any(|reference| {
             identity
-                == format!(
-                    concat!("https:", "//github.com/{}/{}@{}"),
+                == github_url(format_args!(
+                    "{}/{}@{}",
                     policy.repository, policy.workflow_path, reference
-                )
+                ))
         });
         let parsed = sigstore_types::Bundle::from_json(bundle_json)
             .map_err(|_| VerificationFailure::InvalidSignature)?;
@@ -270,12 +267,12 @@ impl BundleVerifier for TestVerifier {
     ) -> Result<Option<AuthenticatedWorkflowClaims>, VerificationFailure> {
         self.verify(payload, bundle_json, policy)?;
         Ok(Some(AuthenticatedWorkflowClaims {
-            source_repository_uri: Some(format!(concat!("https:", "//github.com/{}"), REPO)),
+            source_repository_uri: Some(github_url(REPO)),
             source_repository_ref: Some(self.source_ref.clone()),
-            build_config_uri: Some(format!(
-                "https:{}github.com/{}/.github/workflows/change-receipt.yml@{}",
-                "//", REPO, self.source_ref
-            )),
+            build_config_uri: Some(github_url(format_args!(
+                "{}/.github/workflows/change-receipt.yml@{}",
+                REPO, self.source_ref
+            ))),
             build_trigger: Some("push".to_owned()),
         }))
     }
@@ -429,14 +426,8 @@ fn statements_for_input(
         approvals: approvals(),
         record_id: record_id(),
         created_at: "2026-11-14T12:00:00Z",
-        verifier_id: concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        policy_uri: concat!(
-            "https:",
-            "//github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json"
-        ),
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
     })
     .expect("receipt statements are valid")
 }
@@ -488,14 +479,8 @@ fn receipt_statements_for_gate(
         approvals: approvals(),
         record_id: record_id(),
         created_at: "2026-11-14T12:00:00Z",
-        verifier_id: concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        policy_uri: concat!(
-            "https:",
-            "//github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json"
-        ),
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
     })
     .expect("receipt statements")
 }
@@ -712,14 +697,8 @@ fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_comm
         approvals,
         record_id: record_id(),
         created_at: "2026-11-14T12:00:00Z",
-        verifier_id: concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        policy_uri: concat!(
-            "https:",
-            "//github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json"
-        ),
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
     })
     .expect("receipt statements build from the squash-merged subject");
 
@@ -899,10 +878,8 @@ fn verified_squash_merge_approvals(
     subject: &ExpectedReceiptSubject,
     policy: &RolePolicy,
 ) -> Vec<(String, ApprovalDecision)> {
-    let approval_identity = concat!(
-        "https:",
-        "//github.com/fictional/project/.github/workflows/review-gate.yml@refs/heads/main"
-    );
+    let approval_identity =
+        "https://github.com/fictional/project/.github/workflows/review-gate.yml@refs/heads/main";
     let approval_events = Rc::new(RefCell::new(Vec::new()));
     let (approval_signer, approval_verifier) = TestSigner::new(approval_events, approval_identity);
     let statements = [
@@ -947,7 +924,7 @@ fn verified_squash_merge_approvals(
         repository: REPO.to_owned(),
         workflow_path: ".github/workflows/review-gate.yml".to_owned(),
         references: BTreeSet::from(["refs/heads/main".to_owned()]),
-        issuer: concat!("https:", "//token.actions.githubusercontent.com").to_owned(),
+        issuer: "https://token.actions.githubusercontent.com".to_owned(),
         transparency: TransparencyRequirement::PublicLog,
     };
     engineering_assurance::receipt_record::verified_receipt_approvals(
@@ -994,7 +971,7 @@ fn publish_public_receipt_for_teams(
     let selection = SinkSelection {
         sink: SinkKind::PublicLog,
         source: SelectionSource::Configured,
-        public_log_endpoint: Some(concat!("https:", "//log.example.test/api/v1").to_owned()),
+        public_log_endpoint: Some("https://log.example.test/api/v1".to_owned()),
         private_store_destination: Some("fictional/records".to_owned()),
         public_linear_teams,
     };
@@ -1114,14 +1091,8 @@ fn receipt_publication_refuses_a_valid_signature_from_the_wrong_workflow_identit
         approvals: approvals(),
         record_id: record_id(),
         created_at: "2026-11-14T12:00:00Z",
-        verifier_id: concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        policy_uri: concat!(
-            "https:",
-            "//github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json"
-        ),
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
     })
     .expect("receipt statements are valid");
 
@@ -1138,7 +1109,7 @@ fn receipt_publication_refuses_a_valid_signature_from_the_wrong_workflow_identit
     let selection = SinkSelection {
         sink: SinkKind::PublicLog,
         source: SelectionSource::Configured,
-        public_log_endpoint: Some(concat!("https:", "//log.example.test/api/v1").to_owned()),
+        public_log_endpoint: Some("https://log.example.test/api/v1".to_owned()),
         private_store_destination: Some("fictional/records".to_owned()),
         public_linear_teams: vec!["EA".to_owned()],
     };
@@ -1182,7 +1153,7 @@ fn receipt_source_policy_accepts_default_branch_and_rejects_tag_for_same_signer(
     let payload = serde_json::to_vec(&json!({
         "_type": STATEMENT_V1_TYPE,
         "subject": [{"name": REPO, "digest": {"gitCommit": COMMIT}}],
-        "predicateType": concat!("https:", "//example.invalid/receipt/v1"),
+        "predicateType": "https://example.invalid/receipt/v1",
         "predicate": {}
     }))
     .expect("statement bytes");
@@ -1245,14 +1216,8 @@ fn failed_gate_is_recorded_with_failed_summary() {
         approvals: approvals(),
         record_id: record_id(),
         created_at: "2026-11-14T12:00:00Z",
-        verifier_id: concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        policy_uri: concat!(
-            "https:",
-            "//github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json"
-        ),
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
     })
     .expect("failed statements still produce receipt content");
     let omitted_gate = build_receipt_statements(ReceiptRecordInput {
@@ -1265,14 +1230,8 @@ fn failed_gate_is_recorded_with_failed_summary() {
         approvals: approvals(),
         record_id: record_id(),
         created_at: "2026-11-14T12:00:00Z",
-        verifier_id: concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        policy_uri: concat!(
-            "https:",
-            "//github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json"
-        ),
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
     });
     assert!(matches!(omitted_gate, Err(ReceiptRecordError::GateResults)));
     assert_eq!(statements.status, Status::Failed);
@@ -1463,14 +1422,8 @@ fn absent_receipt_input_and_approvals_yield_a_failed_record() {
         approvals: approvals(),
         record_id: record_id(),
         created_at: "2026-11-14T12:00:00Z",
-        verifier_id: concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        policy_uri: concat!(
-            "https:",
-            "//github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json"
-        ),
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
     })
     .expect("missing contract still produces receipt content");
     assert_eq!(statements.status, Status::Failed);
@@ -1496,14 +1449,8 @@ fn absent_receipt_input_and_approvals_yield_a_failed_record() {
         approvals: vec![],
         record_id: record_id(),
         created_at: "2026-11-14T12:00:00Z",
-        verifier_id: concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main"
-        ),
-        policy_uri: concat!(
-            "https:",
-            "//github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json"
-        ),
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
     })
     .expect("direct push still produces a failed receipt");
     let direct_change: Value =

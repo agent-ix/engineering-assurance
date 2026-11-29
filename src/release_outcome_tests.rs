@@ -6,10 +6,10 @@
 //! SSH-signed tag, a local bare private store, a fixture verifier and a fake
 //! `gh`.
 
+use engineering_assurance::identifiers::github_url;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -32,8 +32,10 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 use crate::{
-    attestation_verify_host, release_roles_host, release_roles_host::RoleSources,
-    release_summary_host, test_support::fake_gh,
+    attestation_verify_host, release_roles_host,
+    release_roles_host::RoleSources,
+    release_summary_host,
+    test_support::{fake_gh, run_in},
 };
 
 const REPOSITORY: &str = "fictional/product";
@@ -43,7 +45,7 @@ const EA_REF: &str = "refs/tags/v0.9.0";
 const OWNER: &str = "owner@example.test";
 
 fn url(tail: &str) -> String {
-    format!("{}{}github.com/{tail}", "https:", "//")
+    github_url(tail)
 }
 
 /// A bundle binds exactly one payload to one signing repository.
@@ -158,18 +160,7 @@ impl PolicySource for Policy {
 }
 
 fn run(program: &str, directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new(program)
-        .args(arguments)
-        .current_dir(directory)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .output()
-        .expect("program starts");
-    assert!(
-        output.status.success(),
-        "{program} {arguments:?}: {output:?}"
-    );
-    String::from_utf8(output.stdout)
+    String::from_utf8(run_in(program, directory, arguments))
         .expect("utf-8")
         .trim()
         .to_owned()
@@ -386,13 +377,11 @@ impl Release {
     }
 
     fn commit_object_sha256(&self) -> String {
-        let output = Command::new("git")
-            .args(["cat-file", "commit", &self.commit])
-            .current_dir(self.root.path().join("repo"))
-            .output()
-            .expect("commit object");
-        assert!(output.status.success());
-        engineering_assurance::attestation_signing::git_object_sha256(&output.stdout)
+        engineering_assurance::attestation_signing::git_object_sha256(&run_in(
+            "git",
+            &self.root.path().join("repo"),
+            &["cat-file", "commit", &self.commit],
+        ))
     }
 
     fn merged(&self) -> Value {
@@ -442,7 +431,7 @@ impl Release {
             "_type": engineering_assurance::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {
                 "gitCommit": self.commit, "sha256": self.commit_object_sha256()}}],
-            "predicateType": concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1"),
+            "predicateType": "https://schemas.agent-ix.ai/attestation/approval/v1",
             "predicate": {
                 "source": "github",
                 "approver": format!("github:{}", 1234 + u32::from(index)),
@@ -620,6 +609,8 @@ impl Release {
 }
 
 #[trace(
+    "TC-541",
+    "TC-547",
     "FR-067-AC-5",
     "FR-067-AC-1",
     "FR-066-AC-1",
@@ -664,7 +655,7 @@ fn statements_pending_then_the_same_release_attests_and_verifies() {
     assert!(!summary.to_string().contains("snapshot-bytes"));
 }
 
-#[trace("FR-067-AC-4")]
+#[trace("TC-540", "FR-067-AC-4")]
 #[test]
 fn a_missing_or_unstaffed_role_is_named() {
     let partial = Release::new(&["developer", "release_owner", "security"], &[]);
@@ -683,7 +674,7 @@ fn a_missing_or_unstaffed_role_is_named() {
     );
 }
 
-#[trace("FR-067-AC-6", "FR-067-AC-7", "FR-067-AC-8")]
+#[trace("TC-542", "FR-067-AC-6", "FR-067-AC-7", "FR-067-AC-8")]
 #[test]
 fn only_the_merged_commit_finds_statements_and_a_failed_lookup_is_retryable() {
     let release = Release::new(&["release_owner"], &[]);
@@ -703,7 +694,7 @@ fn only_the_merged_commit_finds_statements_and_a_failed_lookup_is_retryable() {
     assert!(release.roles(Some(release.merged())).is_ok());
 }
 
-#[trace("FR-067-AC-9")]
+#[trace("TC-545", "FR-067-AC-9")]
 #[test]
 fn a_moved_or_unsigned_tag_fails_the_set_despite_satisfied_roles() {
     let release = Release::new(&["release_owner"], &[]);

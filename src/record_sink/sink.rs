@@ -170,7 +170,7 @@ pub struct ApprovalStatementLookup<'a> {
     /// The merged commit object id.
     pub merged_commit: &'a str,
     /// SHA-256 of the raw merged commit object, from
-    /// [`crate::attestation_signing::git_object_sha256`].
+    /// `attestation_signing::git_object_sha256`.
     pub merged_commit_sha256: &'a str,
 }
 

@@ -168,7 +168,7 @@ jobs:
         working-directory: ${{ runner.temp }}/quoin-tooling
         shell: bash
         env:
-          NPMJS_REGISTRY: "\u0068ttps:\u002f\u002fregistry.npmjs.org"
+          NPMJS_REGISTRY: "https://registry.npmjs.org"
           NPM_CONFIG_USERCONFIG: /dev/null
           QUOIN_TOOLING_TAG: ${{ inputs.quoin_tooling_tag }}
         run: |
@@ -273,8 +273,8 @@ jobs:
           except (OSError, UnicodeDecodeError, json.JSONDecodeError):
               raise SystemExit(1)
 
-          statement_type = "https:" + "//in-toto.io/Statement/v1"
-          predicate_type = "https:" + "//in-toto.io/attestation/test-result/v0.1"
+          statement_type = "https://in-toto.io/Statement/v1"
+          predicate_type = "https://in-toto.io/attestation/test-result/v0.1"
           valid = (
               isinstance(result, dict)
               and result.get("_type") == statement_type
@@ -430,7 +430,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release-artifacts/**
-          predicate-type: "\u0068ttps:\u002f\u002fin-toto.io/attestation/test-result/v0.1"
+          predicate-type: "https://in-toto.io/attestation/test-result/v0.1"
           predicate-path: attestation-inputs/test-result.json
           create-storage-record: false
 

@@ -5,6 +5,7 @@
 //! the visibility lookup and the Sigstore verifier replaced by doubles
 //! (FR-081, FR-082).
 
+use engineering_assurance::identifiers::github_url;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeSet,
@@ -825,14 +826,10 @@ impl BundleVerifier for FakeVerifier {
             .unwrap_or("refs/heads/main")
             .to_owned();
         Ok(Some(AuthenticatedWorkflowClaims {
-            source_repository_uri: Some(format!(
-                "{}{}github.com/{SOURCE_REPOSITORY}",
-                "https:", "//"
-            )),
-            build_config_uri: Some(format!(
-                "{}{}github.com/{SOURCE_REPOSITORY}/{SOURCE_WORKFLOW}@{reference}",
-                "https:", "//"
-            )),
+            source_repository_uri: Some(github_url(SOURCE_REPOSITORY)),
+            build_config_uri: Some(github_url(format_args!(
+                "{SOURCE_REPOSITORY}/{SOURCE_WORKFLOW}@{reference}"
+            ))),
             source_repository_ref: Some(reference),
             build_trigger: Some("push".to_owned()),
         }))
@@ -860,7 +857,7 @@ pub(crate) fn identities_json() -> Value {
         "protocol": "engineering-assurance.workflow-identities/v1",
         "identities": [{
             "role": "receipt_writer",
-            "issuer": concat!("https:", "//token.actions.githubusercontent.com"),
+            "issuer": "https://token.actions.githubusercontent.com",
             "repository": "fictional/engineering-assurance",
             "workflow_path": ".github/workflows/tag-receipt.yml",
             "ref": "refs/heads/main",
@@ -1070,7 +1067,7 @@ fn a_bad_signature_an_unparsable_line_and_an_unlisted_signer_are_invalid_not_mis
             "protocol": "engineering-assurance.workflow-identities/v1",
             "identities": [{
                 "role": "statement_writer",
-                "issuer": concat!("https:", "//token.actions.githubusercontent.com"),
+                "issuer": "https://token.actions.githubusercontent.com",
                 "repository": "fictional/engineering-assurance",
                 "workflow_path": ".github/workflows/review-gate.yml",
                 "ref": "refs/heads/main"

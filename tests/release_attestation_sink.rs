@@ -153,7 +153,7 @@ fn with_sink(
         sink: kind,
         source: SelectionSource::Configured,
         public_log_endpoint: (kind == SinkKind::PublicLog)
-            .then(|| concat!("https:", "//transparency.invalid").to_owned()),
+            .then(|| "https://transparency.invalid".to_owned()),
         private_store_destination: (kind != SinkKind::None).then(|| "fictional/records".to_owned()),
         public_linear_teams: Vec::new(),
     };

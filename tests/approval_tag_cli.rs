@@ -27,7 +27,7 @@ const VERIFY_PROTOCOL: &str = "engineering-assurance.approval-verify-request/v1"
 const ALICE: &str = "alice@example.test";
 const BOB: &str = "bob@example.test";
 const IDENTITY: &str = "carol@example.test";
-const ISSUER: &str = concat!("https:", "//issuer.example.test");
+const ISSUER: &str = "https://issuer.example.test";
 const PRINCIPAL: &str = "Carol Example";
 const REGISTRY: &str = "HEAD:identity-registry.json";
 

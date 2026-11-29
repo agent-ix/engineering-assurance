@@ -3,6 +3,7 @@
 
 //! Bounded command boundary for `attestation-verify` (FR-068).
 
+use engineering_assurance::identifiers::{GITHUB_ORIGIN, github_url};
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
@@ -142,7 +143,7 @@ impl AttestationVerifyError {
 
 /// Verify one release-attestation set and the signed release tag it describes.
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, AttestationVerifyError> {
-    let resolver = HttpsGitDestinationResolver::new(concat!("https:", "//github.com"))
+    let resolver = HttpsGitDestinationResolver::new(GITHUB_ORIGIN)
         .map_err(|_| AttestationVerifyError::RoleSourceUnavailable)?;
     execute_with(
         bytes,
@@ -682,8 +683,8 @@ fn checkout_matches_repository(
         .map_err(|_| AttestationVerifyError::Invalid)?
         .trim();
     let repository = origin
-        .strip_prefix(concat!("https:", "//github.com/"))
-        .or_else(|| origin.strip_prefix(concat!("http:", "//github.com/")))
+        .strip_prefix(&github_url(""))
+        .or_else(|| origin.strip_prefix("http://github.com/"))
         .or_else(|| origin.strip_prefix("git@github.com:"))
         .or_else(|| origin.strip_prefix("ssh://git@github.com/"))
         .map(|path| path.strip_suffix(".git").unwrap_or(path));
@@ -866,7 +867,7 @@ mod tests {
                 OsStr::new("remote"),
                 OsStr::new("add"),
                 OsStr::new("origin"),
-                OsStr::new(concat!("https:", "//github.com/fictional/project.git")),
+                OsStr::new("https://github.com/fictional/project.git"),
             ],
             1024,
         )

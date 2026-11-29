@@ -89,10 +89,7 @@ fn predicate_has_exact_public_shape_and_excludes_private_text() {
     assert_eq!(predicate.status, Status::Passed);
     assert_eq!(
         engineering_assurance::change_record::PREDICATE_TYPE,
-        concat!(
-            "https:",
-            "//schemas.agent-ix.ai/attestation/change-record/v1"
-        )
+        "https://schemas.agent-ix.ai/attestation/change-record/v1"
     );
     assert_eq!(predicate.approvals.len(), 3);
     assert!(predicate.approvals.iter().all(|approval| {

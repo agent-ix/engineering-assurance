@@ -21,6 +21,10 @@ Tracked by Linear EA-97 and EA-98. The predicate types of [FR-058](./FR-058-appr
 - The content-rights check SHALL reject a URL on a different host that contains the admitted text.
 - The content-rights check SHALL reject a URL with the same host and a path outside `/attestation/`.
 - The content-rights check SHALL reject a URL with the same host over a scheme other than `https`.
+- The content-rights check SHALL reject, in Rust, workflow and shell files, a URL written as a split scheme, a scheme placeholder or an escaped scheme or slash.
+- The content-rights check SHALL admit the third-party identifier URIs of `src/identifiers.rs`, the GitHub origin, the package registry origin and the JSON Schema dialects by exact value in Rust sources under `src` and `tests` and in workflow files.
+- The content-rights check SHALL admit in Rust sources under `src` and `tests` a URL on a reserved example name or on a fictional or first-party GitHub repository.
+- The content-rights check SHALL NOT apply the URL rules to its own rule table and refusal fixtures: `src/content_rights.rs`, `tests/content_rights_parity.rs` and `tests/content_rights_tree_cli.rs`.
 
 ## Acceptance Criteria
 
@@ -30,6 +34,8 @@ Tracked by Linear EA-97 and EA-98. The predicate types of [FR-058](./FR-058-appr
 | FR-079-AC-2 | A lookalike host (the admitted host as a subdomain of another domain, or followed by a credential separator) is rejected with the unapproved external URL finding. | Test |
 | FR-079-AC-3 | The same host with the path `/other/` and with the `http` scheme is rejected. | Test |
 | FR-079-AC-4 | The full tree check passes on a tree that contains the literal URIs. | Test |
+| FR-079-AC-5 | Each disguised spelling of a URL in a Rust, workflow or shell file yields the unapproved external URL finding. | Test |
+| FR-079-AC-6 | An identifier URI passes by exact value in a source and a workflow file and is refused in a Markdown file; a URL that only resembles an admitted one is refused. | Test |
 
 ## Dependencies
 

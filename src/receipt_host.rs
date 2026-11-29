@@ -3,6 +3,7 @@
 
 //! Bounded Git-note command adapter for receipt bundles (FR-076).
 
+use engineering_assurance::identifiers::{GITHUB_ORIGIN, github_url};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
@@ -316,7 +317,7 @@ pub(crate) fn execute_record(bytes: &[u8]) -> Result<Vec<u8>, ReceiptHostError> 
     let verifier =
         SigstoreBundleVerifier::new(&trusted_root).map_err(|_| ReceiptHostError::RecordRequest)?;
     let signer = SigstoreSigner::new();
-    let resolver = HttpsGitDestinationResolver::new(concat!("https:", "//github.com"))
+    let resolver = HttpsGitDestinationResolver::new(GITHUB_ORIGIN)
         .map_err(|_| ReceiptHostError::RecordRequest)?;
     let publisher = RecordPublisherIdentity {
         repository: request.record_publisher_repository.clone(),
@@ -439,19 +440,16 @@ fn publish_record_evidence(
     evidence: ReceiptRecordEvidence,
 ) -> Result<Vec<u8>, ReceiptHostError> {
     let created_at = current_seconds_timestamp();
-    let workflow_id = format!(
-        concat!("https:", "//github.com/{}/{}@{}"),
+    let workflow_id = github_url(format_args!(
+        "{}/{}@{}",
         request.receipt_signer_repository,
         request.receipt_signer_workflow_path,
         request.receipt_signer_ref
-    );
-    let policy_uri = format!(
-        concat!(
-            "https:",
-            "//github.com/{}/blob/{}/.engineering-assurance/approval-policy.json"
-        ),
+    ));
+    let policy_uri = github_url(format_args!(
+        "{}/blob/{}/.engineering-assurance/approval-policy.json",
         request.github_repository, protected.source.base_commit
-    );
+    ));
     let expected_gate_names = protected
         .expected_gate_names
         .iter()
@@ -697,7 +695,7 @@ impl PublicLogClient for HttpReceiptLog {
         endpoint: &str,
         entry: &engineering_assurance::record_sink::sink::CheckedEntry,
     ) -> Result<(), LogRejected> {
-        if !endpoint.starts_with(concat!("https:", "//")) {
+        if !endpoint.starts_with("https://") {
             return Err(LogRejected);
         }
         let bytes = entry.record().entry_bytes().map_err(|_| LogRejected)?;

@@ -7,6 +7,7 @@
 //! statement that must carry it is signed here with the delegated signer under
 //! the same workflow identity.
 
+use engineering_assurance::identifiers::GITHUB_ACTIONS_ISSUER;
 use std::{
     fs,
     io::Read,
@@ -146,7 +147,7 @@ pub(crate) fn summarize(
         repository: request.signer_repository.clone(),
         workflow_path: request.signer_workflow_path.clone(),
         references: [request.signer_ref.clone()].into(),
-        issuer: concat!("https:", "//token.actions.githubusercontent.com").to_owned(),
+        issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
         transparency,
     };
     let facts = SummaryFacts {

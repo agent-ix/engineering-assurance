@@ -258,7 +258,7 @@ fn tag_receipts_member(fixture: &Fixture, prefixes: &[&str], accepted: &Value) -
         "protocol": "engineering-assurance.workflow-identities/v1",
         "identities": [{
             "role": "receipt_writer",
-            "issuer": concat!("https:", "//token.actions.githubusercontent.com"),
+            "issuer": "https://token.actions.githubusercontent.com",
             "repository": "fictional/engineering-assurance",
             "workflow_path": ".github/workflows/tag-receipt.yml",
             "ref": "refs/heads/main",

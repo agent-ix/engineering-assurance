@@ -12,12 +12,8 @@ use thiserror::Error;
 use crate::record_sink::form::{GitObjectId, PrivateRecord, Reference, Sha256Digest};
 
 /// Predicate type URI for `change-record/v1`.
-pub const PREDICATE_TYPE: &str = concat!(
-    "https:",
-    "//schemas.agent-ix.ai/attestation/change-record/v1"
-);
-/// In-toto Statement v1 type URI.
-pub const STATEMENT_TYPE: &str = concat!("https:", "//in-toto.io/Statement/v1");
+pub const PREDICATE_TYPE: &str = "https://schemas.agent-ix.ai/attestation/change-record/v1";
+pub use crate::identifiers::STATEMENT_V1_TYPE as STATEMENT_TYPE;
 const PREDICATE_SCHEMA: &str =
     include_str!("../change_record_schemas/change-record-v1.schema.json");
 

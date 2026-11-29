@@ -3,6 +3,7 @@
 
 //! Receipt-input validation and statement construction (FR-074, FR-075).
 
+use crate::identifiers::github_url;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
@@ -624,10 +625,10 @@ fn build_receipt_summary(
             ("timeVerified".to_owned(), json!(time_verified)),
             (
                 "resourceUri".to_owned(),
-                json!(format!(
-                    concat!("https:", "//github.com/{}/commit/{}"),
+                json!(github_url(format_args!(
+                    "{}/commit/{}",
                     input.subject.repository, input.subject.commit
-                )),
+                ))),
             ),
             ("policy".to_owned(), json!({"uri": input.policy_uri})),
             (

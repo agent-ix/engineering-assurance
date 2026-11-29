@@ -20,8 +20,8 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 const IDENTITY: &str = "alice@example.test";
-const ISSUER: &str = concat!("https:", "//issuer.example.test");
-const OTHER_ISSUER: &str = concat!("https:", "//other.example.test");
+const ISSUER: &str = "https://issuer.example.test";
+const OTHER_ISSUER: &str = "https://other.example.test";
 const PRINCIPAL: &str = "Alice Example";
 /// The committed identity registry every request names: branch `registry`, file
 /// `registry.json`.
@@ -801,7 +801,7 @@ fn tc_286_a_malformed_gitsign_member_is_refused_before_git_starts() {
         json!({"certificate_identity": long, "certificate_oidc_issuer": ISSUER}),
         json!({"certificate_identity": IDENTITY, "certificate_oidc_issuer": long}),
         json!({"certificate_identity": "-alice@example.test", "certificate_oidc_issuer": ISSUER}),
-        json!({"certificate_identity": IDENTITY, "certificate_oidc_issuer": concat!("-https:", "//x.test")}),
+        json!({"certificate_identity": IDENTITY, "certificate_oidc_issuer": "-https://x.test"}),
         json!({"certificate_identity": "alice\n@example.test", "certificate_oidc_issuer": ISSUER}),
         json!({"certificate_identity": IDENTITY, "certificate_oidc_issuer": ISSUER, "extra": 1}),
         // A principal beside an invalid member does not validate, so it is a

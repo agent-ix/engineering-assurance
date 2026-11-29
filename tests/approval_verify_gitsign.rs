@@ -29,8 +29,8 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 const IDENTITY: &str = "alice@example.test";
-const ISSUER: &str = concat!("https:", "//issuer.example.test");
-const OTHER_ISSUER: &str = concat!("https:", "//other.example.test");
+const ISSUER: &str = "https://issuer.example.test";
+const OTHER_ISSUER: &str = "https://other.example.test";
 const PRINCIPAL: &str = "Alice Example";
 const CMS_BLOCK: &str = "-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----\n";
 const REKOR_TAG_OBJECT: &[u8] = include_bytes!("fixtures/approval-rekor/tag-object.txt");

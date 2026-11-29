@@ -4,6 +4,7 @@
 //! Bounded source lookup and private-store verification for release roles
 //! (FR-067).
 
+use engineering_assurance::identifiers::GITHUB_ORIGIN;
 use std::{ffi::OsStr, path::PathBuf};
 
 use engineering_assurance::{
@@ -106,8 +107,8 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
     }
     let request: Request = serde_json::from_slice(bytes).map_err(|_| ReleaseRolesError::Request)?;
     validate_request(&request)?;
-    let resolver = HttpsGitDestinationResolver::new(concat!("https:", "//github.com"))
-        .map_err(|_| ReleaseRolesError::Policy)?;
+    let resolver =
+        HttpsGitDestinationResolver::new(GITHUB_ORIGIN).map_err(|_| ReleaseRolesError::Policy)?;
     let pull_request = evaluate(
         &request,
         &RoleSources {

@@ -6,7 +6,7 @@ use engineering_assurance::attestation_signing::WorkflowIdentityDocument;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
-const TEST_OIDC_ISSUER: &str = concat!("https:", "//", "token.actions.githubusercontent.com");
+const TEST_OIDC_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
 fn release_identity_document() -> String {
     json!({

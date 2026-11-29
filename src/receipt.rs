@@ -1631,7 +1631,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-064-AC-1")]
+    #[trace("TC-678", "FR-064-AC-1")]
     #[test]
     fn a_receipt_over_another_commit_object_digest_is_refused() {
         let (bundles, reader, role_policy) = valid_receipt_fixture(Status::Passed);

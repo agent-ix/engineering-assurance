@@ -381,7 +381,7 @@ fn artifact_schema_frontmatter_and_heading_failures_are_typed() {
     );
 
     let mut unavailable_reference = retained_bundle();
-    let unavailable_url = ["https:", "//example.invalid/unavailable.schema.json"].concat();
+    let unavailable_url = ["https://example.invalid/unavailable.schema.json"].concat();
     unavailable_reference.resources[0].schema_json = format!(
         r#"{{
         "$schema":"http://json-schema.org/draft-07/schema#",

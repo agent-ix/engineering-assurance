@@ -19,7 +19,7 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 const IDENTITY: &str = "alice@example.test";
-const ISSUER: &str = concat!("https:", "//issuer.example.test");
+const ISSUER: &str = "https://issuer.example.test";
 const PRINCIPAL: &str = "Alice Example";
 const CMS_BLOCK: &str = "-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----\n";
 const RECORD_ID: &str = "change-record-17";

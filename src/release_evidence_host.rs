@@ -359,7 +359,7 @@ mod tests {
     };
 
     const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const ISSUER: &str = concat!("https:", "//", "token.actions.githubusercontent.com");
+    const ISSUER: &str = engineering_assurance::identifiers::GITHUB_ACTIONS_ISSUER;
 
     struct FixtureVerifier {
         accepted_payload: Vec<u8>,
@@ -564,7 +564,7 @@ mod tests {
 
     /// The retained release evidence of one real tag run, named by the
     /// environment and never committed here.
-    #[trace("FR-069-AC-2", "FR-069-AC-5", "FR-069-AC-6")]
+    #[trace("TC-554", "TC-1210", "FR-069-AC-2", "FR-069-AC-5", "FR-069-AC-6")]
     #[test]
     #[ignore = "needs a downloaded release-evidence artifact in EA_RELEASE_EVIDENCE_DIR"]
     fn a_real_release_evidence_bundle_verifies_and_tampering_is_refused() {

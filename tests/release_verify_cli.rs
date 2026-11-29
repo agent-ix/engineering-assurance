@@ -409,7 +409,7 @@ fn verified_approval_statement_fixture(head_commit: &str) -> String {
         repository: APPROVAL_FIXTURE_REPOSITORY.into(),
         workflow_path: WRITER_WORKFLOW.into(),
         references: BTreeSet::from(["refs/heads/main".into()]),
-        issuer: concat!("https:", "//token.actions.githubusercontent.com").into(),
+        issuer: "https://token.actions.githubusercontent.com".into(),
         transparency: TransparencyRequirement::PublicLog,
     };
     let verified = verify_approval_statements(
@@ -1753,7 +1753,7 @@ fn tc_1048_the_gitsign_inputs_are_refused_with_the_release_codes() {
     let fixture = fixture();
     standard(&fixture);
     let identity = "carol@example.test";
-    let issuer = concat!("https:", "//issuer.example.test");
+    let issuer = "https://issuer.example.test";
     let registry_commit = commit_registry(
         &fixture,
         &json!({
