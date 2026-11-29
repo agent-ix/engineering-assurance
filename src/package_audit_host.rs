@@ -800,6 +800,7 @@ mod tests {
         directory
     }
 
+    #[trace("NFR-003-M-1", "NFR-003-M-2", "NFR-003-M-3")]
     #[test]
     #[trace("TC-1062", "NFR-003-AC-1", "NFR-003-AC-2", "NFR-003-AC-3")]
     fn built_packages_match_allowlists_and_load_every_installed_workflow() {
@@ -961,6 +962,7 @@ mod tests {
         ));
     }
 
+    #[trace("NFR-003-M-1")]
     #[test]
     #[trace("TC-014", "FR-003-AC-1", "TC-040", "NFR-003-AC-1")]
     fn repository_allowlists_retain_the_existing_module_roots() {
@@ -1016,6 +1018,7 @@ mod tests {
         }
     }
 
+    #[trace("NFR-003-M-2")]
     #[test]
     #[trace("TC-040", "NFR-003-AC-2")]
     fn archive_observations_cannot_enlarge_the_explicit_allowlist() {

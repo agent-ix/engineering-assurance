@@ -607,6 +607,7 @@ fn assert_rejected_note_push_exhausts_retries() {
 #[cfg(unix)]
 #[trace("TC-595", "FR-075-AC-6")]
 #[test]
+#[trace("NFR-011-M-2")]
 fn adversarial_receipt_gate_cannot_read_signing_tokens_or_use_signer() {
     let root = tempfile::tempdir().expect("temporary fixture root");
     let bin = root.path().join("bin");
@@ -650,6 +651,7 @@ fn adversarial_receipt_gate_cannot_read_signing_tokens_or_use_signer() {
 
 #[trace("TC-560", "TC-563", "FR-070-AC-4", "FR-070-AC-7", "FR-070-AC-15")]
 #[test]
+#[trace("NFR-011-M-2")]
 fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job() {
     let workflow = workflow("change-receipt.yml");
     assert_eq!(
@@ -870,6 +872,7 @@ fn main_receipt_caller_is_absent_without_protected_policies() {
 
 #[trace("TC-1125", "FR-070-AC-14", "FR-081-AC-10")]
 #[test]
+#[trace("NFR-011-M-2")]
 fn tag_receipt_workflow_has_the_declared_trigger_jobs_permissions_and_trigger_inputs() {
     let reusable = workflow("tag-receipt.yml");
     let jobs = &reusable["jobs"];
