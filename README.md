@@ -16,6 +16,14 @@ evidence sufficiency, and terminal decision.
 For the intended use, a baseline getting-started path, and known limitations,
 see [the regulated assurance path](docs/regulated-assurance-path.md).
 
+## How-to guides
+
+- [Sign and check a change approval](docs/how-to-sign-a-change-approval.md)
+- [Verify who signed a commit or tag](docs/how-to-verify-a-signature.md)
+- [Rate a tool feature for your own use](docs/how-to-accept-a-feature-risk-rating.md)
+- [Check pull request reviews against a role policy](docs/how-to-check-reviews-against-a-role-policy.md)
+- [Release a baseline](docs/how-to-release-a-baseline.md)
+
 ## Setup
 
 If this plugin is uninitialized or a command fails, follow the [plugin setup guide](setup.md) for its required CLIs, configuration, and local diagnosis.
