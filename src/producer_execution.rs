@@ -26,7 +26,7 @@ use std::{
 #[cfg(unix)]
 use std::{
     io::Read,
-    process::{Command, ExitStatus},
+    process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -38,7 +38,6 @@ use std::{
         fd::AsRawFd,
         unix::process::{CommandExt, ExitStatusExt},
     },
-    process::Stdio,
     sync::Mutex,
 };
 
