@@ -111,9 +111,9 @@ fn changed(
 }
 
 #[test]
-#[trace("TC-110", "FR-017-AC-2", "FR-017-CON-1", "FR-017-CON-3")]
-#[trace("TC-033", "FR-006-AC-3")]
-#[trace("TC-034", "FR-006-AC-4")]
+#[trace("FR-017-AC-2", "FR-017-CON-1", "FR-017-CON-3")]
+#[trace("FR-006-AC-3")]
+#[trace("FR-006-AC-4")]
 fn complete_matrix_preserves_declared_aggregation_outcomes() {
     let complete = complete_matrix();
     let mut missing = complete.clone();
@@ -166,8 +166,8 @@ fn complete_matrix_preserves_declared_aggregation_outcomes() {
 }
 
 #[test]
-#[trace("TC-110", "FR-017-AC-2", "FR-017-CON-1", "FR-017-CON-3")]
-#[trace("TC-039", "NFR-002-AC-1")]
+#[trace("FR-017-AC-2", "FR-017-CON-1", "FR-017-CON-3")]
+#[trace("NFR-002-AC-1")]
 fn every_incomplete_semantic_class_withholds_aggregation() {
     let complete = complete_matrix();
     assert!(aggregate_evaluations(&complete).ok);
@@ -259,7 +259,7 @@ fn every_incomplete_semantic_class_withholds_aggregation() {
 }
 
 #[test]
-#[trace("TC-110", "FR-017-AC-2", "FR-017-CON-1", "FR-017-CON-3")]
+#[trace("FR-017-AC-2", "FR-017-CON-1", "FR-017-CON-3")]
 fn missing_duplicate_and_input_permutation_are_deterministic() {
     let complete = complete_matrix();
     let mut invalid = complete[1..].to_vec();
@@ -283,7 +283,7 @@ fn missing_duplicate_and_input_permutation_are_deterministic() {
 }
 
 #[test]
-#[trace("TC-110", "FR-017-AC-2", "FR-017-CON-1", "FR-017-CON-3")]
+#[trace("FR-017-AC-2", "FR-017-CON-1", "FR-017-CON-3")]
 fn closed_request_refuses_malformed_unsupported_or_open_input() {
     let valid = json!({
         "protocol": REQUEST_PROTOCOL,
@@ -363,7 +363,7 @@ fn closed_request_refuses_malformed_unsupported_or_open_input() {
 }
 
 #[test]
-#[trace("TC-032", "FR-006-AC-2")]
+#[trace("FR-006-AC-2")]
 fn tc_032_an_executed_scenario_without_a_complete_observation_is_refused() {
     // An executed scenario is only re-checkable if every observation named by
     // the envelope contract actually reached the record. Each case below blanks
@@ -429,7 +429,7 @@ fn tc_032_an_executed_scenario_without_a_complete_observation_is_refused() {
 }
 
 #[test]
-#[trace("TC-049", "FR-006-AC-5")]
+#[trace("FR-006-AC-5")]
 fn tc_049_every_host_retains_one_distinct_explicit_acceptance_and_rejection() {
     // The two terminal scenarios are the pair a reader uses to tell a real
     // human decision from a default. The required population is checked first
@@ -505,7 +505,7 @@ fn failure_codes(matrix: &[EvaluationEnvelope]) -> Vec<String> {
 }
 
 #[test]
-#[trace("TC-039", "NFR-002-AC-2")]
+#[trace("NFR-002-AC-2")]
 fn tc_039_an_automated_terminal_decision_withholds_aggregation() {
     let complete = complete_matrix();
     let decision = terminal(EvaluationHost::Claude, EvaluationScenario::HumanAcceptance)
@@ -543,7 +543,7 @@ fn tc_039_an_automated_terminal_decision_withholds_aggregation() {
 }
 
 #[test]
-#[trace("TC-039", "NFR-002-AC-3")]
+#[trace("NFR-002-AC-3")]
 fn tc_039_only_the_declared_qualification_population_must_retain_passing_evidence() {
     let complete = complete_matrix();
     assert_eq!(complete.len(), REQUIRED_CELLS);

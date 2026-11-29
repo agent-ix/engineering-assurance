@@ -363,7 +363,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn tc_111_git_path_population_boundaries_fail_closed() {
         let exact = (0..MAX_SELECTED_ENTRIES)
             .flat_map(|index| format!("p{index}\0").into_bytes())
@@ -407,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn tc_111_protected_token_boundaries_preserve_logical_lines() {
         let exact = "x".repeat(MAX_PROTECTED_TOKEN_BYTES_EACH);
         assert_eq!(
@@ -447,7 +447,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn tc_111_non_utf8_protected_tokens_fail_closed() {
         use std::os::unix::ffi::OsStringExt;
 
@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn tc_111_bounded_process_failures_keep_distinct_tree_codes() {
         let cases = [
             (

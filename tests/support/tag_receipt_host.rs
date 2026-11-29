@@ -5,6 +5,7 @@
 //! the visibility lookup and the Sigstore verifier replaced by doubles
 //! (FR-081, FR-082).
 
+use engineering_assurance::identifiers::github_url;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeSet,
@@ -83,6 +84,17 @@ pub(crate) fn tag_message(repo: &Path, name: &str, message: &str, date: Option<&
 
 pub(crate) fn rev(repo: &Path, name: &str) -> String {
     git(repo, &["rev-parse", name]).trim().to_owned()
+}
+
+/// The SHA-256 of the raw tag object that `name` points at.
+fn tag_object_sha256(repo: &Path, name: &str) -> String {
+    let output = Command::new("git")
+        .args(["cat-file", "tag", name])
+        .current_dir(repo)
+        .output()
+        .expect("git");
+    assert!(output.status.success());
+    engineering_assurance::attestation_signing::git_object_sha256(&output.stdout)
 }
 
 /// An unsigned annotated tag object written as is, so a message the porcelain
@@ -164,6 +176,10 @@ impl Signer for FakeSigner {
         self.bundle(proof.statement_bytes())
     }
 
+    fn sign_statement_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
+        self.sign_without_public_log(canonical)
+    }
+
     fn sign_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
         self.private_calls.set(self.private_calls.get() + 1);
         self.bundle(canonical)
@@ -237,7 +253,7 @@ fn statement_of(result: &Value) -> Value {
 }
 
 #[test]
-#[trace("TC-1114", "FR-081-AC-1")]
+#[trace("FR-081-AC-1")]
 fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -256,7 +272,10 @@ fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
     assert_eq!(statement["subject"][0]["name"], "refs/tags/approve-1");
     assert_eq!(
         statement["subject"][0]["digest"],
-        json!({"gitTag": rev(&repo, "refs/tags/approve-1")})
+        json!({
+            "gitTag": rev(&repo, "refs/tags/approve-1"),
+            "sha256": tag_object_sha256(&repo, "refs/tags/approve-1")
+        })
     );
     assert_ne!(
         rev(&repo, "refs/tags/approve-1"),
@@ -303,7 +322,7 @@ fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
 }
 
 #[test]
-#[trace("TC-1115", "FR-081-AC-2")]
+#[trace("FR-081-AC-2")]
 fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -356,7 +375,7 @@ fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
 }
 
 #[test]
-#[trace("TC-1134", "FR-081-AC-2")]
+#[trace("FR-081-AC-2")]
 fn protected_policy_lookup_distinguishes_absence_from_git_read_failures() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -399,7 +418,7 @@ fn protected_policy_lookup_distinguishes_absence_from_git_read_failures() {
 }
 
 #[test]
-#[trace("TC-1116", "FR-081-AC-3")]
+#[trace("FR-081-AC-3")]
 fn pushed_at_is_the_platform_push_time_never_the_tagger_date() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -414,7 +433,7 @@ fn pushed_at_is_the_platform_push_time_never_the_tagger_date() {
 }
 
 #[test]
-#[trace("TC-1117", "FR-081-AC-4")]
+#[trace("FR-081-AC-4")]
 fn record_ids_are_copied_in_message_order_and_unreadable_trailers_carry_none() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -460,7 +479,7 @@ fn record_ids_are_copied_in_message_order_and_unreadable_trailers_carry_none() {
 }
 
 #[test]
-#[trace("TC-1118", "FR-081-AC-10", "FR-081-AC-11")]
+#[trace("FR-081-AC-10", "FR-081-AC-11")]
 fn a_public_write_is_leak_checked_and_a_private_one_never_uses_the_public_log() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -520,6 +539,7 @@ fn statement_bundle(reference: &str, tag_object: &str, commit: &str) -> Value {
         SOURCE_REPOSITORY,
         reference,
         tag_object,
+        &"e".repeat(64),
         commit,
         "2026-11-20T10:00:00Z",
         engineering_assurance::tag_receipt::RecordTrailers::from_values(vec!["rec-1".to_owned()]),
@@ -594,7 +614,7 @@ fn remote_note(remote: &Path, commit: &str) -> Vec<String> {
 }
 
 #[test]
-#[trace("TC-1119", "FR-081-AC-5", "FR-081-AC-7")]
+#[trace("FR-081-AC-5", "FR-081-AC-7")]
 fn the_same_object_is_stored_once_and_a_new_object_adds_an_entry_to_the_tag_notes_only() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, clone) = remote_and_clone(directory.path(), "work");
@@ -633,7 +653,7 @@ fn the_same_object_is_stored_once_and_a_new_object_adds_an_entry_to_the_tag_note
 }
 
 #[test]
-#[trace("TC-1120", "FR-081-AC-6")]
+#[trace("FR-081-AC-6")]
 fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, clone) = remote_and_clone(directory.path(), "work");
@@ -706,7 +726,7 @@ fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
 }
 
 #[test]
-#[trace("TC-1121", "FR-081-AC-6")]
+#[trace("FR-081-AC-6")]
 fn two_runs_for_two_tags_on_one_commit_both_end_with_their_entries() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, first) = remote_and_clone(directory.path(), "work-1");
@@ -806,14 +826,10 @@ impl BundleVerifier for FakeVerifier {
             .unwrap_or("refs/heads/main")
             .to_owned();
         Ok(Some(AuthenticatedWorkflowClaims {
-            source_repository_uri: Some(format!(
-                "{}{}github.com/{SOURCE_REPOSITORY}",
-                "https:", "//"
-            )),
-            build_config_uri: Some(format!(
-                "{}{}github.com/{SOURCE_REPOSITORY}/{SOURCE_WORKFLOW}@{reference}",
-                "https:", "//"
-            )),
+            source_repository_uri: Some(github_url(SOURCE_REPOSITORY)),
+            build_config_uri: Some(github_url(format_args!(
+                "{SOURCE_REPOSITORY}/{SOURCE_WORKFLOW}@{reference}"
+            ))),
             source_repository_ref: Some(reference),
             build_trigger: Some("push".to_owned()),
         }))
@@ -841,7 +857,7 @@ pub(crate) fn identities_json() -> Value {
         "protocol": "engineering-assurance.workflow-identities/v1",
         "identities": [{
             "role": "receipt_writer",
-            "issuer": concat!("https:", "//token.actions.githubusercontent.com"),
+            "issuer": "https://token.actions.githubusercontent.com",
             "repository": "fictional/engineering-assurance",
             "workflow_path": ".github/workflows/tag-receipt.yml",
             "ref": "refs/heads/main",
@@ -856,6 +872,22 @@ pub(crate) fn identities_json() -> Value {
 pub(crate) fn policy(accepted: &Value) -> TagReceiptPolicy {
     TagReceiptPolicy::parse(&json!({"prefixes": ["approve-"], "accepted_tags": accepted}))
         .expect("policy")
+}
+
+/// The digest of the object `id` as the workflow computes it; a fixture id that
+/// names no object gets a fixed stand-in.
+fn live_or_stand_in(repo: &Path, id: &str) -> String {
+    for kind in ["tag", "commit"] {
+        let output = Command::new("git")
+            .args(["cat-file", kind, id])
+            .current_dir(repo)
+            .output()
+            .expect("git");
+        if output.status.success() {
+            return engineering_assurance::attestation_signing::git_object_sha256(&output.stdout);
+        }
+    }
+    "e".repeat(64)
 }
 
 /// Writes one receipt line for `reference` at `tag_object` on `commit`; the
@@ -879,6 +911,7 @@ pub(crate) fn write_receipt(
         SOURCE_REPOSITORY,
         reference,
         tag_object,
+        &live_or_stand_in(repo, tag_object),
         commit,
         "2026-11-20T10:00:00Z",
         trailers,
@@ -949,7 +982,7 @@ fn findings_of(repo: &Path, accepted: &Value, invalid: &[&Value]) -> Vec<(Findin
 }
 
 #[test]
-#[trace("TC-1122", "FR-082-AC-1", "FR-082-AC-2", "FR-082-AC-3", "FR-082-AC-6")]
+#[trace("FR-082-AC-1", "FR-082-AC-2", "FR-082-AC-3", "FR-082-AC-6")]
 fn the_repository_comparison_finds_a_deleted_changed_and_unreceipted_tag() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -1008,7 +1041,7 @@ fn tag_message_force(repo: &Path, name: &str, message: &str) {
 }
 
 #[test]
-#[trace("TC-1123", "FR-082-AC-4")]
+#[trace("FR-082-AC-4")]
 fn a_bad_signature_an_unparsable_line_and_an_unlisted_signer_are_invalid_not_missing() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -1050,7 +1083,7 @@ fn a_bad_signature_an_unparsable_line_and_an_unlisted_signer_are_invalid_not_mis
             "protocol": "engineering-assurance.workflow-identities/v1",
             "identities": [{
                 "role": "statement_writer",
-                "issuer": concat!("https:", "//token.actions.githubusercontent.com"),
+                "issuer": "https://token.actions.githubusercontent.com",
                 "repository": "fictional/engineering-assurance",
                 "workflow_path": ".github/workflows/review-gate.yml",
                 "ref": "refs/heads/main"
@@ -1081,7 +1114,7 @@ fn a_bad_signature_an_unparsable_line_and_an_unlisted_signer_are_invalid_not_mis
 }
 
 #[test]
-#[trace("TC-1192", "FR-082-AC-13", "FR-082-AC-14")]
+#[trace("FR-082-AC-13", "FR-082-AC-14")]
 fn an_invalid_tag_finding_has_commit_and_reason_but_no_ref_or_tag() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());

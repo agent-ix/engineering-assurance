@@ -138,7 +138,7 @@ mod tests {
     use super::{ClaimStrength, UnknownClaimStrength};
 
     #[test]
-    #[trace("TC-150", "FR-022-AC-1")]
+    #[trace("FR-022-AC-1")]
     fn tc_150_every_strength_has_its_exact_wire_name_and_parses_back() {
         let expected = [
             (ClaimStrength::Proven, "proven"),
@@ -154,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-151", "FR-022-AC-2")]
+    #[trace("FR-022-AC-2")]
     fn tc_151_unknown_or_near_miss_labels_are_refused_with_a_typed_error() {
         for label in [
             "",
@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-152", "FR-022-AC-3")]
+    #[trace("FR-022-AC-3")]
     fn tc_152_all_lists_every_variant_exactly_once() {
         // A new variant makes this match non-exhaustive, so the variant list
         // beside it has to be edited in the same change; the set comparison

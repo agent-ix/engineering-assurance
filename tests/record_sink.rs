@@ -39,7 +39,7 @@ const ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34";
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const PUBLISHER: &str = "acme/ledger";
-const ENDPOINT: &str = concat!("https", "://log.example.test/api/v1");
+const ENDPOINT: &str = "https://log.example.test/api/v1";
 const DESTINATION: &str = "agent-ix/private-records";
 
 // ---- stand-ins -----------------------------------------------------------
@@ -232,6 +232,10 @@ impl Signer for StandInSigner {
         self.bundle(proof.signed_bytes())
     }
 
+    fn sign_statement_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
+        self.sign_without_public_log(canonical)
+    }
+
     fn sign_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
         *self.non_public_calls.borrow_mut() += 1;
         self.bundle(canonical)
@@ -373,7 +377,7 @@ impl World {
 
 // ---- FR-054 ------------------------------------------------------------------
 
-#[trace("TC-624", "FR-054-AC-1")]
+#[trace("FR-054-AC-1")]
 #[test]
 fn tc_624_each_implementation_returns_its_status_with_the_closed_result() {
     for (sink, status) in [
@@ -416,7 +420,7 @@ fn tc_624_each_implementation_returns_its_status_with_the_closed_result() {
     assert!(!sent.contains("Rotate") && !sent.contains("model-x-7") && !sent.contains("criteria"));
 }
 
-#[trace("TC-625", "FR-054-AC-2")]
+#[trace("FR-054-AC-2")]
 #[test]
 fn tc_625_none_sends_and_stores_nothing() {
     let world = World::new();
@@ -426,7 +430,7 @@ fn tc_625_none_sends_and_stores_nothing() {
     assert_eq!(*world.signer.non_public_calls.borrow(), 0);
 }
 
-#[trace("TC-626", "FR-054-AC-3")]
+#[trace("FR-054-AC-3")]
 #[test]
 fn tc_626_a_rejecting_public_log_refuses_and_does_not_fall_back() {
     let mut world = World::new();
@@ -449,7 +453,7 @@ impl RecordSink for RegisteredSink {
     }
 }
 
-#[trace("TC-627", "FR-054-AC-4")]
+#[trace("FR-054-AC-4")]
 #[test]
 fn tc_627_a_registered_implementation_publishes_the_unchanged_forms() {
     let world = World::new();
@@ -464,7 +468,7 @@ fn tc_627_a_registered_implementation_publishes_the_unchanged_forms() {
     assert!(world.store.public.borrow().is_empty());
 }
 
-#[trace("TC-628", "FR-054-AC-5", "NFR-008-M-1", "NFR-008-AC-3")]
+#[trace("FR-054-AC-5", "NFR-008-M-1", "NFR-008-AC-3")]
 #[test]
 fn tc_628_the_result_schema_is_closed() {
     let base = json!({
@@ -509,7 +513,7 @@ fn tc_628_the_result_schema_is_closed() {
     }
 }
 
-#[trace("TC-629", "FR-054-AC-6")]
+#[trace("FR-054-AC-6")]
 #[test]
 fn tc_629_the_private_form_is_written_first_and_survives_a_refusal() {
     let world = World::new();
@@ -542,7 +546,7 @@ fn tc_629_the_private_form_is_written_first_and_survives_a_refusal() {
     assert!(events.contains(&"lookup") && events.contains(&"sign") && events.contains(&"send"));
 }
 
-#[trace("TC-979", "FR-054-AC-13")]
+#[trace("FR-054-AC-13")]
 #[test]
 fn tc_979_the_sink_layer_persists_the_final_sink_outcome_and_fails_closed() {
     let world = World::new();
@@ -579,7 +583,7 @@ fn tc_979_the_sink_layer_persists_the_final_sink_outcome_and_fails_closed() {
     assert!(none_world.store.outcomes.borrow().is_empty());
 }
 
-#[trace("TC-981", "FR-054-AC-15")]
+#[trace("FR-054-AC-15")]
 #[test]
 fn tc_981_replay_returns_the_retained_outcome_without_reinvoking_the_sink() {
     let mut published_world = World::new();
@@ -602,7 +606,7 @@ fn tc_981_replay_returns_the_retained_outcome_without_reinvoking_the_sink() {
     assert_eq!(*refused_world.signer.non_public_calls.borrow(), 0);
 }
 
-#[trace("TC-982", "FR-054-AC-16")]
+#[trace("FR-054-AC-16")]
 #[test]
 fn tc_982_incomplete_prior_outcome_refuses_before_the_sink_runs() {
     let world = World::new();
@@ -646,7 +650,7 @@ fn config(extra: Value) -> SinkConfig {
     SinkConfig::parse(doc.to_string().as_bytes()).expect("config")
 }
 
-#[trace("TC-630", "FR-055-AC-1", "FR-055-AC-2")]
+#[trace("FR-055-AC-1", "FR-055-AC-2")]
 #[test]
 fn tc_630_visibility_chooses_the_default_and_an_override_wins() {
     let only_store = config(json!({}));
@@ -681,7 +685,7 @@ fn tc_630_visibility_chooses_the_default_and_an_override_wins() {
     );
 }
 
-#[trace("TC-631", "FR-055-AC-3")]
+#[trace("FR-055-AC-3")]
 #[test]
 fn tc_631_undeterminable_visibility_counts_as_private() {
     let cfg = config(json!({}));
@@ -694,7 +698,7 @@ fn tc_631_undeterminable_visibility_counts_as_private() {
     );
 }
 
-#[trace("TC-632", "FR-055-AC-4", "NFR-008-M-1", "NFR-008-AC-1")]
+#[trace("FR-055-AC-4", "NFR-008-M-1", "NFR-008-AC-1")]
 #[test]
 fn tc_632_invalid_and_incomplete_configurations_are_refused() {
     let base = |extra: Value| {
@@ -714,7 +718,7 @@ fn tc_632_invalid_and_incomplete_configurations_are_refused() {
         json!({"public_log": null}),
         json!({"public_log": {"endpoint": null}}),
         json!({"private_store": {"destination": null}}),
-        json!({"public_log": {"endpoint": concat!("http", "://log.example.test")}}),
+        json!({"public_log": {"endpoint": "http://log.example.test"}}),
         json!({"public_log": {"endpoint": "https://"}}),
         json!({"public_log": {"endpoint": ENDPOINT, "extra": true}}),
         json!({"private_store": {"destination": ""}}),
@@ -747,7 +751,7 @@ fn tc_632_invalid_and_incomplete_configurations_are_refused() {
     );
 }
 
-#[trace("TC-985", "FR-055-AC-8")]
+#[trace("FR-055-AC-8")]
 #[test]
 fn tc_985_malformed_or_self_private_destination_is_refused_before_storage() {
     let malformed = json!({
@@ -765,7 +769,7 @@ fn tc_985_malformed_or_self_private_destination_is_refused_before_storage() {
     );
 }
 
-#[trace("TC-986", "FR-055-AC-10")]
+#[trace("FR-055-AC-10")]
 #[test]
 fn tc_986_ascii_case_variant_of_publisher_is_refused_before_private_write() {
     let world = World::new();
@@ -803,7 +807,7 @@ fn config_doc(sink: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-#[trace("TC-633", "FR-055-AC-5")]
+#[trace("FR-055-AC-5")]
 #[test]
 fn tc_633_the_protected_base_branch_document_is_the_one_used() {
     let source = Branches {
@@ -814,7 +818,7 @@ fn tc_633_the_protected_base_branch_document_is_the_one_used() {
     assert_eq!(got.sink, SinkKind::None);
 }
 
-#[trace("TC-634", "FR-055-AC-6")]
+#[trace("FR-055-AC-6")]
 #[test]
 fn tc_634_an_unprotected_or_unreported_base_branch_refuses_each_policy_document() {
     for protected in [Some(false), None] {
@@ -839,7 +843,7 @@ fn tc_634_an_unprotected_or_unreported_base_branch_refuses_each_policy_document(
     }
 }
 
-#[trace("TC-635", "FR-055-AC-7")]
+#[trace("FR-055-AC-7")]
 #[test]
 fn tc_635_a_missing_destination_is_incomplete_and_the_first_publish_sends_nothing() {
     let absent = Branches {
@@ -882,7 +886,7 @@ fn tc_635_a_missing_destination_is_incomplete_and_the_first_publish_sends_nothin
 
 // ---- FR-056 ------------------------------------------------------------------
 
-#[trace("TC-636", "FR-056-AC-1", "FR-056-AC-2", "FR-056-AC-10")]
+#[trace("FR-056-AC-1", "FR-056-AC-2", "FR-056-AC-10")]
 #[test]
 fn tc_636_the_forms_split_private_text_from_public_members() {
     let rec = record();
@@ -932,7 +936,7 @@ fn tc_636_the_forms_split_private_text_from_public_members() {
     assert_eq!(id.as_str(), "ffffffff-ffff-4fff-bfff-ffffffffffff");
 }
 
-#[trace("TC-637", "FR-056-AC-3", "NFR-008-M-1", "NFR-008-AC-2")]
+#[trace("FR-056-AC-3", "NFR-008-M-1", "NFR-008-AC-2")]
 #[test]
 fn tc_637_both_forms_reject_an_extra_member() {
     let mut public = public_json(PUBLISHER, &[]);
@@ -953,7 +957,7 @@ fn tc_637_both_forms_reject_an_extra_member() {
     assert!(PrivateRecord::from_json(private.to_string().as_bytes()).is_err());
 }
 
-#[trace("TC-638", "FR-056-AC-4")]
+#[trace("FR-056-AC-4")]
 #[test]
 fn tc_638_a_value_outside_its_grammar_is_rejected_before_any_sink() {
     let mutations: Vec<Box<dyn Fn(&mut Value)>> = vec![
@@ -1012,7 +1016,7 @@ fn tc_638_a_value_outside_its_grammar_is_rejected_before_any_sink() {
     assert!(PublicRecord::from_json(max.to_string().as_bytes()).is_ok());
 }
 
-#[trace("TC-639", "FR-056-AC-5")]
+#[trace("FR-056-AC-5")]
 #[test]
 fn tc_639_private_content_does_not_change_the_signed_bytes_or_signature() {
     let signer = StandInSigner::new(SignMode::Honest);
@@ -1050,7 +1054,7 @@ impl Rng {
     }
 }
 
-#[trace("TC-640", "FR-056-AC-6")]
+#[trace("FR-056-AC-6")]
 #[test]
 fn tc_640_a_member_accepts_a_string_only_when_it_matches_its_grammar() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
@@ -1161,7 +1165,7 @@ fn check_structured(text: &str) {
     assert_eq!(Reference::linear_issue(text).is_ok(), issue, "{text}");
 }
 
-#[trace("TC-641", "FR-056-AC-7")]
+#[trace("FR-056-AC-7")]
 #[test]
 fn tc_641_an_approval_statement_is_only_in_the_private_form() {
     let mut doc = public_json(PUBLISHER, &[]);
@@ -1191,7 +1195,7 @@ fn tc_641_an_approval_statement_is_only_in_the_private_form() {
     );
 }
 
-#[trace("TC-642", "FR-056-AC-8", "FR-056-AC-9")]
+#[trace("FR-056-AC-8", "FR-056-AC-9")]
 #[test]
 fn tc_642_the_bundle_signs_exactly_the_canonical_public_bytes() {
     let world = World::new();
@@ -1242,7 +1246,7 @@ fn tc_642_the_bundle_signs_exactly_the_canonical_public_bytes() {
 
 // ---- FR-057 ------------------------------------------------------------------
 
-#[trace("TC-643", "FR-057-AC-1", "FR-057-AC-5")]
+#[trace("FR-057-AC-1", "FR-057-AC-5")]
 #[test]
 fn tc_643_every_private_reference_is_reported_and_nothing_is_sent() {
     let world = World::new();
@@ -1284,7 +1288,7 @@ fn tc_643_every_private_reference_is_reported_and_nothing_is_sent() {
     assert_eq!(ids, ["acme/secret", "acme/secret2"]);
 }
 
-#[trace("TC-644", "FR-057-AC-2")]
+#[trace("FR-057-AC-2")]
 #[test]
 fn tc_644_a_linear_issue_is_public_only_when_its_team_is_listed() {
     let rec = record_with(PUBLISHER, &[("linear_issue", "SECRET-4")]);
@@ -1300,7 +1304,7 @@ fn tc_644_a_linear_issue_is_public_only_when_its_team_is_listed() {
     );
 }
 
-#[trace("TC-645", "FR-057-AC-3")]
+#[trace("FR-057-AC-3")]
 #[test]
 fn tc_645_an_unknown_visibility_is_refused_under_the_one_code() {
     let rec = record_with(PUBLISHER, &[("repo", "acme/open"), ("repo", "acme/errors")]);
@@ -1335,7 +1339,7 @@ fn tc_645_an_unknown_visibility_is_refused_under_the_one_code() {
     assert!(dark.log.entries.borrow().is_empty());
 }
 
-#[trace("TC-646", "FR-057-AC-4")]
+#[trace("FR-057-AC-4")]
 #[test]
 fn tc_646_the_publisher_and_the_subject_are_checked_even_with_no_references() {
     let world = World::new();
@@ -1354,7 +1358,7 @@ fn tc_646_the_publisher_and_the_subject_are_checked_even_with_no_references() {
     assert_eq!(result.offending.unwrap()[0].id, "acme/secret");
 }
 
-#[trace("TC-647", "FR-057-AC-6")]
+#[trace("FR-057-AC-6")]
 #[test]
 fn tc_647_the_check_runs_on_every_publish() {
     let world = World::new();
@@ -1370,7 +1374,7 @@ fn tc_647_the_check_runs_on_every_publish() {
     assert_eq!(world.log.entries.borrow().len(), 1);
 }
 
-#[trace("TC-648", "FR-057-AC-7", "FR-057-AC-9")]
+#[trace("FR-057-AC-7", "FR-057-AC-9")]
 #[test]
 fn tc_648_private_store_and_none_publish_what_the_public_sink_refused() {
     let rec = record_with(PUBLISHER, &[("repo", "acme/secret")]);
@@ -1396,7 +1400,7 @@ fn tc_648_private_store_and_none_publish_what_the_public_sink_refused() {
     assert!(none.lookup.calls.borrow().is_empty());
 }
 
-#[trace("TC-649", "FR-057-AC-8", "NFR-009-M-1", "NFR-009-AC-1")]
+#[trace("FR-057-AC-8", "NFR-009-M-1", "NFR-009-AC-1")]
 #[test]
 fn tc_649_only_all_public_records_reach_or_sign_for_the_public_log() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
@@ -1443,13 +1447,7 @@ fn tc_649_only_all_public_records_reach_or_sign_for_the_public_log() {
     }
 }
 
-#[trace(
-    "TC-650",
-    "FR-057-AC-10",
-    "FR-057-AC-11",
-    "NFR-010-AC-1",
-    "NFR-010-M-2"
-)]
+#[trace("FR-057-AC-10", "FR-057-AC-11", "NFR-010-AC-1", "NFR-010-M-2")]
 #[test]
 fn tc_650_signing_uses_the_public_path_only_after_the_check_passed() {
     let rec = record();
@@ -1535,7 +1533,10 @@ impl<'ast> syn::visit::Visit<'ast> for Boundary {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         if matches!(
             call.method.to_string().as_str(),
-            "sign_for_public_log" | "sign_without_public_log" | "signed_payload"
+            "sign_for_public_log"
+                | "sign_without_public_log"
+                | "sign_statement_without_public_log"
+                | "signed_payload"
         ) {
             self.calls
                 .push((call.method.to_string(), field_path(&call.receiver)));
@@ -1701,7 +1702,7 @@ fn assert_record_sink_dependencies() {
     );
 }
 
-#[trace("TC-651", "NFR-010-AC-2", "NFR-010-M-1")]
+#[trace("NFR-010-AC-2", "NFR-010-M-1")]
 #[test]
 fn tc_651_signing_is_delegated_and_record_sink_has_only_its_declared_dependencies() {
     use std::collections::BTreeSet;
@@ -1713,6 +1714,7 @@ fn tc_651_signing_is_delegated_and_record_sink_has_only_its_declared_dependencie
             "sign_for_public_log",
             "sign_statement_for_public_log",
             "sign_without_public_log",
+            "sign_statement_without_public_log",
             "sign_record_without_public_log",
             "signed_payload",
             "verification_bundle"
@@ -1733,7 +1735,7 @@ fn tc_651_signing_is_delegated_and_record_sink_has_only_its_declared_dependencie
                 Some("self".to_owned())
             ),
             (
-                "sign_without_public_log".to_owned(),
+                "sign_statement_without_public_log".to_owned(),
                 Some("self.public_log.ports.signer".to_owned())
             ),
             (
@@ -1758,7 +1760,7 @@ impl RecordSink for Rogue {
     }
 }
 
-#[trace("TC-652", "FR-057-AC-8", "NFR-009-AC-2")]
+#[trace("FR-057-AC-8", "NFR-009-AC-2")]
 #[test]
 fn tc_652_the_public_log_is_reachable_only_through_the_checked_sink() {
     // A registered implementation takes the private-store slot only; a public-log

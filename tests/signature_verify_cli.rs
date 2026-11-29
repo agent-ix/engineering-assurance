@@ -303,7 +303,7 @@ fn git_recording_path(fixture: &Fixture, name: &str, log: &Path, fail_cat_file: 
 }
 
 #[test]
-#[trace("TC-250", "FR-036-AC-1", "FR-036-AC-15", "FR-036-CON-1")]
+#[trace("FR-036-AC-1", "FR-036-AC-15", "FR-036-CON-1")]
 fn tc_250_valid_commit_and_tag_are_signed_valid() {
     let fixture = fixture();
     let id = signed_commit(&fixture, "a", "signed by a");
@@ -323,7 +323,7 @@ fn tc_250_valid_commit_and_tag_are_signed_valid() {
 }
 
 #[test]
-#[trace("TC-251", "FR-036-AC-2")]
+#[trace("FR-036-AC-2")]
 fn tc_251_unsigned_commit_and_tag_are_unsigned() {
     let fixture = fixture();
     let id = plain_commit(&fixture, "plain");
@@ -342,7 +342,7 @@ fn tc_251_unsigned_commit_and_tag_are_unsigned() {
 }
 
 #[test]
-#[trace("TC-1200", "FR-036-AC-16")]
+#[trace("FR-036-AC-16")]
 fn tc_1200_unsigned_and_unverifiable_verdicts_carry_producer_identity() {
     let fixture = fixture();
     let commit = plain_commit(&fixture, "unsigned");
@@ -355,7 +355,7 @@ fn tc_1200_unsigned_and_unverifiable_verdicts_carry_producer_identity() {
 }
 
 #[test]
-#[trace("TC-252", "FR-036-AC-3", "FR-036-AC-15")]
+#[trace("FR-036-AC-3", "FR-036-AC-15")]
 fn tc_252_unlisted_key_is_untrusted_and_altered_objects_are_bad() {
     let fixture = fixture();
     let untrusted = signed_commit(&fixture, "b", "signed by b");
@@ -387,7 +387,7 @@ fn tc_252_unlisted_key_is_untrusted_and_altered_objects_are_bad() {
 }
 
 #[test]
-#[trace("TC-253", "FR-036-AC-4")]
+#[trace("FR-036-AC-4")]
 fn tc_253_lightweight_tag_is_unsigned_with_its_reason() {
     let fixture = fixture();
     signed_commit(&fixture, "a", "signed by a");
@@ -398,7 +398,7 @@ fn tc_253_lightweight_tag_is_unsigned_with_its_reason() {
 }
 
 #[test]
-#[trace("TC-254", "FR-036-AC-5")]
+#[trace("FR-036-AC-5")]
 fn tc_254_unavailable_git_repository_or_revision_is_unverifiable() {
     let fixture = fixture();
     signed_commit(&fixture, "a", "signed by a");
@@ -426,7 +426,7 @@ fn tc_254_unavailable_git_repository_or_revision_is_unverifiable() {
 }
 
 #[test]
-#[trace("TC-429", "FR-036-AC-13", "FR-036-AC-15")]
+#[trace("FR-036-AC-13", "FR-036-AC-15")]
 fn tc_278_commit_alias_and_id_return_one_identity_used_by_git_verifiers() {
     let fixture = fixture();
     let id = plain_commit(&fixture, "unsigned commit");
@@ -455,7 +455,7 @@ fn tc_278_commit_alias_and_id_return_one_identity_used_by_git_verifiers() {
 }
 
 #[test]
-#[trace("TC-430", "FR-036-AC-15")]
+#[trace("FR-036-AC-15")]
 fn tc_279_commit_id_survives_failure_after_resolution() {
     let fixture = fixture();
     let id = plain_commit(&fixture, "resolved before cat-file fails");
@@ -467,7 +467,7 @@ fn tc_279_commit_id_survives_failure_after_resolution() {
 }
 
 #[test]
-#[trace("TC-431", "FR-036-AC-14", "FR-036-AC-15")]
+#[trace("FR-036-AC-14", "FR-036-AC-15")]
 fn tc_280_tag_and_pre_resolution_verdicts_have_null_commit_identity() {
     let fixture = fixture();
     plain_commit(&fixture, "tag target");
@@ -488,7 +488,7 @@ fn tc_280_tag_and_pre_resolution_verdicts_have_null_commit_identity() {
 }
 
 #[test]
-#[trace("TC-432", "FR-036-AC-13", "FR-036-AC-15")]
+#[trace("FR-036-AC-13", "FR-036-AC-15")]
 fn tc_281_gitsign_receives_the_resolved_commit_id() {
     let fixture = fixture();
     let base = plain_commit(&fixture, "CMS commit");
@@ -571,7 +571,7 @@ fn tc_281_gitsign_receives_the_resolved_commit_id() {
 }
 
 #[test]
-#[trace("TC-256", "FR-036-AC-7")]
+#[trace("FR-036-AC-7")]
 fn tc_256_invalid_revisions_are_refused_before_git_starts() {
     let fixture = fixture();
     let marker = fixture.root().join("git-was-started");
@@ -610,7 +610,7 @@ fn tc_256_invalid_revisions_are_refused_before_git_starts() {
 }
 
 #[test]
-#[trace("TC-257", "FR-036-AC-8")]
+#[trace("FR-036-AC-8")]
 fn tc_257_unreadable_and_nonconforming_requests_are_machine_errors() {
     let fixture = fixture();
     let valid = request(&fixture, "HEAD", "commit");
@@ -654,7 +654,7 @@ fn tc_257_unreadable_and_nonconforming_requests_are_machine_errors() {
 }
 
 #[test]
-#[trace("TC-258", "FR-036-AC-10")]
+#[trace("FR-036-AC-10")]
 fn tc_258_openpgp_commit_and_tag_are_unsupported() {
     let fixture = fixture();
     let base = plain_commit(&fixture, "plain");
@@ -680,7 +680,7 @@ fn tc_258_openpgp_commit_and_tag_are_unsupported() {
 }
 
 #[test]
-#[trace("TC-259", "FR-036-AC-11")]
+#[trace("FR-036-AC-11")]
 fn tc_259_missing_ssh_keygen_makes_a_rejected_tag_unverifiable_only() {
     let fixture = fixture();
     signed_commit(&fixture, "a", "signed by a");
@@ -719,7 +719,7 @@ fn install_lying_gpg(fixture: &Fixture) {
 }
 
 #[test]
-#[trace("TC-260", "FR-036-AC-10", "FR-036-CON-1")]
+#[trace("FR-036-AC-10", "FR-036-CON-1")]
 fn tc_260_a_tag_whose_last_header_line_is_not_ssh_never_verifies_as_valid() {
     let fixture = fixture();
     signed_commit(&fixture, "b", "signed by b");
@@ -735,7 +735,7 @@ fn tc_260_a_tag_whose_last_header_line_is_not_ssh_never_verifies_as_valid() {
 }
 
 #[test]
-#[trace("TC-261", "FR-036-AC-10", "FR-036-CON-1")]
+#[trace("FR-036-AC-10", "FR-036-CON-1")]
 fn tc_261_a_commit_with_any_non_ssh_signature_header_never_verifies_as_valid() {
     let fixture = fixture();
     let base = plain_commit(&fixture, "plain");
@@ -754,7 +754,7 @@ fn tc_261_a_commit_with_any_non_ssh_signature_header_never_verifies_as_valid() {
 }
 
 #[test]
-#[trace("TC-262", "FR-036-AC-1")]
+#[trace("FR-036-AC-1")]
 fn tc_262_repository_signature_display_config_does_not_change_the_grade() {
     let fixture = fixture();
     let id = signed_commit(&fixture, "a", "signed by a");
@@ -769,7 +769,7 @@ fn tc_262_repository_signature_display_config_does_not_change_the_grade() {
 }
 
 #[test]
-#[trace("TC-263", "FR-036-AC-4")]
+#[trace("FR-036-AC-4")]
 fn tc_263_only_a_tag_ref_to_a_commit_is_a_lightweight_tag() {
     let fixture = fixture();
     let id = signed_commit(&fixture, "a", "signed by a");
@@ -829,7 +829,7 @@ fn meaning(verdict: &Value) -> (&str, Vec<&str>) {
 }
 
 #[test]
-#[trace("TC-264", "FR-037-AC-1", "FR-037-CON-1")]
+#[trace("FR-037-AC-1", "FR-037-CON-1")]
 fn tc_264_valid_commit_and_tag_are_mapped_to_the_principal_in_the_file() {
     let fixture = fixture();
     let id = signed_commit(&fixture, "a", "signed by a");
@@ -847,7 +847,7 @@ fn tc_264_valid_commit_and_tag_are_mapped_to_the_principal_in_the_file() {
 }
 
 #[test]
-#[trace("TC-265", "FR-037-AC-2", "FR-037-CON-1")]
+#[trace("FR-037-AC-2", "FR-037-CON-1")]
 fn tc_265_a_key_the_file_does_not_name_is_unmapped_without_a_principal() {
     let fixture = fixture();
     // The committer identity matches the principal; it must not be used.
@@ -897,7 +897,7 @@ fn run_guarded(body: Vec<u8>, path: Option<PathBuf>) -> Output {
 }
 
 #[test]
-#[trace("TC-266", "FR-037-AC-3")]
+#[trace("FR-037-AC-3")]
 fn tc_266_an_invalid_allowed_signers_file_is_refused_before_git_starts() {
     let fixture = fixture();
     signed_commit(&fixture, "a", "signed by a");
@@ -948,7 +948,7 @@ fn tc_266_an_invalid_allowed_signers_file_is_refused_before_git_starts() {
 }
 
 #[test]
-#[trace("TC-267", "FR-037-AC-4")]
+#[trace("FR-037-AC-4")]
 fn tc_267_unparsable_lines_authorize_nothing_and_the_rest_still_grades() {
     let fixture = fixture();
     let id = signed_commit(&fixture, "a", "signed by a");
@@ -969,7 +969,7 @@ fn tc_267_unparsable_lines_authorize_nothing_and_the_rest_still_grades() {
 }
 
 #[test]
-#[trace("TC-268", "FR-037-AC-9")]
+#[trace("FR-037-AC-9")]
 fn tc_268_an_expired_entry_is_untrusted_and_unmapped() {
     let fixture = fixture();
     let id = signed_commit(&fixture, "a", "signed by a");
@@ -990,7 +990,7 @@ fn tc_268_an_expired_entry_is_untrusted_and_unmapped() {
 }
 
 #[test]
-#[trace("TC-269", "FR-037-AC-5")]
+#[trace("FR-037-AC-5")]
 fn tc_269_trailers_are_read_in_order_from_the_trailer_block_only() {
     let fixture = fixture();
     let one = signed_commit_with(&fixture, "a", &["subject", "Signed-off-meaning: reviewed"]);
@@ -1035,7 +1035,7 @@ fn tc_269_trailers_are_read_in_order_from_the_trailer_block_only() {
 }
 
 #[test]
-#[trace("TC-270", "FR-037-AC-6", "FR-037-CON-2")]
+#[trace("FR-037-AC-6", "FR-037-CON-2")]
 fn tc_270_a_missing_trailer_is_missing_and_an_empty_one_is_present() {
     let fixture = fixture();
     let none = signed_commit(&fixture, "a", "no trailer here");
@@ -1050,7 +1050,7 @@ fn tc_270_a_missing_trailer_is_missing_and_an_empty_one_is_present() {
 }
 
 #[test]
-#[trace("TC-271", "FR-037-AC-7")]
+#[trace("FR-037-AC-7")]
 fn tc_271_a_bad_and_an_unsigned_commit_report_the_trailer_and_keep_their_status() {
     let fixture = fixture();
     let good = signed_commit_with(&fixture, "a", &["subject", "Signed-off-meaning: reviewed"]);
@@ -1078,7 +1078,7 @@ fn plain_commit_with(fixture: &Fixture, messages: &[&str]) -> String {
 }
 
 #[test]
-#[trace("TC-272", "FR-037-AC-8")]
+#[trace("FR-037-AC-8")]
 fn tc_272_a_signed_tags_trailer_comes_from_the_tag_message() {
     let fixture = fixture();
     signed_commit_with(
@@ -1103,7 +1103,7 @@ fn tc_272_a_signed_tags_trailer_comes_from_the_tag_message() {
 }
 
 #[test]
-#[trace("TC-276", "FR-037-AC-6", "FR-037-CON-2")]
+#[trace("FR-037-AC-6", "FR-037-CON-2")]
 fn tc_276_repository_trailer_config_cannot_inject_or_hide_the_trailer() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -1126,7 +1126,7 @@ fn tc_276_repository_trailer_config_cannot_inject_or_hide_the_trailer() {
 }
 
 #[test]
-#[trace("TC-277", "FR-037-AC-6", "FR-037-CON-2")]
+#[trace("FR-037-AC-6", "FR-037-CON-2")]
 fn tc_277_a_temp_dir_inside_the_verified_repository_cannot_inject_the_trailer() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -1147,7 +1147,7 @@ fn tc_277_a_temp_dir_inside_the_verified_repository_cannot_inject_the_trailer() 
 }
 
 #[test]
-#[trace("TC-1004", "FR-037-AC-10")]
+#[trace("FR-037-AC-10")]
 fn trailer_keys_return_every_value_in_order_and_preserve_request_spelling() {
     let fixture = fixture();
     let revision = signed_commit_with(
@@ -1169,7 +1169,7 @@ fn trailer_keys_return_every_value_in_order_and_preserve_request_spelling() {
 }
 
 #[test]
-#[trace("TC-1005", "FR-037-AC-11", "FR-037-AC-12", "FR-037-AC-16")]
+#[trace("FR-037-AC-11", "FR-037-AC-12", "FR-037-AC-16")]
 fn requested_trailers_ignore_repository_aliases_and_parse_only_the_trailer_block() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -1222,7 +1222,7 @@ fn requested_trailers_ignore_repository_aliases_and_parse_only_the_trailer_block
 }
 
 #[test]
-#[trace("TC-1006", "FR-037-AC-13", "FR-037-AC-15")]
+#[trace("FR-037-AC-13", "FR-037-AC-15")]
 fn trailer_results_are_omitted_without_a_readable_message_and_do_not_change_status() {
     let fixture = fixture();
     let unsigned = plain_commit_with(&fixture, &["subject", "Formal-rule: qsl:a.native::P1"]);
@@ -1279,7 +1279,7 @@ fn trailer_results_are_omitted_without_a_readable_message_and_do_not_change_stat
 }
 
 #[test]
-#[trace("TC-1007", "FR-037-AC-14", "FR-037-AC-17", "FR-037-AC-18")]
+#[trace("FR-037-AC-14", "FR-037-AC-17", "FR-037-AC-18")]
 fn trailer_key_requests_are_validated_before_git_and_before_allowed_signers() {
     let fixture = fixture();
     let marker = fixture.root().join("git-was-started");
@@ -1440,7 +1440,7 @@ fn gesture_of(fixture: &Fixture, revision: &str, kind: &str, path: Option<&Path>
 }
 
 #[test]
-#[trace("TC-1187", "FR-084-AC-1")]
+#[trace("FR-084-AC-1")]
 fn a_software_key_tag_is_signed_valid_with_no_evidenced_gesture() {
     let fixture = fixture();
     plain_commit(&fixture, "base");
@@ -1451,7 +1451,7 @@ fn a_software_key_tag_is_signed_valid_with_no_evidenced_gesture() {
 }
 
 #[test]
-#[trace("TC-1187", "FR-084-AC-2", "FR-084-AC-3", "FR-084-AC-4")]
+#[trace("FR-084-AC-2", "FR-084-AC-3", "FR-084-AC-4")]
 fn the_evidenced_gesture_is_read_from_the_flags_of_the_signature_run() {
     let fixture = fixture();
     plain_commit(&fixture, "base");
@@ -1494,7 +1494,7 @@ fn error_code(output: &Output) -> String {
 }
 
 #[test]
-#[trace("TC-1188", "FR-037-AC-24", "FR-036-AC-3")]
+#[trace("FR-037-AC-24", "FR-036-AC-3")]
 fn a_committed_allowed_signers_source_decides_over_the_working_tree() {
     let fixture = fixture();
     set_allowed(
@@ -1519,7 +1519,7 @@ fn a_committed_allowed_signers_source_decides_over_the_working_tree() {
 }
 
 #[test]
-#[trace("TC-1187", "FR-084-AC-6")]
+#[trace("FR-084-AC-6")]
 fn only_a_signed_valid_verdict_carries_a_gesture() {
     let fixture = fixture();
     plain_commit(&fixture, "base");
@@ -1547,7 +1547,7 @@ fn only_a_signed_valid_verdict_carries_a_gesture() {
 }
 
 #[test]
-#[trace("TC-1187", "FR-084-AC-7")]
+#[trace("FR-084-AC-7")]
 fn a_signing_gesture_trailer_in_the_message_is_not_evidence() {
     let fixture = fixture();
     plain_commit(&fixture, "base");
@@ -1563,7 +1563,7 @@ fn a_signing_gesture_trailer_in_the_message_is_not_evidence() {
 }
 
 #[test]
-#[trace("TC-1187", "FR-084-AC-5")]
+#[trace("FR-084-AC-5")]
 fn a_signed_commit_reports_none_whatever_the_key_shows() {
     let fixture = fixture();
     let id = signed_commit(&fixture, "a", "signed");
@@ -1578,7 +1578,7 @@ fn a_signed_commit_reports_none_whatever_the_key_shows() {
 }
 
 #[test]
-#[trace("TC-1187", "FR-084-AC-9")]
+#[trace("FR-084-AC-9")]
 fn gesture_is_the_only_member_added_to_a_signed_valid_result() {
     let fixture = fixture();
     plain_commit(&fixture, "base");
@@ -1623,7 +1623,7 @@ fn gesture_is_the_only_member_added_to_a_signed_valid_result() {
 }
 
 #[test]
-#[trace("TC-1187", "FR-084-AC-10")]
+#[trace("FR-084-AC-10")]
 fn the_run_gets_the_tag_signature_block_byte_for_byte() {
     let fixture = fixture();
     plain_commit(&fixture, "base");
@@ -1650,7 +1650,7 @@ fn the_run_gets_the_tag_signature_block_byte_for_byte() {
 }
 
 #[test]
-#[trace("TC-1188", "FR-037-AC-24")]
+#[trace("FR-037-AC-24")]
 fn a_refused_allowed_signers_source_starts_no_verifier() {
     let fixture = fixture();
     set_allowed(
@@ -1706,7 +1706,7 @@ fn a_refused_allowed_signers_source_starts_no_verifier() {
 }
 
 #[test]
-#[trace("TC-1188", "FR-037-AC-24")]
+#[trace("FR-037-AC-24")]
 fn a_git_that_cannot_answer_for_a_committed_source_is_unverifiable() {
     let fixture = fixture();
     let plain = fixture.root().join("plain");
@@ -1720,7 +1720,7 @@ fn a_git_that_cannot_answer_for_a_committed_source_is_unverifiable() {
 }
 
 #[test]
-#[trace("TC-1180", "FR-037-AC-23")]
+#[trace("FR-037-AC-23")]
 fn git_2_35_judges_a_backdated_tag_at_the_claimed_date() {
     let text = String::from_utf8(
         Command::new("git")

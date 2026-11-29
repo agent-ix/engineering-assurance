@@ -47,7 +47,7 @@ blank fails schema validation.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-035-AC-1 | The MeasurementPlan frontmatter schema accepts a `statistical_design` with neither member, with `population_set` of distinct ids, with `population_exempt` text, and with both, and rejects an empty `ids`, a repeated id, an empty-string id, a non-string id, an extra `population_set` member, a missing `ids`, a non-object `population_set`, and an empty, blank or non-string `population_exempt`. | Test (TC-247) |
+| FR-035-AC-1 | The MeasurementPlan frontmatter schema accepts a `statistical_design` with neither member, with `population_set` of distinct ids, with `population_exempt` text, and with both, and rejects an empty `ids`, a repeated id, an empty-string id, a non-string id, an extra `population_set` member, a missing `ids`, a non-object `population_set`, and an empty, blank or non-string `population_exempt`. | Test |
 
 ## Dependencies
 

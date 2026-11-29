@@ -27,7 +27,7 @@ const VERIFY_PROTOCOL: &str = "engineering-assurance.approval-verify-request/v1"
 const ALICE: &str = "alice@example.test";
 const BOB: &str = "bob@example.test";
 const IDENTITY: &str = "carol@example.test";
-const ISSUER: &str = concat!("https:", "//issuer.example.test");
+const ISSUER: &str = "https://issuer.example.test";
 const PRINCIPAL: &str = "Carol Example";
 const REGISTRY: &str = "HEAD:identity-registry.json";
 
@@ -331,7 +331,7 @@ fn verified(fixture: &Fixture, tag: &str, gitsign: bool) -> Value {
 }
 
 #[test]
-#[trace("TC-341", "FR-042-AC-1", "FR-042-AC-3")]
+#[trace("FR-042-AC-1", "FR-042-AC-3")]
 fn tc_341_an_ssh_signed_tag_is_approved_by_approval_verify() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -373,7 +373,7 @@ fn tc_341_an_ssh_signed_tag_is_approved_by_approval_verify() {
 }
 
 #[test]
-#[trace("TC-342", "FR-042-AC-2")]
+#[trace("FR-042-AC-2")]
 fn tc_342_a_gitsign_style_tag_is_approved_with_the_stand_in_gitsign() {
     let fixture = fixture();
     fixture.x509_config();
@@ -407,7 +407,7 @@ fn tc_342_a_gitsign_style_tag_is_approved_with_the_stand_in_gitsign() {
 }
 
 #[test]
-#[trace("TC-343", "FR-042-AC-4")]
+#[trace("FR-042-AC-4")]
 fn tc_343_the_meaning_must_be_given_and_is_never_defaulted() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -447,7 +447,7 @@ fn snapshot(fixture: &Fixture) -> (String, Vec<u8>, Vec<u8>, String) {
 }
 
 #[test]
-#[trace("TC-344", "FR-042-AC-5", "FR-042-CON-1")]
+#[trace("FR-042-AC-5", "FR-042-CON-1")]
 fn tc_344_the_configured_key_signs_and_nothing_else_changes() {
     let fixture = fixture();
     let before = snapshot(&fixture);
@@ -488,7 +488,7 @@ fn tc_344_the_configured_key_signs_and_nothing_else_changes() {
 }
 
 #[test]
-#[trace("TC-345", "FR-042-AC-6")]
+#[trace("FR-042-AC-6")]
 fn tc_345_missing_signing_configuration_is_refused_naming_the_setting() {
     let fixture = fixture();
     let request = tag_request(&fixture, "approve-17", "reviewed");
@@ -531,7 +531,7 @@ fn tc_345_missing_signing_configuration_is_refused_naming_the_setting() {
 }
 
 #[test]
-#[trace("TC-346", "FR-042-AC-7")]
+#[trace("FR-042-AC-7")]
 fn tc_346_a_record_that_does_not_resolve_is_refused() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -613,7 +613,7 @@ fn tc_346_a_record_that_does_not_resolve_is_refused() {
 }
 
 #[test]
-#[trace("TC-347", "FR-042-AC-8")]
+#[trace("FR-042-AC-8")]
 fn tc_347_bad_and_existing_tag_names_and_bad_revisions_are_refused() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -668,7 +668,7 @@ fn tc_347_bad_and_existing_tag_names_and_bad_revisions_are_refused() {
 }
 
 #[test]
-#[trace("TC-348", "FR-042-AC-9")]
+#[trace("FR-042-AC-9")]
 fn tc_348_invalid_requests_are_machine_errors_and_never_start_git() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -728,7 +728,7 @@ fn tc_348_invalid_requests_are_machine_errors_and_never_start_git() {
 }
 
 #[test]
-#[trace("TC-349", "FR-042-AC-10")]
+#[trace("FR-042-AC-10")]
 fn tc_349_a_relative_path_entry_in_the_repository_is_never_run() {
     let fixture = fixture();
     fixture.config("[gpg]\n\tformat = x509\n[gpg \"x509\"]\n\tprogram = sign-standin\n");
@@ -767,7 +767,7 @@ fn tc_349_a_relative_path_entry_in_the_repository_is_never_run() {
 }
 
 #[test]
-#[trace("TC-350", "FR-042-AC-11")]
+#[trace("FR-042-AC-11")]
 fn tc_350_a_failing_signer_leaves_no_tag_for_x509_and_for_ssh() {
     let fixture = fixture();
     fixture.x509_config();
@@ -868,7 +868,7 @@ fn tag_message(fixture: &Fixture, tag: &str) -> String {
 }
 
 #[test]
-#[trace("TC-1177", "FR-085-AC-1", "FR-086-AC-1")]
+#[trace("FR-085-AC-1", "FR-086-AC-1")]
 fn a_request_without_gesture_keeps_three_trailers_and_declares_none() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -890,7 +890,7 @@ fn a_request_without_gesture_keeps_three_trailers_and_declares_none() {
 }
 
 #[test]
-#[trace("TC-1177", "FR-085-AC-3", "FR-085-AC-8", "FR-086-AC-3", "FR-086-AC-8")]
+#[trace("FR-085-AC-3", "FR-085-AC-8", "FR-086-AC-3", "FR-086-AC-8")]
 fn a_declared_gesture_is_copied_verbatim_and_never_changes_the_status() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -932,7 +932,7 @@ fn a_declared_gesture_is_copied_verbatim_and_never_changes_the_status() {
 }
 
 #[test]
-#[trace("TC-1177", "FR-085-AC-4")]
+#[trace("FR-085-AC-4")]
 fn a_gesture_outside_the_three_values_is_refused_without_starting_git() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -966,7 +966,7 @@ fn a_gesture_outside_the_three_values_is_refused_without_starting_git() {
 }
 
 #[test]
-#[trace("TC-1177", "FR-085-AC-10")]
+#[trace("FR-085-AC-10")]
 fn the_signing_run_keeps_its_environment_and_passes_stderr_through() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -1034,7 +1034,7 @@ fn the_signing_run_keeps_its_environment_and_passes_stderr_through() {
 }
 
 #[test]
-#[trace("TC-1177", "FR-086-AC-4", "FR-086-AC-5")]
+#[trace("FR-086-AC-4", "FR-086-AC-5")]
 fn an_unrecognized_or_repeated_declaration_is_unrecognized_and_other_statuses_have_none() {
     let fixture = fixture();
     fixture.ssh_config("a");
@@ -1093,7 +1093,7 @@ fn an_unrecognized_or_repeated_declaration_is_unrecognized_and_other_statuses_ha
 }
 
 #[test]
-#[trace("TC-1177", "FR-086-AC-2")]
+#[trace("FR-086-AC-2")]
 fn an_oidc_interactive_declaration_through_the_gitsign_stand_in_is_declared_only() {
     let fixture = fixture();
     fixture.x509_config();
@@ -1204,7 +1204,7 @@ fn refs(fixture: &Fixture) -> String {
 }
 
 #[test]
-#[trace("TC-1177", "FR-085-AC-5", "FR-085-AC-6", "FR-086-AC-2")]
+#[trace("FR-085-AC-5", "FR-085-AC-6", "FR-086-AC-2")]
 fn ssh_add_c_confirms_each_signature_and_a_denial_creates_no_tag() {
     let fixture = fixture();
     let (askpass, log) = askpass_program(&fixture);
@@ -1415,7 +1415,7 @@ fn process_group_exists(group: i32) -> bool {
 }
 
 #[test]
-#[trace("TC-1177", "FR-085-AC-2", "FR-085-AC-11")]
+#[trace("FR-085-AC-2", "FR-085-AC-11")]
 fn a_signer_reads_the_terminal_in_the_foreground_and_the_group_is_restored() {
     let fixture = fixture();
     fixture.x509_config();
@@ -1447,7 +1447,7 @@ fn a_signer_reads_the_terminal_in_the_foreground_and_the_group_is_restored() {
 }
 
 #[test]
-#[trace("TC-1177", "FR-085-AC-11")]
+#[trace("FR-085-AC-11")]
 fn the_foreground_group_is_restored_after_a_signer_fails() {
     let fixture = fixture();
     fixture.x509_config();
@@ -1466,7 +1466,7 @@ fn the_foreground_group_is_restored_after_a_signer_fails() {
 }
 
 #[test]
-#[trace("TC-1177", "FR-085-AC-1")]
+#[trace("FR-085-AC-1")]
 fn without_a_gesture_git_runs_outside_the_terminal_foreground_group() {
     let fixture = fixture();
     fixture.x509_config();

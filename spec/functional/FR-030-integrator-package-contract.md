@@ -79,19 +79,19 @@ adopter owns. The module performs no I/O. Candidate-bound publication is
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-030-CON-1 | The contract SHALL NOT carry or derive an adopter acceptance, qualification, certification or release decision. | Security | Test (TC-220) |
+| FR-030-CON-1 | The contract SHALL NOT carry or derive an adopter acceptance, qualification, certification or release decision. | Security | Test |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-030-AC-1 | A package with one fact of every kind and two adopter subjects reads back equal to what was written; the written bytes are deterministic and independent of the order the inputs were supplied in. | Test (TC-219) |
-| FR-030-AC-2 | Open, negative, incomplete, conditional, conflict and refused facts, an open obligation and an attributed completed obligation survive the round trip unchanged; open obligations are listed apart from completed ones; an acceptance, approval or disposition member, or an "accepted" obligation state, is refused. | Test (TC-220) |
-| FR-030-AC-3 | The reader refuses an unknown field at every level, an unknown kind or state, an invalid identifier, a duplicate key, extra whitespace or a trailing newline, unordered facts, input that is not JSON or not an object, and input over the size bound. | Test (TC-221) |
-| FR-030-AC-4 | A protocol one version below, one above, of a malformed version, or of another name is refused as a downgrade, as unsupported, and as unknown respectively. | Test (TC-222) |
-| FR-030-AC-5 | A deleted fact (with or without its count), a deleted subject, a duplicate identity, a fact made established without a source, an established license without its value, a value on a fact that is not established, blank or padded text, a completed obligation with blank attribution, and a subject with no obligations are each refused. | Test (TC-223) |
-| FR-030-AC-6 | The writer refuses a package with a missing kind, a stale count, a protocol other than v1, or oversize text, and returns the bytes of a valid one only after the reader accepted them. | Test (TC-224) |
-| FR-030-AC-7 | A downstream crate that enables only `integrator-package` with default features off compiles, writes, publishes and reads a package, and resolves none of the CLI, archive, YAML, regex, schema or source-audit dependencies. | Test (TC-231) |
+| FR-030-AC-1 | A package with one fact of every kind and two adopter subjects reads back equal to what was written; the written bytes are deterministic and independent of the order the inputs were supplied in. | Test |
+| FR-030-AC-2 | Open, negative, incomplete, conditional, conflict and refused facts, an open obligation and an attributed completed obligation survive the round trip unchanged; open obligations are listed apart from completed ones; an acceptance, approval or disposition member, or an "accepted" obligation state, is refused. | Test |
+| FR-030-AC-3 | The reader refuses an unknown field at every level, an unknown kind or state, an invalid identifier, a duplicate key, extra whitespace or a trailing newline, unordered facts, input that is not JSON or not an object, and input over the size bound. | Test |
+| FR-030-AC-4 | A protocol one version below, one above, of a malformed version, or of another name is refused as a downgrade, as unsupported, and as unknown respectively. | Test |
+| FR-030-AC-5 | A deleted fact (with or without its count), a deleted subject, a duplicate identity, a fact made established without a source, an established license without its value, a value on a fact that is not established, blank or padded text, a completed obligation with blank attribution, and a subject with no obligations are each refused. | Test |
+| FR-030-AC-6 | The writer refuses a package with a missing kind, a stale count, a protocol other than v1, or oversize text, and returns the bytes of a valid one only after the reader accepted them. | Test |
+| FR-030-AC-7 | A downstream crate that enables only `integrator-package` with default features off compiles, writes, publishes and reads a package, and resolves none of the CLI, archive, YAML, regex, schema or source-audit dependencies. | Test |
 
 ## Dependencies
 

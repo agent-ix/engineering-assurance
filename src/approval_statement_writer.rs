@@ -18,14 +18,13 @@ use crate::{
     record_sink::{
         form::{
             GitObjectId, Hashes, PrivateRecord, PublicProtocol, PublicRecord, Record, RecordId,
-            RecordKind, References, Subject, Timestamps, Verdict, Verdicts,
+            RecordKind, References, Sha256Digest, Subject, Timestamps, Verdict, Verdicts,
         },
         sink::{RecordSink, SinkResult},
     },
 };
 
-const APPROVAL_PREDICATE_TYPE: &str =
-    concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1");
+const APPROVAL_PREDICATE_TYPE: &str = "https://schemas.agent-ix.ai/attestation/approval/v1";
 
 /// Signs one canonical in-toto statement with the workflow's signing identity.
 pub trait ApprovalStatementSigner {
@@ -65,6 +64,8 @@ pub struct MergedPullRequest<'a> {
     pub head_commit: &'a str,
     /// Commit produced on the base branch.
     pub merged_commit: &'a str,
+    /// SHA-256 of the raw merged commit object.
+    pub merged_commit_sha256: &'a str,
 }
 
 /// The source-reported lifecycle state of a pull request.
@@ -231,6 +232,8 @@ fn validate_merge(merged: MergedPullRequest<'_>) -> Result<(), StatementWriteErr
     Subject::repo(merged.repository).map_err(|_| StatementWriteError::Metadata)?;
     GitObjectId::try_from(merged.head_commit).map_err(|_| StatementWriteError::Metadata)?;
     GitObjectId::try_from(merged.merged_commit).map_err(|_| StatementWriteError::Metadata)?;
+    Sha256Digest::try_from(format!("sha256:{}", merged.merged_commit_sha256))
+        .map_err(|_| StatementWriteError::Metadata)?;
     let Some((repository, number)) = merged.pull_request.rsplit_once('#') else {
         return Err(StatementWriteError::Metadata);
     };
@@ -353,7 +356,10 @@ fn build_statement(
         type_: STATEMENT_V1_TYPE.to_owned(),
         subject: vec![SubjectV1 {
             name: merged.repository.to_owned(),
-            digest: BTreeMap::from([("gitCommit".to_owned(), merged.merged_commit.to_owned())]),
+            digest: BTreeMap::from([
+                ("gitCommit".to_owned(), merged.merged_commit.to_owned()),
+                ("sha256".to_owned(), merged.merged_commit_sha256.to_owned()),
+            ]),
         }],
         predicate_type: APPROVAL_PREDICATE_TYPE.to_owned(),
         predicate: BTreeMap::from([
@@ -421,6 +427,8 @@ fn approval_record(
 
 #[cfg(test)]
 mod tests {
+    use crate::identifiers::GITHUB_ACTIONS_ISSUER;
+    const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use std::{
         cell::{Cell, RefCell},
         collections::{BTreeMap, BTreeSet, HashMap},
@@ -732,7 +740,7 @@ mod tests {
             repository: REPOSITORY.into(),
             workflow_path: workflow_path.into(),
             references: BTreeSet::from(["refs/heads/main".into()]),
-            issuer: concat!("https:", "//token.actions.githubusercontent.com").into(),
+            issuer: GITHUB_ACTIONS_ISSUER.into(),
             transparency: TransparencyRequirement::PublicLog,
         }
     }
@@ -742,6 +750,7 @@ mod tests {
             repository: REPOSITORY,
             merged_pull_request: PULL_REQUEST,
             merged_commit: MERGED,
+            merged_commit_sha256: MERGED_SHA256,
         }
     }
 
@@ -767,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1154", "FR-060-AC-2")]
+    #[trace("FR-060-AC-2")]
     fn merge_commit_statements_name_the_source_merge_and_reviewed_head() {
         let git = GitFixture::new();
         let base = git.commit(&[], "base");
@@ -790,6 +799,7 @@ mod tests {
                 pull_request: PULL_REQUEST,
                 head_commit: &head,
                 merged_commit: &merged,
+                merged_commit_sha256: MERGED_SHA256,
             },
             &reviews,
             &ids,
@@ -799,13 +809,14 @@ mod tests {
         for statement in statements {
             let value: Value = serde_json::from_slice(&statement.statement_bytes).unwrap();
             assert_eq!(value["subject"][0]["digest"]["gitCommit"], merged);
+            assert_eq!(value["subject"][0]["digest"]["sha256"], MERGED_SHA256);
             assert_eq!(value["predicate"]["merged_commit"], merged);
             assert_eq!(value["predicate"]["head_commit"], head);
         }
     }
 
     #[test]
-    #[trace("TC-1155", "FR-060-AC-4")]
+    #[trace("FR-060-AC-4")]
     fn open_and_closed_pull_requests_are_refused_before_signing_or_publishing() {
         struct CountingSigner(Cell<usize>);
         impl ApprovalStatementSigner for CountingSigner {
@@ -840,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1156", "FR-060-AC-5")]
+    #[trace("FR-060-AC-5")]
     fn an_identical_tree_does_not_make_a_different_review_head_count() {
         let git = GitFixture::new();
         let base = git.commit(&[], "base");
@@ -867,6 +878,7 @@ mod tests {
                 pull_request: PULL_REQUEST,
                 head_commit: &pushed,
                 merged_commit: &squash,
+                merged_commit_sha256: MERGED_SHA256,
             },
             &reviews,
             &[],
@@ -880,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1157", "FR-060-AC-6")]
+    #[trace("FR-060-AC-6")]
     fn a_three_commit_rebase_writes_subjects_for_the_rebased_tip_only() {
         let git = GitFixture::new();
         let base = git.commit(&[], "base");
@@ -916,6 +928,7 @@ mod tests {
                 pull_request: PULL_REQUEST,
                 head_commit: &head,
                 merged_commit: &rebased_tip,
+                merged_commit_sha256: MERGED_SHA256,
             },
             &reviews,
             &ids,
@@ -934,7 +947,6 @@ mod tests {
     }
 
     #[trace(
-        "TC-969",
         "FR-058-AC-1",
         "FR-058-AC-3",
         "FR-058-AC-4",
@@ -960,6 +972,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &approvals,
@@ -1035,7 +1048,7 @@ mod tests {
         assert_eq!(result.role_verdict, before_merge);
     }
 
-    #[trace("TC-587", "FR-058-AC-6")]
+    #[trace("FR-058-AC-6")]
     #[test]
     fn review_without_either_required_marker_yields_no_statement() {
         for body in [
@@ -1067,6 +1080,7 @@ mod tests {
                         pull_request: PULL_REQUEST,
                         head_commit: HEAD,
                         merged_commit: MERGED,
+                        merged_commit_sha256: MERGED_SHA256,
                     }),
                     policy: &policy,
                     approvals: &normalized,
@@ -1084,7 +1098,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-969", "FR-065-AC-7")]
+    #[trace("FR-065-AC-7")]
     #[test]
     fn stale_head_approval_is_omitted_from_post_merge_statements() {
         let policy = role_policy();
@@ -1109,6 +1123,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &review_set,
@@ -1123,7 +1138,7 @@ mod tests {
         assert!(statements.iter().all(|item| item.account.id != "101"));
     }
 
-    #[trace("TC-969", "FR-060-AC-3")]
+    #[trace("FR-060-AC-3")]
     #[test]
     fn subsecond_approval_timestamp_is_refused_before_sink_handoff() {
         let policy = role_policy();
@@ -1142,6 +1157,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &review_set,
@@ -1154,7 +1170,7 @@ mod tests {
         assert!(sink.0.borrow().is_empty());
     }
 
-    #[trace("TC-968", "FR-065-AC-3")]
+    #[trace("FR-065-AC-3")]
     #[test]
     fn writer_and_publisher_workflow_identity_policies_are_independent() {
         let payload = b"statement payload";
@@ -1197,7 +1213,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-971", "FR-065-AC-9", "FR-058-AC-9")]
+    #[trace("FR-065-AC-9", "FR-058-AC-9")]
     #[test]
     fn private_repository_approval_records_stay_off_public_log() {
         let policy = role_policy();
@@ -1215,7 +1231,7 @@ mod tests {
         let private_selection = SinkSelection {
             sink: SinkKind::PrivateStore,
             source: SelectionSource::Default,
-            public_log_endpoint: Some(concat!("https:", "//transparency.invalid").into()),
+            public_log_endpoint: Some("https://transparency.invalid".into()),
             private_store_destination: Some("agent-ix/approval-records".into()),
             public_linear_teams: Vec::new(),
         };
@@ -1235,6 +1251,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &approvals,
@@ -1260,7 +1277,7 @@ mod tests {
         assert_eq!(private_record_signer.public_calls.get(), 0);
     }
 
-    #[trace("TC-588", "FR-058-AC-8")]
+    #[trace("FR-058-AC-8")]
     #[test]
     fn public_approval_record_contains_only_the_statement_digest() {
         let policy = role_policy();
@@ -1275,7 +1292,7 @@ mod tests {
         let selection = SinkSelection {
             sink: SinkKind::PublicLog,
             source: SelectionSource::Configured,
-            public_log_endpoint: Some(concat!("https:", "//transparency.invalid").into()),
+            public_log_endpoint: Some("https://transparency.invalid".into()),
             private_store_destination: Some("agent-ix/approval-records".into()),
             public_linear_teams: Vec::new(),
         };
@@ -1296,6 +1313,7 @@ mod tests {
                     pull_request: PULL_REQUEST,
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &reviews,
@@ -1346,7 +1364,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-971", "FR-065-AC-9")]
+    #[trace("FR-065-AC-9")]
     #[test]
     fn leak_refusal_retains_private_form_without_public_calls() {
         let policy = role_policy();
@@ -1368,7 +1386,7 @@ mod tests {
         let public_selection = SinkSelection {
             sink: SinkKind::PublicLog,
             source: SelectionSource::Configured,
-            public_log_endpoint: Some(concat!("https:", "//transparency.invalid").into()),
+            public_log_endpoint: Some("https://transparency.invalid".into()),
             private_store_destination: Some("agent-ix/approval-records".into()),
             public_linear_teams: Vec::new(),
         };
@@ -1389,6 +1407,7 @@ mod tests {
                     pull_request: "acme/secret#41",
                     head_commit: HEAD,
                     merged_commit: MERGED,
+                    merged_commit_sha256: MERGED_SHA256,
                 }),
                 policy: &policy,
                 approvals: &[private_repository_approval],
@@ -1418,7 +1437,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-117", "NFR-005-AC-2")]
+    #[trace("NFR-005-AC-2")]
     fn fixture_reader_uses_exact_approval_query_contract() {
         let reader = Reader::default();
         assert_eq!(

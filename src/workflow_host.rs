@@ -1440,7 +1440,7 @@ mod tests {
 
     use super::*;
 
-    #[trace("TC-107", "FR-016-AC-3", "FR-016-CON-5", "TC-099", "FR-014-AC-3")]
+    #[trace("FR-016-AC-3", "FR-016-CON-5", "FR-014-AC-3")]
     #[test]
     fn tc_107_process_adapter_bounds_time_and_output() {
         let timeout = run_process(
@@ -1501,7 +1501,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-107", "FR-016-AC-3", "FR-016-CON-5")]
+    #[trace("FR-016-AC-3", "FR-016-CON-5")]
     #[test]
     fn tc_107_response_command_identity_preserves_mutation_uncertainty() {
         let envelope: IxEnvelope<IxChainVerification> = serde_json::from_value(serde_json::json!({

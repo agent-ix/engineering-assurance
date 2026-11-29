@@ -29,7 +29,7 @@ facts independently inspectable without a parallel evidence framework.
 
 | ID | Criteria | Validation |
 | --- | --- | --- |
-| StR-002-VC-1 | The ownership contract and semantic fixtures distinguish every semantic concept, preserve all non-success states and provenance, and introduce no second executor, evidence store, or overall trust score. | Integration (TC-052) |
+| StR-002-VC-1 | The ownership contract and semantic fixtures distinguish every semantic concept, preserve all non-success states and provenance, and introduce no second executor, evidence store, or overall trust score. | Integration |
 
 ## Stakeholders
 

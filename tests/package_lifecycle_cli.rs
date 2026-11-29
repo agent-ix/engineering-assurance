@@ -116,7 +116,7 @@ fn assert_no_staged_destination(root: &Path) {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+#[trace("FR-017-AC-3", "FR-017-CON-3")]
 fn tc_111_stage_and_clean_preserve_exact_bytes_and_absence_is_idempotent() {
     let fixture = complete_fixture("round-trip");
     let staged = lifecycle(fixture.path(), "stage");
@@ -157,7 +157,7 @@ fn tc_111_stage_and_clean_preserve_exact_bytes_and_absence_is_idempotent() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_stage_preflight_refuses_missing_or_preexisting_destinations_without_writes() {
     let missing = complete_fixture("missing");
     fs::remove_dir_all(missing.path().join("engineering_assurance/schemas")).unwrap();
@@ -181,7 +181,7 @@ fn tc_111_stage_preflight_refuses_missing_or_preexisting_destinations_without_wr
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_cleanup_refuses_partial_or_changed_population_without_deleting_any_member() {
     let partial = complete_fixture("partial");
     assert!(lifecycle(partial.path(), "stage").status.success());
@@ -207,7 +207,7 @@ fn tc_111_cleanup_refuses_partial_or_changed_population_without_deleting_any_mem
 
 #[cfg(unix)]
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_source_links_special_files_and_nonportable_names_fail_before_writes() {
     use std::os::unix::fs::symlink;
 
@@ -266,7 +266,7 @@ fn tc_111_source_links_special_files_and_nonportable_names_fail_before_writes() 
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_file_and_entry_resource_ceilings_fail_before_writes() {
     let oversized = complete_fixture("oversized");
     let file = fs::File::create(
@@ -309,7 +309,7 @@ fn tc_111_file_and_entry_resource_ceilings_fail_before_writes() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_exact_file_total_and_entry_resource_ceilings_are_admitted() {
     let file_limit = empty_fixture("exact-file-bytes");
     let file = fs::File::create(
@@ -348,7 +348,7 @@ fn tc_111_exact_file_total_and_entry_resource_ceilings_are_admitted() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3")]
+#[trace("FR-017-AC-3")]
 fn tc_111_publication_refusal_is_unconditional_and_machine_readable() {
     let output = run(&["package-lifecycle", "refuse-publication"]);
     assert_eq!(output.status.code(), Some(1));
@@ -369,7 +369,7 @@ fn tc_111_publication_refusal_is_unconditional_and_machine_readable() {
 }
 
 #[test]
-#[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+#[trace("FR-017-AC-3", "FR-017-CON-3")]
 fn tc_111_npm_hook_mode_preserves_the_package_managers_stdout() {
     let fixture = complete_fixture("hook-mode");
     let staged = lifecycle_hook(fixture.path(), "stage");
@@ -384,7 +384,7 @@ fn tc_111_npm_hook_mode_preserves_the_package_managers_stdout() {
 }
 
 #[test]
-#[trace("TC-112", "FR-017-AC-4", "FR-017-CON-2")]
+#[trace("FR-017-AC-4", "FR-017-CON-2")]
 fn tc_112_npm_lifecycle_hooks_are_exact_declarative_rust_dispatch() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let package: Value = serde_json::from_slice(

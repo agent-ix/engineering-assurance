@@ -29,7 +29,7 @@ fn observed(paths: &[&str], truncated: bool) -> Footprint {
 }
 
 #[test]
-#[trace("TC-232", "FR-032-AC-1")]
+#[trace("FR-032-AC-1")]
 fn tc_232_exact_entries_and_directory_prefixes_cover_the_change() {
     let verdict = verify_scope(
         &strings(&["src/a", "README.md"]),
@@ -49,7 +49,7 @@ fn tc_232_exact_entries_and_directory_prefixes_cover_the_change() {
 }
 
 #[test]
-#[trace("TC-233", "FR-032-AC-2")]
+#[trace("FR-032-AC-2")]
 fn tc_233_uncovered_paths_make_a_false_scope() {
     let verdict = verify_scope(
         &strings(&["src/a"]),
@@ -71,7 +71,7 @@ fn tc_233_uncovered_paths_make_a_false_scope() {
 }
 
 #[test]
-#[trace("TC-234", "FR-032-AC-3", "FR-032-CON-1")]
+#[trace("FR-032-AC-3", "FR-032-CON-1")]
 fn tc_234_unobserved_footprints_are_incomplete_never_complete() {
     let cut = verify_scope(&strings(&["src"]), &observed(&["src/x.rs"], true)).expect("valid");
     assert_eq!(cut.status, ScopeStatus::Incomplete);
@@ -87,7 +87,7 @@ fn tc_234_unobserved_footprints_are_incomplete_never_complete() {
 }
 
 #[test]
-#[trace("TC-235", "FR-032-AC-4")]
+#[trace("FR-032-AC-4")]
 fn tc_235_malformed_paths_duplicates_and_bounds_are_refused() {
     let long = "a/".repeat(MAX_PATH_BYTES);
     let bad = [
@@ -144,7 +144,7 @@ fn tc_235_malformed_paths_duplicates_and_bounds_are_refused() {
 }
 
 #[test]
-#[trace("TC-236", "FR-032-AC-5")]
+#[trace("FR-032-AC-5")]
 fn tc_236_unused_scope_is_reported_without_changing_the_status() {
     let verdict = verify_scope(
         &strings(&["zeta", "src/a", "docs", "alpha/b"]),
@@ -260,7 +260,7 @@ fn verdict(output: &Output) -> Value {
 }
 
 #[test]
-#[trace("TC-237", "FR-032-AC-6")]
+#[trace("FR-032-AC-6")]
 fn tc_237_the_command_reports_the_real_footprint() {
     let repo = repository();
     let root = repo.path();
@@ -313,7 +313,7 @@ fn tc_237_the_command_reports_the_real_footprint() {
 }
 
 #[test]
-#[trace("TC-238", "FR-032-AC-7")]
+#[trace("FR-032-AC-7")]
 fn tc_238_invalid_requests_yield_machine_errors_and_exit_two() {
     let repo = repository();
     let root = repo.path();

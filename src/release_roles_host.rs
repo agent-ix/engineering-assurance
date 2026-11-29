@@ -4,17 +4,19 @@
 //! Bounded source lookup and private-store verification for release roles
 //! (FR-067).
 
-use std::path::PathBuf;
+use engineering_assurance::identifiers::GITHUB_ORIGIN;
+use std::{ffi::OsStr, path::PathBuf};
 
 use engineering_assurance::{
     approval_gate::{GateErrorCode, GateResult, GateStatus, RolePolicy, parse_policy},
     approval_statement::{ApprovalStatementStatus, verify_approval_statements},
     attestation_signing::{
-        SigstoreBundleVerifier, SigstoreSigner, TransparencyRequirement, WorkflowIdentityDocument,
+        BundleVerifier, SigstoreSigner, TransparencyRequirement, WorkflowIdentityDocument,
         WorkflowRole,
     },
     producer_execution::private_git_store::{
-        GitPrivateStore, HttpsGitDestinationResolver, RecordPublisherIdentity,
+        GitDestinationResolver, GitPrivateStore, HttpsGitDestinationResolver,
+        RecordPublisherIdentity,
     },
     record_sink::{
         config::{SinkConfig, Visibility, resolve_sink_for_repository},
@@ -28,20 +30,20 @@ use thiserror::Error;
 
 use crate::receipt_host;
 
-const REQUEST_PROTOCOL: &str = "engineering-assurance.release-roles-request/v1";
+pub(crate) const REQUEST_PROTOCOL: &str = "engineering-assurance.release-roles-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-roles-result/v1";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_POLICY_BYTES: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
-    protocol: String,
-    repository: PathBuf,
-    github_repository: String,
-    base_branch: String,
-    tag: String,
-    commit: String,
+pub(crate) struct Request {
+    pub(crate) protocol: String,
+    pub(crate) repository: PathBuf,
+    pub(crate) github_repository: String,
+    pub(crate) base_branch: String,
+    pub(crate) tag: String,
+    pub(crate) commit: String,
 }
 
 #[derive(Serialize)]
@@ -91,32 +93,52 @@ impl ReleaseRolesError {
     }
 }
 
+/// Where the role evaluation reads from: the GitHub CLI, the private record
+/// store and the Sigstore verifier.
+pub(crate) struct RoleSources<'a> {
+    pub(crate) gh: &'a OsStr,
+    pub(crate) resolver: &'a dyn GitDestinationResolver,
+    pub(crate) verifier_for: &'a dyn Fn(TransparencyRequirement) -> Option<Box<dyn BundleVerifier>>,
+}
+
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(ReleaseRolesError::Request);
     }
     let request: Request = serde_json::from_slice(bytes).map_err(|_| ReleaseRolesError::Request)?;
     validate_request(&request)?;
-    let protected = protected_policy(&request)?;
-    let pull_request = merged_pull_request_for_commit(&request)?;
-    let trusted_root_json = match protected.transparency {
-        TransparencyRequirement::PublicLog => {
-            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT
-        }
-        TransparencyRequirement::TimestampOnly => {
-            sigstore_verify::trust_root::SIGSTORE_GITHUB_TRUSTED_ROOT
-        }
-    };
-    let trusted_root = sigstore_verify::trust_root::TrustedRoot::from_json(trusted_root_json)
-        .map_err(|_| ReleaseRolesError::Policy)?;
+    let resolver =
+        HttpsGitDestinationResolver::new(GITHUB_ORIGIN).map_err(|_| ReleaseRolesError::Policy)?;
+    let pull_request = evaluate(
+        &request,
+        &RoleSources {
+            gh: OsStr::new("gh"),
+            resolver: &resolver,
+            verifier_for: &|transparency| {
+                receipt_host::sigstore_verifier(transparency)
+                    .map(|verifier| Box::new(verifier) as Box<dyn BundleVerifier>)
+            },
+        },
+    )?;
+    encode_result(pull_request, request.commit)
+}
+
+/// The one role evaluation of FR-067, shared by `release-roles` and
+/// `attestation-verify`. Returns the merged pull request whose statements
+/// satisfy the protected role policy.
+#[implements("FR-067-AC-1", "FR-067-AC-4", "FR-067-AC-5", "FR-067-AC-7")]
+pub(crate) fn evaluate(
+    request: &Request,
+    sources: &RoleSources<'_>,
+) -> Result<String, ReleaseRolesError> {
+    let protected = protected_policy(request, sources.gh)?;
+    let pull_request = merged_pull_request_for_commit(request, sources.gh)?;
     let verifier =
-        SigstoreBundleVerifier::new(&trusted_root).map_err(|_| ReleaseRolesError::Policy)?;
+        (sources.verifier_for)(protected.transparency).ok_or(ReleaseRolesError::Policy)?;
     let destination = protected
         .private_store_destination
         .as_deref()
         .ok_or(ReleaseRolesError::Policy)?;
-    let resolver = HttpsGitDestinationResolver::new(concat!("https:", "//github.com"))
-        .map_err(|_| ReleaseRolesError::Policy)?;
     let signer = SigstoreSigner::new();
     let publisher = RecordPublisherIdentity {
         repository: protected.record_publisher.0.clone(),
@@ -124,19 +146,23 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
         reference: protected.record_publisher.2.clone(),
     };
     let store = GitPrivateStore::new(
-        &resolver,
+        sources.resolver,
         &signer,
-        &verifier,
+        verifier.as_ref(),
         &protected.policy_source,
         &publisher,
         &request.github_repository,
         "git",
     )
     .map_err(|_| ReleaseRolesError::SourceUnavailable)?;
+    let merged_commit_sha256 =
+        receipt_host::git_object_digest(&request.repository, "commit", &request.commit)
+            .map_err(|_| ReleaseRolesError::SourceUnavailable)?;
     let lookup = ApprovalStatementLookup {
         repository: &request.github_repository,
         merged_pull_request: &pull_request,
         merged_commit: &request.commit,
+        merged_commit_sha256: &merged_commit_sha256,
     };
     let statements = verify_approval_statements(
         &store,
@@ -144,7 +170,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
         lookup,
         &protected.statement_signer,
         &protected.role_policy,
-        &verifier,
+        verifier.as_ref(),
     );
     if let Some(error) = statement_failure(statements.status, statements.reason) {
         return Err(error);
@@ -152,7 +178,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
     if let Some(error) = role_failure(&statements.role_verdict) {
         return Err(error);
     }
-    encode_result(pull_request, request.commit)
+    Ok(pull_request)
 }
 
 struct ProtectedPolicy {
@@ -179,35 +205,10 @@ impl engineering_assurance::record_sink::config::PolicySource for ProtectedPolic
     }
 }
 
-fn protected_policy(request: &Request) -> Result<ProtectedPolicy, ReleaseRolesError> {
-    let repository_info =
-        receipt_host::gh_api_json(&format!("repos/{}", request.github_repository))
-            .map_err(|()| ReleaseRolesError::Policy)?;
-    if repository_info
-        .get("default_branch")
-        .and_then(Value::as_str)
-        != Some(request.base_branch.as_str())
-    {
-        return Err(ReleaseRolesError::Policy);
-    }
-    let private = repository_info
-        .get("private")
-        .and_then(Value::as_bool)
-        .ok_or(ReleaseRolesError::Policy)?;
-    let branch = receipt_host::gh_api_json(&format!(
-        "repos/{}/branches/{}",
-        request.github_repository, request.base_branch
-    ))
-    .map_err(|()| ReleaseRolesError::Policy)?;
-    if branch.get("protected").and_then(Value::as_bool) != Some(true) {
-        return Err(ReleaseRolesError::Policy);
-    }
-    let base_commit = branch
-        .pointer("/commit/sha")
-        .and_then(Value::as_str)
-        .filter(|value| receipt_host::is_full_object_id(value))
-        .ok_or(ReleaseRolesError::Policy)?
-        .to_owned();
+fn protected_policy(request: &Request, gh: &OsStr) -> Result<ProtectedPolicy, ReleaseRolesError> {
+    let base = receipt_host::protected_base(gh, &request.github_repository, &request.base_branch)
+        .map_err(|()| ReleaseRolesError::Policy)?;
+    let (base_commit, private, transparency) = (base.commit, base.private, base.transparency);
     let identities = receipt_host::git_show_base_file(
         &request.repository,
         &base_commit,
@@ -247,11 +248,6 @@ fn protected_policy(request: &Request) -> Result<ProtectedPolicy, ReleaseRolesEr
     let (statement_repository, statement_path, statement_ref) = identity_document
         .sole_signer_identity(WorkflowRole::StatementWriter)
         .ok_or(ReleaseRolesError::Policy)?;
-    let transparency = if private {
-        TransparencyRequirement::TimestampOnly
-    } else {
-        TransparencyRequirement::PublicLog
-    };
     let statement_signer = identity_document
         .signer_policy(
             WorkflowRole::StatementWriter,
@@ -273,11 +269,17 @@ fn protected_policy(request: &Request) -> Result<ProtectedPolicy, ReleaseRolesEr
     })
 }
 
-fn merged_pull_request_for_commit(request: &Request) -> Result<String, ReleaseRolesError> {
-    let rows = receipt_host::gh_api_json(&format!(
-        "repos/{}/commits/{}/pulls?per_page=100",
-        request.github_repository, request.commit
-    ))
+fn merged_pull_request_for_commit(
+    request: &Request,
+    gh: &OsStr,
+) -> Result<String, ReleaseRolesError> {
+    let rows = receipt_host::gh_api_json_with(
+        gh,
+        &format!(
+            "repos/{}/commits/{}/pulls?per_page=100",
+            request.github_repository, request.commit
+        ),
+    )
     .map_err(|()| ReleaseRolesError::SourceUnavailable)?;
     select_merged_pull_request(&rows, &request.github_repository, &request.commit)
 }
@@ -400,7 +402,7 @@ mod tests {
         })
     }
 
-    #[trace("TC-1212", "FR-067-AC-6", "FR-067-AC-8")]
+    #[trace("FR-067-AC-6", "FR-067-AC-8")]
     #[test]
     fn release_role_lookup_requires_one_exact_merged_commit() {
         let matching = pull_request(RELEASE_COMMIT, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
@@ -429,7 +431,7 @@ mod tests {
         ));
     }
 
-    #[trace("TC-1213", "FR-067-AC-4")]
+    #[trace("FR-067-AC-4")]
     #[test]
     fn role_policy_failure_names_missing_or_unstaffed_roles() {
         let missing = GateResult {
@@ -466,7 +468,7 @@ mod tests {
         ));
     }
 
-    #[trace("TC-1214", "FR-067-AC-5")]
+    #[trace("FR-067-AC-5")]
     #[test]
     fn no_retained_statements_is_retryable_but_other_unverifiable_results_are_not_pending() {
         use engineering_assurance::approval_statement::ApprovalStatementReason;

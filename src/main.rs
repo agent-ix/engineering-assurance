@@ -15,6 +15,7 @@ mod approval_verify_host;
 mod attestation_verify_host;
 mod content_rights_host;
 mod evaluation_report_host;
+mod execution_observation_host;
 mod feature_risk_rating_host;
 mod integration_evidence_host;
 mod manifest_host;
@@ -33,11 +34,17 @@ mod release_decision_host;
 mod release_evidence_host;
 mod release_history_host;
 mod release_host;
+mod release_input_host;
+#[cfg(test)]
+mod release_outcome_tests;
 mod release_roles_host;
+mod release_summary_host;
 mod request_schemas;
 mod scope_footprint_host;
 mod signature_verify_host;
 mod tag_receipt_host;
+#[cfg(test)]
+mod test_support;
 mod workflow_host;
 
 use std::{
@@ -81,6 +88,10 @@ const RATING_ACCEPTANCE_CAPABILITY: &str = "rating-acceptance";
 const RELEASE_VERIFY_CAPABILITY: &str = "release-verify";
 const RELEASE_EVIDENCE_VERIFY_CAPABILITY: &str = "release-evidence-verify";
 const RELEASE_ROLES_CAPABILITY: &str = "release-roles";
+const RELEASE_SUMMARY_CAPABILITY: &str = "release-summary";
+const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
+const ARTIFACT_SUBJECTS_CAPABILITY: &str = "artifact-subjects";
+const BLOB_SIGNATURE_VERIFY_CAPABILITY: &str = "blob-signature-verify";
 const RECEIPT_NOTE_CAPABILITY: &str = "receipt-note";
 const RECEIPT_MISSING_CAPABILITY: &str = "receipt-missing";
 const RECEIPT_VERIFY_CAPABILITY: &str = "receipt-verify";
@@ -404,12 +415,22 @@ fn rating_acceptance_command() -> Command {
         )
 }
 
-/// The release verification commands.
-fn release_commands() -> [Command; 3] {
+/// The release verification commands and the observation verifier.
+fn release_commands() -> [Command; 7] {
     [
         release_verify_command(),
         release_evidence_verify_command(),
         release_roles_command(),
+        release_summary_command(),
+        execution_observation_verify_command(),
+        request_command(
+            ARTIFACT_SUBJECTS_CAPABILITY,
+            "Write the in-toto subject list of the files in a directory",
+        ),
+        request_command(
+            BLOB_SIGNATURE_VERIFY_CAPABILITY,
+            "Verify a file a GitHub Actions workflow signed",
+        ),
     ]
 }
 
@@ -439,6 +460,41 @@ fn release_evidence_verify_command() -> Command {
                 .long("request")
                 .value_name("JSON")
                 .help("Release-evidence verification request, or - to read it from stdin")
+                .required(true),
+        )
+}
+
+/// A command whose only argument is its JSON request.
+fn request_command(name: &'static str, about: &'static str) -> Command {
+    Command::new(name).about(about).arg(
+        Arg::new("request")
+            .long("request")
+            .value_name("JSON")
+            .help("Request document, or - to read it from stdin")
+            .required(true),
+    )
+}
+
+fn execution_observation_verify_command() -> Command {
+    Command::new(EXECUTION_OBSERVATION_VERIFY_CAPABILITY)
+        .about("Authenticate a signed execution observation and report the run that signed it")
+        .arg(
+            Arg::new("request")
+                .long("request")
+                .value_name("JSON")
+                .help("Execution-observation verification request, or - to read it from stdin")
+                .required(true),
+        )
+}
+
+fn release_summary_command() -> Command {
+    Command::new(RELEASE_SUMMARY_CAPABILITY)
+        .about("Build and sign the release verification summary from the three input attestations")
+        .arg(
+            Arg::new("request")
+                .long("request")
+                .value_name("JSON")
+                .help("Release-summary request document, or - to read it from stdin")
                 .required(true),
         )
 }
@@ -587,6 +643,28 @@ fn main() -> ExitCode {
             run_release_evidence_verify(arguments)
         }
         Some((RELEASE_ROLES_CAPABILITY, arguments)) => run_release_roles(arguments),
+        Some((RELEASE_SUMMARY_CAPABILITY, arguments)) => run_release_summary(arguments),
+        Some((EXECUTION_OBSERVATION_VERIFY_CAPABILITY, arguments)) => {
+            run_execution_observation_verify(arguments)
+        }
+        Some((ARTIFACT_SUBJECTS_CAPABILITY, arguments)) => run_request_line(
+            arguments,
+            ARTIFACT_SUBJECTS_CAPABILITY,
+            "artifact_subjects_request_unreadable",
+            |bytes| {
+                release_input_host::artifact_subjects(bytes)
+                    .map_err(|error| (error.code(), error.to_string()))
+            },
+        ),
+        Some((BLOB_SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_request_line(
+            arguments,
+            BLOB_SIGNATURE_VERIFY_CAPABILITY,
+            "blob_signature_request_unreadable",
+            |bytes| {
+                release_input_host::blob_signature(bytes)
+                    .map_err(|error| (error.code(), error.to_string()))
+            },
+        ),
         Some((RECEIPT_NOTE_CAPABILITY, arguments)) => run_receipt_note(arguments),
         Some((RECEIPT_MISSING_CAPABILITY, arguments)) => run_receipt_missing(arguments),
         Some((RECEIPT_VERIFY_CAPABILITY, arguments)) => run_receipt_verify(arguments),
@@ -1270,6 +1348,29 @@ fn run_release_evidence_verify(arguments: &ArgMatches) -> ExitCode {
         "release_evidence_request_unreadable",
         |bytes| {
             release_evidence_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+        },
+    )
+}
+
+fn run_execution_observation_verify(arguments: &ArgMatches) -> ExitCode {
+    run_request_line(
+        arguments,
+        EXECUTION_OBSERVATION_VERIFY_CAPABILITY,
+        "execution_observation_request_unreadable",
+        |bytes| {
+            execution_observation_host::execute(bytes)
+                .map_err(|error| (error.code(), error.to_string()))
+        },
+    )
+}
+
+fn run_release_summary(arguments: &ArgMatches) -> ExitCode {
+    run_request_line(
+        arguments,
+        RELEASE_SUMMARY_CAPABILITY,
+        "release_summary_request_unreadable",
+        |bytes| {
+            release_summary_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
         },
     )
 }

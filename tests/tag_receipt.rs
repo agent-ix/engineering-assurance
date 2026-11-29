@@ -4,6 +4,7 @@
 //! Contract tests for the pure tag receipt module: the statement, its
 //! verification, the note edit and the one comparison (FR-081, FR-082).
 
+use engineering_assurance::identifiers::github_url;
 use std::collections::{BTreeMap, BTreeSet};
 
 use engineering_assurance::attestation_signing::{
@@ -13,7 +14,7 @@ use engineering_assurance::attestation_signing::{
 use engineering_assurance::tag_receipt::{
     Candidate, FindingStatus, InvalidReason, InvalidReceipt, Judged, MissingTagReason, NoteUpdate,
     RecordTrailers, SignerSet, TagFinding, TagReceipt, TagReceiptError, TagReceiptPolicy,
-    TagReceiptStatement, add_entry, compare, is_receipted, note_lines, verify_line,
+    TagReceiptStatement, add_entry, is_receipted, note_lines, verify_line,
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
@@ -51,6 +52,7 @@ fn statement(reference: &str, tag_object: &str, commit: &str) -> TagReceiptState
         REPOSITORY,
         reference,
         tag_object,
+        &"e".repeat(64),
         commit,
         "2026-11-20T10:00:00Z",
         RecordTrailers::from_values(vec!["rec-1".to_owned()]),
@@ -63,12 +65,11 @@ fn signed(statement: &TagReceiptStatement) -> Value {
 
 fn claims(reference: &str, trigger: &str, repository: &str) -> AuthenticatedWorkflowClaims {
     AuthenticatedWorkflowClaims {
-        source_repository_uri: Some(format!("{}{}github.com/{repository}", "https:", "//")),
+        source_repository_uri: Some(github_url(repository)),
         source_repository_ref: Some(reference.to_owned()),
-        build_config_uri: Some(format!(
-            "{}{}github.com/{repository}/{SOURCE_WORKFLOW}@{reference}",
-            "https:", "//"
-        )),
+        build_config_uri: Some(github_url(format_args!(
+            "{repository}/{SOURCE_WORKFLOW}@{reference}"
+        ))),
         build_trigger: Some(trigger.to_owned()),
     }
 }
@@ -164,6 +165,7 @@ fn receipt(name: &str, object: char, commit: char, record_ids: &[&str]) -> TagRe
     TagReceipt {
         reference: format!("refs/tags/{name}"),
         tag_object: id(object),
+        object_sha256: "e".repeat(64),
         commit: id(commit),
         pushed_at: "2026-11-20T10:00:00Z".to_owned(),
         trailers_readable: true,
@@ -185,6 +187,23 @@ fn tags(entries: &[(&str, char)]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The comparison with every fixture object live under the fixture digest.
+fn compare(
+    candidates: &[Candidate],
+    current: &BTreeMap<String, String>,
+    policy: &TagReceiptPolicy,
+) -> Vec<Judged> {
+    engineering_assurance::tag_receipt::compare(candidates, current, &live(), policy)
+}
+
+/// The live digests that match every fixture receipt.
+fn live() -> BTreeMap<String, String> {
+    ['a', 'b', 'c']
+        .into_iter()
+        .map(|object| (id(object), "e".repeat(64)))
+        .collect()
+}
+
 fn findings(judged: &[Judged]) -> Vec<(FindingStatus, bool)> {
     judged
         .iter()
@@ -193,16 +212,19 @@ fn findings(judged: &[Judged]) -> Vec<(FindingStatus, bool)> {
 }
 
 #[test]
-#[trace("TC-1102", "FR-081-AC-1")]
+#[trace("FR-081-AC-1")]
 fn the_statement_has_one_git_tag_subject_and_exactly_the_closed_predicate_members() {
     let value = serde_json::to_value(statement("refs/tags/approve-1", &id('a'), &id('c')))
         .expect("encodes");
     assert_eq!(value["subject"].as_array().map(Vec::len), Some(1));
     assert_eq!(value["subject"][0]["name"], "refs/tags/approve-1");
-    assert_eq!(value["subject"][0]["digest"], json!({"gitTag": id('a')}));
+    assert_eq!(
+        value["subject"][0]["digest"],
+        json!({"gitTag": id('a'), "sha256": "e".repeat(64)})
+    );
     assert_eq!(
         value["predicateType"],
-        concat!("https:", "//schemas.agent-ix.ai/attestation/tag-receipt/v1")
+        "https://schemas.agent-ix.ai/attestation/tag-receipt/v1"
     );
     let members: BTreeSet<&str> = value["predicate"]
         .as_object()
@@ -226,7 +248,7 @@ fn the_statement_has_one_git_tag_subject_and_exactly_the_closed_predicate_member
 }
 
 #[test]
-#[trace("TC-1103", "FR-081-AC-4")]
+#[trace("FR-081-AC-4")]
 fn record_ids_keep_message_order_and_unreadable_trailers_carry_none() {
     let two = RecordTrailers::from_values(vec!["b".to_owned(), "a".to_owned()]);
     assert!(two.readable);
@@ -244,7 +266,7 @@ fn record_ids_keep_message_order_and_unreadable_trailers_carry_none() {
 }
 
 #[test]
-#[trace("TC-1104", "FR-081-AC-2")]
+#[trace("FR-081-AC-2")]
 fn the_tag_receipts_member_is_a_closed_object_with_bounds() {
     let accepted =
         json!({"ref": "refs/tags/a-1", "tag_object": id('a'), "accepted_by": "p", "reason": "r"});
@@ -285,7 +307,7 @@ fn the_tag_receipts_member_is_a_closed_object_with_bounds() {
 }
 
 #[test]
-#[trace("TC-1105", "FR-081-AC-8")]
+#[trace("FR-081-AC-8")]
 fn a_receipt_verifies_only_through_a_tag_identity_and_matching_certificate_claims() {
     let reference = "refs/tags/approve-1";
     let bundle = signed(&statement(reference, &id('a'), &id('c')));
@@ -339,7 +361,7 @@ fn a_receipt_verifies_only_through_a_tag_identity_and_matching_certificate_claim
 }
 
 #[test]
-#[trace("TC-1106", "FR-081-AC-9", "FR-082-AC-4")]
+#[trace("FR-081-AC-9", "FR-082-AC-4")]
 fn a_bad_signature_schema_or_subject_gives_its_own_reason() {
     let reference = "refs/tags/approve-1";
     let list = signers();
@@ -427,7 +449,7 @@ fn a_bad_signature_schema_or_subject_gives_its_own_reason() {
 }
 
 #[test]
-#[trace("TC-1107", "FR-081-AC-5")]
+#[trace("FR-081-AC-5")]
 fn an_identical_entry_is_not_doubled_and_a_new_object_adds_one_and_keeps_the_first() {
     let first = signed(&statement("refs/tags/approve-1", &id('a'), &id('c')));
     let NoteUpdate::Updated(note) = add_entry(None, &first).expect("first entry") else {
@@ -461,7 +483,7 @@ fn an_identical_entry_is_not_doubled_and_a_new_object_adds_one_and_keeps_the_fir
 }
 
 #[test]
-#[trace("TC-1108", "FR-081-AC-6")]
+#[trace("FR-081-AC-6")]
 fn a_note_over_one_mebibyte_is_refused() {
     let entry = signed(&statement("refs/tags/approve-1", &id('a'), &id('c')));
     let line = serde_json::to_string(&entry).expect("json");
@@ -474,12 +496,12 @@ fn a_note_over_one_mebibyte_is_refused() {
         Err(TagReceiptError::NoteTooLarge)
     );
     // Nothing in an oversized note is trusted on read either.
-    note.extend_from_slice(&vec![b'x'; 1024]);
+    note.extend_from_slice(&vec![b'x'; line.len() + 1]);
     assert_eq!(note_lines(&note), vec![None]);
 }
 
 #[test]
-#[trace("TC-1109", "FR-082-AC-1", "FR-082-AC-2", "FR-082-AC-3", "FR-082-AC-5")]
+#[trace("FR-082-AC-1", "FR-082-AC-2", "FR-082-AC-3", "FR-082-AC-5")]
 fn each_receipt_is_judged_on_its_own_object_id() {
     let policy = policy(&json!([]));
     let one = Candidate::Verified(receipt("approve-1", 'a', 'c', &[]));
@@ -551,7 +573,7 @@ fn each_receipt_is_judged_on_its_own_object_id() {
 }
 
 #[test]
-#[trace("TC-1110", "FR-082-AC-4")]
+#[trace("FR-082-AC-4")]
 fn an_invalid_receipt_is_listed_and_never_judged_missing_or_accepted() {
     let invalid = |reason| {
         Candidate::Invalid(InvalidReceipt {
@@ -575,7 +597,7 @@ fn an_invalid_receipt_is_listed_and_never_judged_missing_or_accepted() {
 }
 
 #[test]
-#[trace("TC-1111", "FR-082-AC-6")]
+#[trace("FR-082-AC-6")]
 fn a_prefix_tag_without_a_receipt_for_its_current_object_is_unreceipted() {
     let policy = policy(&json!([]));
     let current = tags(&[("approve-1", 'a'), ("release-9", 'a'), ("other-1", 'a')]);
@@ -595,12 +617,22 @@ fn a_prefix_tag_without_a_receipt_for_its_current_object_is_unreceipted() {
     // A tag that gains its receipt is not listed.
     let receipted = [Candidate::Verified(receipt("approve-1", 'a', 'c', &[]))];
     assert_eq!(compare(&receipted, &current, &policy).len(), 1);
-    assert!(is_receipted(&receipted, "refs/tags/approve-1", &id('a')));
-    assert!(!is_receipted(&receipted, "refs/tags/approve-1", &id('b')));
+    assert!(is_receipted(
+        &receipted,
+        "refs/tags/approve-1",
+        &id('a'),
+        &live()
+    ));
+    assert!(!is_receipted(
+        &receipted,
+        "refs/tags/approve-1",
+        &id('b'),
+        &live()
+    ));
 }
 
 #[test]
-#[trace("TC-1112", "FR-082-AC-10", "FR-082-AC-12")]
+#[trace("FR-082-AC-10", "FR-082-AC-12")]
 fn an_acceptance_matches_exactly_and_a_null_object_only_a_tag_absent_finding() {
     let accept = |name: &str, object: Option<char>| {
         json!({
@@ -659,7 +691,7 @@ fn an_acceptance_matches_exactly_and_a_null_object_only_a_tag_absent_finding() {
 }
 
 #[test]
-#[trace("TC-1113", "FR-082-AC-8")]
+#[trace("FR-082-AC-8")]
 fn the_comparison_reads_no_attestation_and_no_attestation_reader_reads_a_receipt() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let read = |name: &str| std::fs::read_to_string(root.join(name)).expect("source");
@@ -677,4 +709,35 @@ fn the_comparison_reads_no_attestation_and_no_attestation_reader_reads_a_receipt
         assert!(!source.contains("tag_receipt"), "{name}");
         assert!(!source.contains("assurance-tag-receipts"), "{name}");
     }
+}
+
+#[test]
+#[trace("FR-082-AC-15")]
+fn a_receipt_whose_digest_is_not_the_live_object_digest_reports_a_changed_tag() {
+    let policy = policy(&json!([]));
+    let current = tags(&[("approve-1", 'a')]);
+    let mut wrong = receipt("approve-1", 'a', 'c', &[]);
+    wrong.object_sha256 = "f".repeat(64);
+    let judged = compare(&[Candidate::Verified(wrong.clone())], &current, &policy);
+    assert!(matches!(
+        &judged[0].finding,
+        TagFinding::MissingTag { reason: MissingTagReason::TagChanged, current_object: Some(object), .. }
+            if *object == id('a')
+    ));
+    assert!(judged[0].is_open());
+    assert!(!is_receipted(
+        &[Candidate::Verified(wrong)],
+        "refs/tags/approve-1",
+        &id('a'),
+        &live()
+    ));
+    // A live object with no reported digest is not receipted either.
+    let right = [Candidate::Verified(receipt("approve-1", 'a', 'c', &[]))];
+    assert!(!is_receipted(
+        &right,
+        "refs/tags/approve-1",
+        &id('a'),
+        &BTreeMap::new()
+    ));
+    assert_eq!(compare(&right, &current, &policy), [] as [Judged; 0]);
 }

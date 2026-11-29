@@ -68,17 +68,17 @@ with a typed claim-strength reason.
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-022-CON-1 | The `claim-strength` feature SHALL NOT activate `serde_json` or any other optional dependency beyond `serde`. | Dependency | Test (TC-153) |
+| FR-022-CON-1 | The `claim-strength` feature SHALL NOT activate `serde_json` or any other optional dependency beyond `serde`. | Dependency | Test |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-022-AC-1 | Each of the four strengths renders, serializes, parses, and deserializes as exactly its declared wire spelling. | Test (TC-150) |
-| FR-022-AC-2 | Every label outside the four wire spellings, including case, separator, and whitespace variants, is refused with a typed error carrying the refused label. | Test (TC-151) |
-| FR-022-AC-3 | The listing of strengths names every variant exactly once, and a consumer cannot compare, order, rank, or default a strength. | Test (TC-152) |
-| FR-022-AC-4 | A minimal consumer compiles with default features disabled and only `claim-strength` enabled, and resolves no `serde_json`. | Test (TC-153) |
-| FR-022-AC-5 | The ownership registry and the generated Python, TypeScript, and Rust listings publish exactly the four wire spellings, the registry declares Engineering Assurance ownership, one strength per advanced result, and no order, and each misdeclaration is refused. | Test (TC-150) |
+| FR-022-AC-1 | Each of the four strengths renders, serializes, parses, and deserializes as exactly its declared wire spelling. | Test |
+| FR-022-AC-2 | Every label outside the four wire spellings, including case, separator, and whitespace variants, is refused with a typed error carrying the refused label. | Test |
+| FR-022-AC-3 | The listing of strengths names every variant exactly once, and a consumer cannot compare, order, rank, or default a strength. | Test |
+| FR-022-AC-4 | A minimal consumer compiles with default features disabled and only `claim-strength` enabled, and resolves no `serde_json`. | Test |
+| FR-022-AC-5 | The ownership registry and the generated Python, TypeScript, and Rust listings publish exactly the four wire spellings, the registry declares Engineering Assurance ownership, one strength per advanced result, and no order, and each misdeclaration is refused. | Test |
 
 ## Dependencies
 

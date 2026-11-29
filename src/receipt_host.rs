@@ -3,6 +3,7 @@
 
 //! Bounded Git-note command adapter for receipt bundles (FR-076).
 
+use engineering_assurance::identifiers::{GITHUB_ORIGIN, github_url};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
@@ -316,7 +317,7 @@ pub(crate) fn execute_record(bytes: &[u8]) -> Result<Vec<u8>, ReceiptHostError> 
     let verifier =
         SigstoreBundleVerifier::new(&trusted_root).map_err(|_| ReceiptHostError::RecordRequest)?;
     let signer = SigstoreSigner::new();
-    let resolver = HttpsGitDestinationResolver::new(concat!("https:", "//github.com"))
+    let resolver = HttpsGitDestinationResolver::new(GITHUB_ORIGIN)
         .map_err(|_| ReceiptHostError::RecordRequest)?;
     let publisher = RecordPublisherIdentity {
         repository: request.record_publisher_repository.clone(),
@@ -389,10 +390,13 @@ fn load_record_evidence(
     if !is_full_object_id(&tree) {
         return Err(ReceiptHostError::RecordRequest);
     }
+    let commit_sha256 = git_object_digest(&request.repository, "commit", &request.commit)
+        .map_err(|_| ReceiptHostError::RecordRequest)?;
     let subject = ExpectedReceiptSubject {
         repository: request.github_repository.clone(),
         commit: request.commit.clone(),
         tree,
+        commit_sha256,
         merged_pull_request: pull_request.clone(),
     };
     let private_destination = protected
@@ -436,19 +440,16 @@ fn publish_record_evidence(
     evidence: ReceiptRecordEvidence,
 ) -> Result<Vec<u8>, ReceiptHostError> {
     let created_at = current_seconds_timestamp();
-    let workflow_id = format!(
-        concat!("https:", "//github.com/{}/{}@{}"),
+    let workflow_id = github_url(format_args!(
+        "{}/{}@{}",
         request.receipt_signer_repository,
         request.receipt_signer_workflow_path,
         request.receipt_signer_ref
-    );
-    let policy_uri = format!(
-        concat!(
-            "https:",
-            "//github.com/{}/blob/{}/.engineering-assurance/approval-policy.json"
-        ),
+    ));
+    let policy_uri = github_url(format_args!(
+        "{}/blob/{}/.engineering-assurance/approval-policy.json",
         request.github_repository, protected.source.base_commit
-    );
+    ));
     let expected_gate_names = protected
         .expected_gate_names
         .iter()
@@ -694,7 +695,7 @@ impl PublicLogClient for HttpReceiptLog {
         endpoint: &str,
         entry: &engineering_assurance::record_sink::sink::CheckedEntry,
     ) -> Result<(), LogRejected> {
-        if !endpoint.starts_with(concat!("https:", "//")) {
+        if !endpoint.starts_with("https://") {
             return Err(LogRejected);
         }
         let bytes = entry.record().entry_bytes().map_err(|_| LogRejected)?;
@@ -1490,10 +1491,13 @@ fn verify_groups_for_commit(
         return Err(UnverifiableReason::NoteUnreadable);
     }
     let reader = StatementsNotRetainedReader;
+    let commit_sha256 = git_object_digest(&request.repository, "commit", commit)
+        .map_err(|_| UnverifiableReason::NoteUnreadable)?;
     let subject = ExpectedReceiptSubject {
         repository: request.github_repository.clone(),
         commit: commit.to_owned(),
         tree: tree.to_owned(),
+        commit_sha256,
         merged_pull_request: request.merged_pull_request.clone(),
     };
     let context = ReceiptVerificationContext {
@@ -1522,13 +1526,79 @@ fn verify_groups_for_commit(
 struct StatementsNotRetainedReader;
 
 pub(crate) fn gh_api_json(endpoint: &str) -> Result<Value, ()> {
+    gh_api_json_with(OsStr::new("gh"), endpoint)
+}
+
+pub(crate) fn gh_api_json_with(gh: &OsStr, endpoint: &str) -> Result<Value, ()> {
     let output = run_host_tool(
-        OsStr::new("gh"),
+        gh,
         &[OsStr::new("api"), OsStr::new(endpoint)],
         None,
         2 * 1024 * 1024,
     )?;
     serde_json::from_slice(&output).map_err(|_| ())
+}
+
+/// The commit of a protected default branch, from which every trusted policy
+/// document is read.
+pub(crate) struct ProtectedBase {
+    pub(crate) commit: String,
+    pub(crate) private: bool,
+    pub(crate) transparency: TransparencyRequirement,
+}
+
+/// Fails unless `base_branch` is the repository's default branch and protected.
+pub(crate) fn protected_base(
+    gh: &OsStr,
+    github_repository: &str,
+    base_branch: &str,
+) -> Result<ProtectedBase, ()> {
+    let repository = gh_api_json_with(gh, &format!("repos/{github_repository}"))?;
+    if repository.get("default_branch").and_then(Value::as_str) != Some(base_branch) {
+        return Err(());
+    }
+    let private = repository
+        .get("private")
+        .and_then(Value::as_bool)
+        .ok_or(())?;
+    let branch = gh_api_json_with(
+        gh,
+        &format!("repos/{github_repository}/branches/{base_branch}"),
+    )?;
+    if branch.get("protected").and_then(Value::as_bool) != Some(true) {
+        return Err(());
+    }
+    let commit = branch
+        .pointer("/commit/sha")
+        .and_then(Value::as_str)
+        .filter(|sha| is_full_object_id(sha))
+        .ok_or(())?
+        .to_owned();
+    Ok(ProtectedBase {
+        commit,
+        private,
+        transparency: if private {
+            TransparencyRequirement::TimestampOnly
+        } else {
+            TransparencyRequirement::PublicLog
+        },
+    })
+}
+
+/// The production verifier for the Sigstore instance the repository signs with.
+pub(crate) fn sigstore_verifier(
+    transparency: TransparencyRequirement,
+) -> Option<SigstoreBundleVerifier> {
+    let root = match transparency {
+        TransparencyRequirement::PublicLog => {
+            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT
+        }
+        TransparencyRequirement::TimestampOnly => {
+            sigstore_verify::trust_root::SIGSTORE_GITHUB_TRUSTED_ROOT
+        }
+    };
+    let root = sigstore_verify::trust_root::TrustedRoot::from_json(root).ok()?;
+    SigstoreBundleVerifier::new(&root).ok()
 }
 
 pub(crate) fn git_show_base_file(
@@ -1842,6 +1912,16 @@ pub(crate) fn git_output(repository: &Path, arguments: &[&str]) -> Result<Vec<u8
     }
 }
 
+/// SHA-256 of the raw body of one Git object, with replace refs ignored.
+pub(crate) fn git_object_digest(
+    repository: &Path,
+    kind: &str,
+    id: &str,
+) -> Result<String, GitError> {
+    git_output(repository, &["--no-replace-objects", "cat-file", kind, id])
+        .map(|content| engineering_assurance::attestation_signing::git_object_sha256(&content))
+}
+
 pub(crate) fn git_with_input(
     repository: &Path,
     arguments: &[&str],
@@ -1902,6 +1982,7 @@ pub(crate) fn git_command(
 
 #[cfg(test)]
 mod tests {
+    const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use ix_trace_rs::trace;
     use std::fs;
 
@@ -2064,7 +2145,7 @@ mod tests {
         })
     }
 
-    #[trace("TC-597", "FR-076-AC-1")]
+    #[trace("FR-076-AC-1")]
     #[test]
     fn stores_and_reads_a_note_on_the_requested_commit() {
         let (directory, commit) = fixture_repo();
@@ -2097,7 +2178,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-597", "FR-076-AC-1")]
+    #[trace("FR-076-AC-1")]
     #[test]
     fn receipt_note_ref_survives_a_second_default_branch_push() {
         let (directory, commit) = fixture_repo();
@@ -2192,7 +2273,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-603", "FR-076-AC-7")]
+    #[trace("FR-076-AC-7")]
     #[test]
     fn verified_and_verified_failed_receipt_reruns_leave_the_existing_note_unchanged() {
         for status in [ReceiptStatus::Verified, ReceiptStatus::VerifiedFailed] {
@@ -2234,7 +2315,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-598", "FR-076-AC-2")]
+    #[trace("FR-076-AC-2")]
     #[test]
     fn refuses_oversized_note_without_writing_anything() {
         let (directory, commit) = fixture_repo();
@@ -2255,7 +2336,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-610", "FR-077-AC-7")]
+    #[trace("FR-077-AC-7")]
     #[test]
     fn push_activity_assigns_platform_timestamp_to_newly_reachable_commit() {
         let (directory, commit) = fixture_repo();
@@ -2271,7 +2352,7 @@ mod tests {
         assert_eq!(times.get(&history[0]), Some(&1_794_573_296));
     }
 
-    #[trace("TC-614", "FR-078-AC-4")]
+    #[trace("FR-078-AC-4")]
     #[test]
     fn receipt_verify_rejects_caller_supplied_approval_proofs() {
         let (directory, commit) = fixture_repo();
@@ -2298,6 +2379,7 @@ mod tests {
                         repository: "fictional/project",
                         merged_pull_request: "fictional/project#1",
                         merged_commit: &"a".repeat(40),
+                        merged_commit_sha256: MERGED_SHA256,
                     },
                 )
                 .unwrap(),
@@ -2305,7 +2387,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-615", "FR-078-AC-5")]
+    #[trace("FR-078-AC-5")]
     #[test]
     fn receipt_verify_reports_absent_and_unparsable_notes() {
         let (directory, commit) = fixture_repo();
@@ -2338,7 +2420,7 @@ mod tests {
         assert_eq!(unreadable["reason"], "note_unreadable");
     }
 
-    #[trace("TC-616", "FR-078-AC-6", "FR-064-AC-8")]
+    #[trace("FR-078-AC-6", "FR-064-AC-8")]
     #[test]
     fn protected_policy_reads_use_the_explicit_base_commit() {
         let (directory, _) = fixture_repo();
@@ -2418,7 +2500,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-605", "TC-609", "FR-077-AC-2", "FR-077-AC-6")]
+    #[trace("FR-077-AC-2", "FR-077-AC-6")]
     #[test]
     fn failed_receipt_findings_do_not_fail_a_missing_receipt_check() {
         let (failed_receipts, missing) = separate_receipt_findings(vec![
@@ -2464,6 +2546,7 @@ mod tests {
         engineering_assurance::tag_receipt::TagReceipt {
             reference: format!("refs/tags/{name}"),
             tag_object: object.to_string().repeat(40),
+            object_sha256: "e".repeat(64),
             commit: commit.to_string().repeat(40),
             pushed_at: "2026-11-20T10:00:00Z".to_owned(),
             trailers_readable: true,
@@ -2485,7 +2568,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1133", "FR-082-AC-7", "FR-082-AC-11")]
+    #[trace("FR-082-AC-7", "FR-082-AC-11")]
     fn tag_findings_carry_kind_tag_and_fail_the_check_unless_accepted() {
         use engineering_assurance::tag_receipt::{
             InvalidReason, InvalidReceipt, MissingTagReason, TagFinding,

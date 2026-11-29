@@ -39,7 +39,7 @@ fn validator(output: &Output) -> (String, jsonschema::Validator) {
     (protocol, validator)
 }
 
-#[trace("TC-1090", "FR-089-AC-1", "FR-089-AC-2", "FR-089-AC-3", "FR-089-AC-4")]
+#[trace("FR-089-AC-1", "FR-089-AC-2", "FR-089-AC-3", "FR-089-AC-4")]
 #[test]
 fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
     let samples = [
@@ -178,7 +178,7 @@ fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Valida
     assert!(!validator.is_valid(&invalid_without_choice));
 }
 
-#[trace("TC-1091", "FR-089-AC-5")]
+#[trace("FR-089-AC-5")]
 #[test]
 fn request_schema_options_reject_unsupported_or_ambiguous_invocations() {
     for command in COMMANDS {

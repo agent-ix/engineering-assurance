@@ -104,6 +104,8 @@ pub mod evaluation;
 pub mod evaluation_reports;
 #[cfg(feature = "evidence")]
 pub mod evidence;
+/// Third-party identifier URIs.
+pub mod identifiers;
 #[cfg(feature = "integrator-package")]
 pub mod integrator_package;
 #[cfg(feature = "integrator-package")]

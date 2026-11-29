@@ -49,9 +49,8 @@ pub const WORKFLOW_IDENTITIES_PATH: &str = ".engineering-assurance/workflow-iden
 const BRANCH: &str = "engineering-assurance-private-records";
 const PROTOCOL: &str = "engineering-assurance.private-store-outcome/v1";
 const ENVELOPE_PROTOCOL: &str = "engineering-assurance.private-store-signed-outcome/v1";
-const STATEMENT_TYPE: &str = concat!("https:", "//in-toto.io/Statement/v1");
-const APPROVAL_PREDICATE_TYPE: &str =
-    concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1");
+use crate::identifiers::STATEMENT_V1_TYPE as STATEMENT_TYPE;
+const APPROVAL_PREDICATE_TYPE: &str = "https://schemas.agent-ix.ai/attestation/approval/v1";
 const MAX_GIT_OUTPUT: usize = 16 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PUSH_ATTEMPTS: usize = 5;
@@ -698,6 +697,15 @@ impl ApprovalStatementReader for GitPrivateStore<'_> {
         lookup: ApprovalStatementLookup<'_>,
     ) -> Result<Vec<RetainedApprovalStatement>, ApprovalStatementReadError> {
         let result = self.with_repository(destination, |repository| {
+            // A store nothing was ever written to has no records ref yet: it
+            // retains no statement, which is not a read failure.
+            let head = self.git(
+                Some(repository),
+                &["rev-parse", "--verify", "--quiet", BRANCH],
+            )?;
+            if head.status.code() == Some(1) {
+                return Ok(Vec::new());
+            }
             let prefix = Self::record_path_for_repository(lookup.repository)?;
             let listed = self.git(
                 Some(repository),
@@ -1003,6 +1011,7 @@ fn create_checkout_parents(root: &Path, parent: &Path) -> Result<(), StoreError>
 
 #[cfg(test)]
 mod tests {
+    const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use std::{
         collections::BTreeMap,
         hash::{Hash, Hasher},
@@ -1028,7 +1037,7 @@ mod tests {
     const REPOSITORY: &str = "acme/ledger";
     const PULL_REQUEST: &str = "acme/ledger#42";
     static NEXT_CHECKOUT: AtomicUsize = AtomicUsize::new(0);
-    const OIDC_ISSUER: &str = concat!("https:", "//token.actions.githubusercontent.com");
+    const OIDC_ISSUER: &str = crate::identifiers::GITHUB_ACTIONS_ISSUER;
     type FixturePayloads = Arc<Mutex<BTreeMap<String, (Vec<u8>, String)>>>;
 
     fn identity_policy(repository: &str) -> Vec<u8> {
@@ -1729,7 +1738,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-976", "FR-054-AC-10")]
+    #[trace("FR-054-AC-10")]
     #[test]
     fn concurrent_distinct_record_writes_retry_without_losing_either_file() {
         if private_write_worker_if_requested() {
@@ -1793,7 +1802,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-975", "FR-054-AC-9")]
+    #[trace("FR-054-AC-9")]
     #[test]
     fn concurrent_reapplication_of_identical_private_bytes_survives_non_fast_forward() {
         if private_write_worker_if_requested() {
@@ -1850,7 +1859,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-976", "FR-054-AC-10")]
+    #[trace("FR-054-AC-10")]
     #[test]
     fn five_rejected_pushes_leave_the_remote_ref_unchanged() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -1891,7 +1900,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-984", "FR-054-AC-18")]
+    #[trace("FR-054-AC-18")]
     #[test]
     fn concurrent_same_id_publish_invokes_the_selected_sink_at_most_once() {
         if same_id_sink_worker_if_requested() {
@@ -1955,7 +1964,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-993", "FR-055-AC-9")]
+    #[trace("FR-055-AC-9")]
     #[test]
     fn private_store_fetches_only_its_fixed_ref_and_rejects_ref_configuration() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -1990,7 +1999,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-987", "FR-056-AC-11")]
+    #[trace("FR-056-AC-11")]
     #[test]
     fn approval_envelope_keeps_exact_statement_and_bundle_and_rejects_unknown_members() {
         let signatures = FixtureSignatures::default();
@@ -2016,7 +2025,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-990", "FR-064-AC-22")]
+    #[trace("FR-064-AC-22")]
     #[test]
     fn malformed_private_form_and_git_read_failure_return_no_partial_lookup() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2069,6 +2078,7 @@ mod tests {
             repository: REPOSITORY,
             merged_pull_request: PULL_REQUEST,
             merged_commit: MERGED_COMMIT,
+            merged_commit_sha256: MERGED_SHA256,
         };
         assert!(
             private_store
@@ -2115,7 +2125,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-983", "FR-054-AC-17", "TC-992", "FR-064-AC-24")]
+    #[trace("FR-054-AC-17", "FR-064-AC-24")]
     #[test]
     fn structurally_valid_changed_outcome_field_fails_lookup() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2180,13 +2190,14 @@ mod tests {
                         repository: REPOSITORY,
                         merged_pull_request: PULL_REQUEST,
                         merged_commit: MERGED_COMMIT,
+                        merged_commit_sha256: MERGED_SHA256,
                     },
                 )
                 .is_err()
         );
     }
 
-    #[trace("TC-983", "FR-054-AC-17")]
+    #[trace("FR-054-AC-17")]
     #[test]
     fn valid_signature_from_foreign_record_publisher_fails_lookup() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2258,6 +2269,7 @@ mod tests {
                         repository: REPOSITORY,
                         merged_pull_request: PULL_REQUEST,
                         merged_commit: MERGED_COMMIT,
+                        merged_commit_sha256: MERGED_SHA256,
                     },
                 )
                 .is_err()
@@ -2265,7 +2277,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[trace("TC-973", "FR-054-AC-7")]
+    #[trace("FR-054-AC-7")]
     #[test]
     fn checked_out_symlink_cannot_redirect_private_write_outside_the_clone() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2649,20 +2661,13 @@ mod tests {
     }
 
     #[trace(
-        "TC-973",
         "FR-054-AC-7",
         "FR-054-AC-8",
-        "TC-974",
         "FR-054-AC-8",
-        "TC-975",
         "FR-054-AC-9",
-        "TC-979",
         "FR-054-AC-13",
-        "TC-980",
         "FR-054-AC-14",
-        "TC-981",
         "FR-054-AC-15",
-        "TC-982",
         "FR-054-AC-16"
     )]
     #[test]
@@ -2693,7 +2698,7 @@ mod tests {
     }
 
     #[cfg(feature = "receipt-record")]
-    #[trace("TC-999", "FR-075-AC-8")]
+    #[trace("FR-075-AC-8")]
     #[test]
     fn receipt_input_round_trips_by_exact_pr_and_cannot_be_replaced() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -2753,7 +2758,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-977", "FR-054-AC-11")]
+    #[trace("FR-054-AC-11")]
     #[test]
     fn path_components_encode_dot_and_dotdot_as_reversible_hex() {
         assert_eq!(hex_component("."), "2e");
@@ -2771,6 +2776,7 @@ mod tests {
             repository: REPOSITORY,
             merged_pull_request: PULL_REQUEST,
             merged_commit: MERGED_COMMIT,
+            merged_commit_sha256: MERGED_SHA256,
         }
     }
 
@@ -2780,16 +2786,19 @@ mod tests {
                 repository: REPOSITORY,
                 merged_pull_request: "acme/ledger#43",
                 merged_commit: MERGED_COMMIT,
+                merged_commit_sha256: MERGED_SHA256,
             },
             ApprovalStatementLookup {
                 repository: "different/repository",
                 merged_pull_request: PULL_REQUEST,
                 merged_commit: MERGED_COMMIT,
+                merged_commit_sha256: MERGED_SHA256,
             },
             ApprovalStatementLookup {
                 repository: REPOSITORY,
                 merged_pull_request: PULL_REQUEST,
                 merged_commit: "ffffffffffffffffffffffffffffffffffffffff",
+                merged_commit_sha256: MERGED_SHA256,
             },
         ] {
             assert_eq!(
@@ -2844,17 +2853,11 @@ mod tests {
     }
 
     #[trace(
-        "TC-978",
         "FR-054-AC-12",
-        "TC-988",
         "FR-058-AC-10",
-        "TC-989",
         "FR-064-AC-21",
-        "TC-990",
         "FR-064-AC-22",
-        "TC-991",
         "FR-064-AC-23",
-        "TC-992",
         "FR-064-AC-24"
     )]
     #[test]

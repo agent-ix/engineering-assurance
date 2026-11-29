@@ -21,7 +21,7 @@ fn git(repo: &std::path::Path, arguments: &[&str]) {
 }
 
 #[test]
-#[trace("TC-365", "FR-043-AC-16")]
+#[trace("FR-043-AC-16")]
 fn an_expired_total_time_truncates_before_the_first_tag() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = directory.path().join("repo");
@@ -192,7 +192,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1126", "FR-043-AC-20")]
+    #[trace("FR-043-AC-20")]
     fn a_deleted_tag_is_a_missing_tag_entry_never_approved() {
         let setup = setup();
         let object = receipted_tag(&setup, "approve-1", RECORD);
@@ -215,7 +215,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1127", "FR-043-AC-21")]
+    #[trace("FR-043-AC-21")]
     fn a_tag_pushed_again_at_the_same_object_passes_and_a_re_signed_tag_is_changed() {
         let setup = setup();
         let object = receipted_tag(&setup, "approve-1", RECORD);
@@ -261,7 +261,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1128", "FR-043-AC-22", "FR-043-AC-33", "FR-043-AC-34")]
+    #[trace("FR-043-AC-22", "FR-043-AC-33", "FR-043-AC-34")]
     fn receipts_that_do_not_verify_are_listed_as_invalid_receipt_and_never_dropped() {
         let setup = setup();
         let tampered = write_receipt(
@@ -311,7 +311,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1129", "FR-043-AC-23")]
+    #[trace("FR-043-AC-23")]
     fn a_receipt_belongs_to_the_record_its_ids_name_and_an_unreadable_one_to_every_record() {
         let setup = setup();
         write_receipt(
@@ -352,7 +352,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1190", "FR-043-AC-28", "FR-043-AC-30", "FR-082-AC-12")]
+    #[trace("FR-043-AC-28", "FR-043-AC-30", "FR-082-AC-12")]
     fn an_unreceipted_policy_tag_for_another_record_is_visible_and_can_be_accepted() {
         let setup = setup();
         tag_message(
@@ -395,7 +395,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1189", "FR-043-AC-32")]
+    #[trace("FR-043-AC-32")]
     fn a_policy_without_tag_receipts_skips_existing_receipt_notes() {
         let setup = setup();
         tag_message(&setup.repo, "approve-record", &message(RECORD), None);
@@ -446,7 +446,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1191", "FR-043-AC-31")]
+    #[trace("FR-043-AC-31")]
     fn receipt_verification_uses_both_roots_and_each_tag_receipt_identity() {
         let directory = tempfile::tempdir().expect("tempdir");
         let repo = repository(directory.path());
@@ -518,7 +518,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1130", "FR-043-AC-25", "FR-082-AC-5")]
+    #[trace("FR-043-AC-25", "FR-082-AC-5")]
     fn the_trail_and_the_repository_check_list_the_same_findings_for_the_same_inputs() {
         let setup = setup();
         receipted_tag(&setup, "approve-1", RECORD);
@@ -573,7 +573,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1131", "FR-043-AC-29")]
+    #[trace("FR-043-AC-29")]
     fn an_accepted_missing_tag_is_listed_accepted_and_does_not_make_the_trail_incomplete() {
         let setup = setup();
         let object = receipted_tag(&setup, "approve-1", RECORD);
@@ -647,7 +647,7 @@ mod receipts {
     }
 
     #[test]
-    #[trace("TC-1132", "FR-043-AC-22")]
+    #[trace("FR-043-AC-22")]
     fn a_line_that_is_not_a_bundle_is_an_invalid_receipt() {
         let setup = setup();
         add_line(&setup.repo, &setup.commit, "this is not a bundle");

@@ -106,7 +106,7 @@ fn invoke(root: &TempDir, request: &Value) -> Output {
 }
 
 #[test]
-#[trace("TC-031", "FR-006-AC-1")]
+#[trace("FR-006-AC-1")]
 fn tc_031_external_provider_config_declares_the_native_rust_provider() {
     let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let config = repository.join("evals/cli-agent-evals.config.mjs");
@@ -145,7 +145,7 @@ fn tc_031_external_provider_config_declares_the_native_rust_provider() {
 }
 
 #[test]
-#[trace("TC-109", "FR-017-AC-1", "FR-017-CON-1")]
+#[trace("FR-017-AC-1", "FR-017-CON-1")]
 fn tc_109_provider_prepares_and_checks_a_synthetic_native_evaluation() {
     let root = root();
     let workspace = TempDir::new().expect("workspace must be creatable");
@@ -209,7 +209,7 @@ fn tc_109_provider_prepares_and_checks_a_synthetic_native_evaluation() {
 }
 
 #[test]
-#[trace("TC-109", "FR-017-AC-1", "FR-017-CON-1")]
+#[trace("FR-017-AC-1", "FR-017-CON-1")]
 fn tc_109_provider_refuses_a_snapshot_outside_the_native_root() {
     let root = root();
     let workspace = TempDir::new().expect("workspace must be creatable");
@@ -245,7 +245,7 @@ fn tc_109_provider_refuses_a_snapshot_outside_the_native_root() {
 }
 
 #[test]
-#[trace("TC-109", "FR-017-AC-1", "FR-017-CON-1")]
+#[trace("FR-017-AC-1", "FR-017-CON-1")]
 fn tc_109_provider_emits_the_complete_terminal_contract() {
     let root = root();
     let workspace = TempDir::new().expect("workspace must be creatable");
@@ -276,7 +276,7 @@ fn tc_109_provider_emits_the_complete_terminal_contract() {
 }
 
 #[test]
-#[trace("TC-109", "FR-017-AC-1", "FR-017-CON-3")]
+#[trace("FR-017-AC-1", "FR-017-CON-3")]
 fn tc_109_provider_refuses_a_fixture_state_path_that_escapes_the_workspace() {
     let root = root();
     let fixture = root.path().join("evals/fixtures/suite.json");
@@ -305,7 +305,7 @@ fn tc_109_provider_refuses_a_fixture_state_path_that_escapes_the_workspace() {
 }
 
 #[test]
-#[trace("TC-136", "FR-017-AC-9")]
+#[trace("FR-017-AC-9")]
 fn tc_136_describe_omits_optional_scenario_metadata_it_does_not_hold() {
     let root = root();
     let output = invoke(

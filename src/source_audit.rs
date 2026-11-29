@@ -38,7 +38,7 @@ pub enum RustSourceAuditRole {
 /// not rejected: a test carrying both is judged by the stated grammar alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TraceGrammar {
-    /// The `ix_trace_rs` `#[trace("TC-...", "FR-...-AC-n")]` attribute macro.
+    /// The `ix_trace_rs` `#[trace("FR-...-AC-n")]` attribute macro.
     Attribute,
     /// A `/// Trace: FR-901, NFR-902` line in the outer doc comment above the test.
     DocComment,
@@ -80,8 +80,6 @@ pub enum RustSourceFindingCategory {
     TraceArgumentsInvalid,
     /// A test function has no bare trace attribute.
     TestTraceMissing,
-    /// A test's trace attributes contain no canonical test-case identifier.
-    TraceTestCaseMissing,
     /// A test's trace attributes contain no acceptance-criterion identifier.
     TraceAcceptanceCriterionMissing,
     /// A test's doc comment has no `Trace:` line.
@@ -655,7 +653,6 @@ impl TestVisitor {
 
     fn inspect_attribute_trace(&mut self, name: &str, attributes: &[Attribute]) {
         let mut bare_trace = false;
-        let mut has_test_case = false;
         let mut has_acceptance = false;
         for attribute in attributes
             .iter()
@@ -684,9 +681,6 @@ impl TestVisitor {
                 ));
                 continue;
             };
-            has_test_case |= arguments
-                .iter()
-                .any(|value| is_test_case_id(&value.value()));
             has_acceptance |= arguments
                 .iter()
                 .any(|value| is_acceptance_id(&value.value()));
@@ -697,12 +691,6 @@ impl TestVisitor {
                 name,
             ));
             return;
-        }
-        if !has_test_case {
-            self.findings.push(RustSourceFinding::for_function(
-                RustSourceFindingCategory::TraceTestCaseMissing,
-                name,
-            ));
         }
         if !has_acceptance {
             self.findings.push(RustSourceFinding::for_function(
@@ -744,12 +732,6 @@ fn is_trace_attribute(attribute: &Attribute) -> bool {
         .segments
         .last()
         .is_some_and(|segment| segment.ident == "trace")
-}
-
-fn is_test_case_id(value: &str) -> bool {
-    value
-        .strip_prefix("TC-")
-        .is_some_and(|digits| digits.len() >= 3 && digits.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn is_acceptance_id(value: &str) -> bool {

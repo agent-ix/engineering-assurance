@@ -378,6 +378,7 @@ fn verified_approval_statement_fixture(head_commit: &str) -> String {
         pull_request: &pull_request,
         head_commit,
         merged_commit: head_commit,
+        merged_commit_sha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
     };
     let (_, written) = write_approval_statements(
         &FixtureRecordSink,
@@ -402,12 +403,13 @@ fn verified_approval_statement_fixture(head_commit: &str) -> String {
         repository: APPROVAL_FIXTURE_REPOSITORY,
         merged_pull_request: &pull_request,
         merged_commit: head_commit,
+        merged_commit_sha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
     };
     let identity_policy = WorkflowIdentityPolicy {
         repository: APPROVAL_FIXTURE_REPOSITORY.into(),
         workflow_path: WRITER_WORKFLOW.into(),
         references: BTreeSet::from(["refs/heads/main".into()]),
-        issuer: concat!("https:", "//token.actions.githubusercontent.com").into(),
+        issuer: "https://token.actions.githubusercontent.com".into(),
         transparency: TransparencyRequirement::PublicLog,
     };
     let verified = verify_approval_statements(
@@ -604,7 +606,7 @@ fn assert_workflow_rejects_release_verdict(result: &Value) {
 }
 
 #[test]
-#[trace("TC-1203", "FR-047-AC-17")]
+#[trace("FR-047-AC-17")]
 fn tc_1203_not_released_result_without_approval_carries_producer_identity() {
     let fixture = fixture();
     let result = result_on(&request(&fixture, "no-such-release-tag"), None);
@@ -632,7 +634,7 @@ fn rewrite_tag(fixture: &Fixture, name: &str, edit: impl Fn(&str) -> String) {
 }
 
 #[test]
-#[trace("TC-380", "FR-047-AC-1", "FR-051-AC-1")]
+#[trace("FR-047-AC-1", "FR-051-AC-1")]
 fn tc_380_a_signed_release_of_a_present_baseline_is_released() {
     let fixture = fixture();
     let (baseline, _) = standard(&fixture);
@@ -678,7 +680,7 @@ fn tc_380_a_signed_release_of_a_present_baseline_is_released() {
 }
 
 #[test]
-#[trace("TC-381", "FR-047-AC-2", "FR-067-AC-2")]
+#[trace("FR-047-AC-2", "FR-067-AC-2")]
 fn tc_381_a_record_edited_after_the_message_was_composed_is_the_wrong_record() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -703,7 +705,7 @@ fn tc_381_a_record_edited_after_the_message_was_composed_is_the_wrong_record() {
 }
 
 #[test]
-#[trace("TC-382", "FR-047-AC-3")]
+#[trace("FR-047-AC-3")]
 fn tc_382_a_mapped_signer_who_is_not_the_decision_owner_does_not_release() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -718,7 +720,7 @@ fn tc_382_a_mapped_signer_who_is_not_the_decision_owner_does_not_release() {
 }
 
 #[test]
-#[trace("TC-383", "FR-047-AC-4", "FR-067-AC-2")]
+#[trace("FR-047-AC-4", "FR-067-AC-2")]
 fn tc_383_an_unsigned_annotated_tag_is_unsigned() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -740,7 +742,7 @@ fn tc_383_an_unsigned_annotated_tag_is_unsigned() {
 }
 
 #[test]
-#[trace("TC-384", "FR-047-AC-4")]
+#[trace("FR-047-AC-4")]
 fn tc_384_a_lightweight_tag_is_unsigned() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -752,7 +754,7 @@ fn tc_384_a_lightweight_tag_is_unsigned() {
 }
 
 #[test]
-#[trace("TC-385", "FR-047-AC-4")]
+#[trace("FR-047-AC-4")]
 fn tc_385_a_tag_edited_after_signing_is_signed_bad() {
     let fixture = fixture();
     standard(&fixture);
@@ -765,7 +767,7 @@ fn tc_385_a_tag_edited_after_signing_is_signed_bad() {
 }
 
 #[test]
-#[trace("TC-386", "FR-047-AC-4", "FR-067-AC-2")]
+#[trace("FR-047-AC-4", "FR-067-AC-2")]
 fn tc_386_a_good_signature_by_an_unmapped_key_is_an_untrusted_signer() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -783,7 +785,7 @@ fn tc_386_a_good_signature_by_an_unmapped_key_is_an_untrusted_signer() {
 }
 
 #[test]
-#[trace("TC-387", "FR-047-AC-4")]
+#[trace("FR-047-AC-4")]
 fn tc_387_a_tag_without_a_signed_off_meaning_is_meaning_missing() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -798,7 +800,7 @@ fn tc_387_a_tag_without_a_signed_off_meaning_is_meaning_missing() {
 }
 
 #[test]
-#[trace("TC-388", "FR-047-AC-5")]
+#[trace("FR-047-AC-5")]
 fn tc_388_a_baseline_commit_not_in_the_repository_is_unknown() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -815,7 +817,7 @@ fn tc_388_a_baseline_commit_not_in_the_repository_is_unknown() {
 }
 
 #[test]
-#[trace("TC-389", "FR-047-AC-5", "FR-046-AC-4")]
+#[trace("FR-047-AC-5", "FR-046-AC-4")]
 fn tc_389_an_item_absent_at_the_baseline_commit_is_named_even_when_in_the_working_tree() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -847,7 +849,7 @@ fn tc_389_an_item_absent_at_the_baseline_commit_is_named_even_when_in_the_workin
 }
 
 #[test]
-#[trace("TC-390", "FR-046-AC-4", "FR-046-AC-5")]
+#[trace("FR-046-AC-4", "FR-046-AC-5")]
 fn tc_390_an_item_modified_in_the_working_tree_is_still_present_and_the_tree_is_untouched() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -871,7 +873,7 @@ fn tc_390_an_item_modified_in_the_working_tree_is_still_present_and_the_tree_is_
 }
 
 #[test]
-#[trace("TC-391", "FR-047-AC-5", "FR-046-AC-6")]
+#[trace("FR-047-AC-5", "FR-046-AC-6")]
 fn tc_391_a_baseline_file_absent_at_the_baseline_commit_is_absent() {
     let fixture = fixture();
     let baseline = commit_files(&fixture, &[("spec/a.md", "spec a\n")], "no baseline file");
@@ -884,7 +886,7 @@ fn tc_391_a_baseline_file_absent_at_the_baseline_commit_is_absent() {
 }
 
 #[test]
-#[trace("TC-392", "FR-047-AC-5", "FR-046-AC-6")]
+#[trace("FR-047-AC-5", "FR-046-AC-6")]
 fn tc_392_a_baseline_file_with_invalid_frontmatter_is_invalid() {
     let fixture = fixture();
     let invalid = "---\nid: BL-1\ntitle: Baseline one\ntype: Baseline\nname: Baseline one\n---\n";
@@ -897,7 +899,7 @@ fn tc_392_a_baseline_file_with_invalid_frontmatter_is_invalid() {
 }
 
 #[test]
-#[trace("TC-393", "FR-046-AC-6", "FR-047-AC-5")]
+#[trace("FR-046-AC-6", "FR-047-AC-5")]
 fn tc_393_a_baseline_listing_one_path_twice_is_invalid() {
     let fixture = fixture();
     // The same path with two different kinds: the archetype's schema cannot
@@ -917,7 +919,7 @@ fn tc_393_a_baseline_listing_one_path_twice_is_invalid() {
 }
 
 #[test]
-#[trace("TC-394", "FR-046-AC-3", "FR-049-AC-1")]
+#[trace("FR-046-AC-3", "FR-049-AC-1")]
 fn tc_394_two_baselines_report_the_two_commit_hashes_git_gives() {
     let fixture = fixture();
     let (first_baseline, _) = standard(&fixture);
@@ -993,7 +995,7 @@ fn merge_release(fixture: &Fixture) -> (String, String) {
 }
 
 #[test]
-#[trace("TC-395", "FR-047-AC-6", "FR-067-AC-8")]
+#[trace("FR-047-AC-6", "FR-067-AC-8")]
 fn tc_395_a_release_commit_with_two_parents_is_not_a_child_of_the_baseline() {
     let fixture = fixture();
     let (_, commit) = merge_release(&fixture);
@@ -1004,7 +1006,7 @@ fn tc_395_a_release_commit_with_two_parents_is_not_a_child_of_the_baseline() {
 }
 
 #[test]
-#[trace("TC-396", "FR-047-AC-6")]
+#[trace("FR-047-AC-6")]
 fn tc_396_a_release_commit_on_a_different_parent_is_not_a_child_of_the_baseline() {
     let fixture = fixture();
     let earlier = commit_files(&fixture, &[("earlier.txt", "earlier\n")], "earlier");
@@ -1022,7 +1024,7 @@ fn tc_396_a_release_commit_on_a_different_parent_is_not_a_child_of_the_baseline(
 }
 
 #[test]
-#[trace("TC-397", "FR-047-AC-6")]
+#[trace("FR-047-AC-6")]
 fn tc_397_a_parent_that_is_a_descendant_of_the_baseline_is_not_the_baseline() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -1035,7 +1037,7 @@ fn tc_397_a_parent_that_is_a_descendant_of_the_baseline_is_not_the_baseline() {
 }
 
 #[test]
-#[trace("TC-398", "FR-047-AC-6", "FR-051-AC-3")]
+#[trace("FR-047-AC-6", "FR-051-AC-3")]
 fn tc_398_a_release_commit_that_changes_a_further_path_changes_other_paths() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -1051,7 +1053,7 @@ fn tc_398_a_release_commit_that_changes_a_further_path_changes_other_paths() {
 }
 
 #[test]
-#[trace("TC-399", "FR-047-AC-6", "FR-051-AC-8")]
+#[trace("FR-047-AC-6", "FR-051-AC-8")]
 fn tc_399_a_record_modified_rather_than_added_is_not_added() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[(RECORD_PATH, "an earlier file\n")]);
@@ -1063,7 +1065,7 @@ fn tc_399_a_record_modified_rather_than_added_is_not_added() {
 }
 
 #[test]
-#[trace("TC-400", "FR-051-AC-2")]
+#[trace("FR-051-AC-2")]
 fn tc_400_a_release_commit_without_the_snapshot_still_has_every_other_check_evaluated() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -1085,7 +1087,7 @@ fn tc_400_a_release_commit_without_the_snapshot_still_has_every_other_check_eval
 }
 
 #[test]
-#[trace("TC-401", "FR-051-AC-3")]
+#[trace("FR-051-AC-3")]
 fn tc_401_a_snapshot_in_the_working_tree_or_a_later_commit_is_not_added() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -1103,7 +1105,7 @@ fn tc_401_a_snapshot_in_the_working_tree_or_a_later_commit_is_not_added() {
 }
 
 #[test]
-#[trace("TC-402", "FR-047-AC-6", "FR-051-AC-8")]
+#[trace("FR-047-AC-6", "FR-051-AC-8")]
 fn tc_402_a_snapshot_path_that_exists_at_the_baseline_is_present_at_baseline() {
     // As a Baseline item, as the Baseline file, and as an earlier snapshot.
     for (label, snapshot_path, extra) in [
@@ -1140,7 +1142,7 @@ fn tc_402_a_snapshot_path_that_exists_at_the_baseline_is_present_at_baseline() {
 }
 
 #[test]
-#[trace("TC-403", "FR-047-AC-7")]
+#[trace("FR-047-AC-7")]
 fn tc_403_a_record_missing_at_the_release_commit_is_unreadable_without_an_approval() {
     let fixture = fixture();
     commit_baseline(&fixture, &[]);
@@ -1153,7 +1155,7 @@ fn tc_403_a_record_missing_at_the_release_commit_is_unreadable_without_an_approv
 }
 
 #[test]
-#[trace("TC-404", "FR-047-AC-7")]
+#[trace("FR-047-AC-7")]
 fn tc_404_an_invalid_record_or_one_outside_the_closed_schema_is_invalid_without_an_approval() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -1194,7 +1196,7 @@ fn tc_404_an_invalid_record_or_one_outside_the_closed_schema_is_invalid_without_
 }
 
 #[test]
-#[trace("TC-405", "FR-051-AC-4")]
+#[trace("FR-051-AC-4")]
 fn tc_405_a_snapshot_path_that_breaks_the_path_rules_or_equals_the_record_is_invalid() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -1221,7 +1223,7 @@ fn tc_405_a_snapshot_path_that_breaks_the_path_rules_or_equals_the_record_is_inv
 }
 
 #[test]
-#[trace("TC-406", "FR-047-AC-8")]
+#[trace("FR-047-AC-8")]
 fn tc_406_a_record_edited_in_the_working_tree_after_tagging_does_not_change_the_verdict() {
     let fixture = fixture();
     standard(&fixture);
@@ -1243,7 +1245,7 @@ fn tc_406_a_record_edited_in_the_working_tree_after_tagging_does_not_change_the_
 }
 
 #[test]
-#[trace("TC-407", "FR-047-AC-9")]
+#[trace("FR-047-AC-9")]
 fn tc_407_a_signed_commit_or_a_note_carrying_the_trailers_is_never_released() {
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
@@ -1301,7 +1303,7 @@ fn tc_407_a_signed_commit_or_a_note_carrying_the_trailers_is_never_released() {
 }
 
 #[test]
-#[trace("TC-423", "FR-047-AC-13")]
+#[trace("FR-047-AC-13")]
 fn tc_423_a_replace_ref_cannot_change_the_record_read_under_a_valid_signature() {
     let fixture = fixture();
     let (baseline, release) = standard(&fixture);
@@ -1331,7 +1333,7 @@ fn tc_423_a_replace_ref_cannot_change_the_record_read_under_a_valid_signature() 
 }
 
 #[test]
-#[trace("TC-424", "FR-047-AC-13")]
+#[trace("FR-047-AC-13")]
 fn tc_424_a_graft_or_replace_graft_cannot_turn_a_merge_release_into_a_child() {
     let fixture = fixture();
     let (baseline, commit) = merge_release(&fixture);
@@ -1352,7 +1354,7 @@ fn tc_424_a_graft_or_replace_graft_cannot_turn_a_merge_release_into_a_child() {
 }
 
 #[test]
-#[trace("TC-425", "FR-047-AC-13")]
+#[trace("FR-047-AC-13")]
 fn tc_425_a_git_that_fails_is_a_machine_error_and_never_a_reason() {
     let fixture = fixture();
     standard(&fixture);
@@ -1379,7 +1381,7 @@ fn tc_425_a_git_that_fails_is_a_machine_error_and_never_a_reason() {
 }
 
 #[test]
-#[trace("TC-426", "FR-047-AC-6")]
+#[trace("FR-047-AC-6")]
 fn tc_426_a_non_utf8_path_is_not_mistaken_for_the_snapshot_path() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
     let fixture = fixture();
@@ -1408,7 +1410,7 @@ fn tc_426_a_non_utf8_path_is_not_mistaken_for_the_snapshot_path() {
 }
 
 #[test]
-#[trace("TC-427", "FR-046-AC-6")]
+#[trace("FR-046-AC-6")]
 fn tc_427_a_baseline_with_more_than_1024_items_is_invalid() {
     let fixture = fixture();
     let items: Vec<(String, &str)> = (0..1025)
@@ -1425,7 +1427,7 @@ fn tc_427_a_baseline_with_more_than_1024_items_is_invalid() {
 }
 
 #[test]
-#[trace("TC-408", "FR-047-AC-10", "FR-047-AC-17")]
+#[trace("FR-047-AC-10", "FR-047-AC-17")]
 fn tc_408_the_approval_member_equals_the_approval_verify_output() {
     let fixture = fixture();
     let (_, release) = standard(&fixture);
@@ -1456,7 +1458,7 @@ fn tc_408_the_approval_member_equals_the_approval_verify_output() {
 }
 
 #[test]
-#[trace("TC-409", "FR-047-AC-10", "FR-053-AC-2")]
+#[trace("FR-047-AC-10", "FR-053-AC-2")]
 fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
     let fixture = fixture();
     standard(&fixture);
@@ -1515,7 +1517,7 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
 }
 
 #[test]
-#[trace("TC-410", "FR-053-AC-1")]
+#[trace("FR-053-AC-1")]
 fn tc_410_attestation_files_neither_make_nor_unmake_a_release() {
     let fixture = fixture();
     let (_, release) = standard(&fixture);
@@ -1545,7 +1547,7 @@ fn tc_410_attestation_files_neither_make_nor_unmake_a_release() {
 }
 
 #[test]
-#[trace("TC-533", "FR-066-AC-4")]
+#[trace("FR-066-AC-4")]
 fn tc_533_release_verdict_is_identical_with_the_four_attestation_files_present_or_removed() {
     let fixture = fixture();
     standard(&fixture);
@@ -1582,7 +1584,7 @@ fn tc_533_release_verdict_is_identical_with_the_four_attestation_files_present_o
 }
 
 #[test]
-#[trace("TC-967", "FR-065-AC-2")]
+#[trace("FR-065-AC-2")]
 fn release_verify_refuses_an_approval_statement_request_member() {
     let fixture = fixture();
     let mut body = request(&fixture, "v1");
@@ -1594,7 +1596,7 @@ fn release_verify_refuses_an_approval_statement_request_member() {
 }
 
 #[test]
-#[trace("TC-966", "FR-065-AC-1")]
+#[trace("FR-065-AC-1")]
 fn an_approval_statement_cannot_release_an_unsigned_tag() {
     let with_statement = fixture();
     git(
@@ -1628,7 +1630,7 @@ fn an_approval_statement_cannot_release_an_unsigned_tag() {
 }
 
 #[test]
-#[trace("TC-411", "FR-051-AC-5", "FR-051-AC-6")]
+#[trace("FR-051-AC-5", "FR-051-AC-6")]
 fn tc_411_a_snapshot_that_is_not_json_does_not_change_the_verdict_or_the_members() {
     let reference = {
         let fixture = fixture();
@@ -1656,7 +1658,7 @@ fn tc_411_a_snapshot_that_is_not_json_does_not_change_the_verdict_or_the_members
 }
 
 #[test]
-#[trace("TC-412", "FR-049-AC-1", "FR-049-AC-2")]
+#[trace("FR-049-AC-1", "FR-049-AC-2")]
 fn tc_412_the_result_is_complete_and_the_same_without_any_other_tool_on_the_path() {
     let fixture = fixture();
     standard(&fixture);
@@ -1700,7 +1702,7 @@ fn tc_412_the_result_is_complete_and_the_same_without_any_other_tool_on_the_path
 }
 
 #[test]
-#[trace("TC-428", "FR-046-AC-4")]
+#[trace("FR-046-AC-4")]
 fn tc_428_a_baseline_item_spelled_as_pathspec_magic_is_a_literal_path() {
     let fixture = fixture();
     // `:(exclude)spec/a.md` is pathspec magic unless the path is taken literally.
@@ -1746,12 +1748,12 @@ fn commit_registry(fixture: &Fixture, content: &str) -> String {
 }
 
 #[test]
-#[trace("TC-1048", "FR-047-AC-14")]
+#[trace("FR-047-AC-14")]
 fn tc_1048_the_gitsign_inputs_are_refused_with_the_release_codes() {
     let fixture = fixture();
     standard(&fixture);
     let identity = "carol@example.test";
-    let issuer = concat!("https:", "//issuer.example.test");
+    let issuer = "https://issuer.example.test";
     let registry_commit = commit_registry(
         &fixture,
         &json!({
@@ -1821,7 +1823,7 @@ fn tc_1048_the_gitsign_inputs_are_refused_with_the_release_codes() {
 }
 
 #[test]
-#[trace("TC-1203", "FR-047-AC-15", "FR-047-AC-16")]
+#[trace("FR-047-AC-15", "FR-047-AC-16")]
 fn every_verdict_keeps_the_trust_identity_of_the_run() {
     let fixture = fixture();
     fs::create_dir_all(fixture.repo().join("trust")).expect("trust dir");

@@ -82,7 +82,7 @@ fn valid_partial_report(work_dir: &std::path::Path) -> Value {
 }
 
 #[test]
-#[trace("TC-129", "FR-017-AC-1", "FR-017-CON-1", "FR-017-CON-3")]
+#[trace("FR-017-AC-1", "FR-017-CON-1", "FR-017-CON-3")]
 fn tc_129_cli_writes_the_retained_artifact_and_reports_incomplete_matrix() {
     let repository = TempDir::new().expect("repository fixture must be creatable");
     let workspace = TempDir::new().expect("workspace fixture must be creatable");

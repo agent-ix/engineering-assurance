@@ -19,17 +19,20 @@ relationships:
 
 Tracked by Linear EA-97. The release set contains one SLSA Verification Summary Attestation v1, signed by the Engineering Assurance reusable workflow `release-attestation.yml` ([FR-070](./FR-070-release-and-receipt-workflow-files.md)). The signing identity is the `release_attester` entry of the workflow-identity policy ([FR-064](./FR-064-verify-approval-statement-with-workflow-identity-policy.md)): the Engineering Assurance workflow at its pinned ref, called from the releasing repository by a tag push. A consumer verifies the set with the stock `gh attestation verify` and its `--signer-workflow` option naming that workflow, or with the Engineering Assurance `attestation-verify` command, which also performs the checks of this requirement.
 
-The summary states what the workflow verified: the verifier id is the workflow identity, the time is the verification time, the resource is the repository at the release tag reference, the policy names the role policy of [FR-061](./FR-061-role-policy-and-distinct-individuals.md), the input attestations are the other three statements by digest (each digest is `sha256:` followed by 64 lowercase hexadecimal characters computed over the RFC 8785 canonical bytes of the named JSON document), and the result is `PASSED` only when [FR-047](./FR-047-release-record-and-signed-release-tag.md) reported `released`, the role evaluation was satisfied and the three input statements verified. The artifacts come from the caller's build and the reusable workflow does not build them ([FR-066](./FR-066-release-attestation-set-and-subjects.md)), so it cannot claim a build level: the list of verified levels is empty. The statement's subjects are the artifact files and the release commit as a git commit digest. The summary adds no custom member to the third-party predicate. Signing uses the delegated stack of [NFR-010](../non-functional/NFR-010-no-cryptography-of-our-own.md).
+The summary states what the workflow verified: the verifier id is the workflow identity, the time is the verification time, the resource is the repository at the release tag reference, the policy names the role policy of [FR-061](./FR-061-role-policy-and-distinct-individuals.md), the input attestations are the other three statements by digest (each `sha256` digest member is 64 lowercase hexadecimal characters computed over the RFC 8785 canonical bytes of the named JSON document), and the result is `PASSED` only when [FR-047](./FR-047-release-record-and-signed-release-tag.md) reported `released`, the role evaluation was satisfied, the three input statements verified and the Test Result statement's result is `PASSED`. The `release-summary` command verifies the three bundles under the workflow identity and writes no summary when one does not verify or names other artifacts; its subjects are the artifacts those bundles name. The artifacts come from the caller's build and the reusable workflow does not build them ([FR-066](./FR-066-release-attestation-set-and-subjects.md)), so it cannot claim a build level: the list of verified levels is empty. The statement's subjects are the artifact files and the release commit as a git commit digest. The summary adds no custom member to the third-party predicate. Signing uses the delegated stack of [NFR-010](../non-functional/NFR-010-no-cryptography-of-our-own.md).
 
 ## Behavior
 
 - The reusable workflow SHALL sign the verification summary with its own workflow identity.
-- The reusable workflow SHALL set the result to `PASSED` only when `release-verify` reported `released`, the role evaluation was satisfied and the three input statements verified.
+- The reusable workflow SHALL set the result to `PASSED` only when `release-verify` reported `released`, the role evaluation was satisfied, the three input statements verified and the Test Result is `PASSED`.
+- The reusable workflow SHALL write no summary when an input statement does not verify or the three name different artifacts.
+- The reusable workflow SHALL write no summary when an input was not signed from the releasing repository at the release tag.
 - The reusable workflow SHALL leave the list of verified levels empty.
 - The reusable workflow SHALL name the other three statements as input attestations by the digest of their RFC 8785 canonical bytes.
 - The reusable workflow SHALL add the release commit as a subject by git commit digest.
 - The attestation verifier SHALL reject a summary whose signing identity does not match the `release_attester` entry on every member.
 - The attestation verifier SHALL reject a summary signed by the listed workflow from a source ref outside the listed tag prefix.
+- The caller SHALL invoke the reusable workflow at the same tag it passes as `ea_tooling_tag`, because the summary is refused for any other signer ref.
 - The reusable workflow SHALL NOT add a member to the verification summary predicate.
 
 ## Acceptance Criteria
@@ -37,7 +40,7 @@ The summary states what the workflow verified: the verifier id is the workflow i
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-068-AC-1 | The fixture summary verifies with the `attestation-verify` command and with a stand-in for `gh attestation verify --signer-workflow` naming the reusable workflow. | Test |
-| FR-068-AC-2 | A summary with result `PASSED` is produced only when all three conditions hold, over every combination of the three conditions. | Property |
+| FR-068-AC-2 | A summary with result `PASSED` is produced only when the release is released, the roles are satisfied and the Test Result is `PASSED`, over every combination; no summary is produced over an unverified input. | Property |
 | FR-068-AC-3 | A summary signed by another workflow, by the listed workflow from a pull request ref or branch ref, or from another source repository, is rejected as `untrusted_signer`. | Test |
 | FR-068-AC-4 | The summary's input attestations equal the digests of the canonical bytes of the three other statements, and changing one of them makes the verification fail. | Test |
 | FR-068-AC-5 | The summary carries the release commit as a git commit subject and the tag reference in its resource, and the verifier fails it when the tag reference resolves to a different commit. | Test |

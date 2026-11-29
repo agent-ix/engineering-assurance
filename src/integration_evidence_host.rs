@@ -26,7 +26,6 @@ use crate::process_host::{self, ProcessError, ProcessLimits};
 const COVERAGE_TIMEOUT: Duration = Duration::from_secs(60);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
-const MAX_MATRIX_BYTES: u64 = 8 * 1024 * 1024;
 #[derive(Debug, Error)]
 pub(crate) enum IntegrationEvidenceError {
     #[error("integration-evidence repository root is invalid")]
@@ -45,8 +44,6 @@ pub(crate) enum IntegrationEvidenceError {
     CoverageUnparseable(String),
     #[error("{0}")]
     CoverageRefused(CoverageRefusals),
-    #[error("repository test matrix is invalid")]
-    MatrixInvalid,
     #[error("governing version document is unavailable or invalid")]
     GoverningVersionInvalid,
     #[error("governing executable is unavailable or invalid")]
@@ -66,7 +63,6 @@ impl IntegrationEvidenceError {
             Self::QuireFailed => "integration_evidence_quire_failed",
             Self::CoverageUnparseable(_) => "integration_evidence_coverage_unparseable",
             Self::CoverageRefused(refusals) => refusals.code(),
-            Self::MatrixInvalid => "integration_evidence_matrix_invalid",
             Self::GoverningVersionInvalid => "integration_evidence_governing_version_invalid",
             Self::GoverningExecutableInvalid => "integration_evidence_governing_executable_invalid",
             Self::GoverningRuntimeInvalid => "integration_evidence_governing_runtime_invalid",
@@ -284,7 +280,6 @@ pub(crate) fn traceability(
     let root = canonical_root(root)?;
     let coverage = run_coverage(&root, quire)?;
     validate_coverage(&coverage, &root)?;
-    validate_matrix(&root)?;
     Ok(IntegrationEvidence)
 }
 
@@ -467,7 +462,7 @@ fn validate_coverage(
         ),
         located_refusal(
             "integration_evidence_coverage_untracked_symbols",
-            "first-party trace tag(s) bind to nothing the matrix minted",
+            "first-party trace tag(s) bind to nothing the specification declares",
             &coverage.untracked_symbols,
         ),
     ]
@@ -487,30 +482,6 @@ fn validate_coverage(
 fn is_local_diagnostic(value: &str, root: &Path) -> bool {
     let path = Path::new(value);
     !path.is_absolute() || path.starts_with(root)
-}
-
-fn validate_matrix(root: &Path) -> Result<(), IntegrationEvidenceError> {
-    let path = root.join("spec/tests.md");
-    let metadata =
-        fs::symlink_metadata(&path).map_err(|_| IntegrationEvidenceError::MatrixInvalid)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > MAX_MATRIX_BYTES
-    {
-        return Err(IntegrationEvidenceError::MatrixInvalid);
-    }
-    let bytes = fs::read(path).map_err(|_| IntegrationEvidenceError::MatrixInvalid)?;
-    if bytes
-        .windows("🚧".len())
-        .any(|value| value == "🚧".as_bytes())
-        || bytes
-            .windows("⛔".len())
-            .any(|value| value == "⛔".as_bytes())
-        || bytes
-            .windows("❌".len())
-            .any(|value| value == "❌".as_bytes())
-    {
-        return Err(IntegrationEvidenceError::MatrixInvalid);
-    }
-    Ok(())
 }
 
 fn yaml_version(path: &Path) -> Result<String, IntegrationEvidenceError> {
@@ -613,7 +584,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3")]
+    #[trace("FR-017-AC-3")]
     fn tc_111_any_untracked_symbol_is_a_gate_failure() {
         let root = tempfile::tempdir().expect("fixture root");
         let document = |paths: &[Option<&str>]| CoverageDocument {
@@ -649,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3")]
+    #[trace("FR-017-AC-3")]
     fn tc_111_coverage_requires_the_complete_closed_population() {
         let complete = CoverageDocument {
             totals: CoverageTotals {
@@ -691,7 +662,7 @@ mod tests {
 
     fn matrix_row(row_id: &str, line: u64) -> CoverageReference {
         CoverageReference {
-            document: Some("spec/tests.md".to_owned()),
+            document: Some("spec/functional/example.md".to_owned()),
             row_id: Some(row_id.to_owned()),
             line: Some(line),
             ..CoverageReference::default()
@@ -699,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-137", "FR-017-AC-10")]
+    #[trace("FR-017-AC-10")]
     fn tc_137_each_failing_coverage_condition_has_its_own_code_and_location() {
         let root = tempfile::tempdir().expect("fixture root");
         assert!(validate_coverage(&complete_coverage(), root.path()).is_ok());
@@ -710,7 +681,7 @@ mod tests {
         let skipped = CoverageDocument {
             diagnostics: vec![CoverageDiagnostic {
                 reason: Some("status-column-matches-nothing".to_owned()),
-                path: Some("spec/tests.md".to_owned()),
+                path: Some("spec/functional/example.md".to_owned()),
                 line: Some(67),
                 declaration: Some("functional-coverage".to_owned()),
             }],
@@ -724,7 +695,7 @@ mod tests {
         );
         let rendered = refusal.to_string();
         assert!(
-            rendered.contains("spec/tests.md:67"),
+            rendered.contains("spec/functional/example.md:67"),
             "a census refusal must name the authored location, got: {rendered}"
         );
         assert!(rendered.contains("functional-coverage"));
@@ -736,11 +707,15 @@ mod tests {
         };
         let refusal = validate_coverage(&lie, root.path()).expect_err("a status lie must refuse");
         assert_eq!(refusal.code(), "integration_evidence_coverage_status_lies");
-        assert!(refusal.to_string().contains("spec/tests.md:69 FR-001"));
+        assert!(
+            refusal
+                .to_string()
+                .contains("spec/functional/example.md:69 FR-001")
+        );
     }
 
     #[test]
-    #[trace("TC-137", "FR-017-AC-10")]
+    #[trace("FR-017-AC-10")]
     fn tc_137_all_failing_conditions_are_reported_without_blaming_the_coverage_tool() {
         let root = tempfile::tempdir().expect("fixture root");
         let unbacked = CoverageDocument {
@@ -756,7 +731,7 @@ mod tests {
         let rendered = refusal.to_string();
 
         assert!(
-            rendered.contains("spec/tests.md:123 FR-016"),
+            rendered.contains("spec/functional/example.md:123 FR-016"),
             "an unbacked row must be located, got: {rendered}"
         );
         // Both failing conditions appear, each under its own code.

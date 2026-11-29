@@ -506,7 +506,7 @@ mod tests {
 
     use super::*;
 
-    #[trace("TC-013", "FR-002-AC-5", "TC-041", "FR-002-CON-1")]
+    #[trace("FR-002-AC-5", "FR-002-CON-1")]
     #[test]
     fn tc_013_bundle_relative_targets_and_host_sets_refuse_lexically() {
         // Every spelling below reaches a host adapter as a path it would have to
@@ -550,7 +550,7 @@ mod tests {
         assert!(validate_surface_set(&substituted).is_err());
     }
 
-    #[trace("TC-012", "FR-002-AC-4", "TC-042", "FR-002-CON-2")]
+    #[trace("FR-002-AC-4", "FR-002-CON-2")]
     #[test]
     fn tc_012_thin_manifests_refuse_behaviour_and_second_targets() {
         let claude = HOST_SURFACES[0];
@@ -601,7 +601,7 @@ mod tests {
         assert!(validate_manifest_document(&claude, &json!([])).is_err());
     }
 
-    #[trace("TC-010", "FR-002-AC-2", "TC-038", "NFR-001-AC-1")]
+    #[trace("FR-002-AC-2", "NFR-001-AC-1")]
     #[test]
     fn tc_010_two_hosts_pointing_at_different_skill_trees_refuse() {
         let resolved = |source: &str| {
@@ -658,7 +658,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-041", "FR-002-AC-2", "FR-002-CON-1")]
+    #[trace("FR-002-AC-2", "FR-002-CON-1")]
     #[test]
     fn tc_041_host_identity_has_one_wire_spelling() {
         // The wire spelling is declared twice — by the serde attribute and by
@@ -670,7 +670,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-009", "FR-002-AC-1", "TC-011", "FR-002-AC-3")]
+    #[trace("FR-002-AC-1", "FR-002-AC-3")]
     #[test]
     fn tc_009_skill_and_workflow_inventories_are_exact_sets() {
         // A second skill file is the drift this refuses: both validate, both are

@@ -67,8 +67,8 @@ fn refuse_mutated_fixture(mutate: impl FnOnce(&mut serde_json::Value)) -> Semant
         .expect_err("the mutated fixture must be refused")
 }
 
-#[trace("TC-053", "FR-008-AC-1")]
-#[trace("TC-056", "FR-008-AC-1")]
+#[trace("FR-008-AC-1")]
+#[trace("FR-008-AC-1")]
 #[test]
 fn tc_053_ownership_registry_assigns_every_concept_to_exactly_one_authority() {
     // The expected allocation is restated here rather than read from the
@@ -166,8 +166,8 @@ fn tc_053_ownership_registry_assigns_every_concept_to_exactly_one_authority() {
     );
 }
 
-#[trace("TC-052", "StR-002-VC-1")]
-#[trace("TC-057", "FR-008-AC-2")]
+#[trace("StR-002-VC-1")]
+#[trace("FR-008-AC-2")]
 #[test]
 fn tc_052_canonical_fixture_keeps_every_identity_distinct_and_externally_linked() {
     let accepted = canonical_fixture();
@@ -184,7 +184,7 @@ fn tc_052_canonical_fixture_keeps_every_identity_distinct_and_externally_linked(
 
     // Without this the fixture could shrink to a single concept and every
     // cross-concept property below would still pass, having been asked about
-    // nothing. The fixture is the population for TC-052, so the population is
+    // nothing. The fixture is the population for this test, so the population is
     // asserted rather than assumed.
     let concepts: BTreeSet<SemanticConcept> = accepted
         .references
@@ -215,7 +215,7 @@ fn tc_052_canonical_fixture_keeps_every_identity_distinct_and_externally_linked(
         .expect("an external plan link must not be demanded inside the bundle");
 }
 
-#[trace("TC-058", "FR-008-AC-3")]
+#[trace("FR-008-AC-3")]
 #[test]
 fn tc_058_absent_confused_self_and_omitted_links_each_refuse_distinctly() {
     let accepted = canonical_fixture();
@@ -269,8 +269,8 @@ fn tc_058_absent_confused_self_and_omitted_links_each_refuse_distinctly() {
     );
 }
 
-#[trace("TC-060", "FR-009-AC-1")]
-#[trace("TC-062", "FR-009-AC-3")]
+#[trace("FR-009-AC-1")]
+#[trace("FR-009-AC-3")]
 #[test]
 fn tc_060_producer_tuple_is_complete_over_a_non_empty_population() {
     let expected_fields = ["identity", "version", "environment", "definition_version"];
@@ -334,7 +334,7 @@ fn tc_060_producer_tuple_is_complete_over_a_non_empty_population() {
     );
 }
 
-#[trace("TC-061", "FR-009-AC-2")]
+#[trace("FR-009-AC-2")]
 #[test]
 fn tc_061_every_declared_non_success_state_survives_validation() {
     let states: Vec<String> =
@@ -369,8 +369,8 @@ fn tc_061_every_declared_non_success_state_survives_validation() {
     }
 }
 
-#[trace("TC-057", "FR-008-AC-2")]
-#[trace("TC-062", "FR-009-AC-3")]
+#[trace("FR-008-AC-2")]
+#[trace("FR-009-AC-3")]
 #[test]
 fn tc_057_authority_confusion_and_unknown_source_versions_refuse() {
     // Reassigning one concept's authority is the change that would let a
@@ -434,9 +434,9 @@ fn assert_conforms(validator: &jsonschema::Validator, instance: &serde_json::Val
     }
 }
 
-#[trace("TC-052", "StR-002-VC-1")]
-#[trace("TC-063", "FR-009-AC-4")]
-#[trace("TC-068", "NFR-004-AC-1")]
+#[trace("StR-002-VC-1")]
+#[trace("FR-009-AC-4")]
+#[trace("NFR-004-AC-1")]
 #[test]
 fn tc_068_published_schemas_still_describe_the_values_this_library_produces() {
     // The retired Python validated every instance against these packaged
@@ -484,7 +484,7 @@ fn tc_068_published_schemas_still_describe_the_values_this_library_produces() {
     );
 }
 
-#[trace("TC-063", "FR-009-AC-4")]
+#[trace("FR-009-AC-4")]
 #[test]
 fn tc_063_a_reference_must_cite_an_absolute_field_path_and_a_non_empty_record() {
     // A source citation that is relative, or names no record, points at nothing.

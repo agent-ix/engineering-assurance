@@ -57,7 +57,7 @@ The Syft producer definition fixes these fields of the request schema
 
 The version in `spec/fixtures/syft-supported-release.json` is the only
 supported Syft release. Its value is grounded in the Syft version recorded in
-the checked-in CycloneDX fixture metadata and the TC-377 integration evidence.
+the checked-in CycloneDX fixture metadata and the Syft integration test evidence.
 These requirements make no package-population claim for another Syft release.
 A later release becomes supported only after its output has been checked
 against the declared populations and recorded by a specification change that

@@ -30,9 +30,10 @@ Which workflow identity is trusted is configuration, not code. The workflow-iden
 read from the protected base branch ([FR-055](./FR-055-per-repo-sink-configuration-and-visibility-default.md)),
 `.engineering-assurance/workflow-identities.json`, with `protocol`
 `engineering-assurance.workflow-identities/v1` and the member `identities`: a list of entries whose `role` is one of
-`statement_writer`, `record_publisher`, `release_attester` or `receipt_writer`. Every entry has `role`, `issuer`,
+`statement_writer`, `record_publisher`, `release_attester`, `receipt_writer` or `execution_observer`. Every entry has `role`, `issuer`,
 `repository`, `workflow_path` and `ref`, matched against the signing certificate's signer workflow (the workflow whose
-code signed), its repository, path and ref. For `statement_writer` and `record_publisher` the workflow runs in the
+code signed), its repository, path and ref. For `statement_writer`, `record_publisher` and
+`execution_observer` ([FR-092](./FR-092-execution-observation-verify.md)) the workflow runs in the
 repository itself and `ref` is the protected base branch's ref (`refs/heads/` followed by the branch name). For the
 reusable workflows `release_attester` and `receipt_writer` the signer workflow is an Engineering Assurance workflow
 called from another repository: `repository` and `workflow_path` name the Engineering Assurance reusable workflow, and
@@ -78,11 +79,13 @@ Out of scope: the git-signature `approval-verify` command of
 ## Behavior
 
 - The statement verifier SHALL return `verified` only for a statement with a valid signature.
+- The statement verifier SHALL bind a DSSE bundle to the bytes it is given only when they are its payload, through a subject digest of that statement.
 - The statement verifier SHALL return `verified` only for a signing identity that matches a listed entry on every member.
 - The statement verifier SHALL return `untrusted_signer` for a valid signature by an identity the policy does not list.
 - The statement verifier SHALL return `untrusted_signer` for a listed workflow signed at a ref other than the listed ref.
 - The statement verifier SHALL return `wrong_subject` when the statement's subject, pull request or merged commit
   differs from the caller's request.
+- The statement verifier SHALL return `wrong_subject` for a subject that lacks the SHA-256 of the raw merged commit object or carries another.
 - The statement verifier SHALL return `predicate_invalid` for a predicate that breaks the closed schema.
 - The statement verifier SHALL return `unverifiable` with the reason `input_unreadable` when the verification inputs cannot be read.
 - The statement verifier SHALL return `unverifiable` with the reason `publish_refused` for a statement the leak check refused, which the private store retains.
@@ -139,7 +142,7 @@ Out of scope: the git-signature `approval-verify` command of
 | FR-064-AC-9 | The same workflow path signed at a pull request ref (`refs/pull/N/merge`) yields `untrusted_signer`, and a policy entry with a wildcard or unknown member is refused as invalid. | Test |
 | FR-064-AC-10 | Statements for three roles from three individuals, all `verified`, yield the role verdict `satisfied`; with one statement `untrusted_signer`, the verdict is `unsatisfied` naming that role. | Test |
 | FR-064-AC-11 | Statements published for a repository on the public sink are read from the private store and verify; for a repository on `none`, verification returns `unverifiable` with `statements_not_retained` while the review gate still returns its verdict. | Test |
-| FR-064-AC-12 | A matching retained statement whose publish outcome is `refused` yields an `ApprovalStatementResult` with status `Unverifiable`, reason `PublishRefused`, and an unsatisfied role verdict; the refused statement is not sent to the verifier. | Unit Test (TC-957) |
+| FR-064-AC-12 | A matching retained statement whose publish outcome is `refused` yields an `ApprovalStatementResult` with status `Unverifiable`, reason `PublishRefused`, and an unsatisfied role verdict; the refused statement is not sent to the verifier. | Unit Test |
 | FR-064-AC-13 | A release statement signed by the `release_attester` workflow called from a tag push `refs/tags/v1.2.0` of the listed source repository verifies against an entry with `source_ref_prefix` `refs/tags/v`; the same signature from a pull request ref, a branch ref, another source repository or an unlisted signer ref yields `untrusted_signer`. | Test |
 | FR-064-AC-14 | A change receipt signed by the `receipt_writer` workflow called from the listed source repository's default branch ref verifies against an entry with `source_ref`; the same signature from a tag ref, checked as a change receipt, yields `untrusted_signer`. | Test |
 | FR-064-AC-15 | A release or receipt signed through the listed reusable workflow by a caller workflow at another path in the source repository, or from a run whose trigger event is `schedule`, `workflow_dispatch`, `issue_comment` or `pull_request_target`, yields `untrusted_signer`; an entry for these roles without `source_workflow_path` or `event`, or with an `event` other than `push`, is refused as invalid. | Test |

@@ -110,7 +110,7 @@ fn probe_report(node: &Path, tmp: &Path, probe_schema: &Value) -> Value {
 }
 
 #[test]
-#[trace("TC-139", "FR-020-AC-1")]
+#[trace("FR-020-AC-1")]
 fn onboard_report_preserves_schema_member_order_in_checklist_arrays() {
     let cli = native_cli();
     let tmp = TempDir::new().expect("temporary module");
@@ -138,7 +138,7 @@ fn onboard_report_preserves_schema_member_order_in_checklist_arrays() {
 }
 
 #[test]
-#[trace("TC-159", "FR-024-AC-6")]
+#[trace("FR-024-AC-6")]
 fn onboard_report_describes_required_only_conditions() {
     let cli = native_cli();
     let tmp = TempDir::new().expect("temporary module");
@@ -163,7 +163,7 @@ fn onboard_report_describes_required_only_conditions() {
 }
 
 #[test]
-#[trace("TC-139", "FR-020-AC-1")]
+#[trace("FR-020-AC-1")]
 fn onboard_report_json_checklist_lists_nested_objective_requirements() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -186,7 +186,7 @@ fn onboard_report_json_checklist_lists_nested_objective_requirements() {
 }
 
 #[test]
-#[trace("TC-149", "FR-021-AC-6")]
+#[trace("FR-021-AC-6")]
 fn onboard_report_json_checklist_lists_the_decision_rule_vocabulary() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -286,7 +286,7 @@ fn onboard_report_json_checklist_lists_the_decision_rule_vocabulary() {
 }
 
 #[test]
-#[trace("TC-149", "FR-021-AC-6")]
+#[trace("FR-021-AC-6")]
 fn onboard_report_reports_combined_then_and_warns_on_an_empty_one_of() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -334,7 +334,7 @@ fn onboard_report_reports_combined_then_and_warns_on_an_empty_one_of() {
 }
 
 #[test]
-#[trace("TC-159", "FR-024-AC-6")]
+#[trace("FR-024-AC-6")]
 fn onboard_report_json_checklist_lists_protected_apparatus_and_negative_controls() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -401,7 +401,7 @@ fn onboard_report_json_checklist_lists_protected_apparatus_and_negative_controls
 }
 
 #[test]
-#[trace("TC-159", "FR-024-AC-6")]
+#[trace("FR-024-AC-6")]
 fn onboard_report_reports_no_warning_for_any_artifact_type() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -446,7 +446,7 @@ fn onboard_report_reports_no_warning_for_any_artifact_type() {
 }
 
 #[test]
-#[trace("TC-165", "FR-025-AC-7")]
+#[trace("FR-025-AC-7")]
 fn onboard_report_lists_the_profile_measurement_policy() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -520,13 +520,13 @@ fn help_prints_usage_not_a_report(flag: &str) {
 }
 
 #[test]
-#[trace("TC-174", "FR-001-AC-8")]
+#[trace("FR-001-AC-8")]
 fn onboard_report_help_prints_usage_not_a_report_long_flag() {
     help_prints_usage_not_a_report("--help");
 }
 
 #[test]
-#[trace("TC-174", "FR-001-AC-8")]
+#[trace("FR-001-AC-8")]
 fn onboard_report_help_prints_usage_not_a_report_short_flag() {
     help_prints_usage_not_a_report("-h");
 }
@@ -550,7 +550,7 @@ fn refuses_a_usage_error(arguments: &[&str], message: &str) {
 }
 
 #[test]
-#[trace("TC-174", "FR-001-AC-8")]
+#[trace("FR-001-AC-8")]
 fn onboard_report_refuses_a_usage_error_unknown_argument() {
     refuses_a_usage_error(
         &["--repo", "{repo}", "--bogus"],
@@ -559,19 +559,19 @@ fn onboard_report_refuses_a_usage_error_unknown_argument() {
 }
 
 #[test]
-#[trace("TC-174", "FR-001-AC-8")]
+#[trace("FR-001-AC-8")]
 fn onboard_report_refuses_a_usage_error_repo_without_path() {
     refuses_a_usage_error(&["--repo"], "--repo requires a path argument");
 }
 
 #[test]
-#[trace("TC-174", "FR-001-AC-8")]
+#[trace("FR-001-AC-8")]
 fn onboard_report_refuses_a_usage_error_repo_followed_by_flag() {
     refuses_a_usage_error(&["--repo", "--json"], "--repo requires a path argument");
 }
 
 #[test]
-#[trace("TC-174", "FR-001-AC-8")]
+#[trace("FR-001-AC-8")]
 fn onboard_report_refuses_a_usage_error_repo_given_twice() {
     refuses_a_usage_error(
         &["--repo", "{repo}", "--repo", "{repo}"],
@@ -609,7 +609,7 @@ fn run_summary(node: &Path, tmp: &Path, path_env: &str, extra: &[&str]) -> Outpu
 }
 
 #[test]
-#[trace("TC-202", "FR-001-AC-9")]
+#[trace("FR-001-AC-9")]
 fn onboard_report_summary_reports_validation_and_toolchain() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -698,7 +698,7 @@ echo "  measurement record  Record."
 }
 
 #[test]
-#[trace("TC-202", "FR-001-AC-9")]
+#[trace("FR-001-AC-9")]
 fn onboard_report_summary_exits_nonzero_when_validation_is_unavailable() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -718,7 +718,7 @@ fn onboard_report_summary_exits_nonzero_when_validation_is_unavailable() {
 }
 
 #[test]
-#[trace("TC-202", "FR-001-AC-9")]
+#[trace("FR-001-AC-9")]
 fn onboard_report_summary_exits_zero_only_when_every_artifact_validates() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -746,7 +746,7 @@ fn onboard_report_summary_exits_zero_only_when_every_artifact_validates() {
 }
 
 #[test]
-#[trace("TC-202", "FR-001-AC-9")]
+#[trace("FR-001-AC-9")]
 fn onboard_report_summary_marks_truncated_findings_and_labels_the_module() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -775,7 +775,7 @@ exit 1
 }
 
 #[test]
-#[trace("TC-149", "FR-021-AC-6")]
+#[trace("FR-021-AC-6")]
 fn onboard_report_observation_checklist_notes_the_optional_interval() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();
@@ -796,7 +796,7 @@ fn onboard_report_observation_checklist_notes_the_optional_interval() {
 }
 
 #[test]
-#[trace("TC-188", "FR-021-AC-12")]
+#[trace("FR-021-AC-12")]
 fn onboard_report_reads_dependent_required_and_warns_on_a_malformed_entry() {
     let node = native_cli();
     let tmp = TempDir::new().unwrap();

@@ -311,7 +311,7 @@ mod tests {
         names
     }
 
-    #[trace("TC-206", "FR-027-AC-1")]
+    #[trace("FR-027-AC-1")]
     #[test]
     fn tc_206_publish_creates_exact_bytes_and_leaves_no_sidecar() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -321,7 +321,7 @@ mod tests {
         assert_eq!(entries(dir.path()), ["out.json"]);
     }
 
-    #[trace("TC-207", "FR-027-AC-2")]
+    #[trace("FR-027-AC-2")]
     #[test]
     fn tc_207_identical_succeeds_and_different_collides_leaving_destination_untouched() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -345,7 +345,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[trace("TC-207", "FR-027-AC-2")]
+    #[trace("FR-027-AC-2")]
     #[test]
     fn tc_207_directory_and_symlink_destinations_collide() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(entries(dir.path()), ["d", "l", "target"]);
     }
 
-    #[trace("TC-207", "FR-027-AC-2")]
+    #[trace("FR-027-AC-2")]
     #[test]
     fn tc_207_destination_appearing_before_commit_is_handled_and_sidecar_removed() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(entries(dir.path()), ["out"]);
     }
 
-    #[trace("TC-211", "FR-027-AC-4")]
+    #[trace("FR-027-AC-4")]
     #[test]
     fn tc_211_outcome_distinguishes_written_from_already_present() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(entries(dir.path()), ["other", "out"]);
     }
 
-    #[trace("TC-212", "FR-027-AC-5")]
+    #[trace("FR-027-AC-5")]
     #[test]
     fn tc_212_durable_publish_succeeds_for_bare_relative_and_nested_destinations() {
         // The sidecar and parent-directory flushes run on every success path,
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(entries(&nested), ["out"]);
     }
 
-    #[trace("TC-213", "FR-027-AC-2")]
+    #[trace("FR-027-AC-2")]
     #[test]
     fn tc_213_concurrent_writers_of_differing_bytes_refuse_rather_than_clobber() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(entries(dir.path()), ["output.bin"]);
     }
 
-    #[trace("TC-213", "FR-027-AC-2")]
+    #[trace("FR-027-AC-2")]
     #[test]
     fn tc_213_concurrent_writers_of_identical_bytes_all_succeed_once_written() {
         let dir = tempfile::tempdir().expect("tempdir");

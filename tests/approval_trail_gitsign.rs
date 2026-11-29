@@ -19,7 +19,7 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 const IDENTITY: &str = "alice@example.test";
-const ISSUER: &str = concat!("https:", "//issuer.example.test");
+const ISSUER: &str = "https://issuer.example.test";
 const PRINCIPAL: &str = "Alice Example";
 const CMS_BLOCK: &str = "-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----\n";
 const RECORD_ID: &str = "change-record-17";
@@ -227,7 +227,7 @@ fn run_trail(fixture: &Fixture, request: &Value, path: &Path) -> std::process::O
 }
 
 #[test]
-#[trace("TC-362", "FR-043-AC-11")]
+#[trace("FR-043-AC-11")]
 fn tc_362_gitsign_tags_are_listed_with_the_stand_in_verdict() {
     let fixture = fixture();
     forged_tag(&fixture, "v-1", 1_700_000_000, "approved");
@@ -254,7 +254,7 @@ fn tc_362_gitsign_tags_are_listed_with_the_stand_in_verdict() {
 }
 
 #[test]
-#[trace("TC-362", "FR-043-AC-11", "FR-043-AC-4")]
+#[trace("FR-043-AC-11", "FR-043-AC-4")]
 fn tc_362_an_identity_the_registry_does_not_name_is_listed_untrusted() {
     let fixture = fixture();
     forged_tag(&fixture, "v-1", 1_700_000_000, "approved");
@@ -275,7 +275,7 @@ fn tc_362_an_identity_the_registry_does_not_name_is_listed_untrusted() {
 }
 
 #[test]
-#[trace("TC-361", "FR-043-AC-10")]
+#[trace("FR-043-AC-10")]
 fn tc_361_the_gitsign_inputs_are_refused_with_the_trail_codes() {
     let fixture = fixture();
     forged_tag(&fixture, "v-1", 1_700_000_000, "approved");

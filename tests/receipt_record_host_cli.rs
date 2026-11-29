@@ -74,19 +74,19 @@ fn git_policies(repository: &Path) {
         "protocol": "engineering-assurance.workflow-identities/v1",
         "identities": [
             {
-                "role": "receipt_writer", "issuer": concat!("https:", "//token.actions.githubusercontent.com"),
+                "role": "receipt_writer", "issuer": "https://token.actions.githubusercontent.com",
                 "repository": "fictional/assurance", "workflow_path": ".github/workflows/change-receipt.yml",
                 "ref": "refs/heads/main", "source_repository": "fictional/project",
                 "source_workflow_path": ".github/workflows/change-receipt.yml", "event": "push",
                 "source_ref": "refs/heads/main"
             },
             {
-                "role": "statement_writer", "issuer": concat!("https:", "//token.actions.githubusercontent.com"),
+                "role": "statement_writer", "issuer": "https://token.actions.githubusercontent.com",
                 "repository": "fictional/assurance", "workflow_path": ".github/workflows/approval-statement.yml",
                 "ref": "refs/heads/main"
             },
             {
-                "role": "record_publisher", "issuer": concat!("https:", "//token.actions.githubusercontent.com"),
+                "role": "record_publisher", "issuer": "https://token.actions.githubusercontent.com",
                 "repository": "fictional/assurance", "workflow_path": ".github/workflows/record-publisher.yml",
                 "ref": "refs/heads/main"
             }
@@ -94,7 +94,7 @@ fn git_policies(repository: &Path) {
     }).to_string()).expect("workflow identity policy");
 }
 
-#[trace("TC-1000", "FR-075-AC-9")]
+#[trace("FR-075-AC-9")]
 #[test]
 fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signing() {
     let temp = TempDir::new().expect("temporary fixture");
@@ -137,7 +137,7 @@ fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signin
         format!(
             "[url \"file://{}\"]\n    insteadOf = {}\n",
             remote.display(),
-            concat!("https:", "//github.com/fictional/records.git")
+            "https://github.com/fictional/records.git"
         ),
     )
     .expect("Git URL rewrite");
@@ -195,6 +195,17 @@ fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signin
     );
 }
 
+fn commit_object_sha256(source: &Path, commit: &str) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(source)
+        .args(["cat-file", "commit", commit])
+        .output()
+        .expect("commit object");
+    assert!(output.status.success());
+    engineering_assurance::attestation_signing::git_object_sha256(&output.stdout)
+}
+
 fn invoke_receipt_record(
     temp: &TempDir,
     source: &Path,
@@ -217,9 +228,9 @@ fn invoke_receipt_record(
     .expect("gate results");
     let test_result = temp.path().join("test-result.json");
     fs::write(&test_result, json!({
-        "_type": concat!("https:", "//in-toto.io/Statement/v1"),
-        "subject": [{"name": "fictional/project", "digest": {"gitCommit": commit, "gitTree": tree}}],
-        "predicateType": concat!("https:", "//in-toto.io/attestation/test-result/v0.1"),
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": [{"name": "fictional/project", "digest": {"gitCommit": commit, "gitTree": tree, "sha256": commit_object_sha256(source, commit)}}],
+        "predicateType": "https://in-toto.io/attestation/test-result/v0.1",
         "predicate": {"result": "PASSED", "configuration": {}, "passedTests": ["tc_fixture"], "warnedTests": [], "failedTests": []}
     }).to_string()).expect("Test Result");
     let request = json!({

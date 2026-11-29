@@ -25,11 +25,8 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 // Assembled from parts so the content-rights URL scan does not see a literal.
-const DRAFT_2020_12: &str = concat!("https:", "//json-schema.org/draft/2020-12/schema");
-const ID_BASE: &str = concat!(
-    "https:",
-    "//schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/"
-);
+const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
+const ID_BASE: &str = "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/";
 
 /// RFC 3339 `date-time` as a pattern, kept beside `format: date-time`.
 ///
@@ -96,7 +93,7 @@ fn declared_types(manifest: &Value) -> Vec<&Value> {
         .collect()
 }
 
-#[trace("TC-194", "FR-003-AC-7")]
+#[trace("FR-003-AC-7")]
 #[test]
 fn every_export_is_a_declared_type_with_a_2020_12_schema() {
     let manifest = manifest();
@@ -193,7 +190,7 @@ fn check_formats(node: &Value, at: &str) -> usize {
     }
 }
 
-#[trace("TC-194", "FR-003-AC-7")]
+#[trace("FR-003-AC-7")]
 #[test]
 fn artifact_schemas_use_2020_12_forms_only_and_every_format_is_paired_with_its_pattern() {
     let mut formats = 0_usize;
@@ -288,7 +285,7 @@ fn argument_with_review_by(value: &str) -> Value {
     document
 }
 
-#[trace("TC-195", "FR-003-AC-8")]
+#[trace("FR-003-AC-8")]
 #[test]
 fn review_by_pattern_gives_the_verdicts_quire_gave_the_original_format_check() {
     let schema =
@@ -303,7 +300,7 @@ fn review_by_pattern_gives_the_verdicts_quire_gave_the_original_format_check() {
     }
 }
 
-#[trace("TC-195", "FR-003-AC-8")]
+#[trace("FR-003-AC-8")]
 #[test]
 fn review_by_pattern_agrees_with_a_format_asserting_validator_over_a_generated_set() {
     let schema =
@@ -413,7 +410,7 @@ fn url_findings(path: &str, text: &str) -> Vec<ContentRightsCategory> {
         .collect()
 }
 
-#[trace("TC-194", "FR-003-AC-7")]
+#[trace("FR-003-AC-7")]
 #[test]
 fn content_rights_admits_exactly_the_manifest_data_schema_files() {
     let manifest = manifest();
@@ -493,7 +490,7 @@ fn refused(v: &jsonschema::Validator, document: &Value) -> bool {
     !v.is_valid(document)
 }
 
-#[trace("TC-378", "FR-046-AC-1")]
+#[trace("FR-046-AC-1")]
 #[test]
 fn baseline_skeleton_and_every_item_kind_validate() {
     let v = archetype_validator("baseline");
@@ -508,7 +505,7 @@ fn baseline_skeleton_and_every_item_kind_validate() {
     assert_eq!(kinds, ["spec_artifact", "soup_record", "evidence"]);
 }
 
-#[trace("TC-379", "FR-046-AC-2")]
+#[trace("FR-046-AC-2")]
 #[test]
 fn baseline_refuses_unknown_members_empty_items_bad_paths_and_kinds() {
     let v = archetype_validator("baseline");
@@ -581,7 +578,7 @@ fn baseline_refuses_unknown_members_empty_items_bad_paths_and_kinds() {
     )));
 }
 
-#[trace("TC-379", "FR-046-AC-2")]
+#[trace("FR-046-AC-2")]
 #[test]
 fn baseline_schema_has_no_member_for_a_commit_hash_or_computed_content() {
     let schema = read_json(&module_root().join("schemas/baseline-frontmatter.schema.json"));
@@ -605,7 +602,7 @@ fn baseline_schema_has_no_member_for_a_commit_hash_or_computed_content() {
 }
 
 #[test]
-#[trace("TC-420", "FR-047-AC-7", "FR-051-AC-4")]
+#[trace("FR-047-AC-7", "FR-051-AC-4")]
 fn release_skeleton_validates_and_optional_anomalies_may_be_absent() {
     let v = archetype_validator("release");
     assert!(v.is_valid(&frontmatter("Release")));
@@ -627,7 +624,7 @@ fn release_skeleton_validates_and_optional_anomalies_may_be_absent() {
 }
 
 #[test]
-#[trace("TC-421", "FR-047-AC-7", "FR-051-AC-4")]
+#[trace("FR-047-AC-7", "FR-051-AC-4")]
 fn release_refuses_unknown_members_and_malformed_members() {
     let v = archetype_validator("release");
     let commit = "0123456789abcdef0123456789abcdef01234567";
@@ -667,7 +664,7 @@ fn release_refuses_unknown_members_and_malformed_members() {
 }
 
 #[test]
-#[trace("TC-422", "FR-047-AC-7")]
+#[trace("FR-047-AC-7")]
 fn release_schema_has_no_score_decision_or_approval_member() {
     let schema = read_json(&module_root().join("schemas/release-frontmatter.schema.json"));
     let members: BTreeSet<&str> = schema["properties"]

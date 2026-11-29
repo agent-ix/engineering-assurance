@@ -30,7 +30,7 @@ pub const TAG_RECEIPT_NOTES_REF: &str = "refs/notes/assurance-tag-receipts";
 pub const MAX_TAG_RECEIPT_NOTE_BYTES: usize = 1024 * 1024;
 /// The predicate type of a tag receipt statement; an identity string only.
 pub const TAG_RECEIPT_PREDICATE_TYPE: &str =
-    concat!("https:", "//schemas.agent-ix.ai/attestation/tag-receipt/v1");
+    "https://schemas.agent-ix.ai/attestation/tag-receipt/v1";
 /// Most `Approved-Record-Id` values a readable receipt carries.
 pub const MAX_RECORD_IDS: usize = 64;
 /// Longest `Approved-Record-Id` value a readable receipt carries, in bytes.
@@ -203,6 +203,10 @@ fn is_object_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && is_object_id(value)
+}
+
 fn is_utc_instant(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 20
@@ -243,7 +247,8 @@ pub struct TagReceiptStatement {
     /// The in-toto statement type.
     #[serde(rename = "_type")]
     pub type_: String,
-    /// The one subject, the tag ref and its object id.
+    /// The one subject: the tag ref, its object id and the SHA-256 of that
+    /// raw object.
     pub subject: Vec<SubjectV1>,
     /// The predicate type.
     #[serde(rename = "predicateType")]
@@ -295,6 +300,7 @@ impl TagReceiptStatement {
         repository: &str,
         reference: &str,
         tag_object: &str,
+        object_sha256: &str,
         commit: &str,
         pushed_at: &str,
         trailers: RecordTrailers,
@@ -303,7 +309,10 @@ impl TagReceiptStatement {
             type_: STATEMENT_V1_TYPE.to_owned(),
             subject: vec![SubjectV1 {
                 name: reference.to_owned(),
-                digest: BTreeMap::from([("gitTag".to_owned(), tag_object.to_owned())]),
+                digest: BTreeMap::from([
+                    ("gitTag".to_owned(), tag_object.to_owned()),
+                    ("sha256".to_owned(), object_sha256.to_owned()),
+                ]),
             }],
             predicate_type: TAG_RECEIPT_PREDICATE_TYPE.to_owned(),
             predicate: TagReceiptPredicate {
@@ -328,15 +337,19 @@ impl TagReceiptStatement {
     }
 
     /// Whether the statement keeps every rule of the closed schema that the
-    /// type system does not: the types, the one `gitTag` digest, the shapes of
+    /// type system does not: the types, the `gitTag` and `sha256` digests, the shapes of
     /// the ids and the instant, and the bounds of the trailer values.
     fn is_schema_valid(&self) -> bool {
         let predicate = &self.predicate;
         self.type_ == STATEMENT_V1_TYPE
             && self.predicate_type == TAG_RECEIPT_PREDICATE_TYPE
             && self.subject.len() == 1
-            && self.subject[0].digest.len() == 1
+            && self.subject[0].digest.len() == 2
             && self.subject[0].digest.contains_key("gitTag")
+            && self.subject[0]
+                .digest
+                .get("sha256")
+                .is_some_and(|digest| is_sha256(digest))
             && predicate.reference.starts_with(TAG_REF_PREFIX)
             && is_object_id(&predicate.tag_object)
             && is_object_id(&predicate.commit)
@@ -386,6 +399,8 @@ pub struct TagReceipt {
     pub reference: String,
     /// The tag object id the ref named when pushed.
     pub tag_object: String,
+    /// The SHA-256 of the raw bytes of that object, as signed.
+    pub object_sha256: String,
     /// The commit that carries the note.
     pub commit: String,
     /// The platform's push time.
@@ -513,9 +528,14 @@ pub fn verify_line(line: Option<&Value>, commit: &str, sets: &[SignerSet<'_>]) -
     {
         return invalid(InvalidReason::WrongSubject);
     }
+    // `is_schema_valid` required the member.
+    let Some(object_sha256) = subject.digest.get("sha256").cloned() else {
+        return invalid(InvalidReason::PredicateInvalid);
+    };
     Candidate::Verified(TagReceipt {
         reference: predicate.reference,
         tag_object: predicate.tag_object,
+        object_sha256,
         commit: predicate.commit,
         pushed_at: predicate.pushed_at,
         trailers_readable: predicate.trailers_readable,
@@ -678,17 +698,36 @@ impl Judged {
     }
 }
 
-/// Whether a verified receipt names `reference` at exactly `object`.
+/// Whether a verified receipt names `reference` at exactly `object` and signed
+/// the digest of that live object, as `object_digests` (object id to the
+/// SHA-256 of its raw bytes) reports it.
 #[must_use]
-pub fn is_receipted(candidates: &[Candidate], reference: &str, object: &str) -> bool {
+pub fn is_receipted(
+    candidates: &[Candidate],
+    reference: &str,
+    object: &str,
+    object_digests: &BTreeMap<String, String>,
+) -> bool {
     candidates.iter().any(|candidate| {
         matches!(candidate, Candidate::Verified(receipt)
-            if receipt.reference == reference && receipt.tag_object == object)
+            if receipt.reference == reference && receipt.tag_object == object
+                && is_live_object(receipt, object, object_digests))
     })
 }
 
+/// Whether `object` is the object the receipt signed: the same id and the same
+/// SHA-256 over its bytes. An object with no reported digest is not.
+fn is_live_object(
+    receipt: &TagReceipt,
+    object: &str,
+    object_digests: &BTreeMap<String, String>,
+) -> bool {
+    receipt.tag_object == object && object_digests.get(object) == Some(&receipt.object_sha256)
+}
+
 /// The one comparison of FR-082, a pure function of the candidate receipts,
-/// the current tag set (full ref name to object id) and the policy.
+/// the current tag set (full ref name to object id), the digests of the live
+/// objects the receipts name and the policy.
 ///
 /// Each receipt is judged on its own object id. A receipt that does not
 /// verify is listed and never judged missing. The findings are in a fixed
@@ -697,6 +736,7 @@ pub fn is_receipted(candidates: &[Candidate], reference: &str, object: &str) -> 
 pub fn compare(
     candidates: &[Candidate],
     current_tags: &BTreeMap<String, String>,
+    object_digests: &BTreeMap<String, String>,
     policy: &TagReceiptPolicy,
 ) -> Vec<Judged> {
     let mut judged = Vec::new();
@@ -709,7 +749,7 @@ pub fn compare(
             Candidate::Verified(receipt) => {
                 let (reason, current_object) = match current_tags.get(&receipt.reference) {
                     None => (MissingTagReason::TagAbsent, None),
-                    Some(object) if *object == receipt.tag_object => continue,
+                    Some(object) if is_live_object(receipt, object, object_digests) => continue,
                     Some(object) => (MissingTagReason::TagChanged, Some(object.clone())),
                 };
                 let accepted = policy
@@ -732,7 +772,7 @@ pub fn compare(
     }
     for (reference, object) in current_tags {
         let name = reference.strip_prefix(TAG_REF_PREFIX).unwrap_or(reference);
-        if policy.covers(name) && !is_receipted(candidates, reference, object) {
+        if policy.covers(name) && !is_receipted(candidates, reference, object, object_digests) {
             judged.push(Judged {
                 finding: TagFinding::TagNoReceipt {
                     reference: reference.clone(),

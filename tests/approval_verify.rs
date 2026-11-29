@@ -147,7 +147,7 @@ fn is_approval(
 }
 
 #[test]
-#[trace("TC-310", "FR-041-AC-9", "FR-041-AC-19", "FR-041-CON-1")]
+#[trace("FR-041-AC-9", "FR-041-AC-19", "FR-041-CON-1")]
 fn tc_310_every_combination_decides_and_only_one_is_approved() {
     let mut combinations = Vec::new();
     for id in BINDINGS {
@@ -199,7 +199,7 @@ fn tc_310_every_combination_decides_and_only_one_is_approved() {
 }
 
 #[test]
-#[trace("TC-311", "FR-041-AC-9")]
+#[trace("FR-041-AC-9")]
 fn tc_311_signature_status_decides_before_the_binding_and_the_binding_before_the_meaning() {
     let wrong = Some(Bindings {
         record_id: Binding::Mismatch,
@@ -250,7 +250,7 @@ fn tc_311_signature_status_decides_before_the_binding_and_the_binding_before_the
 }
 
 #[test]
-#[trace("TC-312", "FR-041-AC-15", "FR-041-AC-6")]
+#[trace("FR-041-AC-15", "FR-041-AC-6")]
 fn tc_312_an_unreadable_message_is_unverifiable_and_a_verdict_reason_is_carried() {
     let decision = decide(&verdict(Status::SignedValid, None), None, None);
     assert_eq!(decision.status, ApprovalStatus::Unverifiable);
@@ -268,7 +268,7 @@ fn tc_312_an_unreadable_message_is_unverifiable_and_a_verdict_reason_is_carried(
 }
 
 #[test]
-#[trace("TC-313", "FR-041-AC-3", "FR-041-AC-2")]
+#[trace("FR-041-AC-3", "FR-041-AC-2")]
 fn tc_313_a_trailer_is_compared_by_exact_bytes_and_counted_per_occurrence() {
     let values = |items: &[&str]| items.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
     assert_eq!(bind(&values(&[]), "x"), Binding::Missing);
@@ -284,7 +284,7 @@ fn tc_313_a_trailer_is_compared_by_exact_bytes_and_counted_per_occurrence() {
 }
 
 #[test]
-#[trace("TC-314", "FR-041-AC-3")]
+#[trace("FR-041-AC-3")]
 fn tc_314_trailer_values_match_the_token_case_insensitively_and_trim_ascii_only() {
     // The shape `git interpret-trailers --parse` prints: one unfolded
     // `token: value` line per trailer.
@@ -306,7 +306,7 @@ fn tc_314_trailer_values_match_the_token_case_insensitively_and_trim_ascii_only(
 }
 
 #[test]
-#[trace("TC-315", "FR-041-AC-10")]
+#[trace("FR-041-AC-10")]
 fn tc_315_a_record_value_is_bounded_plain_and_not_option_like() {
     assert!(is_record_value("sha256:0123"));
     assert!(is_record_value(&"a".repeat(MAX_RECORD_VALUE_BYTES)));
@@ -329,7 +329,7 @@ fn tag_with_tagger(tagger: &str) -> Vec<u8> {
 }
 
 #[test]
-#[trace("TC-331", "FR-041-AC-16", "FR-041-AC-17")]
+#[trace("FR-041-AC-16", "FR-041-AC-17")]
 fn tc_331_the_tagger_line_gives_a_utc_instant_and_anything_else_gives_none() {
     let at = |tagger: &str| {
         tagger_signed_at(&tag_with_tagger(tagger)).map(|time| time.as_str().to_owned())
@@ -380,7 +380,7 @@ fn tc_331_the_tagger_line_gives_a_utc_instant_and_anything_else_gives_none() {
 }
 
 #[test]
-#[trace("TC-332", "FR-041-AC-17", "FR-041-CON-3")]
+#[trace("FR-041-AC-17", "FR-041-CON-3")]
 fn tc_332_only_the_one_header_tagger_line_counts_never_message_text() {
     let none =
         |object: &str| tagger_signed_at(object.as_bytes()).map(|time| time.as_str().to_owned());
@@ -412,7 +412,7 @@ fn tc_332_only_the_one_header_tagger_line_counts_never_message_text() {
 }
 
 #[test]
-#[trace("TC-333", "FR-041-AC-16", "FR-041-AC-18", "FR-041-AC-19")]
+#[trace("FR-041-AC-16", "FR-041-AC-18", "FR-041-AC-19")]
 fn tc_333_a_time_is_reported_only_on_approved_and_a_missing_one_is_explicit() {
     let right = Some(Bindings {
         record_id: Binding::Match,

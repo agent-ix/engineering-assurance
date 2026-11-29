@@ -39,10 +39,10 @@ fixture projections that retain the same semantic values.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-009-AC-1 | Valid fixtures preserve the complete producer tuple and definition version. | Test (TC-060) |
-| FR-009-AC-2 | Every declared non-success state survives JSON and generated-language projections unchanged. | Test (TC-061) |
-| FR-009-AC-3 | Unknown/incompatible versions and missing required provenance fail explicitly. | Test (TC-062) |
-| FR-009-AC-4 | Projection values retain source record and field-path references rather than copied authority. | Test (TC-063) |
+| FR-009-AC-1 | Valid fixtures preserve the complete producer tuple and definition version. | Test |
+| FR-009-AC-2 | Every declared non-success state survives JSON and generated-language projections unchanged. | Test |
+| FR-009-AC-3 | Unknown/incompatible versions and missing required provenance fail explicitly. | Test |
+| FR-009-AC-4 | Projection values retain source record and field-path references rather than copied authority. | Test |
 
 ## Dependencies
 

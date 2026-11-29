@@ -1200,14 +1200,9 @@ fn schema_checklists(module_root: &Path) -> (BTreeMap<String, Checklist>, Vec<St
 const MODULE_RELATIONSHIP: &str = "engineering-assurance is the SCHEMA/SKELETON SOURCE: it supplies manifest.yaml, schemas/*.schema.json (what Quire validates), and skeletons/*.md (starting templates). It holds no project's actual decisions.";
 const NO_ASSURANCE_NOTE: &str = "No spec/assurance/ yet — that is normal. Do not create one, or a generic AssuranceProfile/MeasurementPlan inside it, until a stated decision boundary justifies it.";
 const EXAMPLES_NOTE: &str = "agent-ix/quoin's own spec/assurance/ is a live consumer of this module — real, validated AssuranceProfile and MeasurementPlan instances, not just skeletons.";
-const COLLECTION_URL: &str = concat!(
-    "https:",
-    "//github.com/agent-ix/qa-corpus/tree/main/spec/evidence/measurements"
-);
-const INSTANCE_URL: &str = concat!(
-    "https:",
-    "//github.com/agent-ix/quoin/tree/main/spec/assurance"
-);
+const COLLECTION_URL: &str =
+    "https://github.com/agent-ix/qa-corpus/tree/main/spec/evidence/measurements";
+const INSTANCE_URL: &str = "https://github.com/agent-ix/quoin/tree/main/spec/assurance";
 
 fn directory_files(directory: &Path, suffix: Option<&str>) -> Vec<String> {
     let mut files = fs::read_dir(directory)

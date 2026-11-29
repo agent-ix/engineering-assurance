@@ -17,6 +17,7 @@
 //! timestamp-only verification is selected only for a trusted instance policy
 //! whose signing service does not operate a transparency log.
 
+use crate::identifiers::github_url;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(feature = "full")]
@@ -42,8 +43,7 @@ use crate::record_sink::sink::{Signer, SigningFailed as SinkSigningFailed};
 #[cfg(feature = "full")]
 use sigstore_sign::{SigningContext, SigstoreInstance};
 
-/// The in-toto Statement v1 type URI.
-pub const STATEMENT_V1_TYPE: &str = concat!("https:", "//in-toto.io/Statement/v1");
+pub use crate::identifiers::STATEMENT_V1_TYPE;
 
 /// A plain serde representation of an in-toto Statement v1.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -110,10 +110,10 @@ pub struct WorkflowIdentityPolicy {
 
 impl WorkflowIdentityPolicy {
     fn identity_uri(&self, reference: &str) -> String {
-        format!(
-            "{}{}github.com/{}/{}@{}",
-            "https:", "//", self.repository, self.workflow_path, reference
-        )
+        github_url(format_args!(
+            "{}/{}@{}",
+            self.repository, self.workflow_path, reference
+        ))
     }
 
     fn matches_identity(&self, identity: &sigstore_verify::SubjectAltName) -> bool {
@@ -149,6 +149,8 @@ pub enum WorkflowRole {
     ReleaseAttester,
     /// Engineering Assurance reusable receipt workflow.
     ReceiptWriter,
+    /// Workflow in the source repository that signs execution observations.
+    ExecutionObserver,
 }
 
 /// A validated, closed FR-064 workflow identity policy.
@@ -243,6 +245,33 @@ impl WorkflowIdentityDocument {
         Ok(Self {
             identities: wire.identities,
         })
+    }
+
+    /// Every `execution_observer` signer listed for `repository` at exactly
+    /// `reference`, the repository's protected base-branch ref.
+    #[implements("FR-092-AC-2")]
+    #[must_use]
+    pub fn execution_observers(
+        &self,
+        repository: &str,
+        reference: &str,
+        transparency: TransparencyRequirement,
+    ) -> Vec<WorkflowIdentityPolicy> {
+        self.identities
+            .iter()
+            .filter(|entry| {
+                entry.role == WorkflowRole::ExecutionObserver
+                    && entry.repository == repository
+                    && entry.reference == reference
+            })
+            .map(|entry| WorkflowIdentityPolicy {
+                repository: entry.repository.clone(),
+                workflow_path: entry.workflow_path.clone(),
+                references: BTreeSet::from([entry.reference.clone()]),
+                issuer: entry.issuer.clone(),
+                transparency,
+            })
+            .collect()
     }
 
     /// Find the entry for `role` that exactly matches a signer workflow ref.
@@ -405,7 +434,9 @@ impl WorkflowIdentityEntry {
             return false;
         }
         match self.role {
-            WorkflowRole::StatementWriter | WorkflowRole::RecordPublisher => {
+            WorkflowRole::StatementWriter
+            | WorkflowRole::RecordPublisher
+            | WorkflowRole::ExecutionObserver => {
                 self.reference.starts_with("refs/heads/")
                     && valid_ref(&self.reference)
                     && self.source_repository.is_none()
@@ -536,6 +567,25 @@ pub trait BundleVerifier {
         self.verify(payload, bundle_json, policy)?;
         Ok(None)
     }
+
+    /// Verify a bundle and return its certificate's CI claims together with the
+    /// commit and run it was signed by.
+    ///
+    /// Implementations that cannot expose certificate claims return `None`;
+    /// callers that bind a run must refuse that result.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same signature or signer failure as [`Self::verify`].
+    fn verify_with_run_claims(
+        &self,
+        payload: &[u8],
+        bundle_json: &str,
+        policy: &WorkflowIdentityPolicy,
+    ) -> Result<Option<AuthenticatedRunClaims>, VerificationFailure> {
+        self.verify(payload, bundle_json, policy)?;
+        Ok(None)
+    }
 }
 
 /// Fulcio CI claims authenticated with the certificate chain and signature.
@@ -549,6 +599,17 @@ pub struct AuthenticatedWorkflowClaims {
     pub build_config_uri: Option<String>,
     /// Trigger event from the signing certificate.
     pub build_trigger: Option<String>,
+}
+
+/// Fulcio CI claims plus the run that produced the signature.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AuthenticatedRunClaims {
+    /// The workflow that ran and what triggered it.
+    pub workflow: AuthenticatedWorkflowClaims,
+    /// The commit the run was built from.
+    pub source_repository_digest: Option<String>,
+    /// The run and attempt that produced the signature.
+    pub run_invocation_uri: Option<String>,
 }
 
 /// Policy for the caller of a trusted reusable release workflow.
@@ -588,15 +649,12 @@ impl SourceWorkflowPolicy {
             return None;
         }
         Some(AuthenticatedWorkflowClaims {
-            source_repository_uri: Some(format!(
-                "{}{}github.com/{}",
-                "https:", "//", self.repository
-            )),
+            source_repository_uri: Some(github_url(format_args!("{}", self.repository))),
             source_repository_ref: Some(source_ref.to_owned()),
-            build_config_uri: Some(format!(
-                "{}{}github.com/{}/{}@{}",
-                "https:", "//", self.repository, self.workflow_path, source_ref
-            )),
+            build_config_uri: Some(github_url(format_args!(
+                "{}/{}@{}",
+                self.repository, self.workflow_path, source_ref
+            ))),
             build_trigger: Some(self.event.clone()),
         })
     }
@@ -684,6 +742,28 @@ impl BundleVerifier for SigstoreBundleVerifier {
         });
         Ok(claims)
     }
+
+    fn verify_with_run_claims(
+        &self,
+        payload: &[u8],
+        bundle_json: &str,
+        policy: &WorkflowIdentityPolicy,
+    ) -> Result<Option<AuthenticatedRunClaims>, VerificationFailure> {
+        let result = self.verify_authenticated(payload, bundle_json, policy)?;
+        Ok(result.certificate().map(|certificate| {
+            let claims = &certificate.ci_claims;
+            AuthenticatedRunClaims {
+                workflow: AuthenticatedWorkflowClaims {
+                    source_repository_uri: claims.source_repository_uri.clone(),
+                    source_repository_ref: claims.source_repository_ref.clone(),
+                    build_config_uri: claims.build_config_uri.clone(),
+                    build_trigger: claims.build_trigger.clone(),
+                },
+                source_repository_digest: claims.source_repository_digest.clone(),
+                run_invocation_uri: claims.run_invocation_uri.clone(),
+            }
+        }))
+    }
 }
 
 impl SigstoreBundleVerifier {
@@ -707,7 +787,11 @@ impl SigstoreBundleVerifier {
         };
         let result = self
             .verifier
-            .verify(payload, &bundle, &cryptographic_policy)
+            .verify(
+                signed_artifact(payload, &bundle)?,
+                &bundle,
+                &cryptographic_policy,
+            )
             .map_err(|_| VerificationFailure::InvalidSignature)?;
         let identity_matches = result
             .identity()
@@ -717,6 +801,60 @@ impl SigstoreBundleVerifier {
         }
         Ok(result)
     }
+}
+
+/// What the delegated verifier binds the bundle's signature to.
+///
+/// A message signature covers the payload bytes themselves. A DSSE envelope
+/// carries its own payload, so the caller's bytes must be that payload. The
+/// delegated verifier then asks for a subject digest of that same statement,
+/// which binds nothing outside it: checking that the subjects are the ones
+/// expected is the caller's job.
+#[implements("FR-064-AC-1")]
+fn signed_artifact<'a>(
+    payload: &'a [u8],
+    bundle: &sigstore_types::Bundle,
+) -> Result<sigstore_types::Artifact<'a>, VerificationFailure> {
+    let sigstore_types::SignatureContent::DsseEnvelope(envelope) = &bundle.content else {
+        return Ok(payload.into());
+    };
+    if envelope.payload.as_ref() != payload {
+        return Err(VerificationFailure::InvalidSignature);
+    }
+    let statement: Value =
+        serde_json::from_slice(payload).map_err(|_| VerificationFailure::InvalidStatement)?;
+    let digests = statement["subject"]
+        .as_array()
+        .ok_or(VerificationFailure::InvalidStatement)?
+        .iter()
+        .map(|subject| &subject["digest"]);
+    for digest in digests {
+        if let Some(sha256) = digest["sha256"].as_str() {
+            return sigstore_types::Sha256Hash::from_hex(sha256)
+                .map(Into::into)
+                .map_err(|_| VerificationFailure::InvalidStatement);
+        }
+        if let Some(sha512) = digest["sha512"].as_str() {
+            return sigstore_types::Sha512Hash::from_hex(sha512)
+                .and_then(|hash| {
+                    sigstore_types::ArtifactDigest::new(
+                        sigstore_types::HashAlgorithm::Sha2512,
+                        hash,
+                    )
+                })
+                .map(Into::into)
+                .map_err(|_| VerificationFailure::InvalidStatement);
+        }
+    }
+    Err(VerificationFailure::InvalidStatement)
+}
+
+/// The SHA-256 of a raw Git object body, the bytes `git cat-file <type> <id>`
+/// prints. Statements carry it beside the Git object id, so that the
+/// delegated verifier has a subject digest it can bind.
+#[must_use]
+pub fn git_object_sha256(content: &[u8]) -> String {
+    sigstore_verify::crypto::sha256(content).to_hex()
 }
 
 /// Verify a signed statement and then compare one string-valued subject digest.
@@ -857,6 +995,38 @@ where
     .await
 }
 
+/// Sign canonical in-toto statement bytes with the public-good instance, whose
+/// transparency log makes them public. Only a public repository's workflow may
+/// call this.
+///
+/// # Errors
+///
+/// Returns [`SigningFailure::AmbientOidcUnavailable`] when the workflow has no
+/// ambient identity, or [`SigningFailure::SigningFailed`] when Sigstore fails.
+#[cfg(feature = "full")]
+pub fn sign_statement_bytes_with_public_log(
+    canonical_statement: &[u8],
+) -> Result<String, SigningFailure> {
+    let payload = canonical_statement.to_vec();
+    run_signing_thread(move || async move { sign_public_statement(&payload).await })
+}
+
+#[cfg(feature = "full")]
+async fn sign_public_statement(statement: &[u8]) -> Result<String, SigningFailure> {
+    sign_after_ambient_oidc(detect_ambient_oidc(), |identity_token| async move {
+        let context = SigningContext::for_instance(SigstoreInstance::PublicGood)
+            .await
+            .map_err(|_| SigningFailure::SigningFailed)?;
+        let bundle = context
+            .signer(identity_token)
+            .sign_raw_statement(statement)
+            .await
+            .map_err(|_| SigningFailure::SigningFailed)?;
+        bundle.to_json().map_err(|_| SigningFailure::SigningFailed)
+    })
+    .await
+}
+
 /// Sign the bytes protected by the public-path proof.
 ///
 /// The proof can only be created by `record_sink::leak_check`, after the
@@ -933,8 +1103,14 @@ pub struct SigstoreSigner {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg(feature = "full")]
 enum SigningPath {
+    /// A signature over bytes, recorded in the public log.
     PublicLog,
+    /// A signature over bytes, in no public log.
     NoPublicLog,
+    /// A DSSE envelope over an in-toto statement, recorded in the public log.
+    PublicLogStatement,
+    /// A DSSE envelope over an in-toto statement, in no public log.
+    NoPublicLogStatement,
 }
 
 #[cfg(feature = "full")]
@@ -953,6 +1129,10 @@ impl SigningBackend for SigstoreSigningBackend {
             match signing_path {
                 SigningPath::PublicLog => sign_public_payload(&payload).await,
                 SigningPath::NoPublicLog => sign_private_payload(&payload).await,
+                SigningPath::PublicLogStatement => sign_public_statement(&payload).await,
+                SigningPath::NoPublicLogStatement => {
+                    sign_statement_without_public_log(&payload).await
+                }
             }
         })
     }
@@ -1049,7 +1229,14 @@ impl Signer for SigstoreSigner {
         &self,
         proof: &PublicStatementProof<'_>,
     ) -> Result<String, SinkSigningFailed> {
-        self.sign_and_remember(proof.statement_bytes(), SigningPath::PublicLog)
+        self.sign_and_remember(proof.statement_bytes(), SigningPath::PublicLogStatement)
+    }
+
+    fn sign_statement_without_public_log(
+        &self,
+        statement: &[u8],
+    ) -> Result<String, SinkSigningFailed> {
+        self.sign_and_remember(statement, SigningPath::NoPublicLogStatement)
     }
 
     fn sign_without_public_log(&self, canonical: &[u8]) -> Result<String, SinkSigningFailed> {
@@ -1224,6 +1411,7 @@ impl StatementEncodingError {
 #[cfg(all(test, feature = "full"))]
 mod tests {
     use super::*;
+    use crate::identifiers::GITHUB_ACTIONS_ISSUER;
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1234,21 +1422,13 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    const PAYLOAD: &[u8] = concat!(
-        r#"{"_type":"https:"#,
-        r#"//in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https:"#,
-        r#"//schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456","sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"name":"fictional/project"}]}"#
-    )
+    const PAYLOAD: &[u8] = r#"{"_type":"https://in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https://schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456","sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"name":"fictional/project"}]}"#
     .as_bytes();
-    const NO_SHA256_PAYLOAD: &[u8] = concat!(
-        r#"{"_type":"https:"#,
-        r#"//in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https:"#,
-        r#"//schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456"},"name":"fictional/project"}]}"#
-    )
+    const NO_SHA256_PAYLOAD: &[u8] = r#"{"_type":"https://in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https://schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456"},"name":"fictional/project"}]}"#
     .as_bytes();
     const BUNDLE: &str = "fixture-bundle";
 
-    const TEST_OIDC_ISSUER: &str = concat!("https:", "//", "token.actions.githubusercontent.com");
+    const TEST_OIDC_ISSUER: &str = crate::identifiers::GITHUB_ACTIONS_ISSUER;
 
     fn release_identity_document() -> String {
         serde_json::json!({
@@ -1268,7 +1448,7 @@ mod tests {
         .to_string()
     }
 
-    #[trace("TC-676", "FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
+    #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
     #[test]
     fn workflow_identity_document_produces_exact_release_and_caller_policies() {
         let policy = release_identity_document();
@@ -1296,11 +1476,9 @@ mod tests {
                 "refs/tags/v1.2.3",
             )
             .expect("matching caller policy exists");
-        let source_repository_uri = format!("{}{}github.com/fictional/product", "https:", "//");
-        let build_config = format!(
-            "{}{}github.com/fictional/product/.github/workflows/release.yml@refs/tags/v2.0.0",
-            "https:", "//"
-        );
+        let source_repository_uri = github_url("fictional/product");
+        let build_config =
+            github_url("fictional/product/.github/workflows/release.yml@refs/tags/v2.0.0");
         assert!(caller.matches(&AuthenticatedWorkflowClaims {
             source_repository_uri: Some(source_repository_uri.clone()),
             source_repository_ref: Some("refs/tags/v2.0.0".into()),
@@ -1343,7 +1521,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-678", "FR-064-AC-1", "FR-064-AC-9")]
+    #[trace("FR-064-AC-1", "FR-064-AC-9")]
     #[test]
     fn local_workflow_identity_requires_one_exact_protected_branch_ref() {
         let bytes = serde_json::json!({
@@ -1400,10 +1578,10 @@ mod tests {
                 return Err(VerificationFailure::InvalidSignature);
             }
             let accepted = policy.references.iter().any(|reference| {
-                format!(
-                    "{}{}github.com/{}/{}@{}",
-                    "https:", "//", policy.repository, policy.workflow_path, reference
-                ) == self.identity
+                github_url(format_args!(
+                    "{}/{}@{}",
+                    policy.repository, policy.workflow_path, reference
+                )) == self.identity
             });
             if !accepted || policy.issuer != self.issuer {
                 return Err(VerificationFailure::UntrustedSigner);
@@ -1417,7 +1595,7 @@ mod tests {
             repository: "fictional/project".to_owned(),
             workflow_path: ".github/workflows/attest.yml".to_owned(),
             references: ["refs/heads/main".to_owned()].into(),
-            issuer: concat!("https:", "//token.actions.githubusercontent.com").to_owned(),
+            issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         }
     }
@@ -1464,16 +1642,11 @@ mod tests {
 
     fn release_source_claims() -> AuthenticatedWorkflowClaims {
         AuthenticatedWorkflowClaims {
-            source_repository_uri: Some(
-                concat!("https:", "//github.com/agent-ix/quoin").to_owned(),
-            ),
+            source_repository_uri: Some("https://github.com/agent-ix/quoin".to_owned()),
             source_repository_ref: Some("refs/tags/v1.2.3".to_owned()),
             build_config_uri: Some(
-                concat!(
-                    "https:",
-                    "//github.com/agent-ix/quoin/.github/workflows/release.yml@refs/tags/v1.2.3"
-                )
-                .to_owned(),
+                "https://github.com/agent-ix/quoin/.github/workflows/release.yml@refs/tags/v1.2.3"
+                    .to_owned(),
             ),
             build_trigger: Some("push".to_owned()),
         }
@@ -1489,7 +1662,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-683", "FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
+    #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
     #[test]
     #[trace("NFR-011-M-3")]
     fn reusable_workflow_claims_bind_source_repository_workflow_event_and_tag_ref() {
@@ -1512,8 +1685,7 @@ mod tests {
         );
 
         let mut other_source = release_source_claims();
-        other_source.source_repository_uri =
-            Some(concat!("https:", "//github.com/other/quoin").to_owned());
+        other_source.source_repository_uri = Some("https://github.com/fictional/other".to_owned());
         let verifier = ClaimsFixtureVerifier(other_source);
         assert_eq!(
             verify_statement_with_source(
@@ -1530,10 +1702,7 @@ mod tests {
         for (field, value) in [
             (
                 "caller workflow",
-                concat!(
-                    "https:",
-                    "//github.com/agent-ix/quoin/.github/workflows/other.yml@refs/tags/v1.2.3"
-                ),
+                "https://github.com/agent-ix/quoin/.github/workflows/other.yml@refs/tags/v1.2.3",
             ),
             ("event", "schedule"),
             ("branch", "refs/heads/main"),
@@ -1545,8 +1714,7 @@ mod tests {
                 _ => {
                     claims.source_repository_ref = Some(value.to_owned());
                     claims.build_config_uri = Some(format!(
-                        "{}{}github.com/agent-ix/quoin/.github/workflows/release.yml@{value}",
-                        "https:", "//"
+                        "https://github.com/agent-ix/quoin/.github/workflows/release.yml@{value}",
                     ));
                 }
             }
@@ -1567,7 +1735,6 @@ mod tests {
     }
 
     #[trace(
-        "TC-660",
         "FR-064-AC-2",
         "FR-064-AC-3",
         "FR-064-AC-4",
@@ -1820,7 +1987,7 @@ mod tests {
             .expect("fictional public repositories pass the leak check")
     }
 
-    #[trace("TC-659", "FR-064-AC-3", "NFR-010-M-3")]
+    #[trace("FR-064-AC-3", "NFR-010-M-3")]
     #[test]
     fn rejecting_sigstore_verifier_rejects_policy_payload_and_subject_cases() {
         let verifier = RejectingVerifier;
@@ -1919,14 +2086,14 @@ mod tests {
         }
     }
 
-    #[trace("TC-661", "FR-058-AC-1")]
+    #[trace("FR-058-AC-1")]
     #[test]
     fn statement_serializes_as_plain_in_toto_v1_and_canonicalizes() {
         let statement: StatementV1 = serde_json::from_slice(PAYLOAD).expect("fixture parses");
         assert_eq!(statement.type_, STATEMENT_V1_TYPE);
         assert_eq!(
             statement.predicate_type,
-            concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1")
+            "https://schemas.agent-ix.ai/attestation/approval/v1"
         );
         assert_eq!(
             statement
@@ -1962,7 +2129,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-663", "FR-058-AC-7")]
+    #[trace("FR-058-AC-7")]
     #[test]
     fn ea105_signer_methods_fail_without_oidc_before_service_start() {
         let public_record = PublicRecord::from_json(
@@ -2003,6 +2170,76 @@ mod tests {
         );
     }
 
+    fn unsigned_bundle(content: (&str, Value)) -> sigstore_types::Bundle {
+        let mut bundle = serde_json::json!({
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "verificationMaterial": {"certificate": {"rawBytes": "AA=="}, "tlogEntries": []},
+        });
+        bundle[content.0] = content.1;
+        sigstore_types::Bundle::from_json(&bundle.to_string()).expect("bundle parses")
+    }
+
+    fn envelope_over(payload: &[u8]) -> sigstore_types::Bundle {
+        unsigned_bundle((
+            "dsseEnvelope",
+            serde_json::json!({
+                "payloadType": "application/vnd.in-toto+json",
+                "payload": STANDARD.encode(payload),
+                "signatures": [{"sig": "AA=="}],
+            }),
+        ))
+    }
+
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn a_dsse_bundle_is_bound_through_its_payload_and_a_subject_digest() {
+        let with_digest = br#"{"subject":[{"digest":{"gitCommit":"abc","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}]}"#;
+        let bundle = envelope_over(with_digest);
+        assert!(signed_artifact(with_digest, &bundle).is_ok());
+        assert_eq!(
+            signed_artifact(b"other bytes", &bundle).err(),
+            Some(VerificationFailure::InvalidSignature)
+        );
+
+        let commit_only = br#"{"subject":[{"digest":{"gitCommit":"abc"}}]}"#;
+        assert_eq!(
+            signed_artifact(commit_only, &envelope_over(commit_only)).err(),
+            Some(VerificationFailure::InvalidStatement)
+        );
+    }
+
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn a_message_signature_bundle_is_bound_to_the_payload_bytes() {
+        let bundle = unsigned_bundle((
+            "messageSignature",
+            serde_json::json!({
+                "messageDigest": {"algorithm": "SHA2_256", "digest": STANDARD.encode([0_u8; 32])},
+                "signature": "AA==",
+            }),
+        ));
+        let artifact = signed_artifact(b"signed bytes", &bundle).expect("artifact");
+        assert!(
+            matches!(artifact, sigstore_types::Artifact::Blob(bytes) if bytes == b"signed bytes")
+        );
+    }
+
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn statements_are_signed_as_statements_and_bytes_as_bytes() {
+        let backend = Arc::new(MissingOidcBackend::default());
+        let signer = SigstoreSigner::with_backend(backend.clone());
+        let _ = Signer::sign_statement_without_public_log(&signer, b"{}");
+        let _ = Signer::sign_without_public_log(&signer, b"bytes");
+        assert_eq!(
+            *backend
+                .paths
+                .lock()
+                .expect("signing paths remain available"),
+            [SigningPath::NoPublicLogStatement, SigningPath::NoPublicLog]
+        );
+    }
+
     struct JsonBundleBackend;
 
     impl SigningBackend for JsonBundleBackend {
@@ -2019,7 +2256,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-994", "FR-056-AC-4")]
+    #[trace("FR-056-AC-4")]
     #[test]
     fn record_signing_encodes_the_json_bundle_as_base64_and_keeps_statement_bundles_json() {
         let record = PublicRecord::from_json(
@@ -2038,7 +2275,7 @@ mod tests {
         );
 
         let statement_bytes = b"fictional canonical receipt statement";
-        let statement_bundle = Signer::sign_without_public_log(&signer, statement_bytes)
+        let statement_bundle = Signer::sign_statement_without_public_log(&signer, statement_bytes)
             .expect("statement bundle stays in Sigstore JSON form");
         assert!(statement_bundle.starts_with('{'));
         assert_eq!(
@@ -2047,7 +2284,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-662", "FR-064-AC-2", "FR-064-AC-3", "FR-064-AC-4")]
+    #[trace("FR-064-AC-2", "FR-064-AC-3", "FR-064-AC-4")]
     #[test]
     fn verification_failure_codes_round_trip() {
         for (failure, expected_code) in [

@@ -123,7 +123,7 @@ fn entries(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-#[trace("TC-219", "FR-030-AC-1")]
+#[trace("FR-030-AC-1")]
 fn tc_214_round_trip_preserves_every_fact_and_is_deterministic() {
     let original = package("a1");
     let bytes = write_package(&original).expect("write");
@@ -143,7 +143,7 @@ fn tc_214_round_trip_preserves_every_fact_and_is_deterministic() {
 }
 
 #[test]
-#[trace("TC-220", "FR-030-AC-2", "FR-030-CON-1")]
+#[trace("FR-030-AC-2", "FR-030-CON-1")]
 fn tc_215_open_and_negative_states_and_adopter_input_stay_as_written() {
     let read = read_package(&write_package(&package("a1")).expect("write")).expect("read");
     for state in [
@@ -189,7 +189,7 @@ fn tc_215_open_and_negative_states_and_adopter_input_stay_as_written() {
 }
 
 #[test]
-#[trace("TC-221", "FR-030-AC-3")]
+#[trace("FR-030-AC-3")]
 fn tc_216_strict_reader_refuses_unknown_and_non_canonical_content() {
     let good = write_package(&package("a1")).expect("write");
     // Unknown field, at every level.
@@ -248,7 +248,7 @@ fn tc_216_strict_reader_refuses_unknown_and_non_canonical_content() {
 }
 
 #[test]
-#[trace("TC-222", "FR-030-AC-4")]
+#[trace("FR-030-AC-4")]
 fn tc_217_other_protocol_versions_are_refused_by_kind() {
     let with = |protocol: &str| mutated(|v| v["protocol"] = json!(protocol));
     let family = "engineering-assurance.integrator-package/v";
@@ -277,7 +277,7 @@ fn tc_217_other_protocol_versions_are_refused_by_kind() {
 }
 
 #[test]
-#[trace("TC-223", "FR-030-AC-5")]
+#[trace("FR-030-AC-5")]
 fn tc_218_every_loss_or_improvement_is_refused_not_repaired() {
     let invalid = |edit: fn(&mut Value)| match read_package(&mutated(edit)) {
         Err(ReadError::Invalid(violation)) => violation,
@@ -366,7 +366,7 @@ fn tc_218_every_loss_or_improvement_is_refused_not_repaired() {
 }
 
 #[test]
-#[trace("TC-224", "FR-030-AC-6")]
+#[trace("FR-030-AC-6")]
 fn tc_219_the_writer_refuses_what_the_reader_would_refuse() {
     let mut missing_kind = package("a1");
     missing_kind.facts.retain(|f| f.kind != FactKind::Review);
@@ -398,7 +398,7 @@ fn tc_219_the_writer_refuses_what_the_reader_would_refuse() {
 }
 
 #[test]
-#[trace("TC-225", "FR-031-AC-1")]
+#[trace("FR-031-AC-1")]
 fn tc_220_publication_is_candidate_bound_verified_and_leaves_no_temporary() {
     let root = tempfile::tempdir().expect("root");
     let original = package("a1");
@@ -424,7 +424,7 @@ fn tc_220_publication_is_candidate_bound_verified_and_leaves_no_temporary() {
 }
 
 #[test]
-#[trace("TC-226", "FR-031-AC-2")]
+#[trace("FR-031-AC-2")]
 fn tc_221_identical_retry_resolves_to_the_one_object() {
     let root = tempfile::tempdir().expect("root");
     let original = package("a1");
@@ -440,7 +440,7 @@ fn tc_221_identical_retry_resolves_to_the_one_object() {
 }
 
 #[test]
-#[trace("TC-227", "FR-031-AC-3")]
+#[trace("FR-031-AC-3")]
 fn tc_222_attempt_reuse_with_changed_input_is_a_conflict_with_no_winner() {
     let root = tempfile::tempdir().expect("root");
     let original = package("a1");
@@ -470,7 +470,7 @@ fn tc_222_attempt_reuse_with_changed_input_is_a_conflict_with_no_winner() {
 }
 
 #[test]
-#[trace("TC-228", "FR-031-AC-4")]
+#[trace("FR-031-AC-4")]
 fn tc_223_racing_writers_conflict_if_non_identical_and_agree_if_identical() {
     let race = |distinct: bool| {
         let root = tempfile::tempdir().expect("root");
@@ -522,7 +522,7 @@ fn tc_223_racing_writers_conflict_if_non_identical_and_agree_if_identical() {
 }
 
 #[test]
-#[trace("TC-229", "FR-031-AC-5")]
+#[trace("FR-031-AC-5")]
 fn tc_224_reader_refuses_unbound_partial_and_non_regular_objects() {
     let root = tempfile::tempdir().expect("root");
     let first = publish_package(root.path(), &package("a1")).expect("publish");
@@ -581,7 +581,7 @@ fn tc_224_reader_refuses_unbound_partial_and_non_regular_objects() {
 }
 
 #[test]
-#[trace("TC-230", "FR-031-AC-6")]
+#[trace("FR-031-AC-6")]
 fn tc_225_attempts_and_candidates_are_independent() {
     let root = tempfile::tempdir().expect("root");
     publish_package(root.path(), &package("a1")).expect("a1");
@@ -601,7 +601,7 @@ fn tc_225_attempts_and_candidates_are_independent() {
 }
 
 #[test]
-#[trace("TC-231", "FR-030-AC-7")]
+#[trace("FR-030-AC-7")]
 fn tc_226_a_real_consumer_uses_only_the_integrator_package_feature() {
     let consumer = tempfile::tempdir().expect("consumer root");
     fs::create_dir(consumer.path().join("src")).expect("src");

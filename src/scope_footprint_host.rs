@@ -255,7 +255,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("TC-234", "FR-032-AC-3", "FR-032-CON-1")]
+    #[trace("FR-032-AC-3", "FR-032-CON-1")]
     fn oversized_git_output_is_a_truncated_footprint() {
         let footprint = footprint_from(Err(ProcessError::OutputTooLarge {
             stream: "stdout",
@@ -275,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-234", "FR-032-AC-3", "FR-032-CON-1")]
+    #[trace("FR-032-AC-3", "FR-032-CON-1")]
     fn path_count_over_the_bound_is_truncated_and_garbage_is_unavailable() {
         let mut bytes = Vec::new();
         for index in 0..=MAX_CHANGED_PATHS {

@@ -103,14 +103,10 @@ fn assert_gate_job_boundary(jobs: &Value) -> String {
     assert!(gate_text.contains("evidence export-test-result"));
     assert!(gate_text.contains("receipt-gate-results/v1"));
     assert!(
-        gate_text.contains("TC-560"),
-        "the executed gate carries its declared TC-560 trace"
-    );
-    assert!(
         gate_text.contains("exitCode"),
         "gate outcomes use the published receipt camelCase contract"
     );
-    assert!(gate_text.contains(" archive \"$INPUT_COMMIT\""));
+    assert!(gate_text.contains("cat-file commit \"$INPUT_COMMIT\""));
     assert!(gate_text.contains("sha256sum"));
     assert!(jobs["gates"]["permissions"].get("id-token").is_none());
     assert!(jobs["gates"].get("secrets").is_none());
@@ -419,7 +415,7 @@ fn run_receipt_notes_job(
 }
 
 #[cfg(unix)]
-#[trace("TC-599", "FR-076-AC-3")]
+#[trace("FR-076-AC-3")]
 #[test]
 fn receipt_note_jobs_merge_stale_pushes_and_fail_after_six_rejections() {
     let script = receipt_notes_workflow_script();
@@ -605,7 +601,7 @@ fn assert_rejected_note_push_exhausts_retries() {
 }
 
 #[cfg(unix)]
-#[trace("TC-595", "FR-075-AC-6")]
+#[trace("FR-075-AC-6")]
 #[test]
 #[trace("NFR-011-M-2")]
 fn adversarial_receipt_gate_cannot_read_signing_tokens_or_use_signer() {
@@ -649,7 +645,7 @@ fn adversarial_receipt_gate_cannot_read_signing_tokens_or_use_signer() {
     );
 }
 
-#[trace("TC-560", "TC-563", "FR-070-AC-4", "FR-070-AC-7", "FR-070-AC-15")]
+#[trace("FR-070-AC-4", "FR-070-AC-7", "FR-070-AC-15")]
 #[test]
 #[trace("NFR-011-M-2")]
 fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job() {
@@ -690,12 +686,11 @@ fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job(
 
     let gate_text = assert_gate_job_boundary(jobs);
     assert!(
-        gate_text.contains("\"--request\", req_path.read_text()"),
+        gate_text.contains("producer-execute --request \"$(cat \"$request_path\")\""),
         "producer-execute receives the serialized request content, not its path"
     );
     assert!(
-        gate_text.contains("[\"rustup\", \"which\", \"cargo\"]")
-            && gate_text.contains("RUSTUP_TOOLCHAIN"),
+        gate_text.contains("rustup which cargo") && gate_text.contains("RUSTUP_TOOLCHAIN"),
         "producer-execute receives the real Cargo binary, not the Rustup proxy"
     );
     assert_gate_failure_exports_data_before_failing(&gate_text, jobs);
@@ -707,7 +702,7 @@ fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job(
     assert_receipt_policy_and_suite();
 }
 
-#[trace("TC-592", "FR-075-AC-3")]
+#[trace("FR-075-AC-3")]
 #[test]
 fn failed_receipt_run_does_not_write_to_the_default_branch() {
     let workflow = workflow("change-receipt.yml");
@@ -737,7 +732,7 @@ fn failed_receipt_run_does_not_write_to_the_default_branch() {
     assert!(!note_script.contains("git checkout"));
 }
 
-#[trace("TC-593", "FR-075-AC-4")]
+#[trace("FR-075-AC-4")]
 #[test]
 fn receipt_gates_read_the_policy_from_the_protected_base_checkout() {
     let workflow = workflow("change-receipt.yml");
@@ -762,11 +757,145 @@ fn receipt_gates_read_the_policy_from_the_protected_base_checkout() {
         .expect("gate runner reads receipt policy")["run"]
         .as_str()
         .expect("gate runner script");
-    assert!(run.contains("protected / \".engineering-assurance/receipt-policy.json\""));
-    assert!(!run.contains("source / \".engineering-assurance/receipt-policy.json\""));
+    assert!(run.contains("$PROTECTED_BASE_DIR/.engineering-assurance/receipt-policy.json"));
+    assert!(!run.contains("$SOURCE_DIR/.engineering-assurance/receipt-policy.json"));
 }
 
-#[trace("TC-594", "FR-075-AC-5")]
+#[cfg(unix)]
+fn receipt_gate_workflow_script() -> String {
+    workflow("change-receipt.yml")["jobs"]["gates"]["steps"]
+        .as_array()
+        .expect("gate steps")
+        .iter()
+        .find(|step| step["id"] == "receipt-gates")
+        .and_then(|step| step["run"].as_str())
+        .expect("gate runner script")
+        .to_owned()
+}
+
+/// Writes the fixture gate (`<exit code> <output line>`), an EA CLI that
+/// answers the `string-status` gate with a non-numeric exit value and forwards
+/// every other request to the real CLI, and a Quoin that only creates outputs.
+#[cfg(unix)]
+fn write_gate_stand_ins(root: &Path) -> [std::path::PathBuf; 3] {
+    let [gate, ea_cli, quoin] = ["fixture-gate", "fixture-ea", "quoin"].map(|name| root.join(name));
+    write_executable(
+        &gate,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'fixture-gate 1'; exit 0; fi\nif [ -n \"$2\" ]; then echo \"$2\"; fi\nexit \"$1\"\n",
+    );
+    write_executable(
+        &ea_cli,
+        &format!(
+            "#!/bin/sh\ncase \"$3\" in\n  *string-status*) printf '%s' '{{\"state\":{{\"kind\":\"completed\"}},\"process\":{{\"terminalStatus\":{{\"kind\":\"exit_code\",\"value\":\"0\"}}}}}}' ;;\n  *) exec '{}' \"$@\" ;;\nesac\n",
+            env!("CARGO_BIN_EXE_engineering-assurance")
+        ),
+    );
+    write_executable(
+        &quoin,
+        "#!/bin/sh\nset -eu\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --output ]; then : > \"$2\"; fi\n  shift\ndone\n",
+    );
+    [gate, ea_cli, quoin]
+}
+
+/// Runs the gate step itself: a gate that prints the expected test line is
+/// recorded as 0, a failing gate keeps its exit code, a silent success or a
+/// non-numeric exit value is 125 and a missing program is 127.
+#[cfg(unix)]
+#[trace("FR-070-AC-4")]
+#[test]
+fn receipt_gate_step_records_each_gate_outcome() {
+    let script = receipt_gate_workflow_script();
+    let root = tempfile::tempdir().expect("gate fixture");
+    let source = root.path().join("source");
+    let protected = root.path().join("protected-base");
+    let runner_temp = root.path().join("runner-temp");
+    for directory in [
+        source.join("spec/evidence"),
+        protected.join(".engineering-assurance"),
+        protected.join("tests"),
+        runner_temp.clone(),
+    ] {
+        fs::create_dir_all(directory).expect("fixture directory");
+    }
+    for repository in [&source, &protected] {
+        git_text_at(repository, &["init", "-q"]);
+        configure_fixture_repo(repository);
+    }
+    let commit = commit_fixture_file(&source, "spec/evidence/bindings.json", "{}\n", "source");
+    commit_fixture_file(&protected, "base.txt", "base\n", "base");
+    fs::write(
+        protected.join("tests/receipt_workflow_contract.rs"),
+        "#[trace(\"FR-900-AC-9\")]\nfn other() {}\n\n#[trace(\"FR-901-AC-1\")]\n#[test]\n#[trace(\"NFR-901-M-1\")]\nfn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job() {}\n",
+    )
+    .expect("fixture gate test");
+    let line =
+        "test receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job ... ok";
+    let [gate, ea_cli, quoin] = write_gate_stand_ins(root.path());
+    let gate = gate.display().to_string();
+    let policy = json!({
+        "protocol": "engineering-assurance.receipt-policy/v1",
+        "adopted_at": commit,
+        "grace_minutes": 1,
+        "gates": [
+            {"name": "passes", "argv": [gate, "0", line]},
+            {"name": "fails", "argv": [gate, "3", line]},
+            {"name": "silent", "argv": [gate, "0", "no result line"]},
+            {"name": "missing", "argv": ["no-such-gate-program"]},
+            {"name": "string-status", "argv": [gate, "0", "string-status"]}
+        ]
+    });
+    fs::write(
+        protected.join(".engineering-assurance/receipt-policy.json"),
+        policy.to_string(),
+    )
+    .expect("fixture policy");
+
+    let output = Command::new("/bin/bash")
+        .args(["-c", &script])
+        .current_dir(root.path())
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("GITHUB_WORKSPACE", root.path())
+        .env("GITHUB_REPOSITORY", "fictional/project")
+        .env("SOURCE_DIR", &source)
+        .env("PROTECTED_BASE_DIR", &protected)
+        .env("INPUT_COMMIT", &commit)
+        .env("EA_CLI", &ea_cli)
+        .env("QUOIN_CLI", &quoin)
+        .output()
+        .expect("gate step starts");
+
+    let rendered = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{rendered}");
+    assert!(rendered.contains("receipt_gate_failed"), "{rendered}");
+    let results: Value = serde_json::from_slice(
+        &fs::read(runner_temp.join("receipt-gates.json")).expect("gate results"),
+    )
+    .expect("gate results JSON");
+    assert_eq!(results["commit"], commit.as_str());
+    assert_eq!(
+        results["results"],
+        json!([
+            {"name": "passes", "exitCode": 0},
+            {"name": "fails", "exitCode": 3},
+            {"name": "silent", "exitCode": 125},
+            {"name": "missing", "exitCode": 127},
+            {"name": "string-status", "exitCode": 125}
+        ]),
+        "{rendered}"
+    );
+    let junit = fs::read_to_string(runner_temp.join("receipt-gate-junit.xml")).expect("junit");
+    assert!(junit.contains("tests=\"5\""), "{junit}");
+    assert_eq!(junit.matches("<failure ").count(), 4, "{junit}");
+    assert_eq!(junit.matches("value=\"FR-901-AC-1\"").count(), 5, "{junit}");
+    assert_eq!(junit.matches("value=\"NFR-901-M-1\"").count(), 5, "{junit}");
+    assert!(!junit.contains("FR-900-AC-9"), "{junit}");
+}
+
+#[trace("FR-075-AC-5")]
 #[test]
 fn commits_before_adoption_skip_receipt_record_and_note_jobs() {
     let receipt_workflow = workflow("change-receipt.yml");
@@ -810,7 +939,7 @@ fn commits_before_adoption_skip_receipt_record_and_note_jobs() {
     );
 }
 
-#[trace("TC-559", "FR-070-AC-3")]
+#[trace("FR-070-AC-3")]
 #[test]
 fn action_reference_structure_rejects_missing_or_malformed_components() {
     for valid in [
@@ -848,7 +977,7 @@ fn action_reference_structure_rejects_missing_or_malformed_components() {
     }
 }
 
-#[trace("TC-991", "FR-070-AC-16")]
+#[trace("FR-070-AC-16")]
 #[test]
 fn main_receipt_caller_is_absent_without_protected_policies() {
     let policy_root = repository_root().join(".engineering-assurance");
@@ -870,7 +999,7 @@ fn main_receipt_caller_is_absent_without_protected_policies() {
     );
 }
 
-#[trace("TC-1125", "FR-070-AC-14", "FR-081-AC-10")]
+#[trace("FR-070-AC-14", "FR-081-AC-10")]
 #[test]
 #[trace("NFR-011-M-2")]
 fn tag_receipt_workflow_has_the_declared_trigger_jobs_permissions_and_trigger_inputs() {
@@ -1022,7 +1151,7 @@ fn assert_record_job_is_isolated_for_tags(jobs: &Value) {
     );
 }
 
-#[trace("TC-1126", "FR-081-AC-1")]
+#[trace("FR-081-AC-1")]
 #[test]
 fn checked_out_source_cli_reports_its_package_version_and_exposes_both_tag_receipt_commands() {
     let cli = env!("CARGO_BIN_EXE_engineering-assurance");

@@ -235,7 +235,7 @@ fn passing_workflow_cases() -> Vec<(Value, Vec<&'static str>)> {
     ]
 }
 
-#[trace("TC-106", "FR-016-AC-2", "FR-016-CON-3")]
+#[trace("FR-016-AC-2", "FR-016-CON-3")]
 #[test]
 fn tc_106_all_canonical_invariants_match_the_reference_in_request_order() {
     let cases = passing_workflow_cases();
@@ -265,8 +265,8 @@ fn tc_106_all_canonical_invariants_match_the_reference_in_request_order() {
     assert_parity(&request(&change, &ordered));
 }
 
-#[trace("TC-106", "FR-016-AC-2", "FR-016-CON-3")]
-#[trace("TC-470", "FR-048-AC-14")]
+#[trace("FR-016-AC-2", "FR-016-CON-3")]
+#[trace("FR-048-AC-14")]
 #[test]
 fn tc_106_failure_codes_and_time_boundaries_match_the_reference() {
     let empty = json!({"defName": "change-assurance", "items": {}});
@@ -338,7 +338,7 @@ fn tc_106_failure_codes_and_time_boundaries_match_the_reference() {
     assert_parity(&request(&selection_boundary, &["shared.exceptions_ready"]));
 }
 
-#[trace("TC-106", "FR-016-AC-2", "FR-016-CON-3")]
+#[trace("FR-016-AC-2", "FR-016-CON-3")]
 #[test]
 fn tc_106_absent_binding_subjects_cannot_match_absent_evidence_fields() {
     let mut architecture = passing_projection();
@@ -367,7 +367,7 @@ fn tc_106_absent_binding_subjects_cannot_match_absent_evidence_fields() {
     );
 }
 
-#[trace("TC-106", "FR-016-AC-2", "FR-016-CON-3")]
+#[trace("FR-016-AC-2", "FR-016-CON-3")]
 #[test]
 fn tc_106_malformed_unknown_and_duplicate_requests_refuse_before_outcomes() {
     let cases = [
@@ -510,7 +510,7 @@ fn assert_promotion(case: &str, projection: &Value, expected: &Value) {
     assert_parity(&request);
 }
 
-#[trace("TC-160", "FR-025-AC-2", "FR-025-AC-5")]
+#[trace("FR-025-AC-2", "FR-025-AC-5")]
 #[test]
 fn tc_160_recommend_mode_never_refuses() {
     let recommend = without(promotion(), "measurement_policy");
@@ -660,7 +660,7 @@ fn verdict_refusal_cases() -> Vec<(&'static str, Value, Value)> {
     ]
 }
 
-#[trace("TC-161", "FR-025-AC-3", "FR-025-AC-5")]
+#[trace("FR-025-AC-3", "FR-025-AC-5")]
 #[test]
 fn tc_161_require_mode_refuses_without_an_attested_accept() {
     assert_promotion(
@@ -674,7 +674,7 @@ fn tc_161_require_mode_refuses_without_an_attested_accept() {
     }
 }
 
-#[trace("TC-161", "FR-025-AC-3", "FR-025-AC-5")]
+#[trace("FR-025-AC-3", "FR-025-AC-5")]
 #[test]
 fn tc_161_conflicting_results_policies_and_stages_resolve_conservatively() {
     // Two matching results: the least favourable wins, whichever comes first.
@@ -726,7 +726,7 @@ fn tc_161_conflicting_results_policies_and_stages_resolve_conservatively() {
     );
 }
 
-#[trace("TC-162", "FR-025-AC-4", "FR-025-AC-5")]
+#[trace("FR-025-AC-4", "FR-025-AC-5")]
 #[test]
 fn tc_162_a_current_owned_exception_overrides_a_required_checker() {
     let refused_reject = refused(
@@ -765,7 +765,7 @@ fn tc_162_a_current_owned_exception_overrides_a_required_checker() {
     );
 }
 
-#[trace("TC-162", "FR-025-AC-5")]
+#[trace("FR-025-AC-5")]
 #[test]
 fn tc_162_malformed_checker_and_policy_items_are_refused_before_outcomes() {
     for (kind, member, value) in [
@@ -857,7 +857,7 @@ fn with_stages(mut projection: Value, prior: &str, proposed: &str) -> Value {
     projection
 }
 
-#[trace("TC-201", "FR-016-AC-5")]
+#[trace("FR-016-AC-5")]
 #[test]
 fn tc_201_a_promotion_advances_exactly_one_schema_stage() {
     let stages = schema_stages();
@@ -896,7 +896,7 @@ fn change_impact() -> Value {
     )
 }
 
-#[trace("TC-201", "FR-016-AC-5")]
+#[trace("FR-016-AC-5")]
 #[test]
 fn tc_201_an_impact_snapshot_must_bind_the_change_and_carry_every_array() {
     let invariant = "change.impact_ready";
@@ -953,7 +953,7 @@ fn current_exception() -> Value {
     passing_projection()["items"]["exception"][0].clone()
 }
 
-#[trace("TC-201", "FR-016-AC-5")]
+#[trace("FR-016-AC-5")]
 #[test]
 fn tc_201_every_recorded_exception_must_be_owned_and_current() {
     let invariant = "shared.exceptions_ready";
@@ -1012,7 +1012,7 @@ fn change_review() -> Value {
     )
 }
 
-#[trace("TC-201", "FR-016-AC-5")]
+#[trace("FR-016-AC-5")]
 #[test]
 fn tc_201_a_review_must_bind_the_requested_subject() {
     let architecture = "architecture.review_ready";

@@ -110,7 +110,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn timeout_terminates_descendants_before_joining_output() {
         let directory = tempfile::tempdir().expect("temporary directory must be available");
         let pid_path = directory.path().join("descendant.pid");
@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn configured_environment_can_remove_protected_input() {
         let variable = OsString::from("ASSURANCE_PROTECTED_TOKENS");
         let protected = OsString::from("private-marker");

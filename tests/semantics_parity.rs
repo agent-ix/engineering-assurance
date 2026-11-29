@@ -49,8 +49,8 @@ fn forbidden_semantic_capability(source: &str) -> Option<&'static str> {
         .find(|forbidden| identifiers.contains(forbidden))
 }
 
-#[trace("TC-100", "FR-015-AC-1", "StR-003-VC-3")]
-#[trace("TC-102", "FR-015-AC-2")]
+#[trace("FR-015-AC-1", "StR-003-VC-3")]
+#[trace("FR-015-AC-2")]
 #[test]
 fn tc_100_semantic_fixture_and_non_success_states_are_complete() {
     validate_embedded_ownership_registry().expect("ownership registry must remain valid");
@@ -112,9 +112,9 @@ fn tc_100_semantic_fixture_and_non_success_states_are_complete() {
     );
 }
 
-#[trace("TC-057", "FR-008-AC-2")]
-#[trace("TC-102", "FR-015-AC-2")]
-#[trace("TC-103", "FR-015-AC-3")]
+#[trace("FR-008-AC-2")]
+#[trace("FR-015-AC-2")]
+#[trace("FR-015-AC-3")]
 #[test]
 fn tc_103_semantic_reference_failures_do_not_collapse() {
     let accepted: SemanticFixture =
@@ -163,8 +163,8 @@ fn tc_103_semantic_reference_failures_do_not_collapse() {
     );
 }
 
-#[trace("TC-100", "FR-015-AC-1", "StR-003-VC-3")]
-#[trace("TC-104", "FR-015-AC-4", "FR-015-CON-2")]
+#[trace("FR-015-AC-1", "StR-003-VC-3")]
+#[trace("FR-015-AC-4", "FR-015-CON-2")]
 #[test]
 fn tc_100_rust_generator_matches_all_committed_inert_fixtures() {
     let expected: BTreeMap<String, String> = fs::read_dir(
@@ -249,9 +249,9 @@ fn tc_100_rust_generator_matches_all_committed_inert_fixtures() {
     );
 }
 
-#[trace("TC-059", "FR-008-AC-4")]
-#[trace("TC-059", "NFR-004-AC-2")]
-#[trace("TC-104", "FR-015-AC-4")]
+#[trace("FR-008-AC-4")]
+#[trace("NFR-004-AC-2")]
+#[trace("FR-015-AC-4")]
 #[test]
 fn tc_059_semantic_library_reaches_for_no_execution_or_persistence_capability() {
     // FR-008-AC-4 and NFR-004-AC-2 are negative capability requirements. Static
@@ -286,8 +286,8 @@ fn tc_059_semantic_library_reaches_for_no_execution_or_persistence_capability() 
     }
 }
 
-#[trace("TC-068", "NFR-004-AC-1")]
-#[trace("TC-104", "FR-015-AC-4", "FR-015-CON-3")]
+#[trace("NFR-004-AC-1")]
+#[trace("FR-015-AC-4", "FR-015-CON-3")]
 #[test]
 fn tc_068_semantic_contracts_declare_no_parallel_record_family() {
     let mut audited = 0_usize;
@@ -335,9 +335,9 @@ fn tc_068_semantic_contracts_declare_no_parallel_record_family() {
     }
 }
 
-#[trace("TC-052", "StR-002-VC-1")]
-#[trace("TC-061", "FR-009-AC-2")]
-#[trace("TC-104", "FR-015-AC-4")]
+#[trace("StR-002-VC-1")]
+#[trace("FR-009-AC-2")]
+#[trace("FR-015-AC-4")]
 #[test]
 fn tc_061_committed_generated_fixtures_agree_across_every_language() {
     let generated = root().join("engineering_assurance/fixtures/verification-semantics/generated");

@@ -61,17 +61,17 @@ diagnostic prose is not the discriminator.
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-015-CON-2 | Generated foreign-language fixtures SHALL NOT be executed by qualification. | Security | Test (TC-104) |
-| FR-015-CON-3 | The implementation SHALL NOT define a second persisted verification or evidence record family. | Responsibility | Test (TC-104) |
+| FR-015-CON-2 | Generated foreign-language fixtures SHALL NOT be executed by qualification. | Security | Test |
+| FR-015-CON-3 | The implementation SHALL NOT define a second persisted verification or evidence record family. | Responsibility | Test |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-015-AC-1 | Over focused fictional cases, Rust produces the declared canonical fixtures, including exact integers beyond `i64` and `u64`. | Test (TC-100) |
-| FR-015-AC-2 | Success, unavailable, not-computed, not-applicable, failed, inconclusive, malformed, stale, tampered, and unreadable remain distinguishable; typed state labels retain stable wire spellings and untyped labels require exactly one known state. | Test (TC-102) |
-| FR-015-AC-3 | Invalid versions, provenance, mappings, fixtures, and numeric identity inputs fail without a source-byte change; every exercised semantic refusal exposes its expected typed reason without inspecting diagnostic prose. | Test (TC-103) |
-| FR-015-AC-4 | Static ownership and execution audits find no copied portable contract family, persisted evidence family, or executable foreign-language fixture. | Test (TC-104) |
+| FR-015-AC-1 | Over focused fictional cases, Rust produces the declared canonical fixtures, including exact integers beyond `i64` and `u64`. | Test |
+| FR-015-AC-2 | Success, unavailable, not-computed, not-applicable, failed, inconclusive, malformed, stale, tampered, and unreadable remain distinguishable; typed state labels retain stable wire spellings and untyped labels require exactly one known state. | Test |
+| FR-015-AC-3 | Invalid versions, provenance, mappings, fixtures, and numeric identity inputs fail without a source-byte change; every exercised semantic refusal exposes its expected typed reason without inspecting diagnostic prose. | Test |
+| FR-015-AC-4 | Static ownership and execution audits find no copied portable contract family, persisted evidence family, or executable foreign-language fixture. | Test |
 
 FR-015-AC-5, FR-015-CON-1, and FR-015-CON-4 are withdrawn. Their rows are removed and the identifiers are not reused.
 

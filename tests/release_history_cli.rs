@@ -183,7 +183,7 @@ fn first_release(repo: &Repo) -> (String, String) {
     (baseline, release)
 }
 
-#[trace("TC-500", "FR-052-AC-1")]
+#[trace("FR-052-AC-1")]
 #[test]
 fn tc_500_lists_the_records_added_in_the_range_with_their_commits_in_order() {
     let repo = Repo::new();
@@ -211,7 +211,7 @@ fn tc_500_lists_the_records_added_in_the_range_with_their_commits_in_order() {
     assert_eq!(result["records"][0]["path"], record("alpha", 1));
 }
 
-#[trace("TC-501", "FR-052-AC-2")]
+#[trace("FR-052-AC-2")]
 #[test]
 fn tc_501_skips_records_from_before_the_range_and_records_deleted_inside_it() {
     let repo = Repo::new();
@@ -226,7 +226,7 @@ fn tc_501_skips_records_from_before_the_range_and_records_deleted_inside_it() {
     assert_eq!(ids, ["kept"]);
 }
 
-#[trace("TC-502", "FR-052-AC-3")]
+#[trace("FR-052-AC-3")]
 #[test]
 fn tc_502_without_a_previous_tag_lists_every_record_present() {
     let repo = Repo::new();
@@ -242,7 +242,7 @@ fn tc_502_without_a_previous_tag_lists_every_record_present() {
     );
 }
 
-#[trace("TC-503", "FR-052-AC-4")]
+#[trace("FR-052-AC-4")]
 #[test]
 fn tc_503_a_release_commit_never_merged_still_gives_the_records_after_its_parent() {
     let repo = Repo::new();
@@ -260,7 +260,7 @@ fn tc_503_a_release_commit_never_merged_still_gives_the_records_after_its_parent
     assert_ne!(baseline, release);
 }
 
-#[trace("TC-504", "FR-052-AC-5")]
+#[trace("FR-052-AC-5")]
 #[test]
 fn tc_504_each_unusable_tag_or_commit_has_its_own_code() {
     let repo = Repo::new();
@@ -302,7 +302,7 @@ fn tc_504_each_unusable_tag_or_commit_has_its_own_code() {
     assert_ne!(unrelated_base, release);
 }
 
-#[trace("TC-505", "FR-052-AC-6")]
+#[trace("FR-052-AC-6")]
 #[test]
 fn tc_505_working_tree_edits_and_invalid_record_bytes_change_nothing() {
     let repo = Repo::new();
@@ -323,7 +323,7 @@ fn tc_505_working_tree_edits_and_invalid_record_bytes_change_nothing() {
     assert_eq!(run(&request).stdout, before);
 }
 
-#[trace("TC-506", "FR-052-AC-7")]
+#[trace("FR-052-AC-7")]
 #[test]
 fn tc_506_leaves_the_repository_unchanged_and_refuses_bad_requests_before_git() {
     let repo = Repo::new();
@@ -375,7 +375,7 @@ fn tc_506_leaves_the_repository_unchanged_and_refuses_bad_requests_before_git() 
     }
 }
 
-#[trace("TC-507", "FR-052-AC-8")]
+#[trace("FR-052-AC-8")]
 #[test]
 fn tc_507_two_runs_over_one_state_are_byte_identical() {
     let repo = Repo::new();
@@ -390,7 +390,7 @@ fn tc_507_two_runs_over_one_state_are_byte_identical() {
     assert_eq!(first.stdout, second.stdout);
 }
 
-#[trace("TC-508", "FR-052-AC-9")]
+#[trace("FR-052-AC-9")]
 #[test]
 fn tc_508_a_merged_record_gets_the_merge_commit_and_the_earliest_add_wins_whatever_the_dates() {
     let repo = Repo::new();
@@ -425,7 +425,7 @@ fn tc_508_a_merged_record_gets_the_merge_commit_and_the_earliest_add_wins_whatev
     assert_ne!(fork, merge);
 }
 
-#[trace("TC-509", "FR-052-AC-10")]
+#[trace("FR-052-AC-10")]
 #[test]
 fn tc_509_without_a_previous_tag_a_record_from_the_root_is_reported_at_the_root() {
     let repo = Repo::new();
@@ -438,7 +438,7 @@ fn tc_509_without_a_previous_tag_a_record_from_the_root_is_reported_at_the_root(
     assert_eq!(triples(&result), [triple("a", 1, &root)]);
 }
 
-#[trace("TC-510", "FR-052-AC-11")]
+#[trace("FR-052-AC-11")]
 #[test]
 fn tc_510_revisions_order_numerically_and_other_files_are_ignored() {
     let repo = Repo::new();
@@ -468,7 +468,7 @@ fn tc_510_revisions_order_numerically_and_other_files_are_ignored() {
     );
 }
 
-#[trace("TC-511", "FR-052-AC-12")]
+#[trace("FR-052-AC-12")]
 #[test]
 fn tc_511_malformed_baselines_and_records_dirs_are_refused_before_git() {
     let repo = Repo::new();
@@ -498,7 +498,7 @@ fn tc_511_malformed_baselines_and_records_dirs_are_refused_before_git() {
     }
 }
 
-#[trace("TC-512", "FR-052-AC-13")]
+#[trace("FR-052-AC-13")]
 #[test]
 fn tc_512_shallow_clones_branch_named_tags_and_non_commit_tags_are_distinct_refusals() {
     let repo = Repo::new();
@@ -550,7 +550,7 @@ fn tc_512_shallow_clones_branch_named_tags_and_non_commit_tags_are_distinct_refu
     assert_eq!(code, "release_history_repository_shallow");
 }
 
-#[trace("TC-515", "FR-052-AC-15")]
+#[trace("FR-052-AC-15")]
 #[test]
 fn tc_515_a_previous_baseline_only_reachable_through_a_merge_is_refused() {
     let repo = Repo::new();
@@ -580,7 +580,7 @@ fn tc_515_a_previous_baseline_only_reachable_through_a_merge_is_refused() {
     assert_ne!(previous_baseline, tip);
 }
 
-#[trace("TC-516", "FR-052-AC-16")]
+#[trace("FR-052-AC-16")]
 #[test]
 fn tc_516_git_failure_is_refused_and_replace_refs_and_grafts_change_nothing() {
     let not_a_repository = tempfile::tempdir().expect("directory");
@@ -607,7 +607,7 @@ fn tc_516_git_failure_is_refused_and_replace_refs_and_grafts_change_nothing() {
     assert_eq!(run(&request).stdout, before);
 }
 
-#[trace("TC-517", "FR-052-AC-17")]
+#[trace("FR-052-AC-17")]
 #[test]
 fn tc_517_a_record_path_that_cannot_be_reported_is_refused_unless_it_is_gone() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};

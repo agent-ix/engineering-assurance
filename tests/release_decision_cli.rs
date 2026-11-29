@@ -287,7 +287,7 @@ fn present_all(fixture: &Fixture, run: &str, anomalies: &str) -> Value {
 }
 
 #[test]
-#[trace("TC-450", "FR-048-AC-1")]
+#[trace("FR-048-AC-1")]
 fn tc_450_every_terminal_transition_is_hitl_and_an_automatic_override_fails_closed() {
     let bytes = fs::read(skill_root().join("workflows/release-decision/def.yaml"))
         .expect("the canonical definition must exist");
@@ -336,7 +336,7 @@ fn tc_450_every_terminal_transition_is_hitl_and_an_automatic_override_fails_clos
 }
 
 #[test]
-#[trace("TC-451", "FR-048-AC-2")]
+#[trace("FR-048-AC-2")]
 fn tc_451_with_no_owner_choice_the_run_stays_at_the_gate_with_no_document_and_no_tag() {
     let fixture = fixture();
     let refs_before = refs(&fixture);
@@ -357,7 +357,7 @@ fn tc_451_with_no_owner_choice_the_run_stays_at_the_gate_with_no_document_and_no
 }
 
 #[test]
-#[trace("TC-452", "FR-048-AC-3")]
+#[trace("FR-048-AC-3")]
 fn tc_452_the_presentation_shows_each_source_as_data_or_not_provided() {
     let fixture = fixture();
     let (absent_path, absent_commit) = absent_item_baseline(&fixture);
@@ -437,7 +437,7 @@ fn tc_452_the_presentation_shows_each_source_as_data_or_not_provided() {
 }
 
 #[test]
-#[trace("TC-453", "FR-048-AC-4")]
+#[trace("FR-048-AC-4")]
 fn tc_453_a_release_names_each_unresolved_anomaly_or_writes_no_document() {
     let fixture = fixture();
     present_all(&fixture, "run-anom", ANOMALIES);
@@ -470,7 +470,7 @@ fn tc_453_a_release_names_each_unresolved_anomaly_or_writes_no_document() {
 }
 
 #[test]
-#[trace("TC-454", "FR-048-AC-5")]
+#[trace("FR-048-AC-5")]
 fn tc_454_a_reject_retains_the_rejection_and_writes_no_document_and_no_tag() {
     let fixture = fixture();
     present_all(&fixture, "run-reject", ANOMALIES);
@@ -486,7 +486,7 @@ fn tc_454_a_reject_retains_the_rejection_and_writes_no_document_and_no_tag() {
 }
 
 #[test]
-#[trace("TC-455", "FR-048-AC-6", "FR-051-AC-7")]
+#[trace("FR-048-AC-6", "FR-051-AC-7")]
 fn tc_455_a_release_emits_one_terminal_event_and_runs_no_git_write() {
     let fixture = fixture();
     present_all(&fixture, "run-event", r#"{"anomalies":[]}"#);
@@ -519,7 +519,7 @@ fn tc_455_a_release_emits_one_terminal_event_and_runs_no_git_write() {
 }
 
 #[test]
-#[trace("TC-456", "FR-048-AC-7")]
+#[trace("FR-048-AC-7")]
 fn tc_456_no_evidence_state_an_empty_list_or_a_failed_read_produces_a_release() {
     let fixture = fixture();
     let all_bound = fixture.input(
@@ -546,7 +546,7 @@ fn tc_456_no_evidence_state_an_empty_list_or_a_failed_read_produces_a_release() 
 }
 
 #[test]
-#[trace("TC-457", "FR-048-AC-8")]
+#[trace("FR-048-AC-8")]
 fn tc_457_a_reused_run_id_is_refused_unchanged_and_an_interrupted_run_resumes() {
     let fixture = fixture();
     present_all(&fixture, "run-id", ANOMALIES);
@@ -589,7 +589,7 @@ fn tc_457_a_reused_run_id_is_refused_unchanged_and_an_interrupted_run_resumes() 
 }
 
 #[test]
-#[trace("TC-458", "FR-048-AC-9")]
+#[trace("FR-048-AC-9")]
 fn tc_458_an_unknown_accepted_id_or_an_unreadable_input_stops_before_the_gate() {
     let fixture = fixture();
     present_all(&fixture, "run-unknown", ANOMALIES);
@@ -642,7 +642,7 @@ fn commit_release(fixture: &Fixture, release: &Value, snapshot: &str) -> String 
 }
 
 #[test]
-#[trace("TC-459", "FR-048-AC-10")]
+#[trace("FR-048-AC-10")]
 fn tc_459_the_emitted_record_and_message_yield_released_after_the_owner_commits_and_signs() {
     let fixture = fixture();
     let mut request = present_request(&fixture, "run-e2e");
@@ -706,7 +706,7 @@ fn tc_459_the_emitted_record_and_message_yield_released_after_the_owner_commits_
 }
 
 #[test]
-#[trace("TC-460", "FR-048-AC-11")]
+#[trace("FR-048-AC-11")]
 fn tc_460_a_snapshot_path_at_the_baseline_or_breaking_the_path_rules_is_refused() {
     let fixture = fixture();
     for (index, path) in [BASELINE_PATH, "spec/a.md", "spec"].into_iter().enumerate() {
@@ -743,7 +743,7 @@ fn tc_460_a_snapshot_path_at_the_baseline_or_breaking_the_path_rules_is_refused(
 }
 
 #[test]
-#[trace("TC-461", "FR-048-AC-12")]
+#[trace("FR-048-AC-12")]
 fn tc_461_a_supplied_snapshot_is_shown_verbatim_with_its_path_and_an_unsupplied_one_is_not_provided()
  {
     let fixture = fixture();
@@ -760,7 +760,7 @@ fn tc_461_a_supplied_snapshot_is_shown_verbatim_with_its_path_and_an_unsupplied_
 }
 
 #[test]
-#[trace("TC-462", "FR-048-AC-13")]
+#[trace("FR-048-AC-13")]
 fn tc_462_the_choice_cannot_change_after_the_gate_is_acknowledged() {
     let fixture = fixture();
     present_all(&fixture, "run-fixed", ANOMALIES);
@@ -784,7 +784,7 @@ fn tc_462_the_choice_cannot_change_after_the_gate_is_acknowledged() {
 }
 
 #[test]
-#[trace("TC-463", "FR-048-AC-14")]
+#[trace("FR-048-AC-14")]
 fn tc_463_the_generic_workflow_host_cannot_reach_released_without_a_presentation() {
     let fixture = fixture();
     let binding = json!({
@@ -852,7 +852,7 @@ fn nested_evidence(count: usize, depth: usize) -> String {
 }
 
 #[test]
-#[trace("TC-464", "FR-048-AC-15")]
+#[trace("FR-048-AC-15")]
 fn tc_464_the_printed_presentation_is_bounded_so_no_input_can_wedge_a_run() {
     let fixture = fixture();
     // 700 KiB of U+0001 is within the file limit and 4.2 MiB once escaped.
@@ -893,7 +893,7 @@ fn tc_464_the_printed_presentation_is_bounded_so_no_input_can_wedge_a_run() {
 }
 
 #[test]
-#[trace("TC-465", "FR-048-AC-15")]
+#[trace("FR-048-AC-15")]
 fn tc_465_a_fifo_or_non_utf8_input_is_unreadable_and_never_hangs() {
     let fixture = fixture();
     let fifo = fixture.root().join("fifo.json");
@@ -923,7 +923,7 @@ fn tc_465_a_fifo_or_non_utf8_input_is_unreadable_and_never_hangs() {
 }
 
 #[test]
-#[trace("TC-466", "FR-048-AC-15")]
+#[trace("FR-048-AC-15")]
 fn tc_466_deciding_an_unknown_run_makes_no_run() {
     let fixture = fixture();
     let before = tree_snapshot(&fixture.state());
@@ -937,7 +937,7 @@ fn tc_466_deciding_an_unknown_run_makes_no_run() {
 }
 
 #[test]
-#[trace("TC-467", "FR-048-AC-16")]
+#[trace("FR-048-AC-16")]
 fn tc_467_a_record_path_at_the_baseline_or_an_absent_baseline_item_refuses_the_release() {
     let fixture = fixture();
     let mut request = present_request(&fixture, "run-record");
@@ -974,7 +974,7 @@ fn tc_467_a_record_path_at_the_baseline_or_an_absent_baseline_item_refuses_the_r
 }
 
 #[test]
-#[trace("TC-468", "FR-048-AC-8")]
+#[trace("FR-048-AC-8")]
 fn tc_468_an_interrupted_run_resumes_from_evidence_ready() {
     let fixture = fixture();
     let mut failed = present_request(&fixture, "run-mid");
@@ -1020,7 +1020,7 @@ fn tc_468_an_interrupted_run_resumes_from_evidence_ready() {
 }
 
 #[test]
-#[trace("TC-469", "FR-048-AC-17")]
+#[trace("FR-048-AC-17")]
 fn tc_469_an_unreadable_anomaly_document_is_shown_and_must_be_named_as_accepted() {
     let fixture = fixture();
     let report = r#"{"anomalies":[],"unreadable":[{"path":"spec/anomalies/AN-9.md","code":"anomaly.no-record"}]}"#;
@@ -1057,7 +1057,7 @@ fn presented_with_anomalies(fixture: &Fixture, run: &str) {
 }
 
 #[test]
-#[trace("TC-471", "FR-048-AC-14")]
+#[trace("FR-048-AC-14")]
 fn tc_471_the_generic_host_cannot_release_a_presented_run_without_a_stored_outcome() {
     let fixture = fixture();
     presented_with_anomalies(&fixture, "run-generic-presented");
@@ -1108,7 +1108,7 @@ fn tc_471_the_generic_host_cannot_release_a_presented_run_without_a_stored_outco
 }
 
 #[test]
-#[trace("TC-472", "FR-048-AC-13")]
+#[trace("FR-048-AC-13")]
 fn tc_472_a_refused_release_on_a_rejected_run_changes_no_state() {
     let fixture = fixture();
     presented_with_anomalies(&fixture, "run-rejected");
@@ -1123,7 +1123,7 @@ fn tc_472_a_refused_release_on_a_rejected_run_changes_no_state() {
 }
 
 #[test]
-#[trace("TC-473", "FR-048-AC-13")]
+#[trace("FR-048-AC-13")]
 fn tc_473_the_outcome_is_fixed_once_the_gate_is_acknowledged_even_before_the_terminal_advance() {
     let fixture = fixture();
     present_all(&fixture, "run-interrupted", r#"{"anomalies":[]}"#);
@@ -1212,7 +1212,7 @@ fn present_with_risk(fixture: &Fixture, run: &str, evaluation: &str, review: &st
 }
 
 #[test]
-#[trace("TC-1185", "FR-048-AC-18")]
+#[trace("FR-048-AC-18")]
 fn the_presentation_shows_the_risk_files_verbatim_or_not_provided() {
     let fixture = fixture();
     let evaluation = evaluation_document("accepted");
@@ -1243,7 +1243,7 @@ fn the_presentation_shows_the_risk_files_verbatim_or_not_provided() {
 }
 
 #[test]
-#[trace("TC-1185", "FR-048-AC-19")]
+#[trace("FR-048-AC-19")]
 fn the_release_choice_does_not_depend_on_what_the_risk_files_say() {
     let fixture = fixture();
     let cases = [
@@ -1310,7 +1310,7 @@ fn keys(value: &Value) -> Vec<&str> {
 }
 
 #[test]
-#[trace("TC-1185", "FR-048-AC-18")]
+#[trace("FR-048-AC-18")]
 fn risk_documents_saved_with_crlf_line_ends_are_accepted_by_their_type() {
     let fixture = fixture();
     let crlf = |text: String| text.replace('\n', "\r\n");
@@ -1327,7 +1327,7 @@ fn risk_documents_saved_with_crlf_line_ends_are_accepted_by_their_type() {
 }
 
 #[test]
-#[trace("TC-1185", "FR-048-AC-20")]
+#[trace("FR-048-AC-20")]
 fn a_risk_file_of_the_wrong_shape_is_unreadable_and_stops_before_the_gate() {
     let fixture = fixture();
     let cases = [

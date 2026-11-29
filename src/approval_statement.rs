@@ -25,7 +25,7 @@ use crate::{
 };
 
 pub(crate) const APPROVAL_PREDICATE_TYPE: &str =
-    concat!("https:", "//schemas.agent-ix.ai/attestation/approval/v1");
+    "https://schemas.agent-ix.ai/attestation/approval/v1";
 
 pub use crate::record_sink::sink::{
     ApprovalStatementLookup, ApprovalStatementPublishOutcome, ApprovalStatementReadError,
@@ -201,6 +201,10 @@ pub(crate) fn approval_from_statement(
                     .digest
                     .get("gitCommit")
                     .is_some_and(|commit| commit == lookup.merged_commit)
+                && subject
+                    .digest
+                    .get("sha256")
+                    .is_some_and(|digest| digest == lookup.merged_commit_sha256)
         }
         _ => false,
     };
@@ -317,6 +321,8 @@ fn first_unverifiable_reason(statuses: &[StatementStatus]) -> Option<ApprovalSta
 
 #[cfg(test)]
 mod tests {
+    use crate::identifiers::GITHUB_ACTIONS_ISSUER;
+    const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use std::{cell::RefCell, collections::BTreeSet};
 
     use ix_trace_rs::trace;
@@ -332,6 +338,7 @@ mod tests {
         repository: "fictional/project",
         merged_pull_request: "fictional/project#12",
         merged_commit: "merge-commit",
+        merged_commit_sha256: MERGED_SHA256,
     };
 
     struct Stored {
@@ -409,7 +416,7 @@ mod tests {
             repository: "fictional/project".to_owned(),
             workflow_path: ".github/workflows/statement-writer.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
-            issuer: concat!("https:", "//token.actions.githubusercontent.com").to_owned(),
+            issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         }
     }
@@ -451,7 +458,10 @@ mod tests {
             "_type": crate::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{
                 "name": LOOKUP.repository,
-                "digest": {"gitCommit": LOOKUP.merged_commit}
+                "digest": {
+                    "gitCommit": LOOKUP.merged_commit,
+                    "sha256": LOOKUP.merged_commit_sha256
+                }
             }],
             "predicateType": APPROVAL_PREDICATE_TYPE,
             "predicate": {
@@ -568,7 +578,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-960", "FR-064-AC-1", "FR-064-AC-10")]
+    #[trace("FR-064-AC-1", "FR-064-AC-10")]
     #[test]
     fn verified_statements_satisfy_roles_and_untrusted_statement_names_its_role() {
         let entries = three_role_statements("verified");
@@ -624,7 +634,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-961", "FR-062-AC-4")]
+    #[trace("FR-062-AC-4")]
     #[test]
     fn a_statement_naming_a_listed_agent_is_not_counted_for_a_role() {
         let mut policy = role_policy();
@@ -664,7 +674,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-962", "FR-061-AC-9")]
+    #[trace("FR-061-AC-9")]
     #[test]
     fn verified_statement_and_review_approvals_produce_the_same_role_verdict() {
         let policy = role_policy();
@@ -714,7 +724,7 @@ mod tests {
         assert_eq!(review_verdict.status, approval_gate::GateStatus::Satisfied);
     }
 
-    #[trace("TC-954", "FR-064-AC-16", "FR-064-AC-20")]
+    #[trace("FR-064-AC-16", "FR-064-AC-20")]
     #[test]
     fn exact_lookup_verifies_every_match_and_counts_only_verified_approvals() {
         let verified_statement = statement("1", "verified-bundle");
@@ -792,7 +802,7 @@ mod tests {
         assert_eq!(result.role_verdict.assignments[0].individual, "alice");
     }
 
-    #[trace("TC-955", "FR-064-AC-17", "FR-064-AC-7", "FR-064-AC-11")]
+    #[trace("FR-064-AC-17", "FR-064-AC-7", "FR-064-AC-11")]
     #[test]
     fn no_exact_retained_match_is_unverifiable_and_does_not_satisfy_a_role() {
         let reader = reader_for(vec![(
@@ -824,7 +834,7 @@ mod tests {
         assert!(verifier.calls.borrow().is_empty());
     }
 
-    #[trace("TC-956", "FR-064-AC-18", "FR-064-AC-7")]
+    #[trace("FR-064-AC-18", "FR-064-AC-7")]
     #[test]
     fn private_store_read_failure_is_unverifiable() {
         let reader = FixtureReader {
@@ -851,7 +861,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-957", "FR-064-AC-12", "FR-064-AC-19")]
+    #[trace("FR-064-AC-12", "FR-064-AC-19")]
     #[test]
     fn retained_publish_refusal_is_not_verified_or_counted() {
         let mut refused = statement("1", "must-not-verify");
@@ -876,7 +886,7 @@ mod tests {
         assert!(verifier.calls.borrow().is_empty());
     }
 
-    #[trace("TC-601", "FR-064-AC-11")]
+    #[trace("FR-064-AC-11")]
     #[test]
     fn public_store_statements_verify_while_none_sink_is_unverifiable() {
         let policy = role_policy();
@@ -928,7 +938,7 @@ mod tests {
         assert_eq!(review_verdict.status, approval_gate::GateStatus::Satisfied);
     }
 
-    #[trace("TC-958", "FR-064-AC-20")]
+    #[trace("FR-064-AC-20")]
     #[test]
     fn aggregate_uses_fixed_status_and_unverifiable_reason_precedence() {
         let statuses = [
@@ -960,7 +970,32 @@ mod tests {
         );
     }
 
-    #[trace("TC-964", "FR-058-AC-1")]
+    #[trace("FR-064-AC-1")]
+    #[test]
+    fn a_subject_needs_both_the_commit_id_and_the_commit_object_digest() {
+        let original: Value =
+            serde_json::from_slice(&statement("1", "both-digests").statement_bytes)
+                .expect("fixture parses");
+        let judge = |payload: &Value| {
+            approval_from_statement(
+                &serde_json::to_vec(payload).expect("fixture serializes"),
+                LOOKUP,
+            )
+            .map(drop)
+        };
+        assert_eq!(judge(&original), Ok(()));
+        for digest in [
+            json!({"gitCommit": LOOKUP.merged_commit}),
+            json!({"sha256": LOOKUP.merged_commit_sha256}),
+            json!({"gitCommit": LOOKUP.merged_commit, "sha256": "0".repeat(64)}),
+        ] {
+            let mut payload = original.clone();
+            payload["subject"][0]["digest"] = digest;
+            assert_eq!(judge(&payload), Err(VerificationFailure::WrongSubject));
+        }
+    }
+
+    #[trace("FR-058-AC-1")]
     #[test]
     fn an_approval_with_an_additional_subject_is_rejected() {
         let mut payload: Value =
@@ -1001,16 +1036,15 @@ mod tests {
         );
     }
 
-    #[trace("TC-963", "FR-064-AC-6")]
+    #[trace("FR-064-AC-6")]
     #[test]
     fn an_untrusted_signer_is_rejected_even_when_approver_names_a_workflow() {
         let mut payload: Value =
             serde_json::from_slice(&statement("1", "workflow-approver").statement_bytes)
                 .expect("fixture parses");
-        payload["predicate"]["approver"] = json!(concat!(
-            "https:",
-            "//github.com/fictional/project/.github/workflows/statement-writer.yml@refs/heads/main"
-        ));
+        payload["predicate"]["approver"] = json!(
+            "https://github.com/fictional/project/.github/workflows/statement-writer.yml@refs/heads/main"
+        );
         let bytes = serde_json::to_vec(&payload).expect("changed fixture serializes");
         let retained = RetainedApprovalStatement {
             statement_bytes: bytes.clone(),
@@ -1043,7 +1077,7 @@ mod tests {
         );
     }
 
-    #[trace("TC-959", "FR-058-AC-2", "FR-064-AC-5")]
+    #[trace("FR-058-AC-2", "FR-064-AC-5")]
     #[test]
     fn a_signed_approval_with_an_open_or_wrong_predicate_is_rejected() {
         for predicate in [
@@ -1076,10 +1110,8 @@ mod tests {
                     .expect("fixture parses");
             payload["predicate"] = predicate;
             if payload["predicate"]["unexpected"].is_null() {
-                payload["predicateType"] = json!(concat!(
-                    "https:",
-                    "//schemas.agent-ix.ai/attestation/not-approval/v1"
-                ));
+                payload["predicateType"] =
+                    json!("https://schemas.agent-ix.ai/attestation/not-approval/v1");
             }
             let bytes = serde_json::to_vec(&payload).expect("changed fixture serializes");
             let reader = reader_for(vec![(

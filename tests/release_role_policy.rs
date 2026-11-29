@@ -76,7 +76,7 @@ fn account_types(policy: &RolePolicy) -> BTreeMap<AccountRef, AccountType> {
 }
 
 #[test]
-#[trace("TC-947", "FR-061-AC-3")]
+#[trace("FR-061-AC-3")]
 fn a_single_required_role_can_be_covered_by_one_person() {
     let policy = policy(&[("release_owner", &["one"])]);
     let result = evaluate(
@@ -90,7 +90,7 @@ fn a_single_required_role_can_be_covered_by_one_person() {
 }
 
 #[test]
-#[trace("TC-948", "FR-061-AC-2")]
+#[trace("FR-061-AC-2")]
 fn one_individual_cannot_cover_two_roles_and_order_does_not_matter() {
     let mut policy = policy(&[("developer", &["one"]), ("engineer", &["one"])]);
     policy
@@ -118,7 +118,7 @@ fn one_individual_cannot_cover_two_roles_and_order_does_not_matter() {
 }
 
 #[test]
-#[trace("TC-949", "FR-061-AC-5")]
+#[trace("FR-061-AC-5")]
 fn invalid_policy_is_rejected_with_stable_code() {
     let unknown = json!({
         "protocol": POLICY_PROTOCOL,
@@ -184,7 +184,7 @@ fn invalid_policy_is_rejected_with_stable_code() {
 }
 
 #[test]
-#[trace("TC-950", "FR-061-AC-6")]
+#[trace("FR-061-AC-6")]
 fn generated_two_by_two_graphs_match_exhaustive_search() {
     let names = ["one", "two"];
     let role_names = ["a", "b"];
@@ -233,7 +233,7 @@ fn generated_two_by_two_graphs_match_exhaustive_search() {
 }
 
 #[test]
-#[trace("TC-951", "FR-061-AC-7", "FR-061-AC-8")]
+#[trace("FR-061-AC-7", "FR-061-AC-8")]
 fn account_identity_and_role_eligibility_are_respected() {
     let mut policy = policy(&[("developer", &["one"]), ("engineer", &["one", "two"])]);
     policy.individuals.get_mut("one").unwrap().push(AccountRef {
@@ -274,7 +274,7 @@ fn account_identity_and_role_eligibility_are_respected() {
 }
 
 #[test]
-#[trace("TC-952", "FR-061-AC-10")]
+#[trace("FR-061-AC-10")]
 fn matching_reassigns_earlier_role_to_find_full_coverage() {
     let mut policy = policy(&[("a", &["x", "y"]), ("b", &["x"])]);
     policy
@@ -304,7 +304,7 @@ fn matching_reassigns_earlier_role_to_find_full_coverage() {
 }
 
 #[test]
-#[trace("TC-953", "FR-061-AC-11", "FR-061-AC-12")]
+#[trace("FR-061-AC-11", "FR-061-AC-12")]
 fn missing_role_is_the_smallest_maximum_matching_complement() {
     let ac11_policy = policy(&[("a", &["x", "y"]), ("b", &["x"]), ("c", &["x"])]);
     let ac11_result = evaluate(

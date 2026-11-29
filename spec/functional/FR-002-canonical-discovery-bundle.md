@@ -44,11 +44,11 @@ definitions.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-002-AC-1 | Repository inspection finds one canonical `assurance-onboarding` skill file. | Test (TC-009) |
-| FR-002-AC-2 | Each of the four supported host surfaces resolves that same canonical skill. | Test (TC-010) |
-| FR-002-AC-3 | Canonical workflow discovery returns exactly the six promoted workflow names. | Test (TC-011) |
-| FR-002-AC-4 | Duplicated behavioral instructions in a host manifest fail the thin-manifest contract test. | Test (TC-012) |
-| FR-002-AC-5 | A missing or out-of-bundle canonical target fails discovery. | Test (TC-013) |
+| FR-002-AC-1 | Repository inspection finds one canonical `assurance-onboarding` skill file. | Test |
+| FR-002-AC-2 | Each of the four supported host surfaces resolves that same canonical skill. | Test |
+| FR-002-AC-3 | Canonical workflow discovery returns exactly the six promoted workflow names. | Test |
+| FR-002-AC-4 | Duplicated behavioral instructions in a host manifest fail the thin-manifest contract test. | Test |
+| FR-002-AC-5 | A missing or out-of-bundle canonical target fails discovery. | Test |
 
 ## Dependencies
 

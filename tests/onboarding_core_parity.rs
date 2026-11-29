@@ -59,7 +59,7 @@ fn rust_plan(request: &Value, inventory: &Value) -> Value {
     value
 }
 
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4")]
+#[trace("FR-016-AC-1", "FR-016-CON-4")]
 #[test]
 fn tc_105_recommendation_states_are_explicit_native_contracts() {
     let mut invalid = empty_inventory();
@@ -163,7 +163,7 @@ fn tc_105_recommendation_states_are_explicit_native_contracts() {
     }
 }
 
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4")]
+#[trace("FR-016-AC-1", "FR-016-CON-4")]
 #[test]
 fn tc_105_rendered_skeletons_preserve_frontmatter_and_body_semantics() {
     for replacements in [
@@ -251,7 +251,7 @@ fn rendered_parts(rendered: &str) -> (yaml_serde::Value, &str) {
     (frontmatter, &remainder[boundary + 5..])
 }
 
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4")]
+#[trace("FR-016-AC-1", "FR-016-CON-4")]
 #[test]
 fn tc_105_frontmatter_type_matches_yaml_boundary_cases() {
     let shared_cases = [
@@ -288,7 +288,7 @@ fn tc_105_frontmatter_type_matches_yaml_boundary_cases() {
     }
 }
 
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4")]
+#[trace("FR-016-AC-1", "FR-016-CON-4")]
 #[test]
 fn tc_105_request_and_frontmatter_failures_are_typed() {
     let unsupported = request(&json!({"requested_artifact": "UnknownArtifact"}));
@@ -306,7 +306,7 @@ fn tc_105_request_and_frontmatter_failures_are_typed() {
     assert_eq!(error.code(), "onboarding_publication_failed");
 }
 
-#[trace("TC-105", "FR-016-AC-1", "FR-016-CON-4")]
+#[trace("FR-016-AC-1", "FR-016-CON-4")]
 #[test]
 fn tc_105_reusable_onboarding_core_has_no_host_capability() {
     let library = include_str!("../src/lib.rs");

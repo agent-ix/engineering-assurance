@@ -623,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-129", "FR-017-AC-1", "FR-017-CON-1", "FR-017-CON-3")]
+    #[trace("FR-017-AC-1", "FR-017-CON-1", "FR-017-CON-3")]
     fn tc_129_admits_retained_transcripts_beneath_the_workspace_root() {
         let (repository, workspace, _, _) = fixture(None);
         let artifact = execute_fixture(
@@ -654,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-129", "FR-017-AC-1", "FR-017-CON-3")]
+    #[trace("FR-017-AC-1", "FR-017-CON-3")]
     fn tc_129_withholds_missing_linked_and_non_regular_transcripts() {
         let (repository, workspace, _, transcript) = fixture(Some("model-a"));
         fs::remove_file(&transcript).expect("transcript must be removable");
@@ -703,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-129", "FR-017-AC-1", "FR-017-CON-3")]
+    #[trace("FR-017-AC-1", "FR-017-CON-3")]
     fn tc_129_rejects_report_and_workspace_link_or_escape_paths() {
         let (repository, workspace, report_path, _) = fixture(Some("model-a"));
         let escaped = execute_fixture(&repository, &workspace, &[PathBuf::from("../outside.json")]);
@@ -757,7 +757,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-129", "FR-017-AC-1", "FR-017-CON-3")]
+    #[trace("FR-017-AC-1", "FR-017-CON-3")]
     fn tc_129_bounds_collection_and_transcript_bytes_before_allocation() {
         let (repository, workspace, _, transcript) = fixture(Some("model-a"));
         let exact_paths = vec![PathBuf::from("reports/claude.json"); MAX_REPORT_COLLECTION];
@@ -812,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-129", "FR-017-AC-1", "FR-017-CON-3")]
+    #[trace("FR-017-AC-1", "FR-017-CON-3")]
     fn tc_129_orders_equivalent_collections_and_rejects_model_drift() {
         let (repository, workspace, report_path, _) = fixture(Some("model-a"));
         let second_path = repository.path().join("reports/second.json");
@@ -863,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-129", "FR-017-AC-1", "FR-017-CON-3")]
+    #[trace("FR-017-AC-1", "FR-017-CON-3")]
     fn tc_129_writes_inside_the_repository_without_following_output_links() {
         let (repository, workspace, _, _) = fixture(Some("model-a"));
         let artifact = execute_fixture(

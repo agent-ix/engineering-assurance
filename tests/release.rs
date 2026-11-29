@@ -77,13 +77,7 @@ fn all_facts() -> Vec<Facts> {
 }
 
 #[test]
-#[trace(
-    "TC-415",
-    "FR-047-AC-12",
-    "FR-047-CON-1",
-    "NFR-007-M-1",
-    "NFR-007-AC-1"
-)]
+#[trace("FR-047-AC-12", "FR-047-CON-1", "NFR-007-M-1", "NFR-007-AC-1")]
 fn tc_415_released_is_returned_for_exactly_one_combination_of_the_facts() {
     let released: Vec<Facts> = all_facts()
         .into_iter()
@@ -111,7 +105,7 @@ fn tc_415_released_is_returned_for_exactly_one_combination_of_the_facts() {
 }
 
 #[test]
-#[trace("TC-419", "FR-047-AC-12", "FR-047-CON-1")]
+#[trace("FR-047-AC-12", "FR-047-CON-1")]
 fn tc_419_a_status_other_than_approved_is_always_listed_and_never_released() {
     for facts in all_facts() {
         let found = reasons(&facts);
@@ -124,7 +118,7 @@ fn tc_419_a_status_other_than_approved_is_always_listed_and_never_released() {
 }
 
 #[test]
-#[trace("TC-416", "FR-047-AC-10")]
+#[trace("FR-047-AC-10")]
 fn tc_416_path_rules_refuse_every_unsafe_spelling() {
     for good in [
         "a",
@@ -145,7 +139,7 @@ fn tc_416_path_rules_refuse_every_unsafe_spelling() {
 }
 
 #[test]
-#[trace("TC-417", "FR-047-AC-7")]
+#[trace("FR-047-AC-7")]
 fn tc_417_frontmatter_is_the_block_between_the_first_two_fences() {
     assert_eq!(frontmatter("---\na: 1\n---\nbody\n"), Some("a: 1\n"));
     assert_eq!(frontmatter("---\r\na: 1\r\n---\r\n"), Some("a: 1\r\n"));
@@ -156,7 +150,7 @@ fn tc_417_frontmatter_is_the_block_between_the_first_two_fences() {
 }
 
 #[test]
-#[trace("TC-418", "FR-047-AC-5", "FR-047-AC-6")]
+#[trace("FR-047-AC-5", "FR-047-AC-6")]
 fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
     let passing = Facts {
         approval: ApprovalStatus::Approved,

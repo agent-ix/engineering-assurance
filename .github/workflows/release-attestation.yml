@@ -7,6 +7,7 @@ on:
         required: true
         type: string
       ea_tooling_tag:
+        description: The Engineering Assurance release tag; call this workflow at the same tag.
         required: true
         type: string
       quoin_tooling_tag:
@@ -40,13 +41,16 @@ jobs:
       contents: read
     outputs:
       attestation_inputs_artifact: ${{ steps.attestation-artifact-name.outputs.name }}
+      release_commit: ${{ steps.roles.outputs.commit }}
+      release_status: ${{ steps.release-verify.outputs.status }}
+      role_status: ${{ steps.roles.outputs.status }}
     steps:
       - name: Generate an unpredictable handoff artifact name
         id: attestation-artifact-name
         shell: bash
         run: |
           set -euo pipefail
-          printf 'name=verified-release-inputs-%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" >> "$GITHUB_OUTPUT"
+          printf 'name=verified-release-inputs-%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
 
       - name: Check the triggering release tag
         shell: bash
@@ -127,6 +131,7 @@ jobs:
           chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
 
       - name: Verify the signed release tag against protected policy
+        id: release-verify
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -154,6 +159,7 @@ jobs:
             echo "::error::release_verify_status=$status"
             exit 1
           fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
 
       - name: Prepare an isolated Quoin tool directory
         shell: bash
@@ -163,7 +169,7 @@ jobs:
         working-directory: ${{ runner.temp }}/quoin-tooling
         shell: bash
         env:
-          NPMJS_REGISTRY: "\u0068ttps:\u002f\u002fregistry.npmjs.org"
+          NPMJS_REGISTRY: "https://registry.npmjs.org"
           NPM_CONFIG_USERCONFIG: /dev/null
           QUOIN_TOOLING_TAG: ${{ inputs.quoin_tooling_tag }}
         run: |
@@ -188,34 +194,15 @@ jobs:
         run: |
           set -euo pipefail
           subject_path="$RUNNER_TEMP/release-artifact-subject.json"
-          python3 - "$subject_path" <<'PY'
-          import hashlib
-          import json
-          import os
-          import sys
-          from pathlib import Path
-
-          root = Path(os.environ["RELEASE_ARTIFACTS_DIR"])
-          subjects = []
-          for path in sorted(root.rglob("*")):
-              if path.is_symlink():
-                  raise SystemExit("release_artifact_subject_invalid")
-              if not path.is_file():
-                  continue
-              digest = hashlib.sha256()
-              with path.open("rb") as artifact:
-                  for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
-                      digest.update(chunk)
-              subjects.append({
-                  "name": path.relative_to(root).as_posix(),
-                  "digest": {"sha256": digest.hexdigest()},
-              })
-          if not subjects:
-              raise SystemExit("release_artifact_subject_invalid")
-          Path(sys.argv[1]).write_text(
-              json.dumps(subjects, separators=(",", ":")), encoding="utf-8"
-          )
-          PY
+          subject_request="$(jq -n \
+            --arg directory "$RELEASE_ARTIFACTS_DIR" \
+            --arg output_path "$subject_path" \
+            '{protocol:"engineering-assurance.artifact-subjects-request/v1",directory:$directory,output_path:$output_path}')"
+          subject_result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" artifact-subjects --request "$subject_request")"
+          if [[ "$(jq -r '.status // "unknown"' <<<"$subject_result")" != "written" ]]; then
+            echo "::error::release_artifact_subject_invalid"
+            exit 1
+          fi
 
           error_path="$RUNNER_TEMP/quoin-test-result.stderr"
           release_commit="$(git -C source rev-parse --verify "refs/tags/${INPUT_TAG}^{commit}")"
@@ -257,37 +244,97 @@ jobs:
             exit "$quoin_status"
           fi
 
-          if ! python3 - "$TEST_RESULT_OUTPUT" "$subject_path" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          try:
-              result = json.loads(Path(sys.argv[1]).read_bytes())
-              expected_subject = json.loads(Path(sys.argv[2]).read_bytes())
-          except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-              raise SystemExit(1)
-
-          statement_type = "https:" + "//in-toto.io/Statement/v1"
-          predicate_type = "https:" + "//in-toto.io/attestation/test-result/v0.1"
-          valid = (
-              isinstance(result, dict)
-              and result.get("_type") == statement_type
-              and result.get("predicateType") == predicate_type
-              and result.get("subject") == expected_subject
-              and isinstance(result.get("predicate"), dict)
-          )
-          raise SystemExit(0 if valid else 1)
-          PY
-          then
+          if ! jq -n -e \
+            --slurpfile result "$TEST_RESULT_OUTPUT" \
+            --slurpfile subject "$subject_path" \
+            '($result | length) == 1 and ($result[0]
+              | ._type == "https://in-toto.io/Statement/v1"
+              and .predicateType == "https://in-toto.io/attestation/test-result/v0.1"
+              and .subject == $subject[0]
+              and (.predicate | type) == "object")' > /dev/null; then
             echo "::error::test_result_export_invalid"
             exit 1
           fi
 
           mkdir -p attestation-inputs
-          cp -- "$TEST_RESULT_OUTPUT" attestation-inputs/test-result.json
+          jq -c .predicate "$TEST_RESULT_OUTPUT" > attestation-inputs/test-result.json
+
+      - name: Install Syft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/syft"
+          gh release download v1.57.1 \
+            --repo anchore/syft \
+            --pattern syft_1.57.1_linux_amd64.tar.gz \
+            --pattern syft_1.57.1_checksums.txt \
+            --pattern syft_1.57.1_checksums.txt.sigstore.json \
+            --dir "$RUNNER_TEMP/syft"
+          request="$(jq -n \
+            --arg file_path "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt" \
+            --arg bundle_path "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt.sigstore.json" \
+            '{protocol:"engineering-assurance.blob-signature-verify-request/v1",file_path:$file_path,bundle_path:$bundle_path,repository:"anchore/syft",workflow_path:".github/workflows/release.yaml",ref:"refs/heads/main"}')"
+          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" blob-signature-verify --request "$request")"
+          if [[ "$(jq -r '.status // "unknown"' <<<"$result")" != "verified" ]]; then
+            echo "::error::syft_checksums_unverified"
+            exit 1
+          fi
+          (cd "$RUNNER_TEMP/syft" &&
+            awk '$2 == "syft_1.57.1_linux_amd64.tar.gz"' syft_1.57.1_checksums.txt |
+              sha256sum --check --strict --status)
+          tar -xzf "$RUNNER_TEMP/syft/syft_1.57.1_linux_amd64.tar.gz" -C "$RUNNER_TEMP/syft" syft
+
+      - name: Generate the Syft CycloneDX SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/syft-root"
+          mkdir -p "$root/out/home" "$root/out/xdg" "$root/out/tmp"
+          : > "$root/out/empty-config.yaml"
+          cp -R release-artifacts "$root/scan"
+          request="$(jq -n \
+            --arg executable "$RUNNER_TEMP/syft/syft" \
+            --arg root "$(realpath "$root")" \
+            '{
+              protocol: "engineering-assurance.producer-execution-request/v1",
+              producer: {name: "syft", version: "1.57.1", executable: $executable},
+              caller: {kind: "engineering-assurance.sbom-generation", version: "1"},
+              procedure: "direct",
+              capabilityRoot: $root,
+              arguments: (["scan", "dir:scan", "-o", "cyclonedx-json=out/sbom.cdx.json", "-q", "--config", "out/empty-config.yaml"] | map({kind: "literal", value: .})),
+              environment: {
+                SYFT_CHECK_FOR_APP_UPDATE: "false",
+                SYFT_CACHE_DIR: ($root + "/out/cache"),
+                SYFT_FILE_METADATA_SELECTION: "none",
+                HOME: ($root + "/out/home"),
+                XDG_CONFIG_HOME: ($root + "/out/home"),
+                XDG_CONFIG_DIRS: ($root + "/out/xdg"),
+                TMPDIR: ($root + "/out/tmp")
+              },
+              inputs: [],
+              stdin: {kind: "null"},
+              outputs: [{role: "sbom", path: "out/sbom.cdx.json", required: true}],
+              containment: {profile: "process-group-v1", contract: {kind: "engineering-assurance.syft-containment", version: "1"}},
+              cancellation: {kind: "disabled"},
+              budget: {timeoutMillis: 120000, maxStdoutBytes: 65536, maxStderrBytes: 65536, maxInputBytes: 1024, maxOutputArtifacts: 1, maxOutputBytes: 67108864, maxDescendants: 64, maxConcurrency: 4},
+              response: {
+                protocol: {kind: "engineering-assurance.process-evidence", version: "1"},
+                adapter: {kind: "engineering-assurance.cli-process-evidence-adapter", version: "1"},
+                exitCodes: {kind: "exact", codes: [0]}
+              }
+            }')"
+          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" producer-execute --request "$request")"
+          if [[ "$(jq -r '.state.kind // "unknown"' <<<"$result")" != "completed" ]]; then
+            echo "::error::sbom_generation_failed"
+            exit 1
+          fi
+          mkdir -p attestation-inputs
+          cp -- "$root/out/sbom.cdx.json" attestation-inputs/sbom.cdx.json
 
       - name: Verify exact merged-commit approval roles
+        id: roles
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.private_store_read_token }}
@@ -315,6 +362,7 @@ jobs:
             echo "::error::release_roles_unsatisfied"
             exit 1
           fi
+          printf 'commit=%s\nstatus=%s\n' "$release_commit" "$status" >> "$GITHUB_OUTPUT"
 
       - name: Upload verified attestation inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -344,14 +392,14 @@ jobs:
           path: attestation-inputs
 
       - name: Attest SLSA provenance
+        id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release-artifacts/**
-          predicate-type: "\u0068ttps:\u002f\u002fslsa.dev/provenance/v1"
-          predicate-path: attestation-inputs/provenance.json
           create-storage-record: false
 
       - name: Attest CycloneDX SBOM
+        id: sbom
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release-artifacts/**
@@ -359,17 +407,75 @@ jobs:
           create-storage-record: false
 
       - name: Attest Quoin test result
+        id: test-result
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release-artifacts/**
-          predicate-type: "\u0068ttps:\u002f\u002fin-toto.io/attestation/test-result/v0.1"
+          predicate-type: "https://in-toto.io/attestation/test-result/v0.1"
           predicate-path: attestation-inputs/test-result.json
           create-storage-record: false
 
+      - name: Download trusted Engineering Assurance tooling
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$EA_TOOLING_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::ea_tooling_tag_invalid"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ea-tooling"
+          gh release download "$EA_TOOLING_TAG" \
+            --repo agent-ix/engineering-assurance \
+            --pattern engineering-assurance \
+            --dir "$RUNNER_TEMP/ea-tooling"
+          chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+
+      # The attestation action cannot sign a gitCommit subject, so the summary
+      # is signed by the trusted tooling under the same workflow identity.
       - name: Attest release verification summary
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-artifacts/**
-          predicate-type: "\u0068ttps:\u002f\u002fslsa.dev/verification_summary/v1"
-          predicate-path: attestation-inputs/verification-summary.json
-          create-storage-record: false
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+          INPUT_TAG: ${{ inputs.tag }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+          RELEASE_COMMIT: ${{ needs.verify.outputs.release_commit }}
+          RELEASE_STATUS: ${{ needs.verify.outputs.release_status }}
+          ROLE_STATUS: ${{ needs.verify.outputs.role_status }}
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+          TEST_RESULT_BUNDLE: ${{ steps.test-result.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          transparency=public_log
+          if [[ "$PRIVATE_REPOSITORY" != "false" ]]; then
+            transparency=timestamp_only
+          fi
+          summary_bundle="$RUNNER_TEMP/release-summary.sigstore.json"
+          request="$(jq -n \
+            --arg github_repository "$GITHUB_REPOSITORY" \
+            --arg base_branch "$BASE_BRANCH" \
+            --arg tag "$INPUT_TAG" \
+            --arg commit "$RELEASE_COMMIT" \
+            --arg signer_repository "agent-ix/engineering-assurance" \
+            --arg signer_workflow_path ".github/workflows/release-attestation.yml" \
+            --arg signer_ref "refs/tags/$EA_TOOLING_TAG" \
+            --arg transparency "$transparency" \
+            --arg release_status "$RELEASE_STATUS" \
+            --arg role_status "$ROLE_STATUS" \
+            --arg provenance_bundle "$PROVENANCE_BUNDLE" \
+            --arg sbom_bundle "$SBOM_BUNDLE" \
+            --arg test_result_bundle "$TEST_RESULT_BUNDLE" \
+            --arg output_bundle "$summary_bundle" \
+            '{protocol:"engineering-assurance.release-summary-request/v1",github_repository:$github_repository,base_branch:$base_branch,tag:$tag,commit:$commit,signer_repository:$signer_repository,signer_workflow_path:$signer_workflow_path,signer_ref:$signer_ref,transparency:$transparency,release_status:$release_status,role_status:$role_status,provenance_bundle:$provenance_bundle,sbom_bundle:$sbom_bundle,test_result_bundle:$test_result_bundle,output_bundle:$output_bundle}')"
+          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-summary --request "$request")"
+          if [[ "$(jq -r '.status // "unknown"' <<<"$result")" != "signed" ]]; then
+            echo "::error::release_summary_unsigned"
+            exit 1
+          fi
+          jq -n --slurpfile bundle "$summary_bundle" '{bundle:$bundle[0]}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/attestations" --input -

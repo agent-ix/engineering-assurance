@@ -251,7 +251,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn directory_and_file_names_share_the_safe_path_grammar() {
         assert!(validate_directory_name("package/", Some("package/")).is_ok());
         assert!(validate_directory_name("package/safe/", Some("package/")).is_ok());
@@ -276,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn snapshot_builder_rejects_duplicates_and_expansion_overflow() {
         let mut duplicate = SnapshotBuilder::default();
         duplicate.push("one".to_owned(), Vec::new()).unwrap();
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn archive_file_entry_and_member_byte_boundaries_are_exact() {
         let directory = tempfile::tempdir().unwrap();
         let exact_path = directory.path().join("exact.whl");
@@ -333,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn decoded_wheel_rejects_unsafe_file_members() {
         use std::io::Write;
         use zip::{ZipWriter, write::SimpleFileOptions};
@@ -354,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn decoded_npm_archive_rejects_link_members() {
         use flate2::{Compression, write::GzEncoder};
         use tar::{Builder, EntryType, Header};
@@ -382,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn decoded_npm_archive_rejects_extension_headers_before_preprocessing() {
         use flate2::{Compression, write::GzEncoder};
         use tar::{Builder, EntryType, Header};
@@ -409,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-111", "FR-017-AC-3", "FR-017-CON-3")]
+    #[trace("FR-017-AC-3", "FR-017-CON-3")]
     fn decoded_npm_archive_rejects_directory_payloads() {
         use flate2::{Compression, write::GzEncoder};
         use tar::{Builder, EntryType, Header};

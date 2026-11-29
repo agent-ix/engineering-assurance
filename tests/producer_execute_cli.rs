@@ -112,7 +112,7 @@ fn validator(schema: &str) -> jsonschema::Validator {
         .expect("published schema compiles")
 }
 
-#[trace("TC-214", "FR-029-AC-1")]
+#[trace("FR-029-AC-1")]
 #[test]
 fn tc_214_valid_request_prints_one_canonical_result_line() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -135,7 +135,7 @@ fn tc_214_valid_request_prints_one_canonical_result_line() {
     }
 }
 
-#[trace("TC-215", "FR-029-AC-2")]
+#[trace("FR-029-AC-2")]
 #[test]
 fn tc_215_bad_requests_yield_typed_errors_without_launching() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -188,7 +188,7 @@ fn tc_215_bad_requests_yield_typed_errors_without_launching() {
     );
 }
 
-#[trace("TC-216", "FR-029-AC-3")]
+#[trace("FR-029-AC-3")]
 #[test]
 fn tc_216_non_completed_states_are_results_at_exit_zero() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -219,7 +219,7 @@ fn tc_216_non_completed_states_are_results_at_exit_zero() {
     }
 }
 
-#[trace("TC-217", "FR-029-AC-4")]
+#[trace("FR-029-AC-4")]
 #[test]
 fn tc_217_published_schemas_are_printed_and_enforced() {
     for (kind, published) in [("request", REQUEST_SCHEMA), ("result", RESULT_SCHEMA)] {
@@ -255,7 +255,7 @@ fn tc_217_published_schemas_are_printed_and_enforced() {
     assert!(!result_schema.is_valid(&state));
 }
 
-#[trace("TC-218", "FR-029-AC-5")]
+#[trace("FR-029-AC-5")]
 #[test]
 fn tc_218_binary_runs_from_an_unrelated_directory_with_empty_environment() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -286,7 +286,7 @@ fn tc_218_binary_runs_from_an_unrelated_directory_with_empty_environment() {
 
 /// Serializes results with the real library encoder so the `completed` and
 /// `failed` shapes are checked against the published schema on every host.
-#[trace("TC-217", "FR-029-AC-4")]
+#[trace("FR-029-AC-4")]
 #[test]
 fn tc_217_result_schema_accepts_completed_and_failed_serializer_output() {
     let result_schema = validator(RESULT_SCHEMA);
@@ -331,7 +331,7 @@ fn tc_217_result_schema_accepts_completed_and_failed_serializer_output() {
     }
 }
 
-#[trace("TC-215", "FR-029-AC-2")]
+#[trace("FR-029-AC-2")]
 #[test]
 fn tc_215_oversized_stdin_request_is_unreadable() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
