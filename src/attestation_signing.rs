@@ -707,7 +707,11 @@ impl SigstoreBundleVerifier {
         };
         let result = self
             .verifier
-            .verify(payload, &bundle, &cryptographic_policy)
+            .verify(
+                signed_artifact(payload, &bundle)?,
+                &bundle,
+                &cryptographic_policy,
+            )
             .map_err(|_| VerificationFailure::InvalidSignature)?;
         let identity_matches = result
             .identity()
@@ -717,6 +721,51 @@ impl SigstoreBundleVerifier {
         }
         Ok(result)
     }
+}
+
+/// What the delegated verifier binds the bundle's signature to.
+///
+/// A message signature covers the payload bytes themselves. A DSSE envelope
+/// carries its own payload, so the caller's bytes must be that payload; the
+/// delegated verifier then requires one of the statement's own subject digests,
+/// never a digest of the statement.
+#[implements("FR-064-AC-1")]
+fn signed_artifact<'a>(
+    payload: &'a [u8],
+    bundle: &sigstore_types::Bundle,
+) -> Result<sigstore_types::Artifact<'a>, VerificationFailure> {
+    let sigstore_types::SignatureContent::DsseEnvelope(envelope) = &bundle.content else {
+        return Ok(payload.into());
+    };
+    if envelope.payload.as_ref() != payload {
+        return Err(VerificationFailure::InvalidSignature);
+    }
+    let statement: Value =
+        serde_json::from_slice(payload).map_err(|_| VerificationFailure::InvalidStatement)?;
+    let digests = statement["subject"]
+        .as_array()
+        .ok_or(VerificationFailure::InvalidStatement)?
+        .iter()
+        .map(|subject| &subject["digest"]);
+    for digest in digests {
+        if let Some(sha256) = digest["sha256"].as_str() {
+            return sigstore_types::Sha256Hash::from_hex(sha256)
+                .map(Into::into)
+                .map_err(|_| VerificationFailure::InvalidStatement);
+        }
+        if let Some(sha512) = digest["sha512"].as_str() {
+            return sigstore_types::Sha512Hash::from_hex(sha512)
+                .and_then(|hash| {
+                    sigstore_types::ArtifactDigest::new(
+                        sigstore_types::HashAlgorithm::Sha2512,
+                        hash,
+                    )
+                })
+                .map(Into::into)
+                .map_err(|_| VerificationFailure::InvalidStatement);
+        }
+    }
+    Err(VerificationFailure::InvalidStatement)
 }
 
 /// Verify a signed statement and then compare one string-valued subject digest.
