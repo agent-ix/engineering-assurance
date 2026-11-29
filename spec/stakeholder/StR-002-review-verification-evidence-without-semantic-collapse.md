@@ -33,7 +33,7 @@ facts independently inspectable without a parallel evidence framework.
 
 ## Stakeholders
 
-Assurance owners, native producer maintainers, and Agents A/B/C applying the later migration contract.
+Assurance owners and native producer maintainers.
 
 ## Dependencies
 
