@@ -12,20 +12,25 @@ use std::{
 };
 
 use engineering_assurance::{
-    approval_gate::{RolePolicy, parse_policy},
     attestation_signing::{
-        SigstoreBundleVerifier, SourceWorkflowPolicy, TransparencyRequirement,
-        WorkflowIdentityDocument, WorkflowIdentityPolicy, WorkflowRole,
+        BundleVerifier, SourceWorkflowPolicy, TransparencyRequirement, WorkflowIdentityDocument,
+        WorkflowIdentityPolicy, WorkflowRole,
     },
     attestation_verify::{
-        ArtifactSubject, ExpectedRelease, ReleaseInputs, SignedStatement, VerificationConditions,
-        canonical_digest, verify_release_attestation_set,
+        ArtifactSubject, ExpectedRelease, ReleaseInputs, ReleaseVerdicts, SignedStatement,
+        canonical_digest, policy_uri, verifier_id, verify_release_attestation_set,
     },
+    producer_execution::private_git_store::HttpsGitDestinationResolver,
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::process_host::{self, ProcessLimits};
+use crate::{
+    process_host::{self, ProcessLimits},
+    receipt_host,
+    release_roles_host::{self, ReleaseRolesError, RoleSources},
+};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.attestation-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.attestation-verify-result/v1";
@@ -107,6 +112,8 @@ pub(crate) enum AttestationVerifyError {
     Policy,
     #[error("attestation-verify approval-statement source is unavailable")]
     RoleSourceUnavailable,
+    #[error(transparent)]
+    Roles(ReleaseRolesError),
     #[error("attestation-verify policy base branch is not protected")]
     Unprotected,
     #[error("attestation-verify release tag is not verified")]
@@ -124,6 +131,7 @@ impl AttestationVerifyError {
             Self::Invalid => "attestation_verify_request_invalid",
             Self::Policy => "attestation_verify_policy_invalid",
             Self::RoleSourceUnavailable => "release_roles_source_unavailable",
+            Self::Roles(error) => error.code(),
             Self::Unprotected => "policy_branch_unprotected",
             Self::Release => "release_not_verified",
             Self::Statement => "attestation_set_invalid",
@@ -134,18 +142,46 @@ impl AttestationVerifyError {
 
 /// Verify one release-attestation set and the signed release tag it describes.
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, AttestationVerifyError> {
+    let resolver = HttpsGitDestinationResolver::new(concat!("https:", "//github.com"))
+        .map_err(|_| AttestationVerifyError::RoleSourceUnavailable)?;
+    execute_with(
+        bytes,
+        &RoleSources {
+            gh: OsStr::new("/usr/bin/gh"),
+            resolver: &resolver,
+            verifier_for: &|transparency| {
+                receipt_host::sigstore_verifier(transparency)
+                    .map(|verifier| Box::new(verifier) as Box<dyn BundleVerifier>)
+            },
+        },
+    )
+}
+
+#[implements("FR-067-AC-9", "FR-068-AC-1")]
+pub(crate) fn execute_with(
+    bytes: &[u8],
+    sources: &RoleSources<'_>,
+) -> Result<Vec<u8>, AttestationVerifyError> {
     let request = parse_request(bytes)?;
     validate_request(&request)?;
     if !checkout_matches_repository(&request.repository, &request.github_repository)? {
         return Err(AttestationVerifyError::Invalid);
     }
     let base_commit = protected_base_commit(
+        sources.gh,
         &request.github_repository,
         &request.repository,
         &request.base_branch,
     )?;
     let policies = load_verification_policies(&request, &base_commit)?;
-    let commit = verify_release_tag(&request, policies.allowed_signers.path())?;
+    let (commit, release_status) = verify_release_tag(&request, policies.allowed_signers.path())?;
+    let release_verified = release_status == "released";
+    if !release_verified {
+        return Err(AttestationVerifyError::Release);
+    }
+    let roles = verify_role_statements(&request, &commit, sources);
+    let roles_satisfied = roles.is_ok();
+    roles?;
     let attestations = read_attestations(&request)?;
     let expected = expected_release(
         &request,
@@ -153,7 +189,21 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, AttestationVerifyError> {
         attestations.artifacts.clone(),
         attestations.input_digests.clone(),
     );
-    verify_attestations(&policies, &expected, &attestations)?;
+    let verifier =
+        (sources.verifier_for)(policies.transparency).ok_or(AttestationVerifyError::Policy)?;
+    verify_release_attestation_set(
+        verifier.as_ref(),
+        &policies.signer,
+        &policies.source,
+        &expected,
+        ReleaseVerdicts {
+            release_verified,
+            roles_satisfied,
+        },
+        attestations.inputs(),
+        attestations.summary.signed(),
+    )
+    .map_err(|_| AttestationVerifyError::Statement)?;
     encode_result(request.tag, commit)
 }
 
@@ -203,16 +253,6 @@ fn load_verification_policies(
     .map_err(|()| AttestationVerifyError::Policy)?;
     let identities = WorkflowIdentityDocument::parse(&identity_bytes)
         .map_err(|_| AttestationVerifyError::Policy)?;
-    let role_bytes = git_show_base_file(
-        &request.repository,
-        base_commit,
-        ".engineering-assurance/approval-policy.json",
-        MAX_DOCUMENT_BYTES,
-    )
-    .map_err(|()| AttestationVerifyError::Policy)?;
-    let role_policy = parse_policy(&role_bytes).map_err(|_| AttestationVerifyError::Policy)?;
-    verify_role_statements(&role_policy)?;
-
     let transparency = match request.transparency.as_str() {
         "public_log" => TransparencyRequirement::PublicLog,
         "timestamp_only" => TransparencyRequirement::TimestampOnly,
@@ -246,7 +286,7 @@ fn load_verification_policies(
 fn verify_release_tag(
     request: &Request,
     allowed_signers: &Path,
-) -> Result<String, AttestationVerifyError> {
+) -> Result<(String, String), AttestationVerifyError> {
     let release_request = serde_json::json!({
         "protocol": "engineering-assurance.release-verify-request/v1",
         "repository": &request.repository,
@@ -258,14 +298,15 @@ fn verify_release_tag(
         .map_err(|_| AttestationVerifyError::Release)?;
     let release_value: serde_json::Value =
         serde_json::from_slice(&release_output).map_err(|_| AttestationVerifyError::Release)?;
-    if release_value
+    let status = release_value
         .get("status")
         .and_then(serde_json::Value::as_str)
-        != Some("released")
-    {
-        return Err(AttestationVerifyError::Release);
-    }
-    resolve_tag_commit(&request.repository, &request.tag)
+        .ok_or(AttestationVerifyError::Release)?
+        .to_owned();
+    Ok((
+        resolve_tag_commit(&request.repository, &request.tag)?,
+        status,
+    ))
 }
 
 fn read_attestations(request: &Request) -> Result<AttestationSet, AttestationVerifyError> {
@@ -310,14 +351,12 @@ fn expected_release(
     input_digests: [String; 3],
 ) -> ExpectedRelease {
     let repository = request.github_repository.clone();
-    let verifier_id = format!(
-        "{}{}github.com/{}/{}@{}",
-        "https:", "//", request.signer_repository, request.signer_workflow_path, request.signer_ref
+    let verifier_id = verifier_id(
+        &request.signer_repository,
+        &request.signer_workflow_path,
+        &request.signer_ref,
     );
-    let policy_uri = format!(
-        "{}{}github.com/{}/blob/{}/.engineering-assurance/approval-policy.json",
-        "https:", "//", repository, request.base_branch
-    );
+    let policy_uri = policy_uri(&repository, &request.base_branch);
     ExpectedRelease {
         repository,
         tag: request.tag.clone(),
@@ -329,54 +368,23 @@ fn expected_release(
     }
 }
 
-fn verify_attestations(
-    policies: &VerificationPolicies,
-    expected: &ExpectedRelease,
-    attestations: &AttestationSet,
-) -> Result<(), AttestationVerifyError> {
-    let trusted_root_json = match policies.transparency {
-        TransparencyRequirement::PublicLog => {
-            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT
-        }
-        TransparencyRequirement::TimestampOnly => {
-            sigstore_verify::trust_root::SIGSTORE_GITHUB_TRUSTED_ROOT
-        }
-    };
-    let trusted_root = sigstore_verify::trust_root::TrustedRoot::from_json(trusted_root_json)
-        .map_err(|_| AttestationVerifyError::Policy)?;
-    let verifier =
-        SigstoreBundleVerifier::new(&trusted_root).map_err(|_| AttestationVerifyError::Policy)?;
-    verify_release_attestation_set(
-        &verifier,
-        &policies.signer,
-        &policies.source,
-        expected,
-        VerificationConditions {
-            release_verified: true,
-            roles_satisfied: true,
-            inputs_verified: true,
-        },
+impl AttestationSet {
+    fn inputs(&self) -> ReleaseInputs<'_> {
         ReleaseInputs {
-            provenance: SignedStatement {
-                payload: &attestations.provenance.payload,
-                bundle_json: &attestations.provenance.bundle,
-            },
-            sbom: SignedStatement {
-                payload: &attestations.sbom.payload,
-                bundle_json: &attestations.sbom.bundle,
-            },
-            test_result: SignedStatement {
-                payload: &attestations.test_result.payload,
-                bundle_json: &attestations.test_result.bundle,
-            },
-        },
+            provenance: self.provenance.signed(),
+            sbom: self.sbom.signed(),
+            test_result: self.test_result.signed(),
+        }
+    }
+}
+
+impl ReadStatement {
+    fn signed(&self) -> SignedStatement<'_> {
         SignedStatement {
-            payload: &attestations.summary.payload,
-            bundle_json: &attestations.summary.bundle,
-        },
-    )
-    .map_err(|_| AttestationVerifyError::Statement)?;
-    Ok(())
+            payload: &self.payload,
+            bundle_json: &self.bundle,
+        }
+    }
 }
 
 fn encode_result(tag: String, commit: String) -> Result<Vec<u8>, AttestationVerifyError> {
@@ -391,13 +399,27 @@ fn encode_result(tag: String, commit: String) -> Result<Vec<u8>, AttestationVeri
     Ok(result)
 }
 
-/// Require role coverage from the shared FR-064 statement-verification path.
-///
-/// The private-store reader contract is not available in this command yet. A
-/// caller-provided role verdict or approval statement is not trusted input, so
-/// release verification cannot proceed until the single reader is wired here.
-fn verify_role_statements(_policy: &RolePolicy) -> Result<(), AttestationVerifyError> {
-    Err(AttestationVerifyError::RoleSourceUnavailable)
+/// Require role coverage from the shared FR-067 role evaluation. A caller's own
+/// verdict or statements are never inputs.
+#[implements("FR-067-AC-1", "FR-067-AC-9")]
+fn verify_role_statements(
+    request: &Request,
+    commit: &str,
+    sources: &RoleSources<'_>,
+) -> Result<(), AttestationVerifyError> {
+    release_roles_host::evaluate(
+        &release_roles_host::Request {
+            protocol: release_roles_host::REQUEST_PROTOCOL.to_owned(),
+            repository: request.repository.clone(),
+            github_repository: request.github_repository.clone(),
+            base_branch: request.base_branch.clone(),
+            tag: request.tag.clone(),
+            commit: commit.to_owned(),
+        },
+        sources,
+    )
+    .map(drop)
+    .map_err(AttestationVerifyError::Roles)
 }
 
 struct ReadStatement {
@@ -472,7 +494,7 @@ fn sha256_file(path: &Path) -> Result<String, ()> {
     Ok(digest.to_owned())
 }
 
-fn sha256_canonical_bytes(canonical: &[u8]) -> Result<String, ()> {
+pub(crate) fn sha256_canonical_bytes(canonical: &[u8]) -> Result<String, ()> {
     use std::io::Write as _;
 
     let mut file = tempfile::NamedTempFile::new().map_err(|_| ())?;
@@ -579,43 +601,25 @@ fn run_git(
 }
 
 fn protected_base_commit(
+    gh: &OsStr,
     repository: &str,
     repository_path: &Path,
     branch: &str,
 ) -> Result<String, AttestationVerifyError> {
-    let endpoint = github_branch_endpoint(repository, branch);
-    let args = [
-        OsStr::new("api"),
-        OsStr::new(&endpoint),
-        OsStr::new("--jq"),
-        OsStr::new(".protected, .commit.sha"),
-    ];
-    let output = process_host::run(
-        OsStr::new("/usr/bin/gh"),
-        &args,
-        ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes: 1024,
-        },
-    )
-    .map_err(|_| AttestationVerifyError::Unprotected)?;
-    if !output.status.success() {
+    let response = receipt_host::gh_api_json_with(gh, &github_branch_endpoint(repository, branch))
+        .map_err(|()| AttestationVerifyError::Unprotected)?;
+    if response
+        .get("protected")
+        .and_then(serde_json::Value::as_bool)
+        != Some(true)
+    {
         return Err(AttestationVerifyError::Unprotected);
     }
-    let response = std::str::from_utf8(&output.stdout)
-        .map_err(|_| AttestationVerifyError::Unprotected)?
-        .trim();
-    let mut lines = response.lines();
-    if lines.next() != Some("true") {
-        return Err(AttestationVerifyError::Unprotected);
-    }
-    let protected_commit = lines
-        .next()
+    let protected_commit = response
+        .pointer("/commit/sha")
+        .and_then(serde_json::Value::as_str)
         .filter(|commit| is_commit_id(commit))
         .ok_or(AttestationVerifyError::Unprotected)?;
-    if lines.next().is_some() {
-        return Err(AttestationVerifyError::Unprotected);
-    }
     let local_commit = local_base_commit(repository_path, branch)?;
     if protected_commit != local_commit {
         return Err(AttestationVerifyError::Unprotected);
@@ -765,17 +769,6 @@ mod tests {
         request["unexpected"] = serde_json::Value::Bool(true);
         let error = execute(request.to_string().as_bytes()).expect_err("closed request rejected");
         assert!(matches!(error, AttestationVerifyError::Invalid));
-    }
-
-    #[trace("TC-672", "FR-068-AC-1", "FR-064-AC-10")]
-    #[test]
-    fn release_verification_fails_closed_without_verified_role_statements() {
-        let policy = parse_policy(
-            br#"{"protocol":"engineering-assurance.approval-policy/v1","required_roles":["release_owner"],"individuals":{"alice":[{"source":"github","id":"101"}]},"roles":{"release_owner":["alice"]}}"#,
-        )
-        .expect("fixture policy is valid");
-        let error = verify_role_statements(&policy).expect_err("no trusted FR-064 source");
-        assert_eq!(error.code(), "release_roles_source_unavailable");
     }
 
     #[trace("TC-680", "FR-055-AC-5", "FR-068-AC-1")]

@@ -34,7 +34,10 @@ mod release_decision_host;
 mod release_evidence_host;
 mod release_history_host;
 mod release_host;
+#[cfg(test)]
+mod release_outcome_tests;
 mod release_roles_host;
+mod release_summary_host;
 mod request_schemas;
 mod scope_footprint_host;
 mod signature_verify_host;
@@ -84,6 +87,7 @@ const RATING_ACCEPTANCE_CAPABILITY: &str = "rating-acceptance";
 const RELEASE_VERIFY_CAPABILITY: &str = "release-verify";
 const RELEASE_EVIDENCE_VERIFY_CAPABILITY: &str = "release-evidence-verify";
 const RELEASE_ROLES_CAPABILITY: &str = "release-roles";
+const RELEASE_SUMMARY_CAPABILITY: &str = "release-summary";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
 const RECEIPT_NOTE_CAPABILITY: &str = "receipt-note";
 const RECEIPT_MISSING_CAPABILITY: &str = "receipt-missing";
@@ -172,6 +176,7 @@ fn command() -> Command {
         .subcommand(release_verify_command())
         .subcommand(release_evidence_verify_command())
         .subcommand(release_roles_command())
+        .subcommand(release_summary_command())
         .subcommand(execution_observation_verify_command())
         .subcommand(receipt_note_command())
         .subcommand(receipt_missing_command())
@@ -453,6 +458,18 @@ fn execution_observation_verify_command() -> Command {
         )
 }
 
+fn release_summary_command() -> Command {
+    Command::new(RELEASE_SUMMARY_CAPABILITY)
+        .about("Build and sign the release verification summary from the three input attestations")
+        .arg(
+            Arg::new("request")
+                .long("request")
+                .value_name("JSON")
+                .help("Release-summary request document, or - to read it from stdin")
+                .required(true),
+        )
+}
+
 fn release_history_command() -> Command {
     Command::new(RELEASE_HISTORY_CAPABILITY)
         .about("List the change-assurance records merged since the previous release")
@@ -597,6 +614,7 @@ fn main() -> ExitCode {
             run_release_evidence_verify(arguments)
         }
         Some((RELEASE_ROLES_CAPABILITY, arguments)) => run_release_roles(arguments),
+        Some((RELEASE_SUMMARY_CAPABILITY, arguments)) => run_release_summary(arguments),
         Some((EXECUTION_OBSERVATION_VERIFY_CAPABILITY, arguments)) => {
             run_execution_observation_verify(arguments)
         }
@@ -1295,6 +1313,17 @@ fn run_execution_observation_verify(arguments: &ArgMatches) -> ExitCode {
         |bytes| {
             execution_observation_host::execute(bytes)
                 .map_err(|error| (error.code(), error.to_string()))
+        },
+    )
+}
+
+fn run_release_summary(arguments: &ArgMatches) -> ExitCode {
+    run_request_line(
+        arguments,
+        RELEASE_SUMMARY_CAPABILITY,
+        "release_summary_request_unreadable",
+        |bytes| {
+            release_summary_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
         },
     )
 }

@@ -989,6 +989,35 @@ where
     .await
 }
 
+/// Sign canonical in-toto statement bytes with the public-good instance, whose
+/// transparency log makes them public. Only a public repository's workflow may
+/// call this.
+///
+/// # Errors
+///
+/// Returns [`SigningFailure::AmbientOidcUnavailable`] when the workflow has no
+/// ambient identity, or [`SigningFailure::SigningFailed`] when Sigstore fails.
+#[cfg(feature = "full")]
+pub fn sign_statement_bytes_with_public_log(
+    canonical_statement: &[u8],
+) -> Result<String, SigningFailure> {
+    let payload = canonical_statement.to_vec();
+    run_signing_thread(move || async move {
+        sign_after_ambient_oidc(detect_ambient_oidc(), |identity_token| async move {
+            let context = SigningContext::for_instance(SigstoreInstance::PublicGood)
+                .await
+                .map_err(|_| SigningFailure::SigningFailed)?;
+            let bundle = context
+                .signer(identity_token)
+                .sign_raw_statement(&payload)
+                .await
+                .map_err(|_| SigningFailure::SigningFailed)?;
+            bundle.to_json().map_err(|_| SigningFailure::SigningFailed)
+        })
+        .await
+    })
+}
+
 /// Sign the bytes protected by the public-path proof.
 ///
 /// The proof can only be created by `record_sink::leak_check`, after the

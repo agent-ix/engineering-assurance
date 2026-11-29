@@ -698,6 +698,15 @@ impl ApprovalStatementReader for GitPrivateStore<'_> {
         lookup: ApprovalStatementLookup<'_>,
     ) -> Result<Vec<RetainedApprovalStatement>, ApprovalStatementReadError> {
         let result = self.with_repository(destination, |repository| {
+            // A store nothing was ever written to has no records ref yet: it
+            // retains no statement, which is not a read failure.
+            let head = self.git(
+                Some(repository),
+                &["rev-parse", "--verify", "--quiet", BRANCH],
+            )?;
+            if head.status.code() == Some(1) {
+                return Ok(Vec::new());
+            }
             let prefix = Self::record_path_for_repository(lookup.repository)?;
             let listed = self.git(
                 Some(repository),

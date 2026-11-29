@@ -9,10 +9,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ix_trace_rs::implements;
+
 use serde::Deserialize;
 
 use crate::attestation_signing::{
-    BundleVerifier, ExpectedSubject, SourceWorkflowPolicy, StatementV1, SubjectKind,
+    BundleVerifier, ExpectedSubject, SourceWorkflowPolicy, StatementV1, SubjectKind, SubjectV1,
     VerificationFailure, VerificationStatus, WorkflowIdentityPolicy, verify_statement_with_source,
 };
 
@@ -84,6 +86,15 @@ pub struct VerificationConditions {
     pub roles_satisfied: bool,
     /// All three input attestations verified.
     pub inputs_verified: bool,
+}
+
+/// What the release verification and the role evaluation reported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReleaseVerdicts {
+    /// `release-verify` reported `released`.
+    pub release_verified: bool,
+    /// The role evaluation was satisfied.
+    pub roles_satisfied: bool,
 }
 
 /// The standard SLSA verification result.
@@ -178,6 +189,165 @@ pub(crate) struct InputDigest {
     pub(crate) sha256: String,
 }
 
+/// The identity URI of a reusable verifier workflow at its pinned ref.
+#[must_use]
+pub fn verifier_id(signer_repository: &str, workflow_path: &str, signer_ref: &str) -> String {
+    format!(
+        "{}{}github.com/{signer_repository}/{workflow_path}@{signer_ref}",
+        "https:", "//"
+    )
+}
+
+/// The role-policy URI a release summary names.
+#[must_use]
+pub fn policy_uri(repository: &str, base_branch: &str) -> String {
+    format!(
+        "{}{}github.com/{repository}/blob/{base_branch}/.engineering-assurance/approval-policy.json",
+        "https:", "//"
+    )
+}
+
+/// The release facts a verification summary states, apart from what it reads
+/// from the three signed input statements.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SummaryFacts {
+    /// The source repository in `owner/name` form.
+    pub repository: String,
+    /// The signed tag name, without `refs/tags/`.
+    pub tag: String,
+    /// The release commit named by the tag.
+    pub commit: String,
+    /// The protected role-policy URI.
+    pub policy_uri: String,
+    /// The identity URI of the reusable verifier workflow.
+    pub verifier_id: String,
+    /// When the verification ran, as RFC 3339.
+    pub time_verified: String,
+    /// What the release and role checks reported.
+    pub verdicts: ReleaseVerdicts,
+}
+
+/// Build the SLSA Verification Summary statement of one release (FR-068).
+///
+/// Each input must be signed by `signer_policy` and all three must name the
+/// same artifact files; those files and the release commit are the summary's
+/// subjects. The result is `PASSED` only when the release is released, the
+/// roles are satisfied, the inputs verified and the Test Result passed.
+///
+/// # Errors
+///
+/// Returns a typed failure, and no statement, when an input is not a verified
+/// statement of its predicate type over the same artifacts.
+#[implements("FR-066-AC-1", "FR-068-AC-2", "FR-068-AC-4", "FR-068-AC-6")]
+pub fn build_verification_summary(
+    verifier: &dyn BundleVerifier,
+    signer_policy: &WorkflowIdentityPolicy,
+    facts: &SummaryFacts,
+    inputs: ReleaseInputs<'_>,
+    digest_canonical_bytes: impl Fn(&[u8]) -> Result<String, ()>,
+) -> Result<StatementV1, AttestationVerificationError> {
+    let required = [
+        (inputs.provenance, PROVENANCE_PREDICATE),
+        (inputs.sbom, CYCLONEDX_PREDICATE),
+        (inputs.test_result, TEST_RESULT_PREDICATE),
+    ];
+    let mut artifacts: Option<Vec<ArtifactSubject>> = None;
+    let mut input_attestations = Vec::with_capacity(required.len());
+    let mut test_passed = false;
+    for (document, predicate_type) in required {
+        let statement = parse_statement(document.payload)?;
+        if statement.predicate_type != predicate_type {
+            return Err(AttestationVerificationError::PredicateInvalid);
+        }
+        verifier.verify(document.payload, document.bundle_json, signer_policy)?;
+        match &artifacts {
+            Some(expected) => check_artifact_subjects(&statement, expected)?,
+            None => artifacts = Some(artifact_subjects(&statement)?),
+        }
+        if predicate_type == TEST_RESULT_PREDICATE {
+            test_passed = statement
+                .predicate
+                .get("result")
+                .and_then(serde_json::Value::as_str)
+                == Some("PASSED");
+        }
+        input_attestations.push(serde_json::json!({
+            "uri": predicate_type,
+            "digest": {"sha256": canonical_digest(document.payload, &digest_canonical_bytes)?},
+        }));
+    }
+    let mut subject = artifacts
+        .ok_or(AttestationVerificationError::WrongSubject)?
+        .into_iter()
+        .map(|artifact| SubjectV1 {
+            name: artifact.name,
+            digest: [("sha256".to_owned(), artifact.sha256)].into(),
+        })
+        .collect::<Vec<_>>();
+    subject.push(SubjectV1 {
+        name: "git-commit".to_owned(),
+        digest: [("gitCommit".to_owned(), facts.commit.clone())].into(),
+    });
+    let passed = result_for(VerificationConditions {
+        release_verified: facts.verdicts.release_verified,
+        roles_satisfied: facts.verdicts.roles_satisfied,
+        // Reached only after every input above verified.
+        inputs_verified: true,
+    }) == VerificationResult::Passed
+        && test_passed;
+    let predicate = [
+        ("verifier", serde_json::json!({"id": facts.verifier_id})),
+        ("timeVerified", serde_json::json!(facts.time_verified)),
+        (
+            "resourceUri",
+            serde_json::json!(resource_uri(&facts.repository, &facts.tag)),
+        ),
+        ("policy", serde_json::json!({"uri": facts.policy_uri})),
+        ("inputAttestations", input_attestations.into()),
+        (
+            "verificationResult",
+            serde_json::json!(if passed { "PASSED" } else { "FAILED" }),
+        ),
+        ("verifiedLevels", serde_json::json!([])),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value))
+    .collect();
+    Ok(StatementV1 {
+        type_: crate::attestation_signing::STATEMENT_V1_TYPE.to_owned(),
+        subject,
+        predicate_type: VERIFICATION_SUMMARY_PREDICATE.to_owned(),
+        predicate,
+    })
+}
+
+fn resource_uri(repository: &str, tag: &str) -> String {
+    format!("{}{}github.com/{repository}/tree/{tag}", "https:", "//")
+}
+
+fn artifact_subjects(
+    statement: &StatementV1,
+) -> Result<Vec<ArtifactSubject>, AttestationVerificationError> {
+    let subjects = statement
+        .subject
+        .iter()
+        .map(|subject| {
+            subject
+                .digest
+                .get("sha256")
+                .map(|sha256| ArtifactSubject {
+                    name: subject.name.clone(),
+                    sha256: sha256.clone(),
+                })
+                .ok_or(AttestationVerificationError::WrongSubject)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if subjects.is_empty() {
+        return Err(AttestationVerificationError::WrongSubject);
+    }
+    Ok(subjects)
+}
+
 /// Return `PASSED` only when all three required checks succeeded.
 #[must_use]
 pub const fn result_for(conditions: VerificationConditions) -> VerificationResult {
@@ -204,11 +374,11 @@ pub fn verify_release_attestation_set(
     signer_policy: &WorkflowIdentityPolicy,
     source_policy: &SourceWorkflowPolicy,
     expected: &ExpectedRelease,
-    conditions: VerificationConditions,
+    verdicts: ReleaseVerdicts,
     inputs: ReleaseInputs<'_>,
     summary: SignedStatement<'_>,
 ) -> Result<VerificationStatus, AttestationVerificationError> {
-    if result_for(conditions) != VerificationResult::Passed {
+    if !(verdicts.release_verified && verdicts.roles_satisfied) {
         return Err(AttestationVerificationError::NotPassed);
     }
 
@@ -369,10 +539,7 @@ fn validate_summary(
     predicate: &VerificationSummaryPredicate,
     expected: &ExpectedRelease,
 ) -> Result<(), AttestationVerificationError> {
-    let expected_resource = format!(
-        "{}{}github.com/{}/tree/{}",
-        "https:", "//", expected.repository, expected.tag
-    );
+    let expected_resource = resource_uri(&expected.repository, &expected.tag);
     if predicate.verifier.id != expected.verifier_id
         || predicate.time_verified.is_empty()
         || predicate.resource_uri != expected_resource
@@ -638,5 +805,125 @@ mod tests {
 
     fn sha256_canonical_bytes_for_test(canonical: &[u8]) -> String {
         sigstore_verify::crypto::sha256(canonical).to_hex()
+    }
+
+    struct AcceptingVerifier;
+
+    impl BundleVerifier for AcceptingVerifier {
+        fn verify(
+            &self,
+            _: &[u8],
+            bundle: &str,
+            _: &WorkflowIdentityPolicy,
+        ) -> Result<(), VerificationFailure> {
+            if bundle == "signed" {
+                Ok(())
+            } else {
+                Err(VerificationFailure::InvalidSignature)
+            }
+        }
+    }
+
+    /// Build a summary over three inputs; `change` edits one case.
+    fn summarize(
+        verdicts: ReleaseVerdicts,
+        test_result: &str,
+        sbom_digest: &str,
+        sbom_bundle: &str,
+    ) -> Result<StatementV1, AttestationVerificationError> {
+        let statement = |predicate_type: &str, digest: &str| {
+            json!({
+                "_type": crate::attestation_signing::STATEMENT_V1_TYPE,
+                "subject": [{"name": "release.tar.gz", "digest": {"sha256": digest}}],
+                "predicateType": predicate_type,
+                "predicate": {"result": test_result}
+            })
+            .to_string()
+        };
+        let digest = "a".repeat(64);
+        let provenance = statement(PROVENANCE_PREDICATE, &digest);
+        let sbom = statement(CYCLONEDX_PREDICATE, sbom_digest);
+        let tests = statement(TEST_RESULT_PREDICATE, &digest);
+        build_verification_summary(
+            &AcceptingVerifier,
+            &WorkflowIdentityPolicy {
+                repository: "fictional/ea".to_owned(),
+                workflow_path: ".github/workflows/attest.yml".to_owned(),
+                references: ["refs/tags/v1".to_owned()].into(),
+                issuer: "fictional".to_owned(),
+                transparency: crate::attestation_signing::TransparencyRequirement::PublicLog,
+            },
+            &SummaryFacts {
+                repository: "fictional/release".to_owned(),
+                tag: "v1.2.3".to_owned(),
+                commit: expected().commit,
+                policy_uri: "fictional-policy".to_owned(),
+                verifier_id: "fictional-workflow".to_owned(),
+                time_verified: "2026-11-13T10:00:00Z".to_owned(),
+                verdicts,
+            },
+            ReleaseInputs {
+                provenance: SignedStatement {
+                    payload: provenance.as_bytes(),
+                    bundle_json: "signed",
+                },
+                sbom: SignedStatement {
+                    payload: sbom.as_bytes(),
+                    bundle_json: sbom_bundle,
+                },
+                test_result: SignedStatement {
+                    payload: tests.as_bytes(),
+                    bundle_json: "signed",
+                },
+            },
+            |bytes| Ok(sha256_canonical_bytes_for_test(bytes)),
+        )
+    }
+
+    #[test]
+    #[trace("FR-068-AC-2", "FR-068-AC-6")]
+    fn summary_passes_only_when_verdicts_and_the_test_result_pass() {
+        let digest = "a".repeat(64);
+        for release_verified in [false, true] {
+            for roles_satisfied in [false, true] {
+                for test_result in ["PASSED", "WARNED", "FAILED"] {
+                    let summary = summarize(
+                        ReleaseVerdicts {
+                            release_verified,
+                            roles_satisfied,
+                        },
+                        test_result,
+                        &digest,
+                        "signed",
+                    )
+                    .expect("verified inputs build a summary");
+                    let passed = release_verified && roles_satisfied && test_result == "PASSED";
+                    assert_eq!(
+                        summary.predicate["verificationResult"],
+                        if passed { "PASSED" } else { "FAILED" }
+                    );
+                    assert_eq!(summary.predicate["verifiedLevels"], json!([]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-066-AC-5", "FR-068-AC-4")]
+    fn no_summary_is_built_over_other_subjects_or_an_unverified_input() {
+        let verdicts = ReleaseVerdicts {
+            release_verified: true,
+            roles_satisfied: true,
+        };
+        assert_eq!(
+            summarize(verdicts, "PASSED", &"f".repeat(64), "signed"),
+            Err(AttestationVerificationError::WrongSubject)
+        );
+        assert_eq!(
+            summarize(verdicts, "PASSED", &"a".repeat(64), "forged"),
+            Err(AttestationVerificationError::Signature(
+                VerificationFailure::InvalidSignature
+            ))
+        );
     }
 }
