@@ -10,7 +10,6 @@
 mod answer_families;
 mod campaign_measurement_plan;
 mod common;
-mod migration_contract;
 mod module;
 mod onboarding_script;
 mod workflows;

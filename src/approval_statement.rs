@@ -11,8 +11,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
 use ix_trace_rs::implements;
+use serde::Deserialize;
 
 use crate::record_sink::sink::ApprovalStatementReader;
 

@@ -88,8 +88,8 @@ Follow these steps:
 5. Present the Release record to its owner and verify the signed release tag.
 6. Generate the dossier and export it through Quoin and Quire.
 
-For dossier generation and export, pass each required module root with a
-separate `--module <path>` option to both commands.
+Dossier generation and export find your installed modules. See Quoin's
+"Generate dossier documents" and "Export a dossier" how-tos.
 
 ## Result
 

@@ -15,8 +15,13 @@ Take a committed Baseline from presentation to a verified, signed release tag.
 
 You need Engineering Assurance, `ix-flow`, `jq`, Git, an SSH signing key at
 `$HOME/.ssh/release` and the `assurance-onboarding` skill from the installed
-`engineering-assurance` module. Run each command from the root of your Git
-repository.
+`engineering-assurance` module (`quoin module ensure-defaults` installs it under
+`$HOME/.ix`; change `skill_root` below if you set `IX_HOME`). Run each command
+from the root of your Git repository.
+
+The snapshot file in this example is a stand-in. Use the output of
+`quoin release snapshot` instead if you also want Quoin's `release-record`
+dossier document, which reads no other format.
 
 The decision owner is `alice@example.test` in this example. The person who holds
 that identity makes the choice and signs the tag.
@@ -38,6 +43,14 @@ that identity makes the choice and signs the tag.
    ---
 
    # Example baseline
+
+   ## Purpose
+
+   The configuration items of the example release.
+
+   ## Items
+
+   `spec/functional/FR-001.md` is the requirement this release implements.
    ```
 
 2. Prepare the inputs and the present request:
