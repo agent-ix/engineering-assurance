@@ -15,6 +15,7 @@ mod approval_verify_host;
 mod attestation_verify_host;
 mod content_rights_host;
 mod evaluation_report_host;
+mod execution_observation_host;
 mod feature_risk_rating_host;
 mod integration_evidence_host;
 mod manifest_host;
@@ -38,6 +39,8 @@ mod request_schemas;
 mod scope_footprint_host;
 mod signature_verify_host;
 mod tag_receipt_host;
+#[cfg(test)]
+mod test_support;
 mod workflow_host;
 
 use std::{
@@ -81,6 +84,7 @@ const RATING_ACCEPTANCE_CAPABILITY: &str = "rating-acceptance";
 const RELEASE_VERIFY_CAPABILITY: &str = "release-verify";
 const RELEASE_EVIDENCE_VERIFY_CAPABILITY: &str = "release-evidence-verify";
 const RELEASE_ROLES_CAPABILITY: &str = "release-roles";
+const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
 const RECEIPT_NOTE_CAPABILITY: &str = "receipt-note";
 const RECEIPT_MISSING_CAPABILITY: &str = "receipt-missing";
 const RECEIPT_VERIFY_CAPABILITY: &str = "receipt-verify";
@@ -168,6 +172,7 @@ fn command() -> Command {
         .subcommand(release_verify_command())
         .subcommand(release_evidence_verify_command())
         .subcommand(release_roles_command())
+        .subcommand(execution_observation_verify_command())
         .subcommand(receipt_note_command())
         .subcommand(receipt_missing_command())
         .subcommand(receipt_verify_command())
@@ -436,6 +441,18 @@ fn release_evidence_verify_command() -> Command {
         )
 }
 
+fn execution_observation_verify_command() -> Command {
+    Command::new(EXECUTION_OBSERVATION_VERIFY_CAPABILITY)
+        .about("Authenticate a signed execution observation and report the run that signed it")
+        .arg(
+            Arg::new("request")
+                .long("request")
+                .value_name("JSON")
+                .help("Execution-observation verification request, or - to read it from stdin")
+                .required(true),
+        )
+}
+
 fn release_history_command() -> Command {
     Command::new(RELEASE_HISTORY_CAPABILITY)
         .about("List the change-assurance records merged since the previous release")
@@ -580,6 +597,9 @@ fn main() -> ExitCode {
             run_release_evidence_verify(arguments)
         }
         Some((RELEASE_ROLES_CAPABILITY, arguments)) => run_release_roles(arguments),
+        Some((EXECUTION_OBSERVATION_VERIFY_CAPABILITY, arguments)) => {
+            run_execution_observation_verify(arguments)
+        }
         Some((RECEIPT_NOTE_CAPABILITY, arguments)) => run_receipt_note(arguments),
         Some((RECEIPT_MISSING_CAPABILITY, arguments)) => run_receipt_missing(arguments),
         Some((RECEIPT_VERIFY_CAPABILITY, arguments)) => run_receipt_verify(arguments),
@@ -1263,6 +1283,18 @@ fn run_release_evidence_verify(arguments: &ArgMatches) -> ExitCode {
         "release_evidence_request_unreadable",
         |bytes| {
             release_evidence_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+        },
+    )
+}
+
+fn run_execution_observation_verify(arguments: &ArgMatches) -> ExitCode {
+    run_request_line(
+        arguments,
+        EXECUTION_OBSERVATION_VERIFY_CAPABILITY,
+        "execution_observation_request_unreadable",
+        |bytes| {
+            execution_observation_host::execute(bytes)
+                .map_err(|error| (error.code(), error.to_string()))
         },
     )
 }

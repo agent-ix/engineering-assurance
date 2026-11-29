@@ -149,6 +149,8 @@ pub enum WorkflowRole {
     ReleaseAttester,
     /// Engineering Assurance reusable receipt workflow.
     ReceiptWriter,
+    /// Workflow in the source repository that signs execution observations.
+    ExecutionObserver,
 }
 
 /// A validated, closed FR-064 workflow identity policy.
@@ -243,6 +245,33 @@ impl WorkflowIdentityDocument {
         Ok(Self {
             identities: wire.identities,
         })
+    }
+
+    /// Every `execution_observer` signer listed for `repository` at exactly
+    /// `reference`, the repository's protected base-branch ref.
+    #[implements("FR-092-AC-2")]
+    #[must_use]
+    pub fn execution_observers(
+        &self,
+        repository: &str,
+        reference: &str,
+        transparency: TransparencyRequirement,
+    ) -> Vec<WorkflowIdentityPolicy> {
+        self.identities
+            .iter()
+            .filter(|entry| {
+                entry.role == WorkflowRole::ExecutionObserver
+                    && entry.repository == repository
+                    && entry.reference == reference
+            })
+            .map(|entry| WorkflowIdentityPolicy {
+                repository: entry.repository.clone(),
+                workflow_path: entry.workflow_path.clone(),
+                references: BTreeSet::from([entry.reference.clone()]),
+                issuer: entry.issuer.clone(),
+                transparency,
+            })
+            .collect()
     }
 
     /// Find the entry for `role` that exactly matches a signer workflow ref.
@@ -405,7 +434,9 @@ impl WorkflowIdentityEntry {
             return false;
         }
         match self.role {
-            WorkflowRole::StatementWriter | WorkflowRole::RecordPublisher => {
+            WorkflowRole::StatementWriter
+            | WorkflowRole::RecordPublisher
+            | WorkflowRole::ExecutionObserver => {
                 self.reference.starts_with("refs/heads/")
                     && valid_ref(&self.reference)
                     && self.source_repository.is_none()
@@ -536,6 +567,25 @@ pub trait BundleVerifier {
         self.verify(payload, bundle_json, policy)?;
         Ok(None)
     }
+
+    /// Verify a bundle and return its certificate's CI claims together with the
+    /// commit and run it was signed by.
+    ///
+    /// Implementations that cannot expose certificate claims return `None`;
+    /// callers that bind a run must refuse that result.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same signature or signer failure as [`Self::verify`].
+    fn verify_with_run_claims(
+        &self,
+        payload: &[u8],
+        bundle_json: &str,
+        policy: &WorkflowIdentityPolicy,
+    ) -> Result<Option<AuthenticatedRunClaims>, VerificationFailure> {
+        self.verify(payload, bundle_json, policy)?;
+        Ok(None)
+    }
 }
 
 /// Fulcio CI claims authenticated with the certificate chain and signature.
@@ -549,6 +599,17 @@ pub struct AuthenticatedWorkflowClaims {
     pub build_config_uri: Option<String>,
     /// Trigger event from the signing certificate.
     pub build_trigger: Option<String>,
+}
+
+/// Fulcio CI claims plus the run that produced the signature.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AuthenticatedRunClaims {
+    /// The workflow that ran and what triggered it.
+    pub workflow: AuthenticatedWorkflowClaims,
+    /// The commit the run was built from.
+    pub source_repository_digest: Option<String>,
+    /// The run and attempt that produced the signature.
+    pub run_invocation_uri: Option<String>,
 }
 
 /// Policy for the caller of a trusted reusable release workflow.
@@ -683,6 +744,28 @@ impl BundleVerifier for SigstoreBundleVerifier {
             }
         });
         Ok(claims)
+    }
+
+    fn verify_with_run_claims(
+        &self,
+        payload: &[u8],
+        bundle_json: &str,
+        policy: &WorkflowIdentityPolicy,
+    ) -> Result<Option<AuthenticatedRunClaims>, VerificationFailure> {
+        let result = self.verify_authenticated(payload, bundle_json, policy)?;
+        Ok(result.certificate().map(|certificate| {
+            let claims = &certificate.ci_claims;
+            AuthenticatedRunClaims {
+                workflow: AuthenticatedWorkflowClaims {
+                    source_repository_uri: claims.source_repository_uri.clone(),
+                    source_repository_ref: claims.source_repository_ref.clone(),
+                    build_config_uri: claims.build_config_uri.clone(),
+                    build_trigger: claims.build_trigger.clone(),
+                },
+                source_repository_digest: claims.source_repository_digest.clone(),
+                run_invocation_uri: claims.run_invocation_uri.clone(),
+            }
+        }))
     }
 }
 

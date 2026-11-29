@@ -30,9 +30,10 @@ Which workflow identity is trusted is configuration, not code. The workflow-iden
 read from the protected base branch ([FR-055](./FR-055-per-repo-sink-configuration-and-visibility-default.md)),
 `.engineering-assurance/workflow-identities.json`, with `protocol`
 `engineering-assurance.workflow-identities/v1` and the member `identities`: a list of entries whose `role` is one of
-`statement_writer`, `record_publisher`, `release_attester` or `receipt_writer`. Every entry has `role`, `issuer`,
+`statement_writer`, `record_publisher`, `release_attester`, `receipt_writer` or `execution_observer`. Every entry has `role`, `issuer`,
 `repository`, `workflow_path` and `ref`, matched against the signing certificate's signer workflow (the workflow whose
-code signed), its repository, path and ref. For `statement_writer` and `record_publisher` the workflow runs in the
+code signed), its repository, path and ref. For `statement_writer`, `record_publisher` and
+`execution_observer` ([FR-092](./FR-092-execution-observation-verify.md)) the workflow runs in the
 repository itself and `ref` is the protected base branch's ref (`refs/heads/` followed by the branch name). For the
 reusable workflows `release_attester` and `receipt_writer` the signer workflow is an Engineering Assurance workflow
 called from another repository: `repository` and `workflow_path` name the Engineering Assurance reusable workflow, and

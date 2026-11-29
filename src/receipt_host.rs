@@ -1522,13 +1522,79 @@ fn verify_groups_for_commit(
 struct StatementsNotRetainedReader;
 
 pub(crate) fn gh_api_json(endpoint: &str) -> Result<Value, ()> {
+    gh_api_json_with(OsStr::new("gh"), endpoint)
+}
+
+pub(crate) fn gh_api_json_with(gh: &OsStr, endpoint: &str) -> Result<Value, ()> {
     let output = run_host_tool(
-        OsStr::new("gh"),
+        gh,
         &[OsStr::new("api"), OsStr::new(endpoint)],
         None,
         2 * 1024 * 1024,
     )?;
     serde_json::from_slice(&output).map_err(|_| ())
+}
+
+/// The commit of a protected default branch, from which every trusted policy
+/// document is read.
+pub(crate) struct ProtectedBase {
+    pub(crate) commit: String,
+    pub(crate) private: bool,
+    pub(crate) transparency: TransparencyRequirement,
+}
+
+/// Fails unless `base_branch` is the repository's default branch and protected.
+pub(crate) fn protected_base(
+    gh: &OsStr,
+    github_repository: &str,
+    base_branch: &str,
+) -> Result<ProtectedBase, ()> {
+    let repository = gh_api_json_with(gh, &format!("repos/{github_repository}"))?;
+    if repository.get("default_branch").and_then(Value::as_str) != Some(base_branch) {
+        return Err(());
+    }
+    let private = repository
+        .get("private")
+        .and_then(Value::as_bool)
+        .ok_or(())?;
+    let branch = gh_api_json_with(
+        gh,
+        &format!("repos/{github_repository}/branches/{base_branch}"),
+    )?;
+    if branch.get("protected").and_then(Value::as_bool) != Some(true) {
+        return Err(());
+    }
+    let commit = branch
+        .pointer("/commit/sha")
+        .and_then(Value::as_str)
+        .filter(|sha| is_full_object_id(sha))
+        .ok_or(())?
+        .to_owned();
+    Ok(ProtectedBase {
+        commit,
+        private,
+        transparency: if private {
+            TransparencyRequirement::TimestampOnly
+        } else {
+            TransparencyRequirement::PublicLog
+        },
+    })
+}
+
+/// The production verifier for the Sigstore instance the repository signs with.
+pub(crate) fn sigstore_verifier(
+    transparency: TransparencyRequirement,
+) -> Option<SigstoreBundleVerifier> {
+    let root = match transparency {
+        TransparencyRequirement::PublicLog => {
+            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT
+        }
+        TransparencyRequirement::TimestampOnly => {
+            sigstore_verify::trust_root::SIGSTORE_GITHUB_TRUSTED_ROOT
+        }
+    };
+    let root = sigstore_verify::trust_root::TrustedRoot::from_json(root).ok()?;
+    SigstoreBundleVerifier::new(&root).ok()
 }
 
 pub(crate) fn git_show_base_file(
