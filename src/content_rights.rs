@@ -65,8 +65,10 @@ const TEST_TOOL_DOWNLOAD_REGISTRY_PROTOCOL: &str =
 const APPROVED_SYFT_ID: &str = "syft-linux-amd64";
 const APPROVED_SYFT_REPOSITORY: &str = "anchore/syft";
 const APPROVED_SYFT_VERSION: &str = "1.57.1";
-const APPROVED_SYFT_URL: &str =
-    "https://github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz";
+const APPROVED_SYFT_URL: &str = concat!(
+    "https:",
+    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"
+);
 const APPROVED_SYFT_SHA256: &str =
     "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c";
 const APPROVED_SYFT_LICENSE: &str = "Apache-2.0";
@@ -362,11 +364,12 @@ impl Patterns {
                     Regex::new(r"(?i)\b(?:counsel package|legal advice)\b")?,
                 ),
             ],
-            url: Regex::new(r#"https?://[^\s)\]>"']+"#)?,
+            url: Regex::new(r#"(?i)https?://[^\s)\]>"']+"#)?,
             // A URL written so that `url` above cannot see it: a literal that is
             // only a scheme or only the rest of an address, a placeholder
             // standing for either, or an escape of a scheme letter or slash.
             disguised_url: Regex::new(concat!(
+                "(?i)",
                 r#"["']https?:/?["']"#,
                 r"|https?:\{",
                 r#"|["']https?://["']\s*,"#,
@@ -385,7 +388,7 @@ impl Patterns {
 
 /// URL prefix of the semantic-core bundle this package extends. The manifest
 /// no longer declares a semantic-core version, so any version is accepted.
-const SEMANTIC_CORE_PREFIX: &str = "https://schemas.agent-ix.org/semantic-core/";
+const SEMANTIC_CORE_PREFIX: &str = concat!("https:", "//schemas.agent-ix.org/semantic-core/");
 
 /// The identifier URIs source and workflow files may carry, by exact value.
 const IDENTIFIER_URLS: [&str; 15] = [
@@ -406,12 +409,24 @@ const IDENTIFIER_URLS: [&str; 15] = [
     "https://json-schema.org/draft-07/schema",
 ];
 
-/// The scanner's own rule table and refusal fixtures, which hold the URLs it
-/// refuses.
-const SCANNER_FIXTURE_PATHS: [&str; 3] = [
+/// The scanner's own rule table and refusal fixtures. They hold the addresses
+/// the scanner refuses as split literals, so the disguised-spelling rule alone
+/// does not apply to them; every URL rule does.
+const SPLIT_LITERAL_PATHS: [&str; 3] = [
     "src/content_rights.rs",
     "tests/content_rights_parity.rs",
     "tests/content_rights_tree_cli.rs",
+];
+
+/// The first-party repositories that are public. Source may link into these
+/// and no other first-party repository.
+const PUBLIC_REPOSITORY_URLS: [&str; 6] = [
+    "https://github.com/agent-ix/agent-plugins",
+    "https://github.com/agent-ix/engineering-assurance",
+    "https://github.com/agent-ix/ix-cli-kit",
+    "https://github.com/agent-ix/ix-trace-rs",
+    "https://github.com/agent-ix/qa-corpus",
+    "https://github.com/agent-ix/quoin",
 ];
 
 fn has_extension(path: &str, extensions: &[&str]) -> bool {
@@ -421,28 +436,46 @@ fn has_extension(path: &str, extensions: &[&str]) -> bool {
         .is_some_and(|extension| extensions.contains(&extension))
 }
 
-/// A URL on a name reserved for examples (RFC 2606), or one naming a fictional
-/// or first-party GitHub repository.
-fn is_fixture_url(url: &str) -> bool {
-    let host = url
+/// True when `url` is `root` or continues it at a path, query or fragment
+/// boundary.
+fn is_at_or_below(url: &str, root: &str) -> bool {
+    url.strip_prefix(root)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+}
+
+/// The host a URL addresses, without any user information or port.
+fn url_host(url: &str) -> &str {
+    let authority = url
         .split_once("://")
         .map_or("", |(_, rest)| rest)
-        .split(['/', '?', '#', ':', '{', ',', ';', '\\'])
+        .split(['/', '?', '#', '\\'])
         .next()
         .unwrap_or_default();
-    [
-        ".invalid",
-        ".test",
-        ".example",
-        "example.com",
-        "example.org",
-    ]
-    .iter()
-    .any(|reserved| host.ends_with(reserved))
-        || ["fictional/", "agent-ix/"].iter().any(|owner| {
-            url.strip_prefix("https://github.com/")
-                .is_some_and(|rest| rest.starts_with(owner))
-        })
+    authority
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
+        .split([':', '{', ',', ';'])
+        .next()
+        .unwrap_or_default()
+}
+
+/// A URL on a name reserved for examples (RFC 2606), one naming a fictional
+/// GitHub repository, or one into a public first-party repository.
+fn is_fixture_url(url: &str) -> bool {
+    let host = url_host(url);
+    let reserved = [".invalid", ".test", ".example"]
+        .iter()
+        .any(|suffix| host.ends_with(suffix))
+        || ["example.com", "example.org"].iter().any(|domain| {
+            host.strip_suffix(domain)
+                .is_some_and(|label| label.is_empty() || label.ends_with('.'))
+        });
+    reserved
+        || url.starts_with("https://github.com/fictional/")
+        || PUBLIC_REPOSITORY_URLS
+            .iter()
+            .any(|root| is_at_or_below(url, root))
 }
 
 static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(Patterns::compile);
@@ -496,7 +529,10 @@ pub fn inspect_content(
             ContentRightsCategory::UnapprovedExternalUrl,
         )]);
     }
-    let lfs_pointer = concat!("version ", "https://git-lfs.github.com/spec/v1");
+    let lfs_pointer = concat!(
+        "version ",
+        concat!("https:", "//git-lfs.github.com/spec/v1")
+    );
     if text.starts_with(lfs_pointer) {
         return Ok(vec![finding(path, 1, ContentRightsCategory::GitLfsPointer)]);
     }
@@ -744,9 +780,9 @@ fn append_policy_findings(
             }
         }
     }
-    let urls_checked =
-        !is_license_path(context.path) && !SCANNER_FIXTURE_PATHS.contains(&context.path);
-    let disguised = has_extension(context.path, &["rs", "yml", "yaml", "sh"])
+    let urls_checked = !is_license_path(context.path);
+    let disguised = !SPLIT_LITERAL_PATHS.contains(&context.path)
+        && has_extension(context.path, &["rs", "yml", "yaml", "sh"])
         && context.patterns.disguised_url.is_match(line);
     if urls_checked
         && (disguised
@@ -914,18 +950,20 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
     let workflow = path.starts_with(".github/workflows/") && has_extension(path, &["yml", "yaml"]);
     let schema_prefix = "http://json-schema.org/draft-07/schema#";
     let attestation_schema_prefix = "https://schemas.agent-ix.ai/attestation/";
-    let cargo_registry = "https://github.com/rust-lang/crates.io-index";
-    let discord_badge =
-        "https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white";
-    let discord_invite = "https://discord.gg/k8DVhuYBR2";
+    let cargo_registry = concat!("https:", "//github.com/rust-lang/crates.io-index");
+    let discord_badge = concat!(
+        "https:",
+        "//img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white"
+    );
+    let discord_invite = concat!("https:", "//discord.gg/k8DVhuYBR2");
     // `agent_ix_bare` admits the org's own root URL exactly (the plugin
     // manifests' `author.url`); `agent_ix_org_prefix` admits anything under
     // it. Both are needed: requiring the trailing `/` on the bare form would
     // refuse the plugin manifests' own author URL, and dropping it from the
     // prefix form would let an org-prefix match admit a look-alike org such
     // as `agent-ix-evil`.
-    let agent_ix_bare = "https://github.com/agent-ix";
-    let agent_ix_org_prefix = "https://github.com/agent-ix/";
+    let agent_ix_bare = concat!("https:", "//github.com/agent-ix");
+    let agent_ix_org_prefix = concat!("https:", "//github.com/agent-ix/");
     let plugin_setup_url = "https://github.com/agent-ix/engineering-assurance/blob/main/setup.md";
     let marketplace_url = "https://github.com/agent-ix/agent-plugins";
     let approved_dependencies = [
@@ -965,8 +1003,10 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
             .or_else(|| path.strip_prefix("schemas/"))
             .is_some_and(|file| SEMANTIC_EXPORT_SCHEMAS.contains(&file));
     let campaign_license = path == "campaign/generated/rust/LICENSE";
-    let generated_schema_prefix =
-        "https://agent-ix.dev/schema/agent-ix/engineering-assurance-campaign/";
+    let generated_schema_prefix = concat!(
+        "https:",
+        "//agent-ix.dev/schema/agent-ix/engineering-assurance-campaign/"
+    );
     let authored_schema_prefix =
         "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/";
     let campaign_schema_url = url.starts_with(generated_schema_prefix)
@@ -974,9 +1014,9 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || url.starts_with(SEMANTIC_CORE_PREFIX)
         || url == "https://json-schema.org/draft/2020-12/schema";
     let campaign_license_url = [
-        "https://fsf.org/",
-        "https://www.gnu.org/licenses/",
-        "https://www.gnu.org/licenses/why-not-lgpl.html",
+        concat!("https:", "//fsf.org/"),
+        concat!("https:", "//www.gnu.org/licenses/"),
+        concat!("https:", "//www.gnu.org/licenses/why-not-lgpl.html"),
     ]
     .contains(&url);
     let registered_test_tool_download = registry.entries.iter().any(|entry| {

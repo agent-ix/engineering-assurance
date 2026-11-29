@@ -143,7 +143,7 @@ fn retained_text_finding_and_exception_correspondence_is_fixed() {
 #[trace("TC-119", "FR-017-AC-5", "FR-017-CON-3")]
 fn retained_path_exceptions_are_exact() {
     let tokens: Vec<String> = Vec::new();
-    let registry_url = ["https://github.com/rust-lang/crates.io-index"].concat();
+    let registry_url = [concat!("https:", "//github.com/rust-lang/crates.io-index")].concat();
     let git_dependency_url = ["https://github.com/agent-ix/ix-trace-rs"].concat();
     let schema_url = ["http://json-schema.org/draft-07/schema#"].concat();
     let license_url = ["https://example.invalid/license"].concat();
@@ -189,7 +189,7 @@ fn retained_path_exceptions_are_exact() {
     // The manifest allowance is an exact match on the single approved
     // dependency URL, not an org-wide prefix. A look-alike, squattable org
     // (e.g. `agent-ix-evil`) must still be refused in Cargo.toml.
-    let look_alike_org_url = ["https://github.com/agent-ix-evil/x"].concat();
+    let look_alike_org_url = [concat!("https:", "//github.com/agent-ix-evil/x")].concat();
     assert!(
         !findings("Cargo.toml", look_alike_org_url.as_bytes(), &tokens).is_empty(),
         "a look-alike agent-ix org URL must not be admitted by the manifest exemption"
@@ -259,9 +259,10 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
         .is_err()
     );
 
-    let unregistered_url = [
-        "https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz",
-    ]
+    let unregistered_url = [concat!(
+        "https:",
+        "//github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz"
+    )]
     .concat();
     let mut malformed_version = original.clone();
     malformed_version["entries"][0]["version"] = serde_json::json!("latest");
@@ -283,9 +284,11 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
 
     let mut changed_repository = original.clone();
     changed_repository["entries"][0]["source_repository"] = serde_json::json!("other/syft");
-    let changed_repository_url =
-        ["https://github.com/other/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"]
-            .concat();
+    let changed_repository_url = [concat!(
+        "https:",
+        "//github.com/other/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"
+    )]
+    .concat();
     changed_repository["entries"][0]["source_url"] = serde_json::json!(changed_repository_url);
     assert!(
         validate_test_tool_download_registry(
@@ -302,7 +305,7 @@ fn assert_unreviewed_registry_mutations_are_rejected(original: &serde_json::Valu
         (
             "source_url",
             serde_json::json!([
-                "https://github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_arm64.tar.gz"
+                concat!("https:", "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_arm64.tar.gz")
             ].concat()),
         ),
         ("artifact_sha256", serde_json::json!("0".repeat(64))),
@@ -458,8 +461,12 @@ fn attestation_schema_allowlist_rejects_lookalike_hosts() {
 #[trace("TC-620", "FR-079-AC-3")]
 fn attestation_schema_allowlist_requires_https_and_attestation_path() {
     let tokens: Vec<String> = Vec::new();
-    let other_path = ["https://schemas.agent-ix.ai/other/approval/v1"].concat();
-    let insecure = ["http://schemas.agent-ix.ai/attestation/approval/v1"].concat();
+    let other_path = [concat!("https:", "//schemas.agent-ix.ai/other/approval/v1")].concat();
+    let insecure = [concat!(
+        "http:",
+        "//schemas.agent-ix.ai/attestation/approval/v1"
+    )]
+    .concat();
 
     for url in [other_path, insecure] {
         let observed = findings("candidate.md", url.as_bytes(), &tokens);
@@ -492,7 +499,7 @@ fn removed_onboarding_script_path_has_no_url_exemption() {
         "a same-named file elsewhere must not inherit the exemption by suffix match"
     );
     // A look-alike, squattable org must also be refused.
-    let onboarding_look_alike_url = ["https://github.com/agent-ix-evil/x"].concat();
+    let onboarding_look_alike_url = [concat!("https:", "//github.com/agent-ix-evil/x")].concat();
     assert!(
         !findings(
             onboarding_report_path,
@@ -513,9 +520,9 @@ fn project_metadata_agent_ix_exemption_refuses_look_alike_orgs() {
     // refused — the same property the onboarding-report exemption already
     // had, that this one lacked.
     let tokens: Vec<String> = Vec::new();
-    let bare_org_url = ["https://github.com/agent-ix"].concat();
+    let bare_org_url = [concat!("https:", "//github.com/agent-ix")].concat();
     let org_prefixed_url = ["https://github.com/agent-ix/quoin"].concat();
-    let look_alike_org_url = ["https://github.com/agent-ix-evil/x"].concat();
+    let look_alike_org_url = [concat!("https:", "//github.com/agent-ix-evil/x")].concat();
     for path in [
         "README.md",
         ".claude-plugin/plugin.json",
@@ -735,7 +742,11 @@ fn whole_file_boundaries_are_typed_and_short_circuit_content() {
         );
     }
 
-    let lfs = ["version ", "https://git-lfs.github.com/spec/v1\n"].concat();
+    let lfs = [
+        "version ",
+        concat!("https:", "//git-lfs.github.com/spec/v1\n"),
+    ]
+    .concat();
     let lfs_finding = findings("candidate.txt", lfs.as_bytes(), &[]);
     assert_eq!(lfs_finding[0].line, 1);
     assert_eq!(
@@ -840,11 +851,14 @@ fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
 fn gmp_annex_11_urls_are_admitted_only_at_their_member_paths_and_query() {
     let tokens: Vec<String> = Vec::new();
     let pdf = [
-        "https://health.ec.europa.eu/document/download/8d305550-dd22-4dad-8463-2ddb4a1345f1_en",
+        concat!(
+            "https:",
+            "//health.ec.europa.eu/document/download/8d305550-dd22-4dad-8463-2ddb4a1345f1_en"
+        ),
         "?filename=annex11_01-2011_en.pdf",
     ]
     .concat();
-    let notice = ["https://commission.europa.eu/legal-notice_en"].concat();
+    let notice = [concat!("https:", "//commission.europa.eu/legal-notice_en")].concat();
     let pdf_without_query = pdf.split('?').next().expect("split yields one part");
     let pdf_altered_query = format!("{pdf}-changed");
     let annex_paths = [
@@ -911,11 +925,11 @@ fn a_url_written_to_escape_the_url_rule_is_refused() {
 fn identifier_urls_are_admitted_by_exact_value_in_source_and_workflow_files() {
     let admitted = |path: &str, line: &str| findings(path, line.as_bytes(), &[]).is_empty();
     for identifier in [
-        "\"https://github.com\"",
-        "\"https://token.actions.githubusercontent.com\"",
-        "\"https://in-toto.io/Statement/v1\"",
-        "\"https://slsa.dev/provenance/v1\"",
-        "\"https://cyclonedx.org/bom\"",
+        concat!("\"https:", "//github.com\""),
+        concat!("\"https:", "//token.actions.githubusercontent.com\""),
+        concat!("\"https:", "//in-toto.io/Statement/v1\""),
+        concat!("\"https:", "//slsa.dev/provenance/v1\""),
+        concat!("\"https:", "//cyclonedx.org/bom\""),
     ] {
         assert!(admitted("src/a.rs", identifier), "{identifier}");
         assert!(
@@ -932,10 +946,59 @@ fn identifier_urls_are_admitted_by_exact_value_in_source_and_workflow_files() {
         assert!(!admitted("docs/a.md", fixture), "{fixture}");
     }
     for refused in [
-        "\"https://github.com/other-owner/project\"",
-        "\"https://slsa.dev/provenance/v2\"",
-        "\"https://example.test.attacker.net\"",
+        concat!("\"https:", "//github.com/other-owner/project\""),
+        concat!("\"https:", "//slsa.dev/provenance/v2\""),
+        concat!("\"https:", "//example.test.attacker.net\""),
     ] {
         assert!(!admitted("src/a.rs", refused), "{refused}");
+    }
+}
+
+#[test]
+#[trace("FR-079-AC-7")]
+fn only_public_first_party_repositories_and_reserved_hosts_are_admitted_in_source() {
+    let admitted = |line: &str| findings("src/a.rs", line.as_bytes(), &[]).is_empty();
+    for accepted in [
+        "'https://github.com/agent-ix/quoin'",
+        "\"https://github.com/agent-ix/quoin/tree/main\"",
+        "\"https://github.com/agent-ix/qa-corpus?tab=readme\"",
+        "\"https://github.com/agent-ix/ix-trace-rs#usage\"",
+        "\"https://example.com/a\"",
+        "\"https://docs.example.org/a\"",
+    ] {
+        assert!(admitted(accepted), "{accepted}");
+    }
+    for refused in [
+        concat!("\"https:", "//github.com/agent-ix/unlisted-repository\""),
+        concat!(
+            "\"https:",
+            "//github.com/agent-ix/unlisted-repository/blob/b/p\""
+        ),
+        concat!("\"https:", "//github.com/agent-ix/quoin-private\""),
+        concat!("\"https:", "//github.com/agent-ix/quoin.git\""),
+        concat!("\"https:", "//myexample.com/book.pdf\""),
+        concat!("\"https:", "//fakeexample.org/book.pdf\""),
+        concat!("\"https:", "//a.invalid@thirdparty.net/content\""),
+        concat!("\"https:", "//a.invalid:80@thirdparty.net/content\""),
+        concat!("\"HTTPS:", "//thirdparty.net/content\""),
+        concat!("\"Http:", "//thirdparty.net/content\""),
+    ] {
+        assert!(!admitted(refused), "{refused}");
+    }
+    // The files that hold refused addresses are exempt from the split-literal
+    // rule only: a whole address in one of them is still refused.
+    for path in [
+        "src/content_rights.rs",
+        "tests/content_rights_parity.rs",
+        "tests/content_rights_tree_cli.rs",
+    ] {
+        let whole = concat!("\"https:", "//thirdparty.net/content\"");
+        assert!(!findings(path, whole.as_bytes(), &[]).is_empty(), "{path}");
+        let split = concat!("concat!(\"https:", "\", \"//thirdparty.net/content\")");
+        assert!(findings(path, split.as_bytes(), &[]).is_empty(), "{path}");
+        assert!(
+            !findings("src/a.rs", split.as_bytes(), &[]).is_empty(),
+            "split literals are refused elsewhere"
+        );
     }
 }
