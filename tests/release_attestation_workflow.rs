@@ -1135,7 +1135,7 @@ fn link_commands(bin: &Path, names: &[&str]) {
 }
 
 #[cfg(unix)]
-#[trace("TC-1226", "FR-070-AC-11")]
+#[trace("TC-1226", "FR-070-AC-17")]
 #[test]
 fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
     let workflow = reusable_workflow();

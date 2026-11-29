@@ -2275,7 +2275,7 @@ mod tests {
         );
 
         let statement_bytes = b"fictional canonical receipt statement";
-        let statement_bundle = Signer::sign_without_public_log(&signer, statement_bytes)
+        let statement_bundle = Signer::sign_statement_without_public_log(&signer, statement_bytes)
             .expect("statement bundle stays in Sigstore JSON form");
         assert!(statement_bundle.starts_with('{'));
         assert_eq!(

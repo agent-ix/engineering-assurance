@@ -128,7 +128,7 @@ pub(crate) fn blob_signature(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputError>
 
 /// Verify a file signed by a GitHub Actions workflow, as a publisher signs the
 /// checksum file of a release, with a public-log Sigstore bundle.
-#[implements("FR-070-AC-11")]
+#[implements("FR-070-AC-17")]
 pub(crate) fn blob_signature_with(
     bytes: &[u8],
     verifier: &dyn BundleVerifier,
@@ -225,7 +225,7 @@ mod tests {
 
     /// Anchore's signed Syft checksum file verifies, and a changed one does
     /// not. The caller downloads both; neither is committed here.
-    #[trace("TC-1225", "FR-070-AC-11")]
+    #[trace("TC-1225", "FR-070-AC-17")]
     #[test]
     #[ignore = "needs Anchore's checksum file and bundle in EA_SYFT_CHECKSUMS_DIR"]
     fn the_real_syft_checksum_file_verifies_and_a_changed_one_is_refused() {
