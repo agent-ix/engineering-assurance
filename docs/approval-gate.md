@@ -71,15 +71,15 @@ the ref, the tag object id, the commit, the platform's push time and the
 `receipt-missing` compares the receipts with the current tags and lists a
 `missing_tag` finding (`tag_absent` or `tag_changed`), a `tag_no_receipt`
 finding for a current prefix tag whose object has no receipt, and an
-`invalid_receipt` finding for a receipt that does not verify; the scheduled
-`missing-receipt-check.yml` fails on any of them. `approval-trail` applies the
+`invalid_receipt` finding for a receipt that does not verify; the command exits
+non-zero on any of them. `approval-trail` applies the
 same comparison to the receipts that belong to one record (it takes a
 `tag_receipts` request member naming the two policy files). A person records
 acceptance of a specific finding, such as a release tag that predates adoption,
 in the `accepted_tags` list of the `tag_receipts` member: each entry names the
 `ref`, the `tag_object` (null accepts only an absent tag), `accepted_by` and
 `reason`. A matched finding is reported as `accepted` and does not fail the
-workflow.
+command.
 
 Protection is platform setup that Engineering Assurance does not enforce, and
 detection is what the tool tests. Two example ruleset payloads are applied

@@ -1483,13 +1483,6 @@ fn tc112_workflow_violations(path: &str, text: &str) -> BTreeSet<&'static str> {
         ".github/workflows/tag-receipt-push.yml" => workflow["on"]
             .as_object()
             .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("push")),
-        ".github/workflows/missing-receipt-check.yml" => {
-            workflow["on"].as_object().is_some_and(|triggers| {
-                triggers.len() == 2
-                    && triggers.contains_key("schedule")
-                    && triggers.contains_key("workflow_dispatch")
-            })
-        }
         _ => false,
     };
     if !manual_only && !guarded_review_gate && !reusable_attestation && !receipt_workflow {
