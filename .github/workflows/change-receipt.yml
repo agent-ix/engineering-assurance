@@ -56,16 +56,11 @@ jobs:
           PROTECTED_BASE_DIR: ${{ github.workspace }}/protected-base
         run: |
           set -euo pipefail
-          adopted_at="$(python3 - "$PROTECTED_BASE_DIR/.engineering-assurance/receipt-policy.json" <<'PY'
-          import json, sys
-          from pathlib import Path
-          policy = json.loads(Path(sys.argv[1]).read_text())
-          value = policy.get("adopted_at")
-          if not isinstance(value, str) or not value:
-              raise SystemExit("receipt_policy_invalid")
-          print(value)
-          PY
-          )"
+          adopted_at="$(jq -er '.adopted_at | select(type == "string" and . != "")' \
+            "$PROTECTED_BASE_DIR/.engineering-assurance/receipt-policy.json")" || {
+            echo "::error::receipt_policy_invalid"
+            exit 1
+          }
           if git -C "$SOURCE_DIR" merge-base --is-ancestor "$INPUT_COMMIT" "$adopted_at"; then
             if [[ "$INPUT_COMMIT" != "$adopted_at" ]]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -130,137 +125,124 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/receipt-evidence/spec/evidence"
-          python3 - <<'PY'
-          import json
-          import os
-          import re
-          import shutil
-          import subprocess
-          from pathlib import Path
-          from xml.sax.saxutils import escape
+          policy="$PROTECTED_BASE_DIR/.engineering-assurance/receipt-policy.json"
+          if ! jq -e '
+              type == "object"
+              and (keys - ["tag_receipts"]) == ["adopted_at", "gates", "grace_minutes", "protocol"]
+              and .protocol == "engineering-assurance.receipt-policy/v1"
+              and (.gates | type == "array" and length >= 1 and length <= 256)
+              and all(.gates[];
+                type == "object" and keys == ["argv", "name"]
+                and (.name | type == "string" and . != "")
+                and (.argv | type == "array" and length > 0 and all(.[]; type == "string" and . != "")))
+            ' "$policy" > /dev/null; then
+            echo "::error::receipt_policy_invalid"
+            exit 1
+          fi
 
-          temp = Path(os.environ["RUNNER_TEMP"])
-          source = Path(os.environ["SOURCE_DIR"])
-          protected = Path(os.environ["PROTECTED_BASE_DIR"])
-          policy = json.loads((protected / ".engineering-assurance/receipt-policy.json").read_text())
-          if set(policy) - {"tag_receipts"} != {"protocol", "gates", "adopted_at", "grace_minutes"}:
-              raise SystemExit("receipt_policy_invalid")
-          if policy["protocol"] != "engineering-assurance.receipt-policy/v1":
-              raise SystemExit("receipt_policy_invalid")
-          gates = policy["gates"]
-          if not isinstance(gates, list) or not gates or len(gates) > 256:
-              raise SystemExit("receipt_policy_invalid")
+          # The trace ids are those in the attribute block above the gate test.
+          test_name=receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job
+          trace_ids="$(awk -v marker="fn $test_name()" '
+            /^[[:space:]]*$/ { block = ""; next }
+            index($0, marker) == 1 { printf "%s", block; exit }
+            { block = block $0 "\n" }
+          ' "$PROTECTED_BASE_DIR/tests/receipt_workflow_contract.rs" \
+            | grep -oE '"(FR|NFR)-[A-Za-z0-9.-]+"' | tr -d '"')" || {
+            echo "::error::receipt_gate_trace_invalid"
+            exit 1
+          }
+          traces_xml=""
+          for trace_id in $trace_ids; do
+            traces_xml+="<property name=\"trace\" value=\"$trace_id\" />"
+          done
 
-          outcomes = []
-          junit_cases = []
-          failed = False
-          test_file = protected / "tests/receipt_workflow_contract.rs"
-          content = test_file.read_text()
-          marker = "fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job()"
-          index = content.find(marker)
-          trace_start = content.rfind("#[trace(", 0, index)
-          trace_end = content.find(")]", trace_start)
-          if index < 0 or trace_start < 0 or trace_end < 0:
-              raise SystemExit("receipt_gate_trace_missing")
-          trace_ids = re.findall(r'"((?:FR|NFR)-[A-Za-z0-9.-]+)"', content[trace_start:trace_end])
-          if not trace_ids:
-              raise SystemExit("receipt_gate_trace_invalid")
+          source_root="$(realpath "$SOURCE_DIR")"
+          expected_line="test $test_name ... ok"
+          request_path="$RUNNER_TEMP/producer-request.json"
+          result_path="$RUNNER_TEMP/producer-result.json"
+          outcomes_path="$RUNNER_TEMP/receipt-outcomes.jsonl"
+          : > "$outcomes_path"
+          junit_cases=""
+          gate_count="$(jq '.gates | length' "$policy")"
+          for ((index = 0; index < gate_count; index++)); do
+            name="$(jq -r --argjson i "$index" '.gates[$i].name' "$policy")"
+            program="$(jq -r --argjson i "$index" '.gates[$i].argv[0]' "$policy")"
+            executable="$(type -P -- "$program" || true)"
+            rustup_toolchain=""
+            if [[ "$program" == "cargo" ]]; then
+              executable="$(cd "$SOURCE_DIR" && rustup which cargo)"
+              rustup_toolchain="$(cd "$SOURCE_DIR" && rustup show active-toolchain)"
+              rustup_toolchain="${rustup_toolchain%% *}"
+            fi
 
-          def append_junit_case(passed):
-              failure_xml = "" if passed else '<failure message="gate_failed" />'
-              traces_xml = "".join(f'<property name="trace" value="{escape(trace)}" />' for trace in trace_ids)
-              junit_cases.append(f'<testcase classname="receipt_workflow_contract" name="receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job">{failure_xml}<properties>{traces_xml}</properties></testcase>')
+            exit_code=127
+            if [[ -n "$executable" ]]; then
+              executable="$(realpath "$executable")"
+              version="$("$executable" --version 2> /dev/null || true)"
+              jq -c \
+                --argjson i "$index" \
+                --arg producer "$(basename "$program")" \
+                --arg version "$version" \
+                --arg executable "$executable" \
+                --arg root "$source_root" \
+                --arg toolchain "$rustup_toolchain" \
+                '{
+                  protocol: "engineering-assurance.producer-execution-request/v1",
+                  producer: {name: $producer, version: $version, executable: $executable},
+                  caller: {kind: "engineering-assurance.receipt-gate", version: "1"},
+                  procedure: "direct",
+                  capabilityRoot: $root,
+                  arguments: [.gates[$i].argv[1:][] | {kind: "literal", value: .}],
+                  environment: (
+                    ([("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME") as $key
+                      | select($ENV | has($key)) | {($key): $ENV[$key]}] | add // {})
+                    + (if $toolchain == "" then {} else {RUSTUP_TOOLCHAIN: $toolchain} end)
+                  ),
+                  inputs: [], stdin: {kind: "null"}, outputs: [],
+                  containment: {profile: "process-group-v1", contract:
+                    {kind: "engineering-assurance.receipt-gate-containment", version: "1"}},
+                  cancellation: {kind: "disabled"},
+                  budget: {timeoutMillis: 1200000, maxStdoutBytes: 8388608,
+                    maxStderrBytes: 8388608, maxInputBytes: 1,
+                    maxOutputArtifacts: 0, maxOutputBytes: 0,
+                    maxDescendants: 64, maxConcurrency: 1},
+                  response: {protocol: {kind: "engineering-assurance.process-evidence", version: "1"},
+                    adapter: {kind: "engineering-assurance.cli-process-evidence-adapter", version: "1"},
+                    exitCodes: {kind: "exact", codes: [0]}}
+                }' "$policy" > "$request_path"
 
-          for gate in gates:
-              if not isinstance(gate, dict) or set(gate) != {"name", "argv"}:
-                  raise SystemExit("receipt_policy_invalid")
-              name, argv = gate["name"], gate["argv"]
-              if not isinstance(name, str) or not name or not isinstance(argv, list) or not argv:
-                  raise SystemExit("receipt_policy_invalid")
-              if any(not isinstance(arg, str) or not arg for arg in argv):
-                  raise SystemExit("receipt_policy_invalid")
-              executable = shutil.which(argv[0])
-              rustup_toolchain = None
-              if argv[0] == "cargo":
-                  executable = subprocess.run(["rustup", "which", "cargo"], cwd=source,
-                                              check=True, capture_output=True, text=True).stdout.strip()
-                  rustup_toolchain = subprocess.run(["rustup", "show", "active-toolchain"], cwd=source,
-                                                    check=True, capture_output=True, text=True).stdout.split()[0]
-              if executable is None:
-                  outcomes.append({"name": name, "exitCode": 127})
-                  failed = True
-                  append_junit_case(False)
-                  continue
-              version = subprocess.run([executable, "--version"], check=False,
-                                       capture_output=True, text=True).stdout.strip()
-              request = {
-                  "protocol": "engineering-assurance.producer-execution-request/v1",
-                  "producer": {"name": Path(argv[0]).name, "version": version,
-                               "executable": str(Path(executable).resolve())},
-                  "caller": {"kind": "engineering-assurance.receipt-gate", "version": "1"},
-                  "procedure": "direct",
-                  "capabilityRoot": str(source.resolve()),
-                  "arguments": [{"kind": "literal", "value": arg} for arg in argv[1:]],
-                  "environment": {**{key: os.environ[key] for key in ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME")
-                                     if key in os.environ},
-                                  **({"RUSTUP_TOOLCHAIN": rustup_toolchain} if rustup_toolchain else {})},
-                  "inputs": [], "stdin": {"kind": "null"}, "outputs": [],
-                  "containment": {"profile": "process-group-v1", "contract":
-                                  {"kind": "engineering-assurance.receipt-gate-containment", "version": "1"}},
-                  "cancellation": {"kind": "disabled"},
-                  "budget": {"timeoutMillis": 1200000, "maxStdoutBytes": 8388608,
-                             "maxStderrBytes": 8388608, "maxInputBytes": 1,
-                             "maxOutputArtifacts": 0, "maxOutputBytes": 0,
-                             "maxDescendants": 64, "maxConcurrency": 1},
-                  "response": {"protocol": {"kind": "engineering-assurance.process-evidence", "version": "1"},
-                               "adapter": {"kind": "engineering-assurance.cli-process-evidence-adapter", "version": "1"},
-                               "exitCodes": {"kind": "exact", "codes": [0]}}
-              }
-              req_path = temp / "producer-request.json"
-              req_path.write_text(json.dumps(request, separators=(",", ":")))
-              completed = subprocess.run([os.environ["EA_CLI"], "producer-execute", "--request", req_path.read_text()],
-                                         cwd=source, check=False, capture_output=True, text=True)
-              if completed.returncode != 0:
-                  outcomes.append({"name": name, "exitCode": 125})
-                  failed = True
-                  append_junit_case(False)
-                  continue
-              try:
-                  result = json.loads(completed.stdout)
-              except json.JSONDecodeError:
-                  outcomes.append({"name": name, "exitCode": 125})
-                  failed = True
-                  append_junit_case(False)
-                  continue
-              status = result.get("process", {}).get("terminalStatus") if result.get("process") else None
-              state = result.get("state", {}).get("kind")
-              stdout_bytes = result.get("process", {}).get("stdout", {}).get("bytes", []) if result.get("process") else []
-              stdout = bytes(stdout_bytes).decode("utf-8", errors="replace")
-              expected_line = "test receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job ... ok"
-              if status and status.get("kind") == "exit_code":
-                  exit_code = status["value"]
-              elif status and status.get("kind") == "signal":
-                  exit_code = 128 + abs(status["value"])
-              else:
-                  exit_code = 125
-              if state != "completed" or exit_code != 0 or expected_line not in stdout:
-                  if exit_code == 0:
-                      exit_code = 125
-                  failed = True
-              outcomes.append({"name": name, "exitCode": exit_code})
+              # A gate passes only if it completed, exited 0 and printed the
+              # expected test line; anything unreadable is 125.
+              exit_code=125
+              if (cd "$SOURCE_DIR" && "$EA_CLI" producer-execute --request "$(cat "$request_path")") > "$result_path"; then
+                exit_code="$(jq -r --arg line "$expected_line" '
+                  .process.terminalStatus as $status
+                  | (if ($status.value | type) != "number" then 125
+                     elif $status.kind == "exit_code" then $status.value
+                     elif $status.kind == "signal" then 128 + ($status.value | fabs)
+                     else 125 end) as $code
+                  | if $code == 0 and (.state.kind != "completed"
+                      or ((.process.stdout.bytes // []) | implode | contains($line) | not))
+                    then 125 else $code end
+                ' "$result_path")" || exit_code=125
+              fi
+            fi
 
-              append_junit_case(exit_code == 0 and state == "completed" and expected_line in stdout)
+            jq -n -c --arg name "$name" --argjson code "${exit_code:-125}" \
+              '{name: $name, exitCode: $code}' >> "$outcomes_path"
+            failure_xml=""
+            if [[ "$exit_code" != "0" ]]; then
+              failure_xml='<failure message="gate_failed" />'
+              touch "$RUNNER_TEMP/receipt-gate-failed"
+            fi
+            junit_cases+="<testcase classname=\"receipt_workflow_contract\" name=\"$test_name\">$failure_xml<properties>$traces_xml</properties></testcase>"
+          done
 
-          (temp / "receipt-gates.json").write_text(json.dumps({
-              "protocol": "engineering-assurance.receipt-gate-results/v1",
-              "commit": os.environ["INPUT_COMMIT"], "results": outcomes
-          }, separators=(",", ":")))
-          junit = '<testsuite name="SUITE-001" tests="%d">%s</testsuite>' % (len(junit_cases), "".join(junit_cases))
-          junit_path = temp / "receipt-gate-junit.xml"
-          junit_path.write_text(junit)
-          if failed:
-              (temp / "receipt-gate-failed").touch()
-          PY
+          jq -c -s --arg commit "$INPUT_COMMIT" \
+            '{protocol: "engineering-assurance.receipt-gate-results/v1", commit: $commit, results: .}' \
+            "$outcomes_path" > "$RUNNER_TEMP/receipt-gates.json"
+          printf '<testsuite name="SUITE-001" tests="%d">%s</testsuite>' "$gate_count" "$junit_cases" \
+            > "$RUNNER_TEMP/receipt-gate-junit.xml"
 
           if [[ ! -s "$RUNNER_TEMP/receipt-gates.json" || ! -s "$RUNNER_TEMP/receipt-gate-junit.xml" ]]; then
             echo "::error::receipt_gate_evidence_missing"
