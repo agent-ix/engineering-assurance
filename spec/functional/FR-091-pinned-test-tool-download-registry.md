@@ -45,3 +45,7 @@ before installing the executable.
 | FR-091-AC-2 | A registered source URL with its registered digest is admitted only at a listed consumer path; a changed URL version, digest, or unlisted path is rejected. | Test |
 | FR-091-AC-3 | The Syft installer reads its version, source URL, and SHA-256 from the registry, checks the archive before extraction, installs only the pinned `syft` executable, and the customer guide documents the install command and destination. | Test |
 
+## Dependencies
+
+- **Upstream**: [FR-017](./FR-017-rust-evaluation-and-qualification.md), [FR-079](./FR-079-content-rights-admits-the-attestation-schema-prefix.md).
+
