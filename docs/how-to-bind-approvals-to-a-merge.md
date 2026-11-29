@@ -19,7 +19,7 @@ The writer and record sink are Rust library modules behind Cargo features, and t
 
 ```toml
 [dependencies]
-engineering-assurance = { git = "https://github.com/agent-ix/engineering-assurance", tag = "v0.11.1", features = ["full"] }
+engineering-assurance = { git = "<Engineering Assurance repository remote>", tag = "v0.11.1", features = ["full"] }
 ```
 
 `full` also turns on `serde_json/arbitrary_precision` for your whole build.
