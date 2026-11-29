@@ -89,8 +89,7 @@ Follow these steps:
 6. Generate the dossier and export it through Quoin and Quire.
 
 Dossier generation and export find your installed modules. See Quoin's
-[Generate dossier documents](https://github.com/agent-ix/quoin/blob/main/docs/how-to-generate-a-dossier.md)
-and [Export a dossier](https://github.com/agent-ix/quoin/blob/main/docs/how-to-export-a-dossier.md).
+"Generate dossier documents" and "Export a dossier" how-tos.
 
 ## Result
 
