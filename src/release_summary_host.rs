@@ -7,7 +7,7 @@
 //! statement that must carry it is signed here with the delegated signer under
 //! the same workflow identity.
 
-use engineering_assurance::identifiers::GITHUB_ACTIONS_ISSUER;
+use engineering_assurance::identifiers::{GITHUB_ACTIONS_ISSUER, github_url};
 use std::{
     fs,
     io::Read,
@@ -168,6 +168,21 @@ pub(crate) fn summarize(
             roles_satisfied: request.role_status == "satisfied",
         },
     };
+    // The three inputs must come from this repository at this tag, not only
+    // from the trusted workflow, so a bundle of another run is refused.
+    let source_uri = github_url(&request.github_repository);
+    let source_ref = format!("refs/tags/{}", request.tag);
+    for input in [&provenance, &sbom, &test_result] {
+        let claims = verifier
+            .verify_with_claims(&input.payload, &input.bundle, &signer)
+            .map_err(|_| ReleaseSummaryError::Input)?
+            .ok_or(ReleaseSummaryError::Input)?;
+        if claims.source_repository_uri.as_deref() != Some(source_uri.as_str())
+            || claims.source_repository_ref.as_deref() != Some(source_ref.as_str())
+        {
+            return Err(ReleaseSummaryError::Input);
+        }
+    }
     let statement = build_verification_summary(
         verifier,
         &signer,

@@ -1422,13 +1422,9 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    const PAYLOAD: &[u8] = concat!(
-        r#"{"_type":"https://in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https://schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456","sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"name":"fictional/project"}]}"#
-    )
+    const PAYLOAD: &[u8] = r#"{"_type":"https://in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https://schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456","sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"name":"fictional/project"}]}"#
     .as_bytes();
-    const NO_SHA256_PAYLOAD: &[u8] = concat!(
-        r#"{"_type":"https://in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https://schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456"},"name":"fictional/project"}]}"#
-    )
+    const NO_SHA256_PAYLOAD: &[u8] = r#"{"_type":"https://in-toto.io/Statement/v1","predicate":{"approver":"github:12345","approver_name":"fixture-reviewer","head_commit":"fedcba","meaning":"approved","merged_commit":"abc123","pull_request":"fictional/project#12","role":"reviewer","signed_at":"2026-11-13T10:00:00Z","source":"github"},"predicateType":"https://schemas.agent-ix.ai/attestation/approval/v1","subject":[{"digest":{"gitCommit":"abc123","gitTree":"def456"},"name":"fictional/project"}]}"#
     .as_bytes();
     const BUNDLE: &str = "fixture-bundle";
 
@@ -1480,10 +1476,9 @@ mod tests {
                 "refs/tags/v1.2.3",
             )
             .expect("matching caller policy exists");
-        let source_repository_uri = format!("https://github.com/fictional/product",);
-        let build_config = format!(
-            "https://github.com/fictional/product/.github/workflows/release.yml@refs/tags/v2.0.0",
-        );
+        let source_repository_uri = github_url("fictional/product");
+        let build_config =
+            github_url("fictional/product/.github/workflows/release.yml@refs/tags/v2.0.0");
         assert!(caller.matches(&AuthenticatedWorkflowClaims {
             source_repository_uri: Some(source_repository_uri.clone()),
             source_repository_ref: Some("refs/tags/v2.0.0".into()),

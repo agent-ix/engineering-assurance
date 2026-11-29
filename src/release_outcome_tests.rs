@@ -601,7 +601,15 @@ impl Release {
     }
 
     fn verify_set(&self, request: &[u8]) -> Result<Value, &'static str> {
-        let gh = self.gh(Some(self.merged()));
+        self.verify_set_with(request, Some(self.merged()))
+    }
+
+    fn verify_set_with(
+        &self,
+        request: &[u8],
+        pull_requests: Option<Value>,
+    ) -> Result<Value, &'static str> {
+        let gh = self.gh(pull_requests);
         attestation_verify_host::execute_with(request, &self.sources(&gh))
             .map(|line| serde_json::from_slice(&line).expect("result"))
             .map_err(|error| error.code())
@@ -701,6 +709,10 @@ fn a_moved_or_unsigned_tag_fails_the_set_despite_satisfied_roles() {
     release.approve("release_owner", 0);
     let request = release.attestation_set();
     assert!(release.verify_set(&request).is_ok());
+    assert_eq!(
+        release.verify_set_with(&request, None),
+        Err("release_roles_source_unavailable")
+    );
 
     let repository = release.repository();
     let parent = git(&repository, &["rev-parse", &format!("{}^", release.commit)]);
@@ -710,4 +722,42 @@ fn a_moved_or_unsigned_tag_fails_the_set_despite_satisfied_roles() {
     release.tag(false);
     assert!(release.roles(Some(release.merged())).is_ok());
     assert_eq!(release.verify_set(&request), Err("release_not_verified"));
+}
+
+#[trace("TC-548", "FR-068-AC-2")]
+#[test]
+fn a_summary_is_refused_over_bundles_of_another_tag() {
+    let release = Release::new(&["release_owner"], &[]);
+    let _ = release.attestation_set();
+    let root = release.root.path();
+    let request = release_summary_host::parse(
+        json!({
+            "protocol": "engineering-assurance.release-summary-request/v1",
+            "github_repository": REPOSITORY,
+            "base_branch": "main",
+            "tag": "v2",
+            "commit": release.commit,
+            "signer_repository": EA,
+            "signer_workflow_path": EA_WORKFLOW,
+            "signer_ref": EA_REF,
+            "transparency": "timestamp_only",
+            "release_status": "released",
+            "role_status": "satisfied",
+            "provenance_bundle": root.join("provenance.bundle"),
+            "sbom_bundle": root.join("sbom.bundle"),
+            "test_result_bundle": root.join("test_result.bundle"),
+            "output_bundle": root.join("other.signed")
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .expect("summary request");
+    let refused = release_summary_host::summarize(
+        &request,
+        TransparencyRequirement::TimestampOnly,
+        &Signatures,
+        &|_| panic!("nothing is signed"),
+    )
+    .expect_err("bundles of another tag");
+    assert_eq!(refused.code(), "release_summary_input_unverified");
 }

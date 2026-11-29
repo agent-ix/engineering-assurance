@@ -148,7 +148,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, AttestationVerifyError> {
     execute_with(
         bytes,
         &RoleSources {
-            gh: OsStr::new("/usr/bin/gh"),
+            gh: OsStr::new("gh"),
             resolver: &resolver,
             verifier_for: &|transparency| {
                 receipt_host::sigstore_verifier(transparency)

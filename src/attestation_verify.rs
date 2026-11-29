@@ -315,7 +315,7 @@ pub fn build_verification_summary(
 }
 
 fn resource_uri(repository: &str, tag: &str) -> String {
-    github_url(format_args!("{repository}/tree/{tag}",))
+    github_url(format_args!("{repository}/tree/{tag}"))
 }
 
 fn artifact_subjects(
@@ -641,17 +641,11 @@ mod tests {
     #[trace("TC-674", "FR-068-AC-4")]
     fn tc_674_summary_binds_three_input_statements_by_canonical_digest() {
         let input_payloads = [
-            concat!(
-                r#"{"predicateType":"https://slsa.dev/provenance/v1","subject":[],"predicate":{"build":1},"_type":"https://in-toto.io/Statement/v1"}"#
-            )
+            r#"{"predicateType":"https://slsa.dev/provenance/v1","subject":[],"predicate":{"build":1},"_type":"https://in-toto.io/Statement/v1"}"#
             .as_bytes(),
-            concat!(
-                r#"{ "_type":"https://in-toto.io/Statement/v1", "subject":[], "predicateType":"https://cyclonedx.org/bom", "predicate":{"serial":"bom-1"} }"#
-            )
+            r#"{ "_type":"https://in-toto.io/Statement/v1", "subject":[], "predicateType":"https://cyclonedx.org/bom", "predicate":{"serial":"bom-1"} }"#
             .as_bytes(),
-            concat!(
-                r#"{"predicate":{"passedTests":3,"result":"PASSED"},"predicateType":"https://in-toto.io/attestation/test-result/v0.1","subject":[],"_type":"https://in-toto.io/Statement/v1"}"#
-            )
+            r#"{"predicate":{"passedTests":3,"result":"PASSED"},"predicateType":"https://in-toto.io/attestation/test-result/v0.1","subject":[],"_type":"https://in-toto.io/Statement/v1"}"#
             .as_bytes(),
         ];
         let input_digests = input_payloads.map(|payload| {
@@ -666,9 +660,7 @@ mod tests {
             serde_json::from_value(summary_json(&input_digests)).expect("closed summary fixture");
         assert_eq!(validate_summary(&statement.predicate, &expected), Ok(()));
 
-        let changed_payload = concat!(
-            r#"{"predicate":{"build":2},"predicateType":"https://slsa.dev/provenance/v1","subject":[],"_type":"https://in-toto.io/Statement/v1"}"#
-        )
+        let changed_payload = r#"{"predicate":{"build":2},"predicateType":"https://slsa.dev/provenance/v1","subject":[],"_type":"https://in-toto.io/Statement/v1"}"#
         .as_bytes();
         let changed_digest = canonical_digest(changed_payload, |bytes| {
             Ok(sha256_canonical_bytes_for_test(bytes))

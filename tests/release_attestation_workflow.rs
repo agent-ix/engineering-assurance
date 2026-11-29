@@ -599,9 +599,7 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
     )
     .expect("source-signed provenance bundle");
 
-    let expected = concat!(
-        r#"{"_type":"https://in-toto.io/Statement/v1","predicateType":"https://in-toto.io/attestation/test-result/v0.1","subject":[{"name":"release.tar.gz","digest":{"sha256":"d2d6e318f1a072f52024a0106e41569293204d8eefa047f2584d35e8cc261e76"}}],"predicate":{"result":"FAILED","failedTests":[{"name":"retained-check","result":"FAILED"}]}}"#
-    );
+    let expected = r#"{"_type":"https://in-toto.io/Statement/v1","predicateType":"https://in-toto.io/attestation/test-result/v0.1","subject":[{"name":"release.tar.gz","digest":{"sha256":"d2d6e318f1a072f52024a0106e41569293204d8eefa047f2584d35e8cc261e76"}}],"predicate":{"result":"FAILED","failedTests":[{"name":"retained-check","result":"FAILED"}]}}"#;
     let fixture_result = root.path().join("fixture-test-result.json");
     fs::write(&fixture_result, expected.as_bytes()).expect("Quoin result fixture");
     let fake_quoin = root.path().join("quoin");
@@ -767,7 +765,11 @@ fn assert_workflow_inputs_and_permissions(workflow: &Value) {
         inputs,
         &serde_json::json!({
             "tag": {"required": true, "type": "string"},
-            "ea_tooling_tag": {"required": true, "type": "string"},
+            "ea_tooling_tag": {
+                "description": "The Engineering Assurance release tag; call this workflow at the same tag.",
+                "required": true,
+                "type": "string"
+            },
             "quoin_tooling_tag": {"required": true, "type": "string"},
             "record_path": {"required": true, "type": "string"},
             "allowed_signers_path": {"required": true, "type": "string"},

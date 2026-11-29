@@ -7,6 +7,7 @@ on:
         required: true
         type: string
       ea_tooling_tag:
+        description: The Engineering Assurance release tag; call this workflow at the same tag.
         required: true
         type: string
       quoin_tooling_tag:

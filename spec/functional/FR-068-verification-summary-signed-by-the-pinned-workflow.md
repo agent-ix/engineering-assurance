@@ -26,11 +26,13 @@ The summary states what the workflow verified: the verifier id is the workflow i
 - The reusable workflow SHALL sign the verification summary with its own workflow identity.
 - The reusable workflow SHALL set the result to `PASSED` only when `release-verify` reported `released`, the role evaluation was satisfied, the three input statements verified and the Test Result is `PASSED`.
 - The reusable workflow SHALL write no summary when an input statement does not verify or the three name different artifacts.
+- The reusable workflow SHALL write no summary when an input was not signed from the releasing repository at the release tag.
 - The reusable workflow SHALL leave the list of verified levels empty.
 - The reusable workflow SHALL name the other three statements as input attestations by the digest of their RFC 8785 canonical bytes.
 - The reusable workflow SHALL add the release commit as a subject by git commit digest.
 - The attestation verifier SHALL reject a summary whose signing identity does not match the `release_attester` entry on every member.
 - The attestation verifier SHALL reject a summary signed by the listed workflow from a source ref outside the listed tag prefix.
+- The caller SHALL invoke the reusable workflow at the same tag it passes as `ea_tooling_tag`, because the summary is refused for any other signer ref.
 - The reusable workflow SHALL NOT add a member to the verification summary predicate.
 
 ## Acceptance Criteria
