@@ -1664,6 +1664,7 @@ mod tests {
 
     #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
     #[test]
+    #[trace("NFR-011-M-3")]
     fn reusable_workflow_claims_bind_source_repository_workflow_event_and_tag_ref() {
         let verifier = ClaimsFixtureVerifier(release_source_claims());
         let source_policy = release_source_policy();

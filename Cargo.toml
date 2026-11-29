@@ -42,6 +42,11 @@ path = "tests/python_port/main.rs"
 required-features = ["full"]
 
 [[test]]
+name = "receipt_record_host_cli"
+path = "tests/receipt_record_host_cli.rs"
+required-features = ["full"]
+
+[[test]]
 name = "assurance_profile_schema_retired"
 path = "tests/assurance_profile_schema_retired.rs"
 required-features = ["manifest"]

@@ -77,6 +77,7 @@ chooses release or reject and names each accepted anomaly.
 
 The workflow emits a Release record and tag message. The owner commits the
 record and snapshot, signs the annotated tag, then runs `release-verify`.
+See [Release a baseline](how-to-release-a-baseline.md) for a worked example.
 
 Follow these steps:
 
