@@ -22,8 +22,6 @@ relationships:
     type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-008"
     type: rates_feature
-  - target: "ix://agent-ix/engineering-assurance/FR-013"
-    type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-014"
     type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-015"
@@ -120,7 +118,6 @@ Under IU-001, the features in this record are proposed not-high because their ow
 | Build the wheel in a temporary directory and compare its member set with the required bundle; validate each included schema against its skeleton and the documented manifest contracts. | FR-003-AC-1–8 |
 | Execute the five required scenario classes on all four supported hosts, including malformed and unavailable producer cases; assert both explicit terminal choices per host and no inferred decision. | FR-006-AC-1–7 |
 | Load each of the four original pilot invocations with ix-flow and compare the exported workflow names with the pre-promotion set; assert added or missing names fail. | FR-007-AC-1–4 |
-| Verify the contract states both prohibitions, the owners, rollback and the review checklist, and makes no qualification claim. | FR-013-AC-3–6, FR-013-AC-8 |
 | Build a minimal downstream consumer against the root library and CLI; verify the default feature set is empty and feature-specific consumers resolve only the declared dependencies, including no serde_json for default-off consumers. | FR-014-AC-1–9, FR-014-AC-11 |
 | Attempt retirement with differing old/new outputs and assert refusal; verify direct invocations use the Rust interface, then scan executable paths for unapproved non-Rust semantics while excluding inert fixtures. | FR-018-AC-1–4 |
 | Run successful and rejected fictional workflow requests through the real CLI and compare bytes, stderr, and status; place the shared dependency URL in root metadata, nested metadata, prose, and lookalike forms and assert only the allowed root entry passes. | FR-028-AC-1–4 |

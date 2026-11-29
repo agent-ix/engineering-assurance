@@ -529,11 +529,6 @@ and verification-semantics baseline and the verification of the Rust port.
 | TC-062 | Unknown versions and missing provenance fail explicitly | Property | P0 | FR-009-AC-3 | ✅ Native Rust fixture refusals |
 | TC-063 | A reference whose source field path is not an absolute JSON pointer, or whose source record id is empty, is refused with its typed reason | Property | P0 | FR-009-AC-4 | ✅ Native Rust reference validation |
 | TC-068 | Schema/ownership audit reads a non-empty contract population and finds no duplicate record family, and every value this library produces still conforms to the schemas this repository publishes for it | Static | P0 | NFR-004-AC-1 | ✅ Native Rust contract audit and published-schema conformance |
-| TC-089 | Repository-local generic evidence schemas and stdout-derived verdicts are forbidden by name, and a domain-output schema is permitted | Static | P0 | FR-013-AC-3 | ✅ |
-| TC-090 | Domain output validation, evidence intake, audit, and human decision each name a distinct owner | Static | P0 | FR-013-AC-4 | ✅ |
-| TC-091 | Rollback is defined per failure mode, legacy history is never rewritten, and deletion is last | Static | P0 | FR-013-AC-5 | ✅ |
-| TC-092 | The review checklist covers inventory, both prohibitions, byte-identical legacy evidence, every non-success state, and manual dispatch | Static | P0 | FR-013-AC-6 | ✅ |
-| TC-094 | The contract changes no trigger and makes no qualification claim | Unit | P0 | FR-013-AC-8, FR-013-CON-2, FR-013-CON-3 | ✅ |
 | TC-096 | Existing repository builds the named Rust library and CLI | Compile | P0 | FR-014-AC-1, FR-014-CON-3 | ✅ Rust package foundation backed |
 | TC-098 | Machine CLI output obeys the versioned stdout/stderr contract | Property | P0 | FR-014-AC-2 | ✅ `tests/package_boundary.rs` command table and `tests/manifest_host_cli.rs` passing; `agent-evals` (launches real agents) and `onboard-report` (human-readable text) are outside the table |
 | TC-099 | Invalid protocol, input, root, host, and host response fail before side effects | Property | P0 | FR-014-AC-3 | ✅ Refusal-before-write cases across onboarding, workflow-host and process adapter passing |
@@ -1445,11 +1440,6 @@ INT-006 is withdrawn with FR-016-AC-4. Its row is removed and the identifier is 
 | FR-009 | FR-009-AC-2 | TC-061 | ✅ Passing |
 | FR-009 | FR-009-AC-3 | TC-062 | ✅ Passing |
 | FR-009 | FR-009-AC-4 | TC-063 | ✅ Passing |
-| FR-013 | FR-013-AC-3 | TC-089 | ✅ Passing |
-| FR-013 | FR-013-AC-4 | TC-090 | ✅ Passing |
-| FR-013 | FR-013-AC-5 | TC-091 | ✅ Passing |
-| FR-013 | FR-013-AC-6 | TC-092 | ✅ Passing |
-| FR-013 | FR-013-AC-8 | TC-094 | ✅ Passing |
 | NFR-004 | NFR-004-AC-1 | TC-068 | ✅ Passing |
 | NFR-004 | NFR-004-AC-2 | TC-059 | ✅ Passing |
 
@@ -1463,10 +1453,7 @@ tracking-tagged tests carry every criterion the retired
 `tests/test_verification_semantics.py` used to carry. TC-050, TC-051 and TC-069..TC-078 are
 withdrawn together with FR-006-AC-6, FR-006-AC-7, FR-011 and FR-015-AC-5; TC-054, TC-055 and TC-064..TC-067 are withdrawn together with FR-010, US-005-AC-2, US-005-AC-3 and FR-015-CON-1; TC-199, TC-204 and
 TC-208 are withdrawn together with FR-014-AC-11, FR-024-AC-12 and FR-027-AC-3; EC-013 is
-withdrawn; TC-087, TC-088 and TC-093 are withdrawn together with FR-013-AC-1, FR-013-AC-2
-and FR-013-AC-7; their ids are not reused. TC-089..TC-092 and TC-094
-remain in `tests/python_port/migration_contract.rs`, which reads the contract document
-directly.
+withdrawn; TC-087..TC-094 are withdrawn together with FR-013; their ids are not reused.
 
 TC-109 depends on a cli-agent-evals interface supported by its owner.
 

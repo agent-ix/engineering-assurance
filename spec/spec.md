@@ -151,8 +151,8 @@ same canonical bundle and do not redefine these responsibilities.
   identifier and FR-010-AC-1..4 are not reused.
 - FR-011 — withdrawn (compatibility corpus gate). The identifier, FR-011-CON-1..4 and
   FR-011-AC-1..10 are not reused.
-- [FR-013](./functional/FR-013-migration-contract.md) — publish the reviewed
-  migration contract the eight repositories are migrated against.
+- FR-013 — withdrawn (campaign migration contract). The identifier, FR-013-CON-2..3 and
+  FR-013-AC-1..8 are not reused.
 - [FR-014](./functional/FR-014-versioned-rust-boundary.md) — expose the shared
   library and CLI through versioned structured interfaces.
 - [FR-015](./functional/FR-015-semantic-and-identity-parity.md) — preserve
