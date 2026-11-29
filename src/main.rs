@@ -165,9 +165,7 @@ fn command() -> Command {
         .subcommand(approval_tag_command())
         .subcommand(approval_trail_command())
         .subcommand(approval_gate_command())
-        .subcommand(release_verify_command())
-        .subcommand(release_evidence_verify_command())
-        .subcommand(release_roles_command())
+        .subcommands(release_commands())
         .subcommand(receipt_note_command())
         .subcommand(receipt_missing_command())
         .subcommand(receipt_verify_command())
@@ -404,6 +402,15 @@ fn rating_acceptance_command() -> Command {
                 .help("Rating-acceptance request document, or - to read it from stdin")
                 .required(true),
         )
+}
+
+/// The release verification commands.
+fn release_commands() -> [Command; 3] {
+    [
+        release_verify_command(),
+        release_evidence_verify_command(),
+        release_roles_command(),
+    ]
 }
 
 fn release_verify_command() -> Command {

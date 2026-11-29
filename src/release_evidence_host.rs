@@ -114,9 +114,9 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseEvidenceError> {
     }
     let policy = protected_source_signer(&request)?;
     let bundle = read_bounded_file(&request.bundle_path, MAX_BUNDLE_BYTES)
-        .map_err(|_| ReleaseEvidenceError::ProvenanceInvalid)?;
+        .map_err(|()| ReleaseEvidenceError::ProvenanceInvalid)?;
     let subjects_bytes = read_bounded_file(&request.subject_path, MAX_DOCUMENT_BYTES)
-        .map_err(|_| ReleaseEvidenceError::BindingInvalid)?;
+        .map_err(|()| ReleaseEvidenceError::BindingInvalid)?;
     let subjects: Vec<SubjectV1> = serde_json::from_slice(&subjects_bytes)
         .map_err(|_| ReleaseEvidenceError::BindingInvalid)?;
     if subjects.is_empty() || subjects.len() > 4096 || !subject_set_is_unique(&subjects) {
@@ -210,7 +210,7 @@ fn protected_source_signer(
 {
     let repository_info =
         receipt_host::gh_api_json(&format!("repos/{}", request.github_repository))
-            .map_err(|_| ReleaseEvidenceError::Policy)?;
+            .map_err(|()| ReleaseEvidenceError::Policy)?;
     if repository_info
         .get("default_branch")
         .and_then(Value::as_str)
@@ -226,7 +226,7 @@ fn protected_source_signer(
         "repos/{}/branches/{}",
         request.github_repository, request.base_branch
     ))
-    .map_err(|_| ReleaseEvidenceError::Policy)?;
+    .map_err(|()| ReleaseEvidenceError::Policy)?;
     if branch.get("protected").and_then(Value::as_bool) != Some(true) {
         return Err(ReleaseEvidenceError::Policy);
     }
@@ -240,7 +240,7 @@ fn protected_source_signer(
         base_commit,
         ".engineering-assurance/workflow-identities.json",
     )
-    .map_err(|_| ReleaseEvidenceError::Policy)?;
+    .map_err(|()| ReleaseEvidenceError::Policy)?;
     let identities = WorkflowIdentityDocument::parse(&identity_bytes)
         .map_err(|_| ReleaseEvidenceError::Policy)?;
     let transparency = if private {
@@ -457,10 +457,7 @@ mod tests {
     }
 
     fn run_fixture_git(repository: &Path, arguments: &[&str]) -> process_host::CompletedProcess {
-        let arguments = arguments
-            .iter()
-            .map(|argument| OsStr::new(argument))
-            .collect::<Vec<_>>();
+        let arguments = arguments.iter().map(OsStr::new).collect::<Vec<_>>();
         run_git(repository, &arguments).expect("git fixture command completes")
     }
 

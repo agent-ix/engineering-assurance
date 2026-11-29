@@ -138,7 +138,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
         merged_pull_request: &pull_request,
         merged_commit: &request.commit,
     };
-    let verified = verify_approval_statements(
+    let statements = verify_approval_statements(
         &store,
         destination,
         lookup,
@@ -146,10 +146,10 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
         &protected.role_policy,
         &verifier,
     );
-    if let Some(error) = statement_failure(verified.status, verified.reason) {
+    if let Some(error) = statement_failure(statements.status, statements.reason) {
         return Err(error);
     }
-    if let Some(error) = role_failure(&verified.role_verdict) {
+    if let Some(error) = role_failure(&statements.role_verdict) {
         return Err(error);
     }
     encode_result(pull_request, request.commit)
@@ -182,7 +182,7 @@ impl engineering_assurance::record_sink::config::PolicySource for ProtectedPolic
 fn protected_policy(request: &Request) -> Result<ProtectedPolicy, ReleaseRolesError> {
     let repository_info =
         receipt_host::gh_api_json(&format!("repos/{}", request.github_repository))
-            .map_err(|_| ReleaseRolesError::Policy)?;
+            .map_err(|()| ReleaseRolesError::Policy)?;
     if repository_info
         .get("default_branch")
         .and_then(Value::as_str)
@@ -198,7 +198,7 @@ fn protected_policy(request: &Request) -> Result<ProtectedPolicy, ReleaseRolesEr
         "repos/{}/branches/{}",
         request.github_repository, request.base_branch
     ))
-    .map_err(|_| ReleaseRolesError::Policy)?;
+    .map_err(|()| ReleaseRolesError::Policy)?;
     if branch.get("protected").and_then(Value::as_bool) != Some(true) {
         return Err(ReleaseRolesError::Policy);
     }
@@ -213,7 +213,7 @@ fn protected_policy(request: &Request) -> Result<ProtectedPolicy, ReleaseRolesEr
         &base_commit,
         ".engineering-assurance/workflow-identities.json",
     )
-    .map_err(|_| ReleaseRolesError::Policy)?;
+    .map_err(|()| ReleaseRolesError::Policy)?;
     let identity_document =
         WorkflowIdentityDocument::parse(&identities).map_err(|_| ReleaseRolesError::Policy)?;
     let role_bytes = receipt_host::git_show_base_file(
@@ -221,7 +221,7 @@ fn protected_policy(request: &Request) -> Result<ProtectedPolicy, ReleaseRolesEr
         &base_commit,
         ".engineering-assurance/approval-policy.json",
     )
-    .map_err(|_| ReleaseRolesError::Policy)?;
+    .map_err(|()| ReleaseRolesError::Policy)?;
     if role_bytes.len() > MAX_POLICY_BYTES {
         return Err(ReleaseRolesError::Policy);
     }
@@ -231,7 +231,7 @@ fn protected_policy(request: &Request) -> Result<ProtectedPolicy, ReleaseRolesEr
         &base_commit,
         ".engineering-assurance/sinks.json",
     )
-    .map_err(|_| ReleaseRolesError::Policy)?;
+    .map_err(|()| ReleaseRolesError::Policy)?;
     let sink_config = SinkConfig::parse(&sink_bytes).map_err(|_| ReleaseRolesError::Policy)?;
     let visibility = if private {
         Visibility::Private
@@ -278,7 +278,7 @@ fn merged_pull_request_for_commit(request: &Request) -> Result<String, ReleaseRo
         "repos/{}/commits/{}/pulls?per_page=100",
         request.github_repository, request.commit
     ))
-    .map_err(|_| ReleaseRolesError::SourceUnavailable)?;
+    .map_err(|()| ReleaseRolesError::SourceUnavailable)?;
     select_merged_pull_request(&rows, &request.github_repository, &request.commit)
 }
 
