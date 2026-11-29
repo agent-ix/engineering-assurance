@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::{
-    process_host::{self, ProcessError, ProcessLimits},
+    process_host::{self, CompletedProcess, ProcessError, ProcessLimits},
     signature_verify_host::{self, REMOVED_ENVIRONMENT},
     workflow_host::{self, BoundRun, WorkflowHostError},
 };
@@ -53,7 +53,7 @@ pub(crate) enum FeatureRiskRatingError {
     AcceptanceRequest { detail: String },
     #[error("feature-risk-rating workflow failed: {0}")]
     Workflow(#[from] WorkflowHostError),
-    #[error("validation could not list unrated features: {detail}")]
+    #[error("quire check could not run: {detail}")]
     Validation { detail: String },
     #[error("rating file is invalid: {detail}")]
     RatingFile { detail: String },
@@ -324,36 +324,7 @@ fn validate_draft_fields(request: &WorkflowRequest) -> Result<(), FeatureRiskRat
             "intended_use must be an IntendedUse identifier IU-NNN",
         ));
     }
-    if request
-        .assurance_activities
-        .as_deref()
-        .is_some_and(|text| !has_activity_table(text))
-    {
-        return Err(invalid_request(
-            "assurance_activities must hold an `| Activity | Acceptance criterion |` table with at least one row",
-        ));
-    }
     Ok(())
-}
-
-/// Whether `text` holds the table the `FeatureRiskRating` archetype requires.
-fn has_activity_table(text: &str) -> bool {
-    let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    lines.windows(3).any(|window| {
-        let [header, delimiter, row] = window else {
-            return false;
-        };
-        header
-            .split('|')
-            .map(str::trim)
-            .eq(["", "Activity", "Acceptance criterion", ""])
-            && delimiter.starts_with('|')
-            && delimiter.contains('-')
-            && delimiter
-                .chars()
-                .all(|c| matches!(c, '|' | '-' | ':' | ' '))
-            && row.starts_with('|')
-    })
 }
 
 fn validate_decision_owner(
@@ -448,6 +419,11 @@ fn present(
                 "fr_ids must be selected from the validator's unrated features",
             ));
         }
+        validate_rendered_rating(
+            repository,
+            Path::new(&request.quire_executable),
+            &render_rating_document(&request.repository_id, &draft),
+        )?;
         if run.items("rating_request")?.is_empty() {
             let answers = json!({
                 "repository": request.repository,
@@ -624,6 +600,42 @@ fn render_rating_document(repository_id: &str, draft: &RatingDraft) -> String {
         draft.rationale,
         draft.assurance_activities,
     )
+}
+
+/// Runs the configured `quire validate` on the rendered rating, so a document
+/// the `FeatureRiskRating` archetype refuses is never presented for acceptance.
+fn validate_rendered_rating(
+    repository: &Path,
+    quire_executable: &Path,
+    document: &str,
+) -> Result<(), FeatureRiskRatingError> {
+    let unwritable = |error: std::io::Error| FeatureRiskRatingError::Validation {
+        detail: format!("cannot write the draft for validation: {error}"),
+    };
+    let directory = tempfile::tempdir().map_err(unwritable)?;
+    let path = directory.path().join("rating.md");
+    fs::write(&path, document).map_err(unwritable)?;
+    let result = run_quire(
+        repository,
+        quire_executable,
+        &[
+            OsStr::new("validate"),
+            path.as_os_str(),
+            OsStr::new("--scope"),
+            repository.as_os_str(),
+        ],
+    )?;
+    match result.status.code() {
+        Some(0) => Ok(()),
+        // quire's exit status for a document that fails validation.
+        Some(3) => Err(invalid_request(format!(
+            "the rating draft fails quire validate: {}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        ))),
+        _ => Err(FeatureRiskRatingError::Validation {
+            detail: format!("quire validate exited {}", result.status),
+        }),
+    }
 }
 
 fn commit_command(path: &str) -> String {
@@ -1079,13 +1091,11 @@ enum RelationState {
     Uncovered,
 }
 
-/// The FRs that no `FeatureRiskRating` rates. This is a corpus-level relation, so
-/// it is read from `quire relations`; per-document validation never reports it.
-#[implements("FR-014-AC-3")]
-fn validation_unrated_features(
+fn run_quire(
     repository: &Path,
     quire_executable: &Path,
-) -> Result<Vec<Value>, FeatureRiskRatingError> {
+    arguments: &[&OsStr],
+) -> Result<CompletedProcess, FeatureRiskRatingError> {
     let metadata =
         fs::metadata(quire_executable).map_err(|error| FeatureRiskRatingError::Validation {
             detail: format!("quire executable is unavailable: {error}"),
@@ -1096,20 +1106,11 @@ fn validation_unrated_features(
         });
     }
     let path_env = std::env::var_os("PATH").unwrap_or_default();
-    let args = [
-        OsString::from("relations"),
-        OsString::from("--scope"),
-        repository.as_os_str().to_owned(),
-        OsString::from("--relation"),
-        OsString::from(RATING_RELATION),
-        OsString::from("--json"),
-    ];
-    let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     let environment = [(OsStr::new("PATH"), path_env.as_os_str())];
     let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-    let result = process_host::run_configured(
+    process_host::run_configured(
         quire_executable.as_os_str(),
-        &args,
+        arguments,
         Some(repository),
         &environment,
         &removed,
@@ -1120,7 +1121,28 @@ fn validation_unrated_features(
     )
     .map_err(|error| FeatureRiskRatingError::Validation {
         detail: error.to_string(),
-    })?;
+    })
+}
+
+/// The FRs that no `FeatureRiskRating` rates. This is a corpus-level relation, so
+/// it is read from `quire relations`; per-document validation never reports it.
+#[implements("FR-014-AC-3")]
+fn validation_unrated_features(
+    repository: &Path,
+    quire_executable: &Path,
+) -> Result<Vec<Value>, FeatureRiskRatingError> {
+    let result = run_quire(
+        repository,
+        quire_executable,
+        &[
+            OsStr::new("relations"),
+            OsStr::new("--scope"),
+            repository.as_os_str(),
+            OsStr::new("--relation"),
+            OsStr::new(RATING_RELATION),
+            OsStr::new("--json"),
+        ],
+    )?;
     if !result.status.success() {
         return Err(FeatureRiskRatingError::Validation {
             detail: format!("quire relations exited {}", result.status),
@@ -1156,14 +1178,31 @@ mod tests {
     use super::{
         ACCEPTANCE_MEANING, Rating, RatingDraft, SIGNATURE_RESULT_PROTOCOL,
         WORKFLOW_REQUEST_PROTOCOL, WorkflowRequest, classify_signature_response, frontmatter,
-        parse_unambiguous_yaml_json, render_rating_document, valid_rating_path,
-        validate_decision_owner, validate_rated_by, validate_workflow_request,
-        validation_unrated_features, verify_rating_commit_with_executable,
-        verify_rating_commit_with_executable_and_timeout,
+        host_request, parse_unambiguous_yaml_json, render_rating_document, valid_rating_path,
+        validate_decision_owner, validate_rated_by, validate_rendered_rating,
+        validate_workflow_request, validation_unrated_features,
+        verify_rating_commit_with_executable, verify_rating_commit_with_executable_and_timeout,
     };
 
     const ACTIVITIES: &str =
         "| Activity | Acceptance criterion |\n|---|---|\n| Review | FR-001-AC-1 |";
+
+    #[test]
+    /// `decide` cannot retarget a presented rating: the repository id is part of
+    /// the run binding, which ix-flow resume compares in full.
+    #[trace("FR-014-AC-3")]
+    fn a_different_repository_id_is_a_different_run_binding() {
+        let binding = |repository_id: &str| {
+            let mut request = present_request("alice@example.test", "IU-001", ACTIVITIES);
+            request["repository_id"] = json!(repository_id);
+            let request: WorkflowRequest =
+                serde_json::from_value(request).expect("workflow request");
+            host_request(&request).binding
+        };
+
+        assert_eq!(binding("agent-ix/example"), binding("agent-ix/example"));
+        assert_ne!(binding("agent-ix/example"), binding("agent-ix/other"));
+    }
 
     fn present_request(owner: &str, intended_use: &str, activities: &str) -> serde_json::Value {
         json!({
@@ -1346,7 +1385,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     /// PLAT-1448 FR‑021 / FR‑027: report only the validator's unrated features.
-    #[trace("TC-1170", "FR-014-AC-2")]
+    #[trace("TC-1170", "FR-014-AC-3")]
     fn workflow_uses_exactly_the_validator_unrated_feature_list() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let row = |id: &str, state: &str| {
@@ -1393,7 +1432,7 @@ mod tests {
 
     #[test]
     /// The emitted document is a complete supplier rating with status accepted.
-    #[trace("FR-090-AC-1")]
+    #[trace("FR-090-AC-2")]
     fn emitted_rating_document_is_an_accepted_supplier_rating() {
         let document = render_rating_document(
             "agent-ix/example",
@@ -1433,32 +1472,66 @@ mod tests {
     }
 
     #[test]
-    /// Inputs that cannot produce a valid supplier rating are refused at `present`.
+    /// An intended use that is not an `IntendedUse` id is refused at `present`.
     #[trace("FR-014-AC-3")]
-    fn present_refuses_inputs_that_cannot_make_a_valid_rating() {
-        let request = |intended_use: &str, activities: &str| -> WorkflowRequest {
+    fn present_refuses_an_intended_use_that_is_not_an_identifier() {
+        let request = |intended_use: &str| -> WorkflowRequest {
             serde_json::from_value(present_request(
                 "alice@example.test",
                 intended_use,
-                activities,
+                ACTIVITIES,
             ))
             .expect("workflow request")
         };
 
-        validate_workflow_request(&request("IU-001", ACTIVITIES)).expect("complete request");
-        for (intended_use, activities, field) in [
-            ("release review", ACTIVITIES, "intended_use"),
-            ("IU-001", "Review the output.", "assurance_activities"),
-            (
-                "IU-001",
-                "| Activity | Acceptance criterion |\n|---|---|",
-                "assurance_activities",
-            ),
-        ] {
-            let error = validate_workflow_request(&request(intended_use, activities))
-                .expect_err("invalid rating input refused");
-            assert!(error.to_string().contains(field), "{error}");
+        validate_workflow_request(&request("IU-001")).expect("complete request");
+        let error = validate_workflow_request(&request("release review"))
+            .expect_err("free-text intended use refused");
+        assert!(error.to_string().contains("intended_use"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    /// The draft is what `quire validate` sees, and its refusal refuses the draft.
+    #[trace("FR-090-AC-2")]
+    fn draft_that_quire_validate_refuses_is_not_presented() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        // Passes only a file holding the given document; exit 3 is quire's
+        // "document failed validation".
+        let quire = make_verifier(
+            directory.path(),
+            "quire",
+            "#!/bin/sh\n[ \"$1\" = validate ] || exit 64\ngrep -q '^good$' \"$2\" && exit 0\necho 'required table is missing' >&2\nexit 3\n",
+        );
+
+        validate_rendered_rating(directory.path(), &quire, "good\n").expect("valid draft");
+        let error = validate_rendered_rating(directory.path(), &quire, "bad\n")
+            .expect_err("invalid draft refused");
+        assert_eq!(error.code(), "feature_risk_rating_request_invalid");
+        assert!(
+            error.to_string().contains("required table is missing"),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    /// A failing or silent quire is an error, never "all rated" or "valid".
+    #[trace("FR-014-AC-3")]
+    fn quire_that_fails_or_prints_nothing_is_refused() {
+        for script in ["#!/bin/sh\nexit 2\n", "#!/bin/sh\nexit 0\n"] {
+            let directory = tempfile::tempdir().expect("temporary directory");
+            let quire = make_verifier(directory.path(), "quire", script);
+
+            let error = validation_unrated_features(directory.path(), &quire)
+                .expect_err("unusable report refused");
+            assert_eq!(error.code(), "feature_risk_rating_validation_failed");
         }
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let quire = make_verifier(directory.path(), "quire", "#!/bin/sh\nexit 2\n");
+        let error = validate_rendered_rating(directory.path(), &quire, "draft")
+            .expect_err("validator failure refused");
+        assert_eq!(error.code(), "feature_risk_rating_validation_failed");
     }
 
     #[cfg(unix)]
