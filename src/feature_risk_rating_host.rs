@@ -39,6 +39,8 @@ const WORKFLOW_VERSION: &str = "0.1.0";
 const SIGNATURE_REQUEST_PROTOCOL: &str = "engineering-assurance.signature-verify-request/v1";
 const SIGNATURE_RESULT_PROTOCOL: &str = "engineering-assurance.signature-verify-result/v1";
 const ACCEPTANCE_MEANING: &str = "feature-risk-rating-accepted";
+/// The relation `spec-artifacts-process` declares from an FR to its rating.
+const RATING_RELATION: &str = "fr-has-risk-rating";
 const MAX_DOCUMENT_BYTES: u64 = 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
@@ -295,7 +297,7 @@ fn validate_draft_fields(request: &WorkflowRequest) -> Result<(), FeatureRiskRat
     if request
         .rating_id
         .as_deref()
-        .is_some_and(|id| !valid_rating_id(id))
+        .is_some_and(|id| !valid_numbered_id(id, "FRR-"))
     {
         return Err(invalid_request("rating_id must match FRR-NNN"));
     }
@@ -307,12 +309,50 @@ fn validate_draft_fields(request: &WorkflowRequest) -> Result<(), FeatureRiskRat
         return Err(invalid_request("rating_path must be under spec/validation"));
     }
     if request.fr_ids.as_ref().is_some_and(|ids| {
-        ids.iter().any(|id| !valid_fr_id(id))
+        ids.iter().any(|id| !valid_numbered_id(id, "FR-"))
             || ids.iter().collect::<BTreeSet<_>>().len() != ids.len()
     }) {
         return Err(invalid_request("fr_ids must be unique FR-NNN identifiers"));
     }
+    if request
+        .intended_use
+        .as_deref()
+        .is_some_and(|id| !valid_numbered_id(id, "IU-"))
+    {
+        return Err(invalid_request(
+            "intended_use must be an IntendedUse identifier IU-NNN",
+        ));
+    }
+    if request
+        .assurance_activities
+        .as_deref()
+        .is_some_and(|text| !has_activity_table(text))
+    {
+        return Err(invalid_request(
+            "assurance_activities must hold an `| Activity | Acceptance criterion |` table with at least one row",
+        ));
+    }
     Ok(())
+}
+
+/// Whether `text` holds the table the `FeatureRiskRating` archetype requires.
+fn has_activity_table(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    lines.windows(3).any(|window| {
+        let [header, delimiter, row] = window else {
+            return false;
+        };
+        header
+            .split('|')
+            .map(str::trim)
+            .eq(["", "Activity", "Acceptance criterion", ""])
+            && delimiter.starts_with('|')
+            && delimiter.contains('-')
+            && delimiter
+                .chars()
+                .all(|c| matches!(c, '|' | '-' | ':' | ' '))
+            && row.starts_with('|')
+    })
 }
 
 fn validate_decision_owner(
@@ -335,15 +375,9 @@ fn valid_repository_id(value: &str) -> bool {
             && repo.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
 }
 
-fn valid_fr_id(value: &str) -> bool {
+fn valid_numbered_id(value: &str, prefix: &str) -> bool {
     value
-        .strip_prefix("FR-")
-        .is_some_and(|digits| digits.len() == 3 && digits.bytes().all(|byte| byte.is_ascii_digit()))
-}
-
-fn valid_rating_id(value: &str) -> bool {
-    value
-        .strip_prefix("FRR-")
+        .strip_prefix(prefix)
         .is_some_and(|digits| digits.len() == 3 && digits.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
@@ -567,28 +601,28 @@ fn validate_rated_by(rated_by: &str, allowed_signers: &str) -> Result<(), Featur
 }
 
 fn render_rating_document(repository_id: &str, draft: &RatingDraft) -> String {
-    let mut targets = String::new();
+    let relationship =
+        |id: &str, kind: &str| format!("  - target: ix://{repository_id}/{id}\n    type: {kind}\n");
+    let mut relationships = relationship(&draft.intended_use, "uses_intended_use");
     for fr_id in &draft.fr_ids {
-        targets.push_str("  - target: ix://agent-ix/");
-        targets.push_str(repository_id);
-        targets.push('/');
-        targets.push_str(fr_id);
-        targets.push_str("\n    type: rates_feature\n");
+        relationships.push_str(&relationship(fr_id, "rates_feature"));
     }
     let quoted = |value: &str| serde_json::to_string(value).unwrap_or_default();
+    let id = &draft.rating_id;
+    let title = format!("Feature risk rating {id} for {}", draft.intended_use);
+    // `accepted` is what the signed commit of this document accepts; the
+    // document is emitted only after the owner accepts at the human gate.
     format!(
-        "---\nid: {{id}}\ntype: FeatureRiskRating\nrating: {}\nrated_by: {}\nintended_use: {}\nrelationships:\n{}---\n\n# Feature risk rating {{id}}\n\n## Rationale\n\n{}\n\n## Assurance activities\n\n{}\n",
+        "---\nid: {id}\ntitle: {}\ntype: FeatureRiskRating\nscope: supplier\nrating: {}\nstatus: accepted\nrated_by: {}\nrelationships:\n{relationships}---\n\n# Feature risk rating {id}\n\n## Rationale\n\n{}\n\n## Assurance activities\n\n{}\n",
+        quoted(&title),
         match draft.rating {
             Rating::HighProcessRisk => "high_process_risk",
             Rating::NotHighProcessRisk => "not_high_process_risk",
         },
         quoted(&draft.rated_by),
-        quoted(&draft.intended_use),
-        targets,
         draft.rationale,
         draft.assurance_activities,
     )
-    .replace("{id}", &draft.rating_id)
 }
 
 fn commit_command(path: &str) -> String {
@@ -1012,6 +1046,40 @@ fn classify_signature_response(value: &Value, rated_by: &str) -> Option<&'static
     None
 }
 
+/// The members of the `quire relations --json` report this command reads.
+/// Quire owns the format, so members it reports beyond these are ignored.
+#[derive(Deserialize)]
+struct RelationReport {
+    relations: Vec<RelationSection>,
+}
+
+#[derive(Deserialize)]
+struct RelationSection {
+    name: String,
+    rows: Vec<RelationRow>,
+}
+
+#[derive(Deserialize)]
+struct RelationRow {
+    document: RelationDocument,
+    state: RelationState,
+}
+
+#[derive(Deserialize)]
+struct RelationDocument {
+    id: String,
+    path: String,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum RelationState {
+    Covered,
+    Uncovered,
+}
+
+/// The FRs that no `FeatureRiskRating` rates. This is a corpus-level relation, so
+/// it is read from `quire relations`; per-document validation never reports it.
 fn validation_unrated_features(
     repository: &Path,
     quire_executable: &Path,
@@ -1027,14 +1095,12 @@ fn validation_unrated_features(
     }
     let path_env = std::env::var_os("PATH").unwrap_or_default();
     let args = [
-        OsString::from("validate"),
+        OsString::from("relations"),
         OsString::from("--scope"),
         repository.as_os_str().to_owned(),
-        OsString::from("--severity"),
-        OsString::from("trace:feature-without-risk-rating=error"),
-        OsString::from("--diagnostics-format"),
-        OsString::from("json"),
-        OsString::from("spec/functional/*.md"),
+        OsString::from("--relation"),
+        OsString::from(RATING_RELATION),
+        OsString::from("--json"),
     ];
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     let environment = [(OsStr::new("PATH"), path_env.as_os_str())];
@@ -1053,77 +1119,73 @@ fn validation_unrated_features(
     .map_err(|error| FeatureRiskRatingError::Validation {
         detail: error.to_string(),
     })?;
-    if !result.status.success() && result.status.code() != Some(2) {
+    if !result.status.success() {
         return Err(FeatureRiskRatingError::Validation {
-            detail: format!("quire validate exited {}", result.status),
+            detail: format!("quire relations exited {}", result.status),
         });
     }
-    let text =
-        std::str::from_utf8(&result.stdout).map_err(|_| FeatureRiskRatingError::Validation {
-            detail: "quire validate output is not UTF-8".to_owned(),
-        })?;
-    let mut features = Vec::new();
-    let mut seen = BTreeSet::new();
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let diagnostic: Value =
-            serde_json::from_str(line).map_err(|error| FeatureRiskRatingError::Validation {
-                detail: format!("quire validate output is malformed: {error}"),
-            })?;
-        let message = diagnostic
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !message.contains("feature-without-risk-rating") {
-            continue;
+    let report: RelationReport = serde_json::from_slice(&result.stdout).map_err(|error| {
+        FeatureRiskRatingError::Validation {
+            detail: format!("quire relations output is malformed: {error}"),
         }
-        let path = diagnostic
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| FeatureRiskRatingError::Validation {
-                detail: "unrated-feature diagnostic has no path".to_owned(),
-            })?;
-        let path = Path::new(path);
-        let path = if path.is_absolute() {
-            path.strip_prefix(repository)
-                .map_err(|_| FeatureRiskRatingError::Validation {
-                    detail: "unrated feature path is outside the repository".to_owned(),
-                })?
-                .to_path_buf()
-        } else {
-            path.to_path_buf()
-        };
-        let document = fs::read(repository.join(&path)).map_err(|error| {
-            FeatureRiskRatingError::Validation {
-                detail: format!("cannot read unrated feature {}: {error}", path.display()),
-            }
+    })?;
+    let relation = report
+        .relations
+        .into_iter()
+        .find(|relation| relation.name == RATING_RELATION)
+        .ok_or_else(|| FeatureRiskRatingError::Validation {
+            detail: format!("quire relations did not report {RATING_RELATION}"),
         })?;
-        let id = std::str::from_utf8(&document)
-            .ok()
-            .and_then(frontmatter)
-            .and_then(|text| parse_unambiguous_yaml_json(text.as_bytes()))
-            .and_then(|data| data.get("id").and_then(Value::as_str).map(str::to_owned))
-            .ok_or_else(|| FeatureRiskRatingError::Validation {
-                detail: format!("unrated feature {} has invalid frontmatter", path.display()),
-            })?;
-        if seen.insert(id.clone()) {
-            features.push(json!({"id": id, "path": path.to_string_lossy()}));
-        }
-    }
-    Ok(features)
+    Ok(relation
+        .rows
+        .into_iter()
+        .filter(|row| row.state == RelationState::Uncovered)
+        .map(|row| json!({"id": row.document.id, "path": row.document.path}))
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use ix_trace_rs::trace;
     use serde_json::json;
 
     use super::{
-        ACCEPTANCE_MEANING, SIGNATURE_REQUEST_PROTOCOL, SIGNATURE_RESULT_PROTOCOL,
-        WORKFLOW_REQUEST_PROTOCOL, WorkflowRequest, classify_signature_response, valid_rating_path,
+        ACCEPTANCE_MEANING, Rating, RatingDraft, SIGNATURE_RESULT_PROTOCOL,
+        WORKFLOW_REQUEST_PROTOCOL, WorkflowRequest, classify_signature_response, frontmatter,
+        parse_unambiguous_yaml_json, render_rating_document, valid_rating_path,
         validate_decision_owner, validate_rated_by, validate_workflow_request,
         validation_unrated_features, verify_rating_commit_with_executable,
         verify_rating_commit_with_executable_and_timeout,
     };
+
+    const ACTIVITIES: &str =
+        "| Activity | Acceptance criterion |\n|---|---|\n| Review | FR-001-AC-1 |";
+
+    fn present_request(owner: &str, intended_use: &str, activities: &str) -> serde_json::Value {
+        json!({
+            "protocol": WORKFLOW_REQUEST_PROTOCOL,
+            "operation": "present",
+            "state_dir": "/tmp/flow-state",
+            "skill_root": "/tmp/skill",
+            "ix_flow_executable": "ix-flow",
+            "run_id": "rating-1",
+            "decision_owner": owner,
+            "repository": "/tmp/repository",
+            "repository_id": "agent-ix/engineering-assurance",
+            "quire_executable": "/usr/bin/quire",
+            "allowed_signers": "/tmp/allowed_signers",
+            "rating_id": "FRR-001",
+            "rating_path": "spec/validation/FRR-001.md",
+            "rating": "high_process_risk",
+            "rated_by": "alice@example.test",
+            "intended_use": intended_use,
+            "fr_ids": ["FR-001"],
+            "rationale": "test rationale",
+            "assurance_activities": activities
+        })
+    }
 
     fn valid_response() -> serde_json::Value {
         json!({
@@ -1258,28 +1320,9 @@ mod tests {
     /// PLAT-1448 FR‑021 / FR‑027: the human gate owner must be the rated signer.
     #[trace("TC-1169", "FR-014-AC-3")]
     fn workflow_rejects_decision_owner_different_from_rated_by() {
-        let request: WorkflowRequest = serde_json::from_value(json!({
-            "protocol": WORKFLOW_REQUEST_PROTOCOL,
-            "operation": "present",
-            "state_dir": "/tmp/flow-state",
-            "skill_root": "/tmp/skill",
-            "ix_flow_executable": "ix-flow",
-            "run_id": "rating-1",
-            "decision_owner": "bob@example.test",
-            "repository": "/tmp/repository",
-            "repository_id": "agent-ix/engineering-assurance",
-            "quire_executable": "/usr/bin/quire",
-            "allowed_signers": "/tmp/allowed_signers",
-            "rating_id": "FRR-001",
-            "rating_path": "spec/validation/FRR-001.md",
-            "rating": "high_process_risk",
-            "rated_by": "alice@example.test",
-            "intended_use": "test",
-            "fr_ids": ["FR-001"],
-            "rationale": "test rationale",
-            "assurance_activities": "test activity"
-        }))
-        .expect("workflow request");
+        let request: WorkflowRequest =
+            serde_json::from_value(present_request("bob@example.test", "IU-001", ACTIVITIES))
+                .expect("workflow request");
 
         let error = validate_workflow_request(&request).expect_err("owner mismatch refused");
         assert!(error.to_string().contains("decision_owner must equal"));
@@ -1287,57 +1330,133 @@ mod tests {
         assert!(validate_decision_owner("alice@example.test", "alice@example.test").is_ok());
     }
 
+    /// A stand-in `quire` that answers only `quire relations`, as quire 0.53.5
+    /// does: the report on stdout, and nothing for any other subcommand.
+    #[cfg(unix)]
+    fn quire_reporting(directory: &std::path::Path, report: &serde_json::Value) -> PathBuf {
+        make_verifier(
+            directory,
+            "quire",
+            &format!("#!/bin/sh\n[ \"$1\" = relations ] || exit 0\nprintf '%s\\n' '{report}'\n"),
+        )
+    }
+
     #[cfg(unix)]
     #[test]
     /// PLAT-1448 FR‑021 / FR‑027: report only the validator's unrated features.
     #[trace("TC-1170", "FR-014-AC-2")]
     fn workflow_uses_exactly_the_validator_unrated_feature_list() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().expect("temporary directory");
-        let repository = directory.path().join("repo");
-        let spec_dir = repository.join("spec/functional");
-        std::fs::create_dir_all(&spec_dir).expect("functional spec directory");
-        for id in ["FR-001", "FR-002"] {
-            std::fs::write(
-                spec_dir.join(format!("{id}.md")),
-                format!("---\nid: {id}\ntype: FunctionalRequirement\n---\n"),
-            )
-            .expect("functional requirement");
-        }
-        let diagnostics = ["FR-001", "FR-002"]
-            .map(|id| {
-                json!({
-                    "kind": "TraceRuleViolation",
-                    "message": "feature-without-risk-rating: feature has no rating",
-                    "path": repository.join(format!("spec/functional/{id}.md")),
-                })
+        let row = |id: &str, state: &str| {
+            json!({
+                "document": {"id": id, "path": format!("spec/functional/{id}.md")},
+                "state": state,
             })
-            .into_iter()
-            .map(|value| serde_json::to_string(&value).expect("diagnostic JSON"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let quire = directory.path().join("quire");
-        std::fs::write(
-            &quire,
-            format!("#!/bin/sh\nprintf '%s\\n' '{diagnostics}'\n"),
-        )
-        .expect("validator fixture");
-        let mut permissions = std::fs::metadata(&quire)
-            .expect("validator metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&quire, permissions).expect("validator executable");
+        };
+        let quire = quire_reporting(
+            directory.path(),
+            &json!({"relations": [{
+                "name": "fr-has-risk-rating",
+                "rows": [
+                    row("FR-001", "uncovered"),
+                    row("FR-002", "covered"),
+                    row("FR-003", "uncovered"),
+                ],
+            }]}),
+        );
 
         let features =
-            validation_unrated_features(&repository, &quire).expect("validator diagnostics parse");
+            validation_unrated_features(directory.path(), &quire).expect("report parses");
         assert_eq!(
             features,
             vec![
                 json!({"id": "FR-001", "path": "spec/functional/FR-001.md"}),
-                json!({"id": "FR-002", "path": "spec/functional/FR-002.md"}),
+                json!({"id": "FR-003", "path": "spec/functional/FR-003.md"}),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    /// A report without the rating relation is refused, never read as "all rated".
+    #[trace("FR-014-AC-3")]
+    fn quire_report_without_the_rating_relation_is_refused() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let quire = quire_reporting(directory.path(), &json!({"relations": []}));
+
+        let error = validation_unrated_features(directory.path(), &quire)
+            .expect_err("missing relation refused");
+        assert_eq!(error.code(), "feature_risk_rating_validation_failed");
+    }
+
+    #[test]
+    /// The emitted document is a complete supplier rating with status accepted.
+    #[trace("FR-090-AC-1")]
+    fn emitted_rating_document_is_an_accepted_supplier_rating() {
+        let document = render_rating_document(
+            "agent-ix/example",
+            &RatingDraft {
+                rating_id: "FRR-007".to_owned(),
+                rating_path: "spec/validation/FRR-007.md".to_owned(),
+                rating: Rating::HighProcessRisk,
+                rated_by: "alice@example.test".to_owned(),
+                intended_use: "IU-001".to_owned(),
+                fr_ids: vec!["FR-001".to_owned()],
+                rationale: "Keep the literal {id} text.".to_owned(),
+                assurance_activities: ACTIVITIES.to_owned(),
+            },
+        );
+
+        let data = frontmatter(&document)
+            .and_then(|text| parse_unambiguous_yaml_json(text.as_bytes()))
+            .expect("document frontmatter");
+        assert_eq!(
+            data,
+            json!({
+                "id": "FRR-007",
+                "title": "Feature risk rating FRR-007 for IU-001",
+                "type": "FeatureRiskRating",
+                "scope": "supplier",
+                "rating": "high_process_risk",
+                "status": "accepted",
+                "rated_by": "alice@example.test",
+                "relationships": [
+                    {"target": "ix://agent-ix/example/IU-001", "type": "uses_intended_use"},
+                    {"target": "ix://agent-ix/example/FR-001", "type": "rates_feature"},
+                ],
+            })
+        );
+        assert!(document.contains("Keep the literal {id} text."));
+        assert!(document.ends_with(&format!("## Assurance activities\n\n{ACTIVITIES}\n")));
+    }
+
+    #[test]
+    /// Inputs that cannot produce a valid supplier rating are refused at `present`.
+    #[trace("FR-014-AC-3")]
+    fn present_refuses_inputs_that_cannot_make_a_valid_rating() {
+        let request = |intended_use: &str, activities: &str| -> WorkflowRequest {
+            serde_json::from_value(present_request(
+                "alice@example.test",
+                intended_use,
+                activities,
+            ))
+            .expect("workflow request")
+        };
+
+        validate_workflow_request(&request("IU-001", ACTIVITIES)).expect("complete request");
+        for (intended_use, activities, field) in [
+            ("release review", ACTIVITIES, "intended_use"),
+            ("IU-001", "Review the output.", "assurance_activities"),
+            (
+                "IU-001",
+                "| Activity | Acceptance criterion |\n|---|---|",
+                "assurance_activities",
+            ),
+        ] {
+            let error = validate_workflow_request(&request(intended_use, activities))
+                .expect_err("invalid rating input refused");
+            assert!(error.to_string().contains(field), "{error}");
+        }
     }
 
     #[cfg(unix)]
@@ -1352,11 +1471,6 @@ mod tests {
         permissions.set_mode(0o755);
         std::fs::set_permissions(&executable, permissions).expect("verifier executable");
         executable
-    }
-
-    #[cfg(unix)]
-    fn shell_quote(path: &std::path::Path) -> String {
-        format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
     }
 
     #[cfg(unix)]
