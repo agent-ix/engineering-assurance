@@ -1534,7 +1534,11 @@ fn tc_410_attestation_files_neither_make_nor_unmake_a_release() {
         &[("release/attestation-2.json", "{\"verdict\":\"approved\"}\n")],
         "attestation",
     );
-    assert_eq!(verdict(&fixture, "v1"), without);
+    assert_eq!(
+        without_generated_at(&verdict(&fixture, "v1")),
+        without_generated_at(&without),
+        "attestation files do not change the release verdict"
+    );
     // The same release commit under an unsigned tag is never released.
     let digest = digest_at(&fixture, &release);
     git(
