@@ -78,7 +78,9 @@ the choice and sign the commit.
 
 4. Check the acceptance against the keys you trust. This example builds the list
    from a local key file; a verifier should take the keys from its own trusted
-   `allowed_signers` list, never one the signer supplies.
+   `allowed_signers` list, never one the signer supplies. Put double quotes
+   around a name that holds spaces, as in `"Jane Doe" ssh-ed25519 AAAA...`,
+   and give `rated_by` the name without them.
 
    ```sh
    mkdir -p build

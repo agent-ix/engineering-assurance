@@ -348,6 +348,31 @@ fn mapped_signer_with_the_wrong_principal_has_exact_reason() {
 }
 
 #[test]
+/// A signer whose quoted principal holds spaces is mapped whole and accepted.
+#[trace("FR-090-AC-3", "FR-037-AC-1")]
+fn signed_rating_by_a_name_with_spaces_is_accepted() {
+    let fixture = fixture();
+    set_allowed_signers(
+        &fixture,
+        "\"Jane Doe\" namespaces=\"git\"",
+        &public_key(&fixture.key()),
+    );
+    let path = rating_file(&fixture);
+    let named = fs::read_to_string(&path)
+        .expect("fixture rating")
+        .replace("rated_by: alice@example.test", "rated_by: \"Jane Doe\"");
+    fs::write(&path, named).expect("rating by a name with spaces");
+    commit_rating(&fixture, true);
+
+    let verified = verify_head(&fixture);
+    assert_eq!(verified["signer"]["principal"], "Jane Doe", "{verified}");
+
+    let (output, result) = acceptance(&fixture);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(result["results"][0]["status"], "accepted", "{result}");
+}
+
+#[test]
 /// PLAT-1448 FR‑021 / FR‑027: an uncommitted rating cannot be accepted.
 #[trace("FR-090-AC-1")]
 fn uncommitted_rating_file_has_exact_reason() {
