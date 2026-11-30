@@ -1,6 +1,6 @@
 ---
 id: FRR-001
-title: "Engineering Assurance proposed high process-risk supplier assessment"
+title: "Engineering Assurance high process-risk supplier assessment"
 type: FeatureRiskRating
 scope: supplier
 rating: high_process_risk
@@ -94,13 +94,13 @@ relationships:
   - target: "ix://agent-ix/engineering-assurance/FR-092"
     type: rates_feature
 ---
-# Engineering Assurance proposed high process-risk supplier assessment
+# Engineering Assurance high process-risk supplier assessment
 
 ## Rationale
 
-This is a proposed supplier-side rating for IU-001. The named human assigned to review and accept it is Peter Krenesky. The record is unsigned and unaccepted pending his decision through the signed-commit workflow. No score or product-safety classification is assigned.
+This is a supplier-side rating for IU-001. The named human assigned to review and accept it is Peter Krenesky. He accepted the record through the signed-commit workflow. No score or product-safety classification is assigned.
 
-The listed features can affect whether engineering evidence is complete, correctly attributed, validated, private, or accepted by the stated policy. A failure could therefore make an engineering record appear verified, traceable, published, or approved when its supporting evidence does not justify that result. These proposed ratings are human judgments for review, not outputs calculated from code, test, coverage, or performance data.
+The listed features can affect whether engineering evidence is complete, correctly attributed, validated, private, or accepted by the stated policy. A failure could therefore make an engineering record appear verified, traceable, published, or approved when its supporting evidence does not justify that result. These ratings are human judgments, not outputs calculated from code, test, coverage, or performance data.
 
 ## Feature-specific false-claim reasons
 

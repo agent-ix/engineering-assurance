@@ -1,6 +1,6 @@
 ---
 id: FRR-002
-title: "Engineering Assurance proposed not-high process-risk supplier assessment"
+title: "Engineering Assurance not-high process-risk supplier assessment"
 type: FeatureRiskRating
 scope: supplier
 rating: not_high_process_risk
@@ -102,13 +102,13 @@ relationships:
   - target: "ix://agent-ix/engineering-assurance/FR-089"
     type: rates_feature
 ---
-# Engineering Assurance proposed not-high process-risk supplier assessment
+# Engineering Assurance not-high process-risk supplier assessment
 
 ## Rationale
 
-This is a proposed supplier-side rating for IU-001. The named human assigned to review and accept it is Peter Krenesky. The record is unsigned and unaccepted pending his decision through the signed-commit workflow. No score or product-safety classification is assigned.
+This is a supplier-side rating for IU-001. The named human assigned to review and accept it is Peter Krenesky. He accepted the record through the signed-commit workflow. No score or product-safety classification is assigned.
 
-Under IU-001, the features in this record are proposed not-high because their own behavior does not falsely claim that evidence is verified, a requirement is traced, a clause is discharged, or a person approved a result. Failures may disrupt use or affect ancillary outputs without making one of those unsupported claims. These remain human-proposed ratings, not computed scores.
+Under IU-001, the features in this record are rated not-high because their own behavior does not falsely claim that evidence is verified, a requirement is traced, a clause is discharged, or a person approved a result. Failures may disrupt use or affect ancillary outputs without making one of those unsupported claims. These are human ratings, not computed scores.
 
 ## Assurance activities
 
