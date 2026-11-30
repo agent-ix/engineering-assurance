@@ -4,7 +4,8 @@ title: "Engineering Assurance proposed not-high process-risk supplier assessment
 type: FeatureRiskRating
 scope: supplier
 rating: not_high_process_risk
-status: proposed
+status: accepted
+rated_by: Peter Krenesky
 relationships:
   - target: "ix://agent-ix/engineering-assurance/IU-001"
     type: uses_intended_use
