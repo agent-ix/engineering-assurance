@@ -538,6 +538,31 @@ fn decide(
     Ok(WorkflowOutput::Decision { decision, document })
 }
 
+/// The principals field of one allowed-signers line, delimited as OpenSSH
+/// delimits it: the field ends at the first blank, unless a double quote comes
+/// first, in which case the quote is dropped and the field runs to the matching
+/// quote. `None` for a comment line or an unmatched quote.
+fn principals_field(line: &str) -> Option<String> {
+    const BLANK: [char; 3] = [' ', '\t', '\r'];
+    let line = line.trim_start_matches(BLANK);
+    if line.starts_with('#') {
+        return None;
+    }
+    let Some(end) = line.find([' ', '\t', '\r', '"']) else {
+        return Some(line.to_owned());
+    };
+    let (head, rest) = line.split_at(end);
+    match rest.strip_prefix('"') {
+        Some(quoted) => quoted
+            .split_once('"')
+            .map(|(inner, _)| format!("{head}{inner}")),
+        None => Some(head.to_owned()),
+    }
+}
+
+/// The principals an allowed-signers file names. Each field holds
+/// comma-separated patterns; a negated pattern (`!`) names no one.
+#[implements("FR-090-AC-3")]
 fn allowed_signer_names(path: &str) -> Result<BTreeSet<String>, FeatureRiskRatingError> {
     let metadata = fs::metadata(path)
         .map_err(|error| invalid_request(format!("allowed_signers is unreadable: {error}")))?;
@@ -551,19 +576,13 @@ fn allowed_signer_names(path: &str) -> Result<BTreeSet<String>, FeatureRiskRatin
     let text =
         std::str::from_utf8(&bytes).map_err(|_| invalid_request("allowed_signers is not UTF-8"))?;
     let mut names = BTreeSet::new();
-    for line in text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-    {
-        if let Some(principals) = line.split_whitespace().next() {
-            names.extend(
-                principals
-                    .split(',')
-                    .filter(|principal| !principal.is_empty())
-                    .map(str::to_owned),
-            );
-        }
+    for principals in text.lines().filter_map(principals_field) {
+        names.extend(
+            principals
+                .split(',')
+                .filter(|principal| !principal.is_empty() && !principal.starts_with('!'))
+                .map(str::to_owned),
+        );
     }
     Ok(names)
 }
@@ -1360,6 +1379,59 @@ mod tests {
     }
 
     #[test]
+    /// The principals field is read as OpenSSH reads it: it may be quoted to
+    /// hold a name with spaces, and it holds comma-separated patterns.
+    #[trace("FR-090-AC-3")]
+    fn rated_by_matches_the_principals_openssh_reads_from_a_line() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("allowed_signers");
+        std::fs::write(
+            &path,
+            concat!(
+                "# \"Comment Person\" ssh-ed25519 AAAA\n",
+                "\"Jane Doe\" namespaces=\"git\" ssh-ed25519 AAAA\n",
+                "  \"John Roe,jroe@example.test\"\tssh-ed25519 AAAA\n",
+                "alice@example.test namespaces=\"git\" ssh-ed25519 AAAA\n",
+                "Ann\" Example\" ssh-ed25519 AAAA\n",
+                "team@example.test,!former@example.test ssh-ed25519 AAAA\n",
+                "\"Unclosed Name ssh-ed25519 AAAA\n",
+            ),
+        )
+        .expect("allowed signers");
+        let allowed_signers = path.to_string_lossy();
+
+        for named in [
+            "Jane Doe",
+            "John Roe",
+            "jroe@example.test",
+            "alice@example.test",
+            "Ann Example",
+            "team@example.test",
+        ] {
+            assert!(
+                validate_rated_by(named, &allowed_signers).is_ok(),
+                "{named} is a principal"
+            );
+        }
+        for not_named in [
+            "Jane",
+            "\"Jane",
+            "\"Jane Doe\"",
+            "Doe\"",
+            "Comment Person",
+            "!former@example.test",
+            "former@example.test",
+            "Unclosed",
+            "Unclosed Name",
+        ] {
+            assert!(
+                validate_rated_by(not_named, &allowed_signers).is_err(),
+                "{not_named} is not a principal"
+            );
+        }
+    }
+
+    #[test]
     /// PLAT-1448 FR‑021 / FR‑027: the human gate owner must be the rated signer.
     #[trace("FR-014-AC-3")]
     fn workflow_rejects_decision_owner_different_from_rated_by() {
@@ -1471,6 +1543,32 @@ mod tests {
         );
         assert!(document.contains("Keep the literal {id} text."));
         assert!(document.ends_with(&format!("## Assurance activities\n\n{ACTIVITIES}\n")));
+    }
+
+    #[test]
+    /// A name with spaces, or with YAML syntax in it, is emitted as one string.
+    #[trace("FR-090-AC-3")]
+    fn emitted_rated_by_with_spaces_reads_back_unchanged() {
+        for rated_by in ["Jane Doe", "Jane \"JD\" Doe: reviewer #1"] {
+            let document = render_rating_document(
+                "agent-ix/example",
+                &RatingDraft {
+                    rating_id: "FRR-007".to_owned(),
+                    rating_path: "spec/validation/FRR-007.md".to_owned(),
+                    rating: Rating::HighProcessRisk,
+                    rated_by: rated_by.to_owned(),
+                    intended_use: "IU-001".to_owned(),
+                    fr_ids: vec!["FR-001".to_owned()],
+                    rationale: "test rationale".to_owned(),
+                    assurance_activities: ACTIVITIES.to_owned(),
+                },
+            );
+
+            let data = frontmatter(&document)
+                .and_then(|text| parse_unambiguous_yaml_json(text.as_bytes()))
+                .expect("document frontmatter");
+            assert_eq!(data["rated_by"], json!(rated_by));
+        }
     }
 
     #[test]

@@ -27,7 +27,8 @@ Follow these steps:
 ## Name the people you trust
 
 The allowed-signers file maps each public key to a person, one
-`<person> <public key>` line each. Here it trusts one key:
+`<person> <public key>` line each. Put double quotes around a name that holds
+spaces, as in `"Jane Doe" ssh-ed25519 AAAA...`. Here it trusts one key:
 
 ```sh
 mkdir -p build

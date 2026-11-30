@@ -27,12 +27,18 @@ When the decision owner accepts a rating, the command SHALL emit a
 supplier-scope FeatureRiskRating that the archetype admits. When the draft is
 rendered, the command SHALL run `quire validate` on it before presenting it.
 
+When it presents a draft, the command SHALL read each allowed-signers principals
+field as OpenSSH delimits it, including a quoted field holding a name with
+spaces, and SHALL refuse a `rated_by` that is not one of the comma-separated
+principals the file names.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-090-AC-1 | A signed, clean rating with status `proposed` and the acceptance meaning trailer yields `not_accepted` with reason `status_proposed`; the same signed record with status `accepted` is accepted. | Test |
 | FR-090-AC-2 | The `feature-risk-rating` decide output is a FeatureRiskRating with `scope: supplier`, `status: accepted`, `rated_by`, a title, exactly one `uses_intended_use` relationship and one `rates_feature` relationship per selected FR, each targeting `ix://<org>/<repo>/<id>`; `present` refuses a draft that `quire validate` refuses. | Test |
+| FR-090-AC-3 | A `rated_by` holding spaces that a quoted allowed-signers principals field names is accepted by `present`, rendered as one YAML string, and accepted by `rating-acceptance` for a commit signed with that line's key; part of such a name is refused. | Test |
 
 ## Dependencies
 
