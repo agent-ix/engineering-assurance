@@ -254,7 +254,6 @@ fn module_inventory_is_exact() {
             "ArchitectureDescription",
             "ComponentAssuranceContract",
             "AssuranceArgument",
-            "Baseline",
             "Release",
         ]
     );

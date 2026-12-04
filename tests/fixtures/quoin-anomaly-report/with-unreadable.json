@@ -1,0 +1,87 @@
+{
+  "anomalies": [
+    {
+      "id": "AN-001",
+      "title": "Slow start-up on the smallest instance",
+      "path": "spec/AN-001.md",
+      "status": "identified",
+      "resolution": null,
+      "severity": null,
+      "safetyImpact": "unassessed",
+      "unassessed": true,
+      "assessment": [],
+      "affected": [],
+      "releaseRationale": [],
+      "fixingChange": {
+        "state": "absent",
+        "commit": null,
+        "author": null,
+        "authoredAt": null,
+        "signature": null,
+        "signatureCode": null
+      },
+      "rationaleChange": {
+        "state": "absent",
+        "commit": null,
+        "author": null,
+        "authoredAt": null,
+        "signature": null,
+        "signatureCode": null
+      }
+    },
+    {
+      "id": "AN-002",
+      "title": "Cosmetic misalignment in the report",
+      "path": "spec/AN-002.md",
+      "status": "assessed",
+      "resolution": null,
+      "severity": "minor",
+      "safetyImpact": "none",
+      "unassessed": false,
+      "assessment": [
+        {
+          "kind": "None",
+          "target": null,
+          "impact": "None",
+          "rationale": "Layout only."
+        }
+      ],
+      "affected": [],
+      "releaseRationale": [],
+      "fixingChange": {
+        "state": "absent",
+        "commit": null,
+        "author": null,
+        "authoredAt": null,
+        "signature": null,
+        "signatureCode": null
+      },
+      "rationaleChange": {
+        "state": "absent",
+        "commit": null,
+        "author": null,
+        "authoredAt": null,
+        "signature": null,
+        "signatureCode": null
+      }
+    }
+  ],
+  "byHazard": [],
+  "byRequirement": [],
+  "ungrouped": [
+    {
+      "anomaly": "AN-001",
+      "reason": "unassessed"
+    },
+    {
+      "anomaly": "AN-002",
+      "reason": "no-affected-id"
+    }
+  ],
+  "unreadable": [
+    {
+      "path": "spec/AN-003.md",
+      "code": "missing"
+    }
+  ]
+}

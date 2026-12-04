@@ -10,14 +10,21 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use ix_trace_rs::trace;
 use serde_json::Value;
 
 const OWNER: &str = "owner@example.test";
-const BASELINE: &str = "baseline.md";
+const NAME: &str = "Service";
 const TAG: &str = "v0.0.1";
+/// What `quoin anomaly report spec --json` printed, with exit status 1, for a
+/// repository of two anomalies and one document Quoin could not read.
+const QUOIN_REPORT: &str = include_str!("fixtures/quoin-anomaly-report/with-unreadable.json");
+const EMPTY_REPORT: &str = "{\"anomalies\":[]}\n";
+/// Numbers the stand-in `quoin` directories of the default report.
+static RUNS: AtomicUsize = AtomicUsize::new(0);
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -67,7 +74,7 @@ fn keygen(directory: &Path, name: &str) {
     );
 }
 
-/// A repository with a committed Baseline, a configured identity and a key.
+/// A repository with a committed file, a configured identity and a key.
 fn fixture(with_email: bool) -> Fixture {
     let root = tempfile::tempdir().expect("tempdir");
     let fixture = Fixture { root };
@@ -80,11 +87,6 @@ fn fixture(with_email: bool) -> Fixture {
         git(&repo, &["config", "user.email", OWNER]);
     }
     fs::write(repo.join("a.md"), "item\n").expect("item");
-    fs::write(
-        repo.join(BASELINE),
-        "---\nid: BL-1\ntitle: B\ntype: Baseline\nname: Service\nitems:\n  - path: a.md\n    kind: spec_artifact\n---\n\nBaseline.\n",
-    )
-    .expect("baseline");
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "baseline"]);
     fixture
@@ -132,18 +134,42 @@ fn setup(fixture: &Fixture) {
     );
 }
 
-fn release(fixture: &Fixture, extra: &[&str]) -> Output {
+/// A stand-in `quoin` that records its arguments and directory, prints `output`
+/// and exits with `status`, as `quoin anomaly report --json` does. Returns its path.
+fn fake_quoin(fixture: &Fixture, label: &str, output: &str, status: i32) -> String {
+    let directory = fixture.path(&format!("quoin-{label}"));
+    fs::create_dir(&directory).expect("stand-in directory");
+    fs::write(directory.join("out"), output).expect("output");
+    let script = directory.join("quoin");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nd=${{0%/*}}\nprintf '%s\\n' \"$@\" > \"$d/argv\"\npwd -P > \"$d/cwd\"\ncat \"$d/out\"\nexit {status}\n"
+        ),
+    )
+    .expect("stand-in");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode");
+    script.display().to_string()
+}
+
+/// `release` with the empty report and the name `Service` unless `extra` sets them.
+fn release_in(fixture: &Fixture, directory: &Path, extra: &[&str]) -> Output {
     let skill = skill_root();
-    let mut arguments = vec![
-        "release",
-        TAG,
-        "--baseline",
-        BASELINE,
-        "--skill-root",
-        &skill,
-    ];
+    let label = format!("default{}", RUNS.fetch_add(1, Ordering::Relaxed));
+    let quoin = fake_quoin(fixture, &label, EMPTY_REPORT, 0);
+    let mut arguments = vec!["release", TAG, "--skill-root", &skill];
+    if !extra.contains(&"--name") {
+        arguments.extend(["--name", NAME]);
+    }
+    if !extra.contains(&"--quoin") {
+        arguments.extend(["--quoin", &quoin]);
+    }
     arguments.extend_from_slice(extra);
-    cli(&fixture.repo(), &arguments)
+    cli(directory, &arguments)
+}
+
+fn release(fixture: &Fixture, extra: &[&str]) -> Output {
+    release_in(fixture, &fixture.repo(), extra)
 }
 
 fn refused(output: &Output, code: &str) {
@@ -513,7 +539,7 @@ fn release_removes_a_tag_that_does_not_verify_and_pushes_nothing() {
 
 #[trace("FR-094-AC-5")]
 #[test]
-fn release_refuses_a_bad_tag_name_and_a_missing_baseline() {
+fn release_refuses_a_bad_tag_name_and_a_shallow_clone() {
     let fixture = fixture(true);
     setup(&fixture);
     let skill = skill_root();
@@ -523,8 +549,8 @@ fn release_refuses_a_bad_tag_name_and_a_missing_baseline() {
             &[
                 "release",
                 name,
-                "--baseline",
-                BASELINE,
+                "--name",
+                NAME,
                 "--skill-root",
                 &skill,
                 "--no-push",
@@ -532,24 +558,12 @@ fn release_refuses_a_bad_tag_name_and_a_missing_baseline() {
         );
         refused(&output, "release_tag_invalid");
     }
-    let output = cli(
-        &fixture.repo(),
-        &[
-            "release",
-            TAG,
-            "--baseline",
-            "nope.md",
-            "--skill-root",
-            &skill,
-            "--no-push",
-        ],
-    );
     let dashed = cli(
         &fixture.repo(),
         &[
             "release",
-            "--baseline",
-            BASELINE,
+            "--name",
+            NAME,
             "--skill-root",
             &skill,
             "--no-push",
@@ -558,6 +572,277 @@ fn release_refuses_a_bad_tag_name_and_a_missing_baseline() {
         ],
     );
     refused(&dashed, "release_tag_invalid");
-    refused(&output, "baseline_file_absent");
+    let shallow = fixture.path("shallow");
+    run(
+        "git",
+        fixture.root.path(),
+        &[
+            "clone",
+            "-q",
+            "--depth=1",
+            &format!("file://{}", fixture.repo().display()),
+            "shallow",
+        ],
+    );
+    refused(
+        &release_in(&fixture, &shallow, &["--no-push"]),
+        "release_repository_shallow",
+    );
+    assert_eq!(local_tags(&shallow), "");
     assert_eq!(local_tags(&fixture.repo()), "");
+}
+
+#[trace("FR-094-AC-6")]
+#[test]
+fn release_runs_quoin_at_the_clean_head_and_refuses_every_listed_entry_not_accepted() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    // Quoin exits 1 when the report has an unreadable entry and still writes it.
+    let quoin = fake_quoin(&fixture, "real", QUOIN_REPORT, 1);
+    let quoin_dir = Path::new(&quoin).parent().expect("directory").to_owned();
+
+    let refusal = release(&fixture, &["--no-push", "--quoin", &quoin]);
+    refused(&refusal, "anomaly_not_accepted");
+    let message = json(&refusal)["message"]
+        .as_str()
+        .expect("message")
+        .to_owned();
+    for entry in ["AN-001", "AN-002", "spec/AN-003.md"] {
+        assert!(message.contains(entry), "{message}");
+    }
+    assert_eq!(
+        fs::read_to_string(quoin_dir.join("argv")).expect("argv"),
+        "anomaly\nreport\n--json\n"
+    );
+    assert_eq!(
+        fs::read_to_string(quoin_dir.join("cwd"))
+            .expect("cwd")
+            .trim(),
+        repo.canonicalize()
+            .expect("canonical")
+            .display()
+            .to_string()
+    );
+    assert_eq!(local_tags(&repo), "");
+
+    // Naming only the anomalies leaves the unreadable path unnamed.
+    let partial = release(
+        &fixture,
+        &[
+            "--no-push",
+            "--quoin",
+            &quoin,
+            "--accept-anomaly",
+            "AN-001",
+            "--accept-anomaly",
+            "AN-002",
+        ],
+    );
+    refused(&partial, "anomaly_not_accepted");
+    assert!(
+        json(&partial)["message"]
+            .as_str()
+            .expect("message")
+            .contains("spec/AN-003.md")
+    );
+    refused(
+        &release(
+            &fixture,
+            &["--no-push", "--quoin", &quoin, "--accept-anomaly", "AN-404"],
+        ),
+        "accepted_anomaly_unknown",
+    );
+    assert_eq!(local_tags(&repo), "");
+
+    let accepted = release(
+        &fixture,
+        &[
+            "--no-push",
+            "--quoin",
+            &quoin,
+            "--accept-anomaly",
+            "AN-001",
+            "--accept-anomaly",
+            "AN-002",
+            "--accept-anomaly",
+            "spec/AN-003.md",
+        ],
+    );
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(json(&accepted)["status"], "released");
+    assert_eq!(json(&accepted)["baseline_commit"], head);
+    let record = git(&repo, &["show", &format!("{TAG}:release/{TAG}.md")]);
+    assert!(
+        record.contains(
+            "accepted_anomalies:\n  - \"AN-001\"\n  - \"AN-002\"\n  - \"spec/AN-003.md\"\n---"
+        ),
+        "{record}"
+    );
+    assert!(
+        record.contains(&format!("baseline_commit: \"{head}\"\n")),
+        "{record}"
+    );
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+}
+
+#[trace("FR-094-AC-6")]
+#[test]
+fn release_refuses_a_quoin_that_does_not_run_or_prints_no_json_object() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let missing = fixture.path("no-such-quoin").display().to_string();
+    refused(
+        &release(&fixture, &["--no-push", "--quoin", &missing]),
+        "release_input_unreadable",
+    );
+    for (label, output) in [("text", "not json\n"), ("array", "[1]\n"), ("empty", "")] {
+        let quoin = fake_quoin(&fixture, label, output, 0);
+        refused(
+            &release(&fixture, &["--no-push", "--quoin", &quoin]),
+            "release_input_unreadable",
+        );
+    }
+    let report = fixture.path("evidence.json");
+    fs::write(&report, "not json").expect("file");
+    let value = json(&release(
+        &fixture,
+        &[
+            "--no-push",
+            "--evidence-status",
+            &report.display().to_string(),
+        ],
+    ));
+    assert_eq!(value["code"], "release_input_unreadable", "{value}");
+    assert!(
+        value["message"]
+            .as_str()
+            .expect("message")
+            .contains("evidence.json"),
+        "{value}"
+    );
+    assert_eq!(local_tags(&fixture.repo()), "");
+}
+
+#[trace("FR-094-AC-7")]
+#[test]
+fn release_names_the_release_from_the_option_or_the_last_segment_of_the_origin_url() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    // No name and no origin.
+    refused(
+        &cli(
+            &repo,
+            &["release", TAG, "--skill-root", &skill_root(), "--no-push"],
+        ),
+        "release_name_unknown",
+    );
+    let forms = [
+        ("https://example.invalid/org/alpha.git", "alpha"),
+        ("git@example.invalid:org/beta.git", "beta"),
+        ("example.invalid:gamma.git", "gamma"),
+        ("https://example.invalid/org/delta/", "delta"),
+        ("file:///srv/epsilon.git", "epsilon"),
+    ];
+    for (index, (url, expected)) in forms.into_iter().enumerate() {
+        git(&repo, &["remote", "add", "origin", url]);
+        let tag = format!("v1.0.{index}");
+        let skill = skill_root();
+        let quoin = fake_quoin(&fixture, &format!("url{index}"), EMPTY_REPORT, 0);
+        let output = cli(
+            &repo,
+            &[
+                "release",
+                &tag,
+                "--skill-root",
+                &skill,
+                "--quoin",
+                &quoin,
+                "--no-push",
+            ],
+        );
+        assert!(output.status.success(), "{url}: {output:?}");
+        let record = git(&repo, &["show", &format!("{tag}:release/{tag}.md")]);
+        assert!(
+            record.contains(&format!("\nname: \"{expected}\"\n")),
+            "{url}: {record}"
+        );
+        assert!(
+            git(&repo, &["cat-file", "-p", &tag]).contains(&format!("Release {expected}\n")),
+            "{url}"
+        );
+        git(&repo, &["remote", "remove", "origin"]);
+    }
+    // `--name` wins over the origin.
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/org/zeta.git",
+        ],
+    );
+    let output = release(&fixture, &["--no-push", "--name", "Chosen name"]);
+    assert!(output.status.success(), "{output:?}");
+    let record = git(&repo, &["show", &format!("{TAG}:release/{TAG}.md")]);
+    assert!(record.contains("\nname: \"Chosen name\"\n"), "{record}");
+}
+
+#[trace("FR-094-AC-6", "FR-048-AC-8")]
+#[test]
+fn a_rerun_of_the_same_tag_with_another_name_is_refused_by_the_run_binding() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let quoin = fake_quoin(&fixture, "binding", QUOIN_REPORT, 1);
+    // The first run stops at the decision, leaving its run behind.
+    refused(
+        &release(&fixture, &["--no-push", "--quoin", &quoin]),
+        "anomaly_not_accepted",
+    );
+    refused(
+        &release(
+            &fixture,
+            &["--no-push", "--quoin", &quoin, "--name", "Other"],
+        ),
+        "workflow_binding_invalid",
+    );
+    assert_eq!(local_tags(&fixture.repo()), "");
+}
+
+#[trace("FR-094-AC-8")]
+#[test]
+fn release_works_in_a_repository_whose_head_is_its_only_commit() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let fixture = Fixture { root };
+    keygen(fixture.root.path(), "key");
+    let repo = fixture.repo();
+    fs::create_dir(&repo).expect("repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Owner"]);
+    git(&repo, &["config", "user.email", OWNER]);
+    fs::write(repo.join("a.md"), "item\n").expect("item");
+    let key = fixture.key().display().to_string();
+    let setup = cli(&repo, &["release-setup", "--reuse", "--key", &key]);
+    assert!(setup.status.success(), "{setup:?}");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "only commit"]);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&repo, &["rev-list", "--count", "HEAD"]), "1");
+
+    let output = release(&fixture, &["--no-push"]);
+    assert!(output.status.success(), "{output:?}");
+    let result = json(&output);
+    assert_eq!(result["status"], "released");
+    assert_eq!(result["baseline_commit"], head);
+    let release_commit = git(&repo, &["rev-parse", &format!("{TAG}^{{commit}}")]);
+    assert_eq!(
+        git(
+            &repo,
+            &["rev-list", "--parents", "-n", "1", &release_commit]
+        ),
+        format!("{release_commit} {head}")
+    );
 }

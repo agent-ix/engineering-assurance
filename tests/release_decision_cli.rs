@@ -16,7 +16,7 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 const OWNER: &str = "alice@example.test";
-const BASELINE_PATH: &str = "baseline.md";
+const NAME: &str = "Juniper service";
 const RECORD_PATH: &str = "release/REL-1.md";
 const SNAPSHOT_PATH: &str = "release/snapshot.json";
 const SNAPSHOT_TEXT: &str = "{ \"evidence\" :  \"snapshot\" ,\n  not: [json\n\n";
@@ -84,8 +84,8 @@ fn commit_files(repo: &Path, files: &[(&str, &str)], message: &str) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-/// A repository whose baseline commit holds the Baseline file and its items,
-/// and a key `a` mapped to the owner in an allowed-signers file.
+/// A repository whose baseline commit holds three files, and a key `a` mapped
+/// to the owner in an allowed-signers file.
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
@@ -100,16 +100,12 @@ fn fixture() -> Fixture {
     fs::create_dir(&repo).expect("repo");
     fs::create_dir(root.join("state")).expect("state");
     git(&repo, &["init", "-q", "-b", "main"]);
-    let baseline = "---\nid: BL-1\ntitle: Baseline one\ntype: Baseline\nname: Juniper service\nitems:\n  \
-         - path: spec/a.md\n    kind: spec_artifact\n  - path: soup/s.md\n    kind: soup_record\n  \
-         - path: evidence/e.txt\n    kind: evidence\n---\n\nThe baseline.\n";
     let commit = commit_files(
         &repo,
         &[
             ("spec/a.md", "spec a\n"),
             ("soup/s.md", "soup s\n"),
             ("evidence/e.txt", "evidence e\n"),
-            (BASELINE_PATH, baseline),
         ],
         "baseline",
     );
@@ -117,16 +113,6 @@ fn fixture() -> Fixture {
         dir,
         baseline: commit,
     }
-}
-
-/// A second Baseline file, committed after the first, that lists an item the
-/// repository does not hold. Returns its path and the commit that holds it.
-fn absent_item_baseline(fixture: &Fixture) -> (&'static str, String) {
-    let baseline = "---\nid: BL-2\ntitle: Baseline two\ntype: Baseline\nname: Juniper service\nitems:\n  \
-         - path: spec/a.md\n    kind: spec_artifact\n  - path: soup/s.md\n    kind: soup_record\n  \
-         - path: evidence/missing.txt\n    kind: evidence\n---\n\nThe baseline.\n";
-    let commit = commit_files(&fixture.repo(), &[("absent.md", baseline)], "absent item");
-    ("absent.md", commit)
 }
 
 fn skill_root() -> PathBuf {
@@ -146,7 +132,7 @@ fn base(fixture: &Fixture, run: &str, operation: &str) -> Value {
         "run_id": run,
         "decision_owner": OWNER,
         "repository": fixture.repo(),
-        "baseline_path": BASELINE_PATH,
+        "name": NAME,
         "baseline_commit": fixture.baseline,
         "snapshot_path": SNAPSHOT_PATH,
     })
@@ -156,6 +142,7 @@ fn present_request(fixture: &Fixture, run: &str) -> Value {
     let mut request = base(fixture, run, "present");
     request["release_id"] = json!("REL-1");
     request["record_path"] = json!(RECORD_PATH);
+    request["anomalies"] = json!(fixture.input("anomalies-empty.json", r#"{"anomalies":[]}"#));
     request
 }
 
@@ -360,27 +347,14 @@ fn tc_451_with_no_owner_choice_the_run_stays_at_the_gate_with_no_document_and_no
 #[trace("FR-048-AC-3")]
 fn tc_452_the_presentation_shows_each_source_as_data_or_not_provided() {
     let fixture = fixture();
-    let (absent_path, absent_commit) = absent_item_baseline(&fixture);
-    let fixture = Fixture {
-        baseline: absent_commit,
-        ..fixture
-    };
     let mut request = present_request(&fixture, "run-all");
-    request["baseline_path"] = json!(absent_path);
     request["evidence_status"] = json!(fixture.input("evidence.json", EVIDENCE));
     request["soup_report"] = json!(fixture.input("soup.json", SOUP));
     request["anomalies"] = json!(fixture.input("anomalies.json", ANOMALIES));
     let all = ok(&request)["presentation"].clone();
-    assert_eq!(all["baseline"]["commit"], fixture.baseline);
-    assert_eq!(all["baseline"]["name"], "Juniper service");
-    assert_eq!(
-        all["baseline"]["items"],
-        json!([
-            {"path": "spec/a.md", "kind": "spec_artifact", "present": true},
-            {"path": "soup/s.md", "kind": "soup_record", "present": true},
-            {"path": "evidence/missing.txt", "kind": "evidence", "present": false},
-        ])
-    );
+    assert_eq!(all["baseline_commit"], fixture.baseline);
+    assert_eq!(all["name"], NAME);
+    assert!(all.get("baseline").is_none(), "{all}");
     assert_eq!(all["evidence_status"]["state"], "supplied");
     let statuses: Vec<&str> = all["evidence_status"]["criteria"]
         .as_array()
@@ -398,10 +372,7 @@ fn tc_452_the_presentation_shows_each_source_as_data_or_not_provided() {
             "no run evidence"
         ]
     );
-    assert_eq!(
-        all["soup"]["baseline_records"],
-        json!([{"path": "soup/s.md", "present": true}])
-    );
+    assert!(all["soup"].get("baseline_records").is_none(), "{all}");
     // The supplied reports are carried verbatim, so a member the presentation
     // does not select is still shown.
     assert_eq!(
@@ -426,10 +397,10 @@ fn tc_452_the_presentation_shows_each_source_as_data_or_not_provided() {
     assert_eq!(empty["anomalies"]["items"], json!([]));
 
     let none = ok(&present_request(&fixture, "run-none"))["presentation"].clone();
+    assert_eq!(none["anomalies"]["state"], "supplied");
     for member in [
         &none["evidence_status"],
         &none["soup"]["report"],
-        &none["anomalies"],
         &none["snapshot"]["file"],
     ] {
         assert_eq!(member, &json!({"state": "not provided"}));
@@ -554,7 +525,7 @@ fn tc_457_a_reused_run_id_is_refused_unchanged_and_an_interrupted_run_resumes() 
     let other_commit = commit_files(&fixture.repo(), &[("later.md", "later\n")], "later");
     for (member, value) in [
         ("baseline_commit", json!(other_commit)),
-        ("baseline_path", json!("other.md")),
+        ("name", json!("Another service")),
         ("snapshot_path", json!("release/other.json")),
         ("decision_owner", json!("bob@example.test")),
         ("repository", json!(fixture.root().join("elsewhere"))),
@@ -709,7 +680,7 @@ fn tc_459_the_emitted_record_and_message_yield_released_after_the_owner_commits_
 #[trace("FR-048-AC-11")]
 fn tc_460_a_snapshot_path_at_the_baseline_or_breaking_the_path_rules_is_refused() {
     let fixture = fixture();
-    for (index, path) in [BASELINE_PATH, "spec/a.md", "spec"].into_iter().enumerate() {
+    for (index, path) in ["soup/s.md", "spec/a.md", "spec"].into_iter().enumerate() {
         let run = format!("run-present-{index}");
         let mut request = present_request(&fixture, &run);
         request["snapshot_path"] = json!(path);
@@ -811,7 +782,7 @@ fn tc_463_the_generic_workflow_host_cannot_reach_released_without_a_presentation
     };
     let (output, _) = host("start_or_resume", None);
     assert_eq!(output.status.code(), Some(0));
-    let answers = r#"{"release_id":"REL-1","baseline_path":"b.md","baseline_commit":"c","snapshot_path":"s","record_path":"r","owner":"o"}"#;
+    let answers = r#"{"release_id":"REL-1","name":"n","baseline_commit":"c","snapshot_path":"s","record_path":"r","owner":"o"}"#;
     ix_flow(
         &fixture,
         &[
@@ -938,7 +909,7 @@ fn tc_466_deciding_an_unknown_run_makes_no_run() {
 
 #[test]
 #[trace("FR-048-AC-16")]
-fn tc_467_a_record_path_at_the_baseline_or_an_absent_baseline_item_refuses_the_release() {
+fn tc_467_a_record_path_at_the_baseline_refuses_the_release_and_reject_stays_available() {
     let fixture = fixture();
     let mut request = present_request(&fixture, "run-record");
     request["record_path"] = json!("spec/a.md");
@@ -948,28 +919,7 @@ fn tc_467_a_record_path_at_the_baseline_or_an_absent_baseline_item_refuses_the_r
         "record_path_present_at_baseline",
     );
     assert_eq!(acknowledgements(&fixture, "run-record"), 0);
-
-    let (absent_path, absent_commit) = absent_item_baseline(&fixture);
-    let fixture = Fixture {
-        baseline: absent_commit,
-        ..fixture
-    };
-    let mut request = present_request(&fixture, "run-absent");
-    request["baseline_path"] = json!(absent_path);
-    ok(&request);
-    let mut decide = decide_request(&fixture, "run-absent", Some("release"));
-    decide["baseline_path"] = json!(absent_path);
-    let value = refused(&decide, "baseline_item_absent");
-    assert!(
-        value["message"]
-            .as_str()
-            .expect("message")
-            .contains("evidence/missing.txt")
-    );
-    assert_eq!(acknowledgements(&fixture, "run-absent"), 0);
-    // The person can still reject a candidate whose Baseline is incomplete.
-    let mut reject = decide_request(&fixture, "run-absent", Some("reject"));
-    reject["baseline_path"] = json!(absent_path);
+    let reject = decide_request(&fixture, "run-record", Some("reject"));
     assert_eq!(ok(&reject)["decision"]["outcome"], "rejected");
 }
 
@@ -982,7 +932,7 @@ fn tc_468_an_interrupted_run_resumes_from_evidence_ready() {
     refused(&failed, "release_input_unreadable");
     let answers = json!({
         "release_id": "REL-1",
-        "baseline_path": BASELINE_PATH,
+        "name": NAME,
         "baseline_commit": fixture.baseline,
         "snapshot_path": SNAPSHOT_PATH,
         "record_path": RECORD_PATH,
@@ -1067,7 +1017,7 @@ fn tc_471_the_generic_host_cannot_release_a_presented_run_without_a_stored_outco
         "workflow": "release-decision",
         "workflow_version": "0.1.0",
         "decision_boundary": format!(
-            r#"{{"baseline_path":"{BASELINE_PATH}","baseline_commit":"{}","snapshot_path":"{SNAPSHOT_PATH}"}}"#,
+            r#"{{"name":"{NAME}","baseline_commit":"{}","snapshot_path":"{SNAPSHOT_PATH}"}}"#,
             fixture.baseline
         ),
         "decision_owner": OWNER,
@@ -1349,4 +1299,75 @@ fn a_risk_file_of_the_wrong_shape_is_unreadable_and_stops_before_the_gate() {
         );
         assert_eq!(phase(&fixture, &run), "capture", "{member}");
     }
+}
+
+#[test]
+#[trace("FR-048-AC-21")]
+fn a_present_without_the_anomaly_report_or_with_a_blank_name_or_unknown_commit_is_refused() {
+    let fixture = fixture();
+    let mut request = present_request(&fixture, "run-no-report");
+    request.as_object_mut().expect("object").remove("anomalies");
+    refused(&request, "release_decision_request_invalid");
+    let mut request = present_request(&fixture, "run-null-report");
+    request["anomalies"] = Value::Null;
+    refused(&request, "release_decision_request_invalid");
+    let mut request = present_request(&fixture, "run-blank-name");
+    request["name"] = json!("  ");
+    refused(&request, "release_decision_request_invalid");
+    let mut request = present_request(&fixture, "run-unknown-commit");
+    request["baseline_commit"] = json!("1".repeat(fixture.baseline.len()));
+    refused(&request, "baseline_commit_unknown");
+    assert!(
+        !fixture.state().join("run-no-report").exists()
+            && ix_flow(&fixture, &["status", "run-no-report"])["ok"] != true
+    );
+}
+
+/// What `quoin anomaly report spec --json` printed, with exit status 1, for a
+/// repository of two anomalies and one document Quoin could not read.
+const QUOIN_REPORT: &str = include_str!("fixtures/quoin-anomaly-report/with-unreadable.json");
+
+#[test]
+#[trace("FR-048-AC-17", "FR-048-AC-21")]
+fn a_real_quoin_anomaly_report_is_presented_verbatim_and_every_entry_is_named_as_accepted() {
+    let fixture = fixture();
+    let presented = present_all(&fixture, "run-quoin", QUOIN_REPORT);
+    let anomalies = &presented["presentation"]["anomalies"];
+    assert_eq!(
+        anomalies["document"],
+        serde_json::from_str::<Value>(QUOIN_REPORT).expect("fixture")
+    );
+    assert_eq!(
+        anomalies["items"],
+        json!([
+            {"id": "AN-001", "status": "identified"},
+            {"id": "AN-002", "status": "assessed"},
+        ])
+    );
+    assert_eq!(
+        anomalies["unreadable"],
+        json!([{"path": "spec/AN-003.md", "code": "missing"}])
+    );
+    let mut request = decide_request(&fixture, "run-quoin", Some("release"));
+    request["accepted_anomalies"] = json!(["AN-001", "AN-002"]);
+    let value = refused(&request, "anomaly_not_accepted");
+    assert!(
+        value["message"]
+            .as_str()
+            .expect("message")
+            .contains("spec/AN-003.md"),
+        "{value}"
+    );
+    request["accepted_anomalies"] = json!(["AN-001", "AN-002", "spec/AN-003.md"]);
+    let release = ok(&request)["release"].clone();
+    let document = release["document"].as_str().expect("document");
+    assert!(
+        document.contains(
+            "accepted_anomalies:\n  - \"AN-001\"\n  - \"AN-002\"\n  - \"spec/AN-003.md\"\n---"
+        ),
+        "{document}"
+    );
+    assert!(document.contains(&format!("baseline_commit: \"{}\"\n", fixture.baseline)));
+    assert!(document.contains(&format!("name: \"{NAME}\"\n")));
+    assert!(!document.contains("baseline:\n"), "{document}");
 }

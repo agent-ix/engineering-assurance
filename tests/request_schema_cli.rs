@@ -39,7 +39,13 @@ fn validator(output: &Output) -> (String, jsonschema::Validator) {
     (protocol, validator)
 }
 
-#[trace("FR-089-AC-1", "FR-089-AC-2", "FR-089-AC-3", "FR-089-AC-4")]
+#[trace(
+    "FR-089-AC-1",
+    "FR-089-AC-2",
+    "FR-089-AC-3",
+    "FR-089-AC-4",
+    "FR-048-AC-21"
+)]
 #[test]
 fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
     let samples = [
@@ -59,11 +65,12 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
             "run_id": "fixture-run",
             "decision_owner": "owner@example.test",
             "repository": "/fixture/repository",
-            "baseline_path": "baseline.md",
+            "name": "Fixture service",
             "baseline_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "snapshot_path": "release/snapshot.json",
             "release_id": "REL-1",
-            "record_path": "release/REL-1.md"
+            "record_path": "release/REL-1.md",
+            "anomalies": "/fixture/anomalies.json"
         }),
         json!({
             "protocol": "engineering-assurance.release-verify-request/v1",
@@ -121,6 +128,19 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
             );
         }
 
+        if command == "release-decision" {
+            // The release name, the baseline commit and the anomaly report are
+            // required on `present`.
+            for member in ["name", "anomalies", "baseline_commit"] {
+                let mut without = sample.clone();
+                without
+                    .as_object_mut()
+                    .expect("request is an object")
+                    .remove(member);
+                assert!(!validator.is_valid(&without), "present without {member}");
+            }
+        }
+
         let mut unknown = sample;
         unknown["unexpected_member"] = json!(true);
         assert!(
@@ -144,7 +164,7 @@ fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Valida
         "run_id": "fixture-run",
         "decision_owner": "owner@example.test",
         "repository": "/fixture/repository",
-        "baseline_path": "baseline.md",
+        "name": "Fixture service",
         "baseline_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "snapshot_path": "release/snapshot.json",
         "choice": "release",
@@ -170,7 +190,7 @@ fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Valida
         "run_id": "fixture-run",
         "decision_owner": "owner@example.test",
         "repository": "/fixture/repository",
-        "baseline_path": "baseline.md",
+        "name": "Fixture service",
         "baseline_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "snapshot_path": "release/snapshot.json",
         "meaning": "a choice is required before a meaning"
