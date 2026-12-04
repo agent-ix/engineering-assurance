@@ -852,7 +852,7 @@ fn release_works_in_a_repository_whose_head_is_its_only_commit() {
 fn release_refuses_a_snapshot_over_the_input_bound_as_an_unreadable_input() {
     let fixture = fixture(true);
     setup(&fixture);
-    let big = fixture.root().join("big-snapshot.json");
+    let big = fixture.path("big-snapshot.json");
     fs::write(&big, vec![b' '; 8 * 1024 * 1024 + 1]).expect("snapshot");
     let refusal = release(
         &fixture,
@@ -864,7 +864,7 @@ fn release_refuses_a_snapshot_over_the_input_bound_as_an_unreadable_input() {
         .expect("message")
         .to_owned();
     assert!(message.contains("big-snapshot.json"), "{message}");
-    let small = fixture.root().join("small-snapshot.json");
+    let small = fixture.path("small-snapshot.json");
     fs::write(&small, vec![b' '; 2 * 1024 * 1024]).expect("snapshot");
     let accepted = release(
         &fixture,
