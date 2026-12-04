@@ -665,7 +665,8 @@ mod tests {
     fn tag_claims(reference: &str, event: &str) -> AuthenticatedRunClaims {
         let mut claims = claims();
         claims.workflow.source_repository_ref = Some(reference.into());
-        claims.workflow.build_config_uri = Some(url(&format!("{REPOSITORY}/{WORKFLOW}")));
+        claims.workflow.build_config_uri =
+            Some(url(&format!("{REPOSITORY}/{WORKFLOW}@{reference}")));
         claims.workflow.build_trigger = Some(event.into());
         claims
     }
