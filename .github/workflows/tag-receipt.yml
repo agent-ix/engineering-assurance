@@ -69,7 +69,16 @@ jobs:
             exit 1
           fi
 
+      - name: Check out the exact release tag as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Check plugin manifest versions against the release tag
+        working-directory: source
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
