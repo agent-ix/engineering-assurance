@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Agent-IX
+
+//! Hardware tests of the signing gesture with a real FIDO security key
+//! (FR-084-AC-8, FR-086-AC-7). Each test is ignored in a normal run; `make
+//! fido-integration` runs them with a key plugged in. A key path comes from an
+//! environment variable; when it is unset the test fails with "not executed",
+//! so a missing device is never counted as a pass.
+//!
+//! Signing prompts for a touch and, for a verify-required key, a PIN, so each
+//! scenario re-runs the test binary as the session leader of a pseudo-terminal
+//! made by `script`, wired to the caller's terminal.
+
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use ix_trace_rs::trace;
+use serde_json::{Value, json};
+
+const CHILD_MARKER: &str = "EA_FIDO_PTY_CHILD";
+const PLAIN_KEY: &str = "EA_FIDO_KEY";
+const VERIFY_REQUIRED_KEY: &str = "EA_FIDO_VERIFY_REQUIRED_KEY";
+const NO_TOUCH_KEY: &str = "EA_FIDO_NO_TOUCH_KEY";
+const RECORD_ID: &str = "change-record-17";
+const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const APPROVER: &str = "alice@example.test";
+
+/// The private key handle named by `variable`, or a loud failure when the
+/// variable is unset or names no file.
+fn key_from(variable: &str) -> PathBuf {
+    let value = std::env::var_os(variable)
+        .unwrap_or_else(|| panic!("not executed: {variable} unset; no FIDO key, no pass"));
+    let path = PathBuf::from(value);
+    assert!(
+        path.is_file(),
+        "not executed: {variable} names no file ({})",
+        path.display()
+    );
+    path
+}
+
+/// Runs `scenario` on the key named by `variable`: directly when this process
+/// is the pseudo-terminal child, otherwise by re-running test `name` under
+/// `script` and requiring it to succeed.
+fn on_live_key(name: &str, variable: &str, scenario: fn(&Path)) {
+    let key = key_from(variable);
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        scenario(&key);
+        return;
+    }
+    let status = Command::new("/usr/bin/script")
+        .args(["-q", "-e", "-c"])
+        .arg(format!(
+            "'{}' --exact {name} --include-ignored --nocapture --test-threads=1",
+            std::env::current_exe().expect("test binary").display()
+        ))
+        .arg("/dev/null")
+        .env(CHILD_MARKER, "1")
+        .env("SHELL", "/bin/sh")
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .expect("script must start");
+    assert!(status.success(), "{name} failed on {variable}: {status}");
+}
+
+fn run(program: &str, directory: &Path, arguments: &[&str]) -> String {
+    let output = Command::new(program)
+        .args(arguments)
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_DIR")
+        .output()
+        .expect("program must start");
+    assert!(
+        output.status.success(),
+        "{program} {arguments:?}: {output:?}"
+    );
+    String::from_utf8(output.stdout).expect("utf-8")
+}
+
+/// A repository with one commit and an allowed-signers file naming the key.
+fn repository(root: &Path, key: &Path) -> (PathBuf, PathBuf) {
+    let repo = root.join("repo");
+    fs::create_dir(&repo).expect("repo dir");
+    run("git", &repo, &["init", "-q", "-b", "main"]);
+    run(
+        "git",
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.test",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base",
+        ],
+    );
+    let public = fs::read_to_string(format!("{}.pub", key.display())).expect("public key file");
+    let allowed = root.join("allowed_signers");
+    fs::write(&allowed, format!("{APPROVER} {public}")).expect("allowed signers");
+    (repo, allowed)
+}
+
+/// The JSON line `engineering-assurance <subcommand>` prints for `request`.
+fn cli(subcommand: &str, directory: &Path, global: &Path, request: &Value) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args([subcommand, "--request", "-"])
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", global)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("the Cargo-built CLI must start");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(request.to_string().as_bytes())
+        .expect("request");
+    let output = child.wait_with_output().expect("output");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("json line")
+}
+
+/// Signs a tag with `key`, which asks for a touch, then returns the gesture the
+/// `signature-verify` verdict evidences.
+fn evidenced_gesture(key: &Path) -> Value {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (repo, allowed) = repository(root.path(), key);
+    let output = Command::new("git")
+        .current_dir(&repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.test",
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+        ])
+        .arg(format!("user.signingkey={}", key.display()))
+        .args(["tag", "-s", "-m", "fido gesture", "touched"])
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .expect("git must start");
+    assert!(output.success(), "git tag -s failed: {output}");
+    let verdict = cli(
+        "signature-verify",
+        &repo,
+        Path::new("/dev/null"),
+        &json!({
+            "protocol": "engineering-assurance.signature-verify-request/v1",
+            "repository": repo.display().to_string(),
+            "revision": "touched",
+            "kind": "tag",
+            "allowed_signers": allowed.display().to_string(),
+        }),
+    );
+    assert_eq!(verdict["status"], "signed_valid", "{verdict}");
+    verdict["gesture"].clone()
+}
+
+fn touched_key_reports_device_touch(key: &Path) {
+    println!("Touch the key when it blinks.");
+    assert_eq!(evidenced_gesture(key), json!({"evidenced": "device_touch"}));
+}
+
+fn verify_required_key_reports_touch_and_pin(key: &Path) {
+    println!("Enter the PIN when asked, then touch the key when it blinks.");
+    assert_eq!(
+        evidenced_gesture(key),
+        json!({"evidenced": "device_touch_and_pin"})
+    );
+}
+
+fn no_touch_required_key_reports_none(key: &Path) {
+    assert_eq!(evidenced_gesture(key), json!({"evidenced": "none"}));
+}
+
+fn approval_with_a_touched_key_is_approved_and_evidenced(key: &Path) {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (repo, allowed) = repository(root.path(), key);
+    let global = root.path().join("gitconfig");
+    fs::write(
+        &global,
+        format!(
+            "[user]\n\tname = t\n\temail = t@example.test\n[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = {}\n",
+            key.display()
+        ),
+    )
+    .expect("global config");
+    let record = root.path().join("record.json");
+    fs::write(
+        &record,
+        json!({
+            "schema_version": 2,
+            "record_type": "change_assurance",
+            "record_id": RECORD_ID,
+            "revision": 1,
+            "subject": {"repository": "example", "base_revision": "main"},
+            "review_workflow": {
+                "run_id": "run-1",
+                "decision_event_kind": "change_assurance.review_decided",
+                "signed_approval": {"required": false},
+            },
+        })
+        .to_string(),
+    )
+    .expect("record");
+    println!("Touch the key when it blinks.");
+    let created = cli(
+        "approval-tag",
+        &repo,
+        &global,
+        &json!({
+            "protocol": "engineering-assurance.approval-tag-request/v1",
+            "repository": repo.display().to_string(),
+            "tag": "approve-17",
+            "record": record.display().to_string(),
+            "record_id": RECORD_ID,
+            "record_digest": DIGEST,
+            "meaning": "reviewed",
+            "gesture": "device_touch",
+        }),
+    );
+    assert_eq!(created["status"], "created", "{created}");
+    let approval = cli(
+        "approval-verify",
+        &repo,
+        &global,
+        &json!({
+            "protocol": "engineering-assurance.approval-verify-request/v1",
+            "repository": repo.display().to_string(),
+            "tag": "approve-17",
+            "record_id": RECORD_ID,
+            "record_digest": DIGEST,
+            "allowed_signers": allowed.display().to_string(),
+        }),
+    );
+    assert_eq!(approval["status"], "approved", "{approval}");
+    assert_eq!(approval["gesture"], json!({"declared": "device_touch"}));
+    assert_eq!(
+        approval["signature"]["gesture"],
+        json!({"evidenced": "device_touch"})
+    );
+}
+
+#[test]
+#[ignore = "needs a FIDO security key; run make fido-integration"]
+#[trace("FR-084-AC-8")]
+fn a_touched_fido_key_reports_device_touch() {
+    on_live_key(
+        "a_touched_fido_key_reports_device_touch",
+        PLAIN_KEY,
+        touched_key_reports_device_touch,
+    );
+}
+
+#[test]
+#[ignore = "needs a FIDO security key; run make fido-integration"]
+#[trace("FR-084-AC-8")]
+fn a_verify_required_fido_key_with_its_pin_reports_device_touch_and_pin() {
+    on_live_key(
+        "a_verify_required_fido_key_with_its_pin_reports_device_touch_and_pin",
+        VERIFY_REQUIRED_KEY,
+        verify_required_key_reports_touch_and_pin,
+    );
+}
+
+#[test]
+#[ignore = "needs a FIDO security key; run make fido-integration"]
+#[trace("FR-084-AC-8")]
+fn a_no_touch_required_fido_key_reports_none() {
+    on_live_key(
+        "a_no_touch_required_fido_key_reports_none",
+        NO_TOUCH_KEY,
+        no_touch_required_key_reports_none,
+    );
+}
+
+#[test]
+#[ignore = "needs a FIDO security key; run make fido-integration"]
+#[trace("FR-086-AC-7")]
+fn an_approval_tag_signed_with_a_touched_fido_key_is_evidenced_as_device_touch() {
+    on_live_key(
+        "an_approval_tag_signed_with_a_touched_fido_key_is_evidenced_as_device_touch",
+        PLAIN_KEY,
+        approval_with_a_touched_key_is_approved_and_evidenced,
+    );
+}

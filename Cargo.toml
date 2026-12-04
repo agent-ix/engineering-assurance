@@ -212,6 +212,11 @@ path = "tests/approval_tag_cli.rs"
 required-features = ["full"]
 
 [[test]]
+name = "fido_gesture_live"
+path = "tests/fido_gesture_live.rs"
+required-features = ["full"]
+
+[[test]]
 name = "approval_gesture_pty"
 path = "tests/approval_gesture_pty.rs"
 required-features = ["producer-execution"]

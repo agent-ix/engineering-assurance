@@ -30,6 +30,13 @@ gitsign-integration:
 		--test signature_verify_gitsign --test approval_verify_gitsign \
 		-- --include-ignored --test-threads=4
 
+# Needs a FIDO security key and EA_FIDO_KEY, EA_FIDO_VERIFY_REQUIRED_KEY and
+# EA_FIDO_NO_TOUCH_KEY; see docs/how-to-test-with-a-fido-key.md. One thread,
+# because touch prompts must not interleave.
+fido-integration:
+	$(call real_tool_cargo_test,$(CURDIR)/target) --test fido_gesture_live \
+		-- --include-ignored --test-threads=1
+
 lint: rust-format rust-clippy
 
 content-rights-tree:
