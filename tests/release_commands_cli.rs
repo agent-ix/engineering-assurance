@@ -226,6 +226,16 @@ fn release_setup_passes_any_key_type_to_ssh_keygen_unchanged() {
     )))
     .expect("PATH");
     let key = fixture.path("generated").display().to_string();
+    let untouched = fixture.path("existing");
+    fs::write(&untouched, "private key bytes\n").expect("existing key");
+    let stamp = |path: &Path| {
+        let metadata = fs::metadata(path).expect("metadata");
+        (
+            fs::read(path).expect("bytes"),
+            metadata.modified().expect("mtime"),
+        )
+    };
+    let before = stamp(&untouched);
 
     let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
         .args(["release-setup", "--key-type", "pq-future-sk", "--key", &key])
@@ -251,6 +261,23 @@ fn release_setup_passes_any_key_type_to_ssh_keygen_unchanged() {
         .output()
         .expect("command starts");
     refused(&again, "release_setup_key_exists");
+    let existing = untouched.display().to_string();
+    let kept = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args([
+            "release-setup",
+            "--key-type",
+            "pq-future-sk",
+            "--key",
+            &existing,
+        ])
+        .current_dir(fixture.repo())
+        .env("PATH", &path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .expect("command starts");
+    refused(&kept, "release_setup_key_exists");
+    assert_eq!(stamp(&untouched), before);
     assert_eq!(
         fs::read_to_string(bin.join("runs"))
             .expect("runs")
@@ -511,6 +538,20 @@ fn release_refuses_a_bad_tag_name_and_a_missing_baseline() {
             "--no-push",
         ],
     );
+    let dashed = cli(
+        &fixture.repo(),
+        &[
+            "release",
+            "--baseline",
+            BASELINE,
+            "--skill-root",
+            &skill,
+            "--no-push",
+            "--",
+            "-v1",
+        ],
+    );
+    refused(&dashed, "release_tag_invalid");
     refused(&output, "baseline_file_absent");
     assert_eq!(local_tags(&fixture.repo()), "");
 }

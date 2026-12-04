@@ -1222,3 +1222,40 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
     assert_eq!(run("verified", "echo other"), (false, false));
     assert_eq!(run("refused", tarball), (false, false));
 }
+
+#[trace("FR-070-AC-18")]
+#[test]
+fn every_verify_step_that_reads_through_gh_works_with_an_empty_store_token() {
+    let workflow = reusable_workflow();
+    let steps = workflow["jobs"]["verify"]["steps"]
+        .as_array()
+        .expect("verify steps");
+    let mut readers = 0;
+    for step in steps {
+        let Some(token) = step["env"]["GH_TOKEN"].as_str() else {
+            continue;
+        };
+        readers += 1;
+        if token.contains("private_store_read_token") {
+            assert_eq!(
+                token, "${{ secrets.private_store_read_token || github.token }}",
+                "{}",
+                step["name"]
+            );
+        }
+    }
+    assert!(readers >= 3, "the gh-using verify steps are found");
+    for name in [
+        "Validate the retained evidence store with the Quoin exporter",
+        "Verify exact merged-commit approval roles",
+    ] {
+        let step = steps
+            .iter()
+            .find(|step| step["name"] == name)
+            .expect("step exists");
+        assert_eq!(
+            step["env"]["GH_TOKEN"],
+            "${{ secrets.private_store_read_token || github.token }}"
+        );
+    }
+}

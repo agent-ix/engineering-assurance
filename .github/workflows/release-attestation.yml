@@ -183,7 +183,7 @@ jobs:
       - name: Validate the retained evidence store with the Quoin exporter
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.private_store_read_token }}
+          GH_TOKEN: ${{ secrets.private_store_read_token || github.token }}
           EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
           INPUT_TAG: ${{ inputs.tag }}
           BASE_BRANCH: ${{ github.event.repository.default_branch }}

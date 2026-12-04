@@ -194,6 +194,10 @@ pub struct WorkflowIdentityEntry {
     source_repository: Option<String>,
     #[serde(default, deserialize_with = "deserialize_non_null_option")]
     source_workflow_path: Option<String>,
+    /// The workflow whose certificate signs the execution provenance of a
+    /// release (`release_attester` only).
+    #[serde(default, deserialize_with = "deserialize_non_null_option")]
+    provenance_workflow_path: Option<String>,
     #[serde(default, deserialize_with = "deserialize_non_null_option")]
     event: Option<String>,
     #[serde(default, deserialize_with = "deserialize_non_null_option")]
@@ -421,7 +425,7 @@ impl WorkflowIdentityDocument {
         })?;
         let source = SourceWorkflowPolicy {
             repository: entry.source_repository.clone()?,
-            workflow_path: entry.source_workflow_path.clone()?,
+            workflow_path: entry.provenance_workflow_path.clone()?,
             event: entry.event.clone()?,
             source_ref: entry.source_ref.clone(),
             source_ref_prefix: entry.source_ref_prefix.clone(),
@@ -470,6 +474,8 @@ impl WorkflowIdentityDocument {
 impl WorkflowIdentityEntry {
     fn is_valid(&self) -> bool {
         if self.issuer.is_empty()
+            || (self.role != WorkflowRole::ReleaseAttester
+                && self.provenance_workflow_path.is_some())
             || !valid_repository(&self.repository)
             || !valid_workflow_path(&self.workflow_path)
         {
@@ -508,6 +514,10 @@ impl WorkflowIdentityEntry {
                         .is_some_and(valid_repository)
                     && self
                         .source_workflow_path
+                        .as_deref()
+                        .is_some_and(valid_workflow_path)
+                    && self
+                        .provenance_workflow_path
                         .as_deref()
                         .is_some_and(valid_workflow_path)
                     && self.event.as_deref() == Some("push")
@@ -1495,6 +1505,7 @@ mod tests {
                 "ref": "refs/tags/v1.2.3",
                 "source_repository": "fictional/product",
                 "source_workflow_path": ".github/workflows/release.yml",
+                "provenance_workflow_path": ".github/workflows/native-release-build.yml",
                 "event": "push",
                 "source_ref_prefix": "refs/tags/v"
             }]
@@ -1502,7 +1513,7 @@ mod tests {
         .to_string()
     }
 
-    #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
+    #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-064-AC-31", "FR-068-AC-3")]
     #[test]
     fn workflow_identity_document_produces_exact_release_and_caller_policies() {
         let policy = release_identity_document();
@@ -1556,7 +1567,10 @@ mod tests {
             )
             .expect("source workflow signer is derived from the protected caller policy");
         assert_eq!(source_signer.repository, "fictional/product");
-        assert_eq!(source_signer.workflow_path, ".github/workflows/release.yml");
+        assert_eq!(
+            source_signer.workflow_path,
+            ".github/workflows/native-release-build.yml"
+        );
         assert_eq!(
             source_signer.references,
             BTreeSet::from(["refs/tags/v2.0.0".to_owned()])
@@ -1752,7 +1766,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-068-AC-3")]
+    #[trace("FR-064-AC-13", "FR-064-AC-15", "FR-064-AC-31", "FR-068-AC-3")]
     #[test]
     #[trace("NFR-011-M-3")]
     fn reusable_workflow_claims_bind_source_repository_workflow_event_and_tag_ref() {

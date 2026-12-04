@@ -199,9 +199,14 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
         }
     };
     if options.push {
-        let refspec = format!("refs/tags/{tag}");
+        let refspec = format!("refs/tags/{tag}:refs/tags/{tag}");
         let pushed = git
-            .run(&[os("push"), os("origin"), os(&refspec)])
+            .run(&[
+                os("push"),
+                os("--no-follow-tags"),
+                os("origin"),
+                os(&refspec),
+            ])
             .map_err(git_failed)?;
         if !pushed.status.success() {
             return Err(ReleaseError::PushFailed);

@@ -172,20 +172,29 @@ fn git(repository: &Path, arguments: &[&str]) -> String {
     run("git", repository, &all)
 }
 
-/// The protected workflow identities of the fictional repository.
-fn workflow_identities() -> Vec<u8> {
-    json!({
-        "protocol": "engineering-assurance.workflow-identities/v1",
-        "identities": [
-            {"role": "record_publisher", "issuer": "i", "repository": REPOSITORY,
-             "workflow_path": ".github/workflows/publish.yml", "ref": "refs/heads/main"},
-            {"role": "statement_writer", "issuer": "i", "repository": REPOSITORY,
-             "workflow_path": ".github/workflows/writer.yml", "ref": "refs/heads/main"},
-            {"role": "release_attester", "issuer": "i", "repository": EA,
+/// The protected workflow identities of the fictional repository. A baseline
+/// repository (sink `none`) lists only the release attester.
+fn workflow_identities(retaining: bool) -> Vec<u8> {
+    let mut identities = if retaining {
+        vec![
+            json!({"role": "record_publisher", "issuer": "i", "repository": REPOSITORY,
+             "workflow_path": ".github/workflows/publish.yml", "ref": "refs/heads/main"}),
+            json!({"role": "statement_writer", "issuer": "i", "repository": REPOSITORY,
+             "workflow_path": ".github/workflows/writer.yml", "ref": "refs/heads/main"}),
+        ]
+    } else {
+        Vec::new()
+    };
+    identities.push(
+        json!({"role": "release_attester", "issuer": "i", "repository": EA,
              "workflow_path": EA_WORKFLOW, "ref": EA_REF, "source_repository": REPOSITORY,
              "source_workflow_path": ".github/workflows/release.yml", "event": "push",
-             "source_ref_prefix": "refs/tags/v"}
-        ]
+             "provenance_workflow_path": ".github/workflows/native-release-build.yml",
+             "source_ref_prefix": "refs/tags/v"}),
+    );
+    json!({
+        "protocol": "engineering-assurance.workflow-identities/v1",
+        "identities": identities
     })
     .to_string()
     .into_bytes()
@@ -265,9 +274,14 @@ impl Release {
         let repository = root.path().join("repo");
         let policy_directory = repository.join(".engineering-assurance");
         fs::create_dir_all(&policy_directory).expect("policy directory");
-        let identities = workflow_identities();
+        let retaining = sink["sink"] != "none";
+        let identities = workflow_identities(retaining);
         let files = policy_files(&public_key, &identities, required_roles, unstaffed, sink);
         for (name, bytes) in files {
+            // A baseline repository holds no role policy.
+            if !retaining && name == "approval-policy.json" {
+                continue;
+            }
             fs::write(policy_directory.join(name), bytes).expect("policy file");
         }
         fs::write(repository.join("a.md"), "item\n").expect("item");
