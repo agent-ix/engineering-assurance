@@ -302,7 +302,12 @@ fn reusable_release_workflow_checks_tag_and_fails_closed_before_signing_without_
 }
 
 /// Role result, private store token, exit status and error of the role step.
-type RoleStepCase = (&str, &str, Option<i32>, Option<&str>);
+type RoleStepCase = (
+    &'static str,
+    &'static str,
+    Option<i32>,
+    Option<&'static str>,
+);
 
 const ROLE_STEP_CASES: [RoleStepCase; 5] = [
     ("satisfied", "store-token", Some(0), None),
