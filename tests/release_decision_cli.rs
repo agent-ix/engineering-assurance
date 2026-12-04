@@ -822,43 +822,75 @@ fn nested_evidence(count: usize, depth: usize) -> String {
     )
 }
 
+/// The one bound on every supplied input and on the printed presentation.
+const BOUND: usize = 8 * 1024 * 1024;
+/// What the host reads of one ix-flow answer.
+const HOST_READ: usize = 16 * 1024 * 1024;
+
+/// The printed size a refused presentation reports in its message.
+fn reported_size(message: &str) -> usize {
+    message
+        .split_whitespace()
+        .skip_while(|word| *word != "is")
+        .nth(1)
+        .and_then(|word| word.parse().ok())
+        .unwrap_or_else(|| panic!("no printed size in {message}"))
+}
+
 #[test]
 #[trace("FR-048-AC-15")]
 fn tc_464_the_printed_presentation_is_bounded_so_no_input_can_wedge_a_run() {
     let fixture = fixture();
-    // 700 KiB of U+0001 is within the file limit and 4.2 MiB once escaped.
-    let heavy = "\u{1}".repeat(700 * 1024);
+    // 1.5 MiB of U+0001 is within the file limit and 9 MiB once escaped.
+    let heavy = "\u{1}".repeat(3 * 512 * 1024);
     let mut request = present_request(&fixture, "run-heavy");
     request["snapshot_file"] = json!(fixture.input("heavy.txt", &heavy));
     refused(&request, "release_presentation_too_large");
     assert_eq!(phase(&fixture, "run-heavy"), "capture");
     // A file over the raw limit is refused naming the file.
-    let huge = fixture.input("huge.txt", &"\u{1}".repeat(4 * 1024 * 1024));
+    let huge = fixture.input("huge.txt", &"\u{1}".repeat(BOUND + 1));
     request["snapshot_file"] = json!(huge);
     let value = refused(&request, "release_input_unreadable");
     assert!(value["message"].as_str().expect("message").contains(&huge));
 
-    // A 1 MiB file of zeros nested 20 deep is small compact but huge as ix-flow
+    // A 4 MiB file of zeros nested 20 deep is small compact but huge as ix-flow
     // prints it; it is refused before the run changes.
     let mut nested = present_request(&fixture, "run-nested");
-    nested["evidence_status"] = json!(fixture.input("nested.json", &nested_evidence(500_000, 20)));
+    nested["evidence_status"] =
+        json!(fixture.input("nested.json", &nested_evidence(2_000_000, 20)));
     refused(&nested, "release_presentation_too_large");
     assert_eq!(phase(&fixture, "run-nested"), "capture");
     let status = ix_flow(&fixture, &["status", "run-nested"]);
     assert_eq!(status["data"]["items"]["release_presentation"], Value::Null);
 
-    // Just under the bound, whether by escaping or by nesting, the run is
-    // presented, ix-flow can still print it in full, and it is still decidable.
+    // A few KiB under the bound the run is presented, ix-flow still prints it
+    // within the host read, and it is still decidable. The printed overhead is
+    // taken from the workflow's own refusal of a known input, so the near input
+    // is built from the bound.
+    let escaped = 6;
+    let probe_chars = 2 * 1024 * 1024;
+    let mut probe = present_request(&fixture, "run-probe");
+    probe["snapshot_file"] = json!(fixture.input("probe.txt", &"\u{1}".repeat(probe_chars)));
+    let message = refused(&probe, "release_presentation_too_large")["message"]
+        .as_str()
+        .expect("message")
+        .to_owned();
+    let overhead = reported_size(&message) - probe_chars * escaped;
+    let near_chars = (BOUND - 4 * 1024 - overhead) / escaped;
     let mut near = present_request(&fixture, "run-near");
-    near["snapshot_file"] = json!(fixture.input("near.txt", &"\u{1}".repeat(150 * 1024)));
-    near["evidence_status"] = json!(fixture.input("near.json", &nested_evidence(20_000, 20)));
+    near["snapshot_file"] = json!(fixture.input("near.txt", &"\u{1}".repeat(near_chars)));
     ok(&near);
     let printed = Command::new("ix-flow")
         .args(["status", "run-near", "--json", "--state-dir"])
         .arg(fixture.state())
         .output()
         .expect("ix-flow");
-    assert!(printed.stdout.len() < 16 * 1024 * 1024);
+    assert!(
+        printed.stdout.len() > BOUND - 16 * 1024,
+        "{}",
+        printed.stdout.len()
+    );
+    assert!(printed.stdout.len() < HOST_READ, "{}", printed.stdout.len());
     let decided = ok(&decide_request(&fixture, "run-near", Some("reject")));
     assert_eq!(decided["decision"]["outcome"], "rejected");
 }
@@ -1370,4 +1402,45 @@ fn a_real_quoin_anomaly_report_is_presented_verbatim_and_every_entry_is_named_as
     assert!(document.contains(&format!("baseline_commit: \"{}\"\n", fixture.baseline)));
     assert!(document.contains(&format!("name: \"{NAME}\"\n")));
     assert!(!document.contains("baseline:\n"), "{document}");
+}
+
+/// Evidence status shaped as Quoin writes it: requirements carrying large
+/// per-requirement detail that the workflow does not read, around a few
+/// criteria it does.
+fn padded_evidence(padding_bytes: usize) -> String {
+    let padding = "x".repeat(padding_bytes);
+    json!({
+        "requirements": [{
+            "id": "FR-1",
+            "detail": padding,
+            "criteria": [{"id": "FR-1-AC-1", "evidence_status": "bound"}],
+        }]
+    })
+    .to_string()
+}
+
+#[test]
+#[trace("FR-048-AC-15")]
+fn a_real_size_evidence_status_over_one_mebibyte_is_accepted() {
+    let fixture = fixture();
+    let mut request = present_request(&fixture, "run-real-size");
+    let text = padded_evidence(2 * 1024 * 1024);
+    assert!(text.len() > 1024 * 1024);
+    request["evidence_status"] = json!(fixture.input("evidence-large.json", &text));
+    let presented = ok(&request);
+    assert_eq!(
+        presented["presentation"]["evidence_status"]["state"],
+        "supplied"
+    );
+}
+
+#[test]
+#[trace("FR-048-AC-15")]
+fn an_input_over_eight_mebibytes_is_refused_naming_the_file() {
+    let fixture = fixture();
+    let mut request = present_request(&fixture, "run-over-bound");
+    let path = fixture.input("evidence-over.json", &padded_evidence(8 * 1024 * 1024));
+    request["evidence_status"] = json!(path);
+    let value = refused(&request, "release_input_unreadable");
+    assert!(value["message"].as_str().expect("message").contains(&path));
 }
