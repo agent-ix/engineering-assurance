@@ -833,7 +833,7 @@ fn tc_464_the_printed_presentation_is_bounded_so_no_input_can_wedge_a_run() {
     refused(&request, "release_presentation_too_large");
     assert_eq!(phase(&fixture, "run-heavy"), "capture");
     // A file over the raw limit is refused naming the file.
-    let huge = fixture.input("huge.txt", &"\u{1}".repeat(4 * 1024 * 1024));
+    let huge = fixture.input("huge.txt", &"\u{1}".repeat(65 * 1024 * 1024));
     request["snapshot_file"] = json!(huge);
     let value = refused(&request, "release_input_unreadable");
     assert!(value["message"].as_str().expect("message").contains(&huge));
@@ -1370,4 +1370,45 @@ fn a_real_quoin_anomaly_report_is_presented_verbatim_and_every_entry_is_named_as
     assert!(document.contains(&format!("baseline_commit: \"{}\"\n", fixture.baseline)));
     assert!(document.contains(&format!("name: \"{NAME}\"\n")));
     assert!(!document.contains("baseline:\n"), "{document}");
+}
+
+/// Evidence status shaped as Quoin writes it: requirements carrying large
+/// per-requirement detail that the workflow does not read, around a few
+/// criteria it does.
+fn padded_evidence(padding_bytes: usize) -> String {
+    let padding = "x".repeat(padding_bytes);
+    json!({
+        "requirements": [{
+            "id": "FR-1",
+            "detail": padding,
+            "criteria": [{"id": "FR-1-AC-1", "evidence_status": "bound"}],
+        }]
+    })
+    .to_string()
+}
+
+#[test]
+#[trace("FR-048-AC-15")]
+fn a_real_size_evidence_status_over_one_mebibyte_is_accepted() {
+    let fixture = fixture();
+    let mut request = present_request(&fixture, "run-real-size");
+    let text = padded_evidence(2 * 1024 * 1024);
+    assert!(text.len() > 1024 * 1024);
+    request["evidence_status"] = json!(fixture.input("evidence-large.json", &text));
+    let presented = ok(&request);
+    assert_eq!(
+        presented["presentation"]["evidence_status"]["state"],
+        "supplied"
+    );
+}
+
+#[test]
+#[trace("FR-048-AC-15")]
+fn an_input_over_sixty_four_mebibytes_is_refused_naming_the_file() {
+    let fixture = fixture();
+    let mut request = present_request(&fixture, "run-over-bound");
+    let path = fixture.input("evidence-over.json", &padded_evidence(64 * 1024 * 1024 + 1));
+    request["evidence_status"] = json!(path);
+    let value = refused(&request, "release_input_unreadable");
+    assert!(value["message"].as_str().expect("message").contains(&path));
 }

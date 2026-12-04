@@ -45,7 +45,7 @@ const NOT_PROVIDED: &str = "not provided";
 const OVERALL_EVALUATION_TYPE: &str = "overall_residual_risk_evaluation";
 const REVIEW_TYPE: &str = "risk_management_review";
 /// The largest supplied file read.
-const MAX_INPUT_BYTES: u64 = 1024 * 1024;
+const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
 /// The largest presentation as ix-flow prints it. ix-flow pretty-prints its
 /// answers, and every answer carries the run's items (and the add-item event)
 /// at some depth, while the host reads at most 16 MiB of an answer. A larger

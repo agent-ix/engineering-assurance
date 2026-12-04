@@ -33,7 +33,7 @@ const MEANING: &str = "approved for release";
 const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 const MAX_TAG_BYTES: usize = 100;
 /// The most bytes of the anomaly report kept, as the decision workflow's input limit.
-const MAX_ANOMALY_REPORT_BYTES: usize = 1024 * 1024;
+const MAX_ANOMALY_REPORT_BYTES: usize = 64 * 1024 * 1024;
 const ANOMALY_REPORT_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) struct Options {
