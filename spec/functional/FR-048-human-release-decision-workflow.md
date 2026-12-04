@@ -23,17 +23,14 @@ release tag ([FR-047](./FR-047-release-record-and-signed-release-tag.md)); the
 workflow can neither sign nor choose for them.
 
 What the person reviews, each shown as data with its source and as "not
-provided" when the source was not supplied, never as "none" or "clean":
+provided" when the source was not supplied (the anomaly report is always supplied), never as "none" or "clean":
 
-- the Baseline: its name, the commit hash, and every item path and kind with
-  `present` or `absent` at that commit ([FR-046](./FR-046-baseline-archetype.md));
+- the release: its `name` and the baseline commit hash, the commit the release commit is to have as its single parent;
 - the evidence status of every acceptance criterion, in the Evidence Status
   vocabulary of `ix://agent-ix/quoin/FR-115` (the closed set `bound`, `stale`,
   `suspect`, `undischarged`, `no run evidence`), as Quoin reports it;
-- the SOUP report: the SOUP records of the Baseline and the report the caller
-  supplies for them;
-- the unresolved anomalies: the list the caller supplies, each with its id and
-  status;
+- the SOUP report the caller supplies;
+- the anomaly report: every anomaly it lists, each with its id and status, and every document it could not read;
 - the risk management files, each shown verbatim with its source: the risk summary
   (the JSON of `quoin risk-summary --format json`, `ix://agent-ix/spec-objects-safety/FR-305`), the overall
   residual-risk evaluation (`ix://agent-ix/spec-objects-safety/FR-107`) and the risk management review
@@ -54,10 +51,10 @@ file that cannot be read, or lacks a member the presentation needs, is refused
 with `release_input_unreadable` naming the file, and the run stays before the
 gate.
 
-The person's choice is `release` or `reject`. Choosing `release` with
-unresolved anomalies is allowed only when the person names each such anomaly id
-as accepted, and an id the person names that is not in the supplied anomaly
-list is refused; the workflow records the named ids in the release record's
+The person's choice is `release` or `reject`. Choosing `release` is
+allowed only when the person names every anomaly the report lists, and every
+unreadable path, as accepted (an empty report needs none), and an id the person names that is not in the supplied report
+is refused; the workflow records the named ids in the release record's
 `accepted_anomalies`. Accepting risk is the person's act and is never inferred.
 
 Each supplied Quoin file is presented verbatim, as the JSON document it is, within a stated size bound, beside the
@@ -65,7 +62,7 @@ members the workflow reads from it; a member the workflow does not read is there
 supplied report is dropped from what the person reviews. In the anomaly report every listed anomaly is carried, whatever
 its status ([quoin FR-162](ix://agent-ix/quoin/FR-162)), so each must be named as accepted for a `release`; an entry of
 the report's `unreadable` list (an anomaly document Quoin could not read, `{ path, code }`) is shown as such and is
-named as accepted by its `path`, like an unresolved anomaly. A matrix document that carries a `reason` and no criteria is
+named as accepted by its `path`, like a listed anomaly. A matrix document that carries a `reason` and no criteria is
 shown verbatim with that reason.
 
 The risk management files are presented and never judged. The workflow reads from them only what
@@ -83,7 +80,8 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 
 - The FR-005 inputs: workflow name, stable run id and state directory, and the
   named decision owner with their explicit choice.
-- The Baseline file path, the baseline commit (any revision git resolves to a commit; the workflow records the full
+- The release `name` (a non-empty string; it is the name of the Release document and of the tag subject), the baseline
+  commit (any revision git resolves to a commit; the workflow records the full
   hash git reports and binds the run to the string given), the repository directory and
   the repository-relative `snapshot_path` the owner is to commit the snapshot at.
 - At presentation: the Release document `release_id` (`REL-` and digits, the id the Release schema requires) and the
@@ -91,7 +89,9 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 - With the `release` choice: the `meaning`, the text of the `Signed-off-meaning:` trailer, which the owner states
   because the tag has no default meaning ([FR-037](./FR-037-signer-mapping-and-signed-off-meaning.md)), and the
   accepted anomaly ids.
-- Optional files, each a regular file of at most 1 MiB: evidence status, SOUP report, anomaly list, risk summary, overall
+- The anomaly report file at presentation, required, a regular file of at most 1 MiB. A `present` request without it is refused as
+  `release_decision_request_invalid`, so a release is never decided with the anomaly report "not provided".
+- Optional files, each a regular file of at most 1 MiB: evidence status, SOUP report, risk summary, overall
   residual-risk evaluation, risk management review, and the snapshot
   file Quoin wrote for the owner to commit ([FR-051](./FR-051-release-evidence-snapshot-placement.md)). The
   workflow reads these members: per criterion `id` and `evidence_status` (`requirements[].criteria[]`), per SOUP report
@@ -106,9 +106,8 @@ scheduled, or agent-made release choice; signing; pushing the tag.
   `snapshot_path` and accepted anomaly ids), the repository-relative `record_path` the owner is to
   commit it at, and the tag message text (subject paragraph, `Approved-Record-Id`,
   `Signed-off-meaning:` trailer, and the `Approved-Record-Digest` line to be
-  completed with the `git-blob:` id of the record at the release commit). The Release document's `name` is the Baseline
-  `name`, its `title` is "Release of" and that name, and the tag subject paragraph is "Release" and that name with
-  whitespace collapsed. The Release document, `record_path` and tag message are retained with the run when the choice is
+  completed with the `git-blob:` id of the record at the release commit). The Release document's `name` is the request's `name`, its `title` is "Release of" and that name, and the tag subject
+  paragraph is "Release" and that name with whitespace collapsed. The Release document, `record_path` and tag message are retained with the run when the choice is
   acknowledged and a repeated `release` choice returns them unchanged. The
   workflow ends there. The owner commits the record in a release commit whose
   single parent is the baseline commit and whose only changes are the record and
@@ -136,16 +135,15 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 - The workflow SHALL NOT refuse or permit a `release` choice because of what a supplied risk file says.
 - If a supplied risk summary is not a JSON object with a `rows` list, or a supplied evaluation or review is not a document
   of its type, then the workflow SHALL refuse with `release_input_unreadable` naming the file and leave the run before the gate.
-- While an unresolved anomaly is not named as accepted, the workflow SHALL NOT
-  write a Release document for the `release` choice.
+- While an anomaly the report lists, or an unreadable path it lists, is not named as accepted, the workflow SHALL NOT
+  write a Release document for the `release` choice, and SHALL refuse it with `anomaly_not_accepted`.
 - If the owner names an accepted anomaly id that is not in the supplied anomaly
-  list, then the workflow SHALL refuse the choice and write no Release document.
+  report, then the workflow SHALL refuse the choice with `accepted_anomaly_unknown` and write no Release document.
+- If `name` is empty or blank, then the workflow SHALL refuse the request with `release_decision_request_invalid`.
+- If the baseline commit is not in the repository, then the workflow SHALL refuse `present` with `baseline_commit_unknown`.
 - If a supplied input file cannot be read or lacks a member the presentation
   needs, then the workflow SHALL refuse with `release_input_unreadable` and
   leave the run before the gate.
-- If a Baseline item is absent at the baseline commit, then the workflow SHALL refuse the `release` choice with
-  `baseline_item_absent` naming the paths and write no Release document, because `release-verify` could not report
-  that release; the `reject` choice remains available.
 - If `record_path` exists at the baseline commit, then the workflow SHALL refuse the `release` choice with
   `record_path_present_at_baseline` and write no Release document.
 - If a repeated `release` choice names a `meaning` or accepted anomaly ids that differ from those acknowledged, then the
@@ -161,13 +159,13 @@ scheduled, or agent-made release choice; signing; pushing the tag.
   `release_presentation_too_large`, before it changes the run.
 - If `snapshot_path` exists at the baseline commit, then the workflow SHALL refuse the `release` choice with
   `snapshot_path_present_at_baseline` and write no Release document.
-- If `snapshot_path` breaks the path rules of a Baseline item (FR-046 Inputs), then the workflow SHALL refuse the `release` choice with
+- If `snapshot_path` is not a repository-relative path (not empty, no leading `/`, no empty, `.` or `..` segment, no glob or control character), then the workflow SHALL refuse the `release` choice with
   `release_snapshot_path_invalid` and write no Release document.
 - The workflow SHALL NOT synthesize the `release` choice from evidence status,
   an empty anomaly list or a missing input.
 - The workflow SHALL record an anomaly acceptance only from the owner's explicit
   naming of the anomaly id.
-- If a run id is reused with a different repository, Baseline, baseline commit,
+- If a run id is reused with a different repository, `name`, baseline commit,
   `snapshot_path` or decision owner, then the workflow SHALL refuse the run without changing
   either run, as FR-005 does.
 
@@ -177,28 +175,28 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 | --- | --- | --- |
 | FR-048-AC-1 | The workflow's transitions into terminal phases are all `hitl`, and a requested automatic terminal-gate override fails closed. | Test |
 | FR-048-AC-2 | With no owner choice the run stays non-terminal at the gate, no Release document exists and no tag exists. | Test |
-| FR-048-AC-3 | The review presentation lists the baseline commit and items, each criterion's evidence status, the SOUP report and the anomalies; an input file not supplied is shown "not provided", and an empty supplied anomaly list is shown as supplied and empty. | Test |
-| FR-048-AC-4 | A `release` choice with an unresolved anomaly not named as accepted writes no Release document; naming its id writes `accepted_anomalies` with exactly the named ids. | Test |
+| FR-048-AC-3 | The review presentation lists the release name, the baseline commit, each criterion's evidence status, the SOUP report and the anomalies; an optional input file not supplied is shown "not provided", and an empty supplied anomaly report is shown as supplied and empty. | Test |
+| FR-048-AC-4 | A `release` choice with a listed anomaly not named as accepted writes no Release document; naming its id writes `accepted_anomalies` with exactly the named ids. | Test |
 | FR-048-AC-5 | A `reject` choice retains the rejection outcome and writes no Release document and no tag. | Test |
 | FR-048-AC-6 | A `release` choice emits one terminal event with run id, workflow version, owner, choice and timestamp, and the workflow runs no `git tag`, no `git commit`, no signer and no push. | Test |
 | FR-048-AC-7 | Evidence in which every criterion is `bound`, an empty anomaly list or a failed input read never produces a `release` choice. | Test |
-| FR-048-AC-8 | A run id reused with a different Baseline, baseline commit, repository, `snapshot_path` or owner is refused without changing either run; an interrupted run resumes at its last completed phase. | Test |
+| FR-048-AC-8 | A run id reused with a different name, baseline commit, repository, `snapshot_path` or owner is refused without changing either run; an interrupted run resumes at its last completed phase. | Test |
 | FR-048-AC-9 | An owner-named accepted anomaly id absent from the supplied anomaly list is refused and no Release document is written; an unreadable input file, or one lacking a presented member, yields `release_input_unreadable` naming the file and leaves the run before the gate. | Test |
 | FR-048-AC-10 | The `release` outcome carries the Release document, `record_path` and the tag message text with the digest line to complete; committing the record and the snapshot as a single child of the baseline commit and signing a tag with that message by `git tag -s` yields `released` from `release-verify`, with no workflow-run git write. | Test |
-| FR-048-AC-11 | A `release` choice with a `snapshot_path` that exists at the baseline commit (which includes the Baseline file and any Baseline item) is refused with `snapshot_path_present_at_baseline`, and one that breaks the path rules of a Baseline item (absolute, `..`, glob, control character, space-leading segment) is refused with `release_snapshot_path_invalid`; neither writes a Release document. | Test |
+| FR-048-AC-11 | A `release` choice with a `snapshot_path` that exists at the baseline commit is refused with `snapshot_path_present_at_baseline`, and one that breaks the repository path rules (absolute, `..`, glob, control character, space-leading segment) is refused with `release_snapshot_path_invalid`; neither writes a Release document. | Test |
 | FR-048-AC-12 | A supplied snapshot file is presented verbatim and unparsed with its `snapshot_path`, and an unsupplied one is shown "not provided". | Test |
 | FR-048-AC-13 | A repeated `release` choice returns the Release document, `record_path` and tag message retained when the choice was acknowledged, and a repeat whose `meaning` or accepted anomaly ids differ is refused with `release_decision_changed` and changes no state. | Test |
 | FR-048-AC-14 | Neither the workflow command nor the generic workflow host takes a run with no retained presentation past `evidence_ready` or to `released`, and the Rust and JavaScript invariant evaluators agree on the presentation invariant. | Test |
 | FR-048-AC-15 | A `decide` on a run id that does not exist creates no run; a supplied file that is a FIFO, not UTF-8 or over 1 MiB is refused naming the file; a presentation over its printed bound, by escaping or by nesting, is refused before the run changes, and one just under it stays decidable. | Test |
-| FR-048-AC-16 | A `release` choice is refused, writing no Release document, when a Baseline item is absent at the baseline commit (`baseline_item_absent`) or `record_path` exists at it (`record_path_present_at_baseline`); `reject` stays available. | Test |
+| FR-048-AC-16 | A `release` choice is refused, writing no Release document, when `record_path` exists at the baseline commit (`record_path_present_at_baseline`); `reject` stays available. | Test |
 | FR-048-AC-17 | A non-empty `unreadable` list of the supplied anomaly report is shown, a `release` that does not name each entry's `path` as accepted is refused, and each supplied Quoin document is presented verbatim. | Test |
 | FR-048-AC-18 | A supplied risk summary, overall evaluation and risk management review are presented verbatim with their sources and an unsupplied one is shown "not provided". | Test |
 | FR-048-AC-19 | A `release` choice is accepted and refused on exactly the same grounds whether the supplied evaluation is `accepted`, `not_accepted` or `undecided` and whatever the review states, and the presentation names no verdict of its own. | Test |
+| FR-048-AC-21 | A `present` request with no `anomalies` file or with a blank `name` yields `release_decision_request_invalid`; a baseline commit not in the repository yields `baseline_commit_unknown`; a real `quoin anomaly report --json` document, with its `byHazard`, `byRequirement`, `ungrouped` and `unreadable` members, is accepted and presented verbatim, and a `release` that names each listed anomaly id and each unreadable path as accepted writes a Release document whose `accepted_anomalies` are exactly those. | Test |
 | FR-048-AC-20 | A risk summary that is not a JSON object with a `rows` list, an evaluation of another document type and a review of another document type each yield `release_input_unreadable` naming the file and leave the run before the gate. | Test |
 
 ## Dependencies
 
 - **Upstream**: `ix://agent-ix/spec-objects-safety/FR-109` (the review), `ix://agent-ix/spec-objects-safety/FR-107` (the overall evaluation), `ix://agent-ix/spec-objects-safety/FR-305` (the risk summary), [FR-005](./FR-005-resumable-human-decisions.md),
-  [FR-046](./FR-046-baseline-archetype.md),
   [FR-047](./FR-047-release-record-and-signed-release-tag.md).
 - **Downstream**: the owner's release commit and `git tag -s` signing, and `release-verify`.

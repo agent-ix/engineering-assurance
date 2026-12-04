@@ -222,10 +222,7 @@ same canonical bundle and do not redefine these responsibilities.
   approval tags that name a change-assurance record, oldest first by claimed signing time, with every verdict shown.
 - [FR-045](./functional/FR-045-document-converter-producer-requests.md) — run the document converters pandoc and
   typst as `producer-execute` requests, with existing result states for failure.
-- [FR-046](./functional/FR-046-baseline-archetype.md) — declare a Baseline as a named set of configuration
-  items at one git commit, identified by the commit hash alone.
-- [FR-047](./functional/FR-047-release-record-and-signed-release-tag.md) — verify a Release as a Baseline plus a
-  named person's signed release tag, reusing the approval binding of FR-041.
+- [FR-047](./functional/FR-047-release-record-and-signed-release-tag.md) — verify a Release as a named person's signed release tag on a one-parent release commit, reusing the approval binding of FR-041.
 - [FR-048](./functional/FR-048-human-release-decision-workflow.md) — decide a release through a human-gated,
   resumable workflow; no automatic decision.
 - [FR-049](./functional/FR-049-release-ownership-split-and-data-contract.md) — Engineering Assurance owns the

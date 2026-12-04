@@ -1,10 +1,8 @@
 ---
 id: FR-047
-title: "Verify a Release as a Baseline plus a named person's signed release tag"
+title: "Verify a Release as a named person's signed release tag on a one-parent release commit"
 type: FR
 relationships:
-  - target: "ix://agent-ix/engineering-assurance/FR-046"
-    type: "requires"
   - target: "ix://agent-ix/engineering-assurance/FR-036"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-037"
@@ -13,16 +11,18 @@ relationships:
     type: "requires"
 ---
 
-# FR-047: Verify a Release as a Baseline plus a named person's signed release tag
+# FR-047: Verify a Release as a named person's signed release tag on a one-parent release commit
 
 ## Description
 
 Engineering Assurance SHALL provide a `Release` archetype and a `release-verify`
-command. A Release is a Baseline ([FR-046](./FR-046-baseline-archetype.md)) read
-at one commit plus a named person's release decision. The decision is a signed
-annotated git tag. The `Release` document is the release record: it names the
-Baseline file, the baseline commit hash, the person who is to decide
-(`decision_owner`), and the anomalies that person accepted (`accepted_anomalies`).
+command. A Release is the repository at one commit, the baseline commit, plus a
+named person's release decision. The baseline commit is the single parent of the
+release commit; no document lists the items of a baseline, because the commit
+already fixes every byte of the tree. The decision is a signed annotated git
+tag. The `Release` document is the release record: it names the release, the
+baseline commit hash, the person who is to decide (`decision_owner`), and the
+anomalies that person accepted (`accepted_anomalies`).
 
 The tag is the approval object of
 [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md). Its
@@ -55,7 +55,9 @@ The record digest that binds the tag to the record is the object id git reports
 for `<release commit>:<record_path>`, written `git-blob:` followed by that id;
 Engineering Assurance reads it from git and computes no hash. The commit hash
 of the release commit already fixes the record and snapshot bytes, so the baseline is
-identified by its commit hash alone.
+identified by its commit hash alone. The record names the baseline commit, and `release-verify` requires that
+name to equal the release commit's single parent, so a base that moved after the decision was presented is
+reported `not_released`.
 
 Out of scope of `release-verify`: creating the tag, the release commit or any ref, deciding who
 may release or which meaning suffices, and any release without a person's
@@ -69,10 +71,10 @@ signature.
   file or a `<rev>:<path>` trust source, as FR-041) and optionally `gitsign` with its `identity_registry`, with the bounds FR-041 sets for them (the refusals of a `principal` and of an unusable registry use the codes `release_verify_gitsign_principal_refused` and `release_verify_identity_registry_invalid`). Unknown
   members are rejected.
 - One Release document with a closed frontmatter schema: `id`, `title`,
-  `type: Release`, `name`, `baseline` (an object with `path`, the
-  repository-relative path of the Baseline file, and `commit`, the full commit
-  hash), `snapshot_path` (the repository-relative path of the release evidence
-  snapshot, with the path rules of a Baseline item and different from the
+  `type: Release`, `name`, `baseline_commit` (a string, the full commit
+  hash of the baseline commit), `snapshot_path` (the repository-relative path of the release evidence
+  snapshot: not empty, no leading `/`, no empty, `.` or `..` segment, no glob or control character, no segment
+  starting with a space, and different from the
   request's `record_path`), `decision_owner` (a non-empty name that must equal the principal the
   trust input maps the signing key to) and optional `accepted_anomalies` (a
   list of strings).
@@ -83,9 +85,9 @@ signature.
   exit status 0 for every status. `status` is `released` or `not_released`.
   For `not_released`, `reasons` lists each failed check, every one of: an
   FR-041 status other than `approved`, `record_unreadable`, `record_invalid`,
-  `baseline_commit_unknown`, `baseline_file_absent`, `baseline_file_invalid`,
+  `baseline_commit_unknown`,
   `release_commit_not_child_of_baseline`, `release_commit_changes_other_paths`, `release_commit_record_not_added`,
-  `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`, `baseline_item_absent`, `decision_owner_mismatch`.
+  `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`, `decision_owner_mismatch`.
 - Every result with a verdict carries `ea_version`, `ea_source_revision`,
   `generated_at` and `generated_at_source`, with the meanings and formats
   defined by [FR-036](./FR-036-ssh-signed-commit-and-tag-verification.md).
@@ -102,19 +104,18 @@ signature.
 - The `approval` member, the unchanged FR-041 result for the tag, whenever the
   record was readable and valid; it is absent, and FR-041 is not run, when the
   reasons include `record_unreadable` or `record_invalid`.
-- On `released` only: `release` (record `id`, `name`, `snapshot_path`), `baseline` (`name`,
-  `commit`, and each item `path`, `kind`), `approver`, `meaning`, the claimed time `signed_at` with its source (or
+- On `released` only: `release` (record `id`, `name`, `snapshot_path`), `baseline_commit` (the
+  full hash of the release commit's parent), `approver`, `meaning`, the claimed time `signed_at` with its source (or
   `signed_at_missing`), the trusted time of FR-041 (`trusted_at` with
   `trusted_at_source`, or `trusted_at_missing`) and `time_skew` when present,
   and `accepted_anomalies`.
-- On `not_released` with a resolved Baseline, `absent_items` lists the path of
-  each Baseline item absent at the baseline commit; it is absent otherwise.
 - A request that yields no verdict writes the `engineering-assurance.error/v1`
   machine error and exits 2, with the codes
   `release_verify_request_unreadable`, `release_verify_request_invalid`,
   `release_verify_allowed_signers_invalid`, `release_verify_git_failed`,
   `release_verify_gitsign_principal_refused`,
-  `release_verify_identity_registry_invalid` and
+  `release_verify_identity_registry_invalid`,
+  `release_verify_repository_shallow` and
   `release_verify_result_encoding_failed`.
 
 ## Behavior
@@ -142,13 +143,14 @@ signature.
   the object id of `<release commit>:<record_path>`.
 - The command SHALL pass the record `id` and that digest as `record_id` and
   `record_digest` to the FR-041 verification.
-- The command SHALL resolve the Baseline with the FR-046 resolution, at
-  `baseline.commit` and `baseline.path`, and take `baseline.name` from the
-  Baseline file.
-- If the baseline commit is not in the repository, then the command SHALL
+- The command SHALL read no Baseline file and no list of items.
+- If the repository is a shallow clone, then the command SHALL write `release_verify_repository_shallow` and exit 2, because
+  a shallow clone shows a release commit with no parent.
+- If the commit named by `baseline_commit` is not in the repository, then the command SHALL
   report `baseline_commit_unknown`.
-- If the release commit does not have exactly one parent equal to the baseline
-  commit, then the command SHALL report `release_commit_not_child_of_baseline`.
+- If the release commit does not have exactly one parent, or its one parent is not the commit
+  named by `baseline_commit`, then the command SHALL report `release_commit_not_child_of_baseline`; a root commit has no
+  parent and is reported the same way.
 - If the release commit changes any path other than `record_path` and `snapshot_path`, then the
   command SHALL report `release_commit_changes_other_paths`.
 - If the release commit does not add `record_path`, then the command SHALL
@@ -188,12 +190,12 @@ signature.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-047-AC-1 | A tag signed by the key the allowed-signers file maps to the record's `decision_owner`, whose message carries the record id, the `git-blob:` id of the record at the release commit and a `Signed-off-meaning` trailer, on a release commit that is the single child of the baseline commit and adds only the record and the snapshot, with all baseline items present, yields `released` with `approver`, `meaning`, `signed_at` and the baseline items. | Test |
+| FR-047-AC-1 | A tag signed by the key the allowed-signers file maps to the record's `decision_owner`, whose message carries the record id, the `git-blob:` id of the record at the release commit and a `Signed-off-meaning` trailer, on a release commit that is the single child of the baseline commit the record names and adds only the record and the snapshot, yields `released` with `approver`, `meaning`, `signed_at` and `baseline_commit`. | Test |
 | FR-047-AC-2 | A tag whose message carries the `git-blob:` id of a different version of the record (a record edited and recommitted after the message was composed, with the tag moved to the new release commit) yields `not_released` with FR-041 status `wrong_record` and `binding.record_digest` `mismatch`. | Test |
 | FR-047-AC-3 | A tag signed by a mapped principal that differs from `decision_owner` yields `not_released` with reason `decision_owner_mismatch` and no `release` member. | Test |
 | FR-047-AC-4 | An unsigned annotated tag, a lightweight tag, a bad signature, an unmapped key and a tag with no `Signed-off-meaning` each yield `not_released` carrying the corresponding FR-041 status. | Test |
-| FR-047-AC-5 | A baseline commit not in the repository yields `baseline_commit_unknown`; a baseline item path absent at the baseline commit yields `baseline_item_absent` naming the path; a Baseline file absent or invalid at the baseline commit yields `baseline_file_absent` or `baseline_file_invalid`. | Test |
-| FR-047-AC-6 | A release commit with two parents, a different parent, or a parent that is a descendant of the baseline commit yields `release_commit_not_child_of_baseline`; a release commit that also changes a path other than the record and the snapshot yields `release_commit_changes_other_paths`; a release commit that does not add `record_path` yields `release_commit_record_not_added`; a release commit that does not add `snapshot_path` yields `release_commit_snapshot_not_added`; a `snapshot_path` that already exists at the baseline commit, as a Baseline item, as the Baseline file or as an earlier snapshot, yields `snapshot_path_present_at_baseline`. | Test |
+| FR-047-AC-5 | A `baseline_commit` that names a commit not in the repository yields `baseline_commit_unknown`, and a record whose frontmatter carries a `baseline` member or a Baseline file path is `record_invalid`. | Test |
+| FR-047-AC-6 | A release commit with two parents, a root commit, a parent other than the record's `baseline_commit`, or a parent that is a descendant of it yields `release_commit_not_child_of_baseline`; a release commit that also changes a path other than the record and the snapshot yields `release_commit_changes_other_paths`; a release commit that does not add `record_path` yields `release_commit_record_not_added`; a release commit that does not add `snapshot_path` yields `release_commit_snapshot_not_added`; a `snapshot_path` that already exists at the baseline commit, as a file of the tree or as an earlier snapshot, yields `snapshot_path_present_at_baseline`. | Test |
 | FR-047-AC-7 | A record whose frontmatter is invalid, or that carries any member outside the closed schema, yields `record_invalid` with no `approval` member; a missing record path at the release commit yields `record_unreadable` with no `approval` member. | Test |
 | FR-047-AC-8 | A record edited only in the working tree after tagging does not change the verdict, which is read from the release commit. | Test |
 | FR-047-AC-9 | A signed commit, a merge commit or a note carrying the record trailers yields `not_released` and never `released`. | Test |
@@ -204,12 +206,12 @@ signature.
 | FR-047-AC-15 | Every `release-verify` result with a verdict, `released` or `not_released` and including one with no `approval` member, carries a top-level `trust` equal to the `approval.trust` of the same run when `approval` is present, with `allowed_signers_sha256`, `ea_version`, `git_version` and, for a `<rev>:<path>` source, `allowed_signers_commit`; editing the allowed-signers file after signing changes `allowed_signers_sha256` of an absolute-path request but not that of a `<rev>:<path>` request naming the commit in force at signing. | Test |
 | FR-047-AC-16 | A `released` result carries the `signed_at`, `signed_at_source` and `trusted_at` or `trusted_at_missing` members of the FR-041 result of the same run, and `time_skew` when both times are present and differ. | Test |
 | FR-047-AC-17 | Every `released` or `not_released` verdict, including a verdict without `approval`, carries the executable's `ea_version`, build-embedded `ea_source_revision` (or `null` when unavailable), and one UTC `generated_at` value with source `host_clock`; when `trust` is present top-level `ea_version` equals `trust.ea_version`, and when `approval` is present its producer fields are identical; none of these fields is treated as signing or trusted time. | Test |
+| FR-047-AC-18 | A shallow clone yields `release_verify_repository_shallow` at exit 2 and no verdict, and a full clone of the same repository yields the verdict. | Test |
 | FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
 
 ## Dependencies
 
-- **Upstream**: [FR-046](./FR-046-baseline-archetype.md),
-  [FR-036](./FR-036-ssh-signed-commit-and-tag-verification.md),
+- **Upstream**: [FR-036](./FR-036-ssh-signed-commit-and-tag-verification.md),
   [FR-037](./FR-037-signer-mapping-and-signed-off-meaning.md),
   [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md).
 - **Downstream**: [FR-048](./FR-048-human-release-decision-workflow.md),

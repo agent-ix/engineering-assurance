@@ -118,9 +118,9 @@ The listed features can affect whether engineering evidence is complete, correct
 | FR-041 | signed-tag verification can report a tag as a named person's approval when the tag/signature does not qualify. |
 | FR-042 | approval-tag creation can issue an approval assertion for a different change-assurance record. |
 | FR-043 | approval-trail output can include a signature as a verified approval when it does not verify. |
-| FR-047 | release verification can accept a baseline without the corresponding valid named person's release tag. |
+| FR-047 | release verification can accept a release commit without the corresponding valid named person's release tag. |
 | FR-048 | a release workflow can record a terminal accepted decision without the human gate's accepted action. |
-| FR-049 | release verification can report a release accepted when its baseline or approval evidence is invalid. |
+| FR-049 | release verification can report a release accepted when its baseline commit or approval evidence is invalid. |
 | FR-051 | release verification can pass when the required evidence snapshot is absent from the release commit. |
 | FR-053 | release verification can report `released` when attestations exist but the release lacks a valid named-person signed tag. |
 | FR-058 | a change-approval statement can bind approval to the wrong pull request or merge commit. |
@@ -165,10 +165,10 @@ The listed features can affect whether engineering evidence is complete, correct
 | Create annotated-tag fixtures with exact and altered record id/digest, principal, and Signed-off-meaning trailer; assert only the fully matching signature yields approved and every failure is reported. | FR-041-AC-1–37 |
 | Create a fixture tag with a throwaway SSH signer and verify it with approval-verify; compare the caller-supplied digest bytes and trailers exactly, and inspect that no push or configuration change occurs. | FR-042-AC-1–13 |
 | Create valid approved and revoked tags plus missing, unreadable, and invalid receipt fixtures; compare the complete oldest-first trail, tag object ids, statuses, truncation, and unreadable entries. | FR-043-AC-1–34 |
-| Verify signed and unsigned annotated tag fixtures against matching and altered Baseline records; assert only the exact named signer, baseline, one-child release commit, and required snapshot yield released. | FR-047-AC-1–17 |
-| Interrupt and resume release-decision fixtures; exercise accept, reject, missing decision, changed repository, changed boundary, and stale state, asserting only the explicit named-person action is terminal. | FR-048-AC-1–20 |
+| Verify signed and unsigned annotated tag fixtures against matching and altered Release records; assert only the exact named signer, baseline commit, one-child release commit, and required snapshot yield released. | FR-047-AC-1–18 |
+| Interrupt and resume release-decision fixtures; exercise accept, reject, missing decision, changed repository, changed boundary, and stale state, asserting only the explicit named-person action is terminal. | FR-048-AC-1–21 |
 | Compare the emitted release-verification result with the declared Quoin input contract; inspect that the record is passed as data and no Quoin schema or record copy exists in this repository. | FR-049-AC-1–4 |
-| Verify a release commit with exactly the record and snapshot against its Baseline; remove or alter the snapshot path and assert refusal, and inspect that snapshot members are never parsed. | FR-051-AC-1–9 |
+| Verify a release commit with exactly the record and snapshot against its baseline commit; remove or alter the snapshot path and assert refusal, and inspect that snapshot members are never parsed. | FR-051-AC-1–9 |
 | Compare a release with an unsigned tag and present attestations against a valid signed release with attestations removed; assert only the signed tag determines released status. | FR-053-AC-1–3 |
 | Create fixture approval statements and compare every predicate member with the approval source; recompute canonical JSON bytes and signature input, then vary the reviewed head and merged commit. | FR-058-AC-1–10 |
 | Feed approved-review fixtures with valid and invalid meaning/Role lines and account mappings; verify the resulting source-neutral approval fields and assert labels alone never create a role. | FR-059-AC-1–10 |

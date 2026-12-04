@@ -39,15 +39,15 @@ The ownership split, which extends that of [FR-049](./FR-049-release-ownership-s
 [FR-047](./FR-047-release-record-and-signed-release-tag.md) fixed the release commit as the single child of the
 baseline commit that adds only the record. That rule is amended here to the record and the snapshot, for this
 reason: the tag can bind only what its commit contains. A snapshot placed in the baseline commit would change the
-baseline it describes and would have to be listed as a configuration item of the baseline it reports on. A snapshot
+baseline it describes and would be a file of the baseline it reports on. A snapshot
 placed in a second commit after the release commit would break the single-parent rule and leave the tag pointing
 before it. A snapshot bound by a digest in the record would add the digest this repository refuses to keep. A single
 release commit that adds the record and the snapshot keeps one parent, leaves the baseline untouched, and lets the
 tag's tree equal the baseline plus those two files and nothing else.
 
 The snapshot path must not exist at the baseline commit, so that the release commit adds it and the snapshot is never
-a configuration item of the baseline it reports on. This excludes reusing a fixed path across releases when an
-earlier release commit was merged back, and a path that is a Baseline item or the Baseline file. The reasons
+a file of the baseline it reports on. This excludes reusing a fixed path across releases when an
+earlier release commit was merged back, and any path that already holds a file at the baseline commit. The reasons
 `release_commit_snapshot_not_added` and `release_commit_changes_other_paths` are stated in
 [FR-047](./FR-047-release-record-and-signed-release-tag.md) Behavior and are not repeated here.
 
@@ -82,11 +82,11 @@ git write.
 | FR-051-AC-1 | A release commit that is the single child of the baseline commit and adds exactly the record and the snapshot yields `released` with `release.snapshot_path`, and the tag's tree differs from the baseline tree by those two paths only. | Test |
 | FR-051-AC-2 | A release commit that adds the record but not `snapshot_path` yields `release_commit_snapshot_not_added`, with the other checks still evaluated. | Test |
 | FR-051-AC-3 | A release commit that adds the record, the snapshot and one further path yields `release_commit_changes_other_paths`; a snapshot present only in the working tree, or added in a later commit, yields `release_commit_snapshot_not_added`. | Test |
-| FR-051-AC-4 | A Release document whose `snapshot_path` equals the request's `record_path`, breaks the path rules of a Baseline item (absolute, `..`, glob, control character, space-leading segment), or is missing is refused as `record_invalid`. | Test |
+| FR-051-AC-4 | A Release document whose `snapshot_path` equals the request's `record_path`, breaks the repository path rules (absolute, `..`, glob, control character, space-leading segment), or is missing is refused as `record_invalid`. | Test |
 | FR-051-AC-5 | A snapshot whose bytes are not valid JSON, committed at `snapshot_path`, does not change the verdict. | Test |
 | FR-051-AC-6 | The result carries no member that Engineering Assurance computed from the snapshot's content. | Test |
 | FR-051-AC-7 | The release-decision workflow run to a `release` choice leaves the repository unchanged and writes no snapshot. | Test |
-| FR-051-AC-8 | A `snapshot_path` that is a Baseline item, is the Baseline file, or holds an earlier release's snapshot at the baseline commit yields `snapshot_path_present_at_baseline` and not `released`, and a release commit that modifies such a file is not reported as having added it. | Test |
+| FR-051-AC-8 | A `snapshot_path` that holds a file, or an earlier release's snapshot, at the baseline commit yields `snapshot_path_present_at_baseline` and not `released`, and a release commit that modifies such a file is not reported as having added it. | Test |
 | FR-051-AC-9 | Static inspection shows no code in the release module that opens or parses the snapshot's members. | Inspection |
 
 ## Dependencies
