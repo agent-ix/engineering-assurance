@@ -43,15 +43,39 @@ fn key_from(variable: &str) -> PathBuf {
     path
 }
 
+/// Fails early unless `script` is util-linux's, which has `--return` and
+/// `--command`.
+fn require_util_linux_script() {
+    let help = Command::new("/usr/bin/script")
+        .arg("--help")
+        .output()
+        .expect("not executed: /usr/bin/script missing; this lane needs Linux util-linux `script`");
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        text.contains("--return") && text.contains("--command"),
+        "not executed: `script` lacks -e/-c; this lane needs Linux util-linux `script`"
+    );
+}
+
 /// Runs `scenario` on the key named by `variable`: directly when this process
-/// is the pseudo-terminal child, otherwise by re-running test `name` under
-/// `script` and requiring it to succeed.
-fn on_live_key(name: &str, variable: &str, scenario: fn(&Path)) {
+/// is the pseudo-terminal child, otherwise by re-running the calling test under
+/// `script`. The child writes a sentinel file once its scenario has passed, and
+/// the parent fails unless it exists, so a re-run that matches no test cannot
+/// pass.
+fn on_live_key(variable: &str, scenario: fn(&Path)) {
     let key = key_from(variable);
-    if std::env::var_os(CHILD_MARKER).is_some() {
+    if let Some(sentinel) = std::env::var_os(CHILD_MARKER) {
         scenario(&key);
+        fs::write(sentinel, "ok").expect("sentinel");
         return;
     }
+    require_util_linux_script();
+    let name = std::thread::current()
+        .name()
+        .expect("libtest names the test thread")
+        .to_owned();
+    let work = tempfile::tempdir().expect("sentinel dir");
+    let sentinel = work.path().join("done");
     let status = Command::new("/usr/bin/script")
         .args(["-q", "-e", "-c"])
         .arg(format!(
@@ -59,7 +83,7 @@ fn on_live_key(name: &str, variable: &str, scenario: fn(&Path)) {
             std::env::current_exe().expect("test binary").display()
         ))
         .arg("/dev/null")
-        .env(CHILD_MARKER, "1")
+        .env(CHILD_MARKER, &sentinel)
         .env("SHELL", "/bin/sh")
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
@@ -67,6 +91,7 @@ fn on_live_key(name: &str, variable: &str, scenario: fn(&Path)) {
         .status()
         .expect("script must start");
     assert!(status.success(), "{name} failed on {variable}: {status}");
+    assert!(sentinel.exists(), "{name} ran no scenario on {variable}");
 }
 
 fn run(program: &str, directory: &Path, arguments: &[&str]) -> String {
@@ -113,6 +138,19 @@ fn repository(root: &Path, key: &Path) -> (PathBuf, PathBuf) {
 
 /// The JSON line `engineering-assurance <subcommand>` prints for `request`.
 fn cli(subcommand: &str, directory: &Path, global: &Path, request: &Value) -> Value {
+    let (code, value) = cli_raw(subcommand, directory, global, request);
+    assert_eq!(code, Some(0), "{value}");
+    value
+}
+
+/// As [`cli`], returning the exit code and the result line, `null` when the
+/// output is not JSON, without judging either.
+fn cli_raw(
+    subcommand: &str,
+    directory: &Path,
+    global: &Path,
+    request: &Value,
+) -> (Option<i32>, Value) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
         .args([subcommand, "--request", "-"])
         .current_dir(directory)
@@ -130,8 +168,10 @@ fn cli(subcommand: &str, directory: &Path, global: &Path, request: &Value) -> Va
         .write_all(request.to_string().as_bytes())
         .expect("request");
     let output = child.wait_with_output().expect("output");
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    serde_json::from_slice(&output.stdout).expect("json line")
+    (
+        output.status.code(),
+        serde_json::from_slice(&output.stdout).unwrap_or(Value::Null),
+    )
 }
 
 /// Signs a tag with `key`, which asks for a touch, then returns the gesture the
@@ -159,7 +199,10 @@ fn evidenced_gesture(key: &Path) -> Value {
         .stderr(Stdio::inherit())
         .status()
         .expect("git must start");
-    assert!(output.success(), "git tag -s failed: {output}");
+    assert!(
+        output.success(),
+        "not executed: no FIDO device responded; git tag -s failed: {output}"
+    );
     let verdict = cli(
         "signature-verify",
         &repo,
@@ -224,7 +267,7 @@ fn approval_with_a_touched_key_is_approved_and_evidenced(key: &Path) {
     )
     .expect("record");
     println!("Touch the key when it blinks.");
-    let created = cli(
+    let (_, created) = cli_raw(
         "approval-tag",
         &repo,
         &global,
@@ -239,7 +282,10 @@ fn approval_with_a_touched_key_is_approved_and_evidenced(key: &Path) {
             "gesture": "device_touch",
         }),
     );
-    assert_eq!(created["status"], "created", "{created}");
+    assert!(
+        created["status"] == "created",
+        "not executed: no FIDO device responded; approval-tag: {created}"
+    );
     let approval = cli(
         "approval-verify",
         &repo,
@@ -262,44 +308,34 @@ fn approval_with_a_touched_key_is_approved_and_evidenced(key: &Path) {
 }
 
 #[test]
-#[ignore = "needs a FIDO security key; run make fido-integration"]
+#[ignore = "needs a FIDO security key and Linux util-linux script; run make fido-integration"]
 #[trace("FR-084-AC-8")]
 fn a_touched_fido_key_reports_device_touch() {
-    on_live_key(
-        "a_touched_fido_key_reports_device_touch",
-        PLAIN_KEY,
-        touched_key_reports_device_touch,
-    );
+    on_live_key(PLAIN_KEY, touched_key_reports_device_touch);
 }
 
 #[test]
-#[ignore = "needs a FIDO security key; run make fido-integration"]
+#[ignore = "needs a FIDO security key and Linux util-linux script; run make fido-integration"]
 #[trace("FR-084-AC-8")]
 fn a_verify_required_fido_key_with_its_pin_reports_device_touch_and_pin() {
     on_live_key(
-        "a_verify_required_fido_key_with_its_pin_reports_device_touch_and_pin",
         VERIFY_REQUIRED_KEY,
         verify_required_key_reports_touch_and_pin,
     );
 }
 
 #[test]
-#[ignore = "needs a FIDO security key; run make fido-integration"]
+#[ignore = "needs a FIDO security key and Linux util-linux script; run make fido-integration"]
 #[trace("FR-084-AC-8")]
 fn a_no_touch_required_fido_key_reports_none() {
-    on_live_key(
-        "a_no_touch_required_fido_key_reports_none",
-        NO_TOUCH_KEY,
-        no_touch_required_key_reports_none,
-    );
+    on_live_key(NO_TOUCH_KEY, no_touch_required_key_reports_none);
 }
 
 #[test]
-#[ignore = "needs a FIDO security key; run make fido-integration"]
+#[ignore = "needs a FIDO security key and Linux util-linux script; run make fido-integration"]
 #[trace("FR-086-AC-7")]
 fn an_approval_tag_signed_with_a_touched_fido_key_is_evidenced_as_device_touch() {
     on_live_key(
-        "an_approval_tag_signed_with_a_touched_fido_key_is_evidenced_as_device_touch",
         PLAIN_KEY,
         approval_with_a_touched_key_is_approved_and_evidenced,
     );

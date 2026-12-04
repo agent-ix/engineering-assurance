@@ -10,11 +10,15 @@ description: Create three FIDO SSH keys and run the hardware tests that check th
 # Test the signing gesture with a FIDO security key
 
 Run the tests that sign with a real FIDO security key and check the gesture
-that Engineering Assurance reports (FR-084-AC-8 and FR-086-AC-7). Without a
-key, or with an environment variable unset, each test fails with
-"not executed: <variable> unset" and is never counted as passed.
+that Engineering Assurance reports (FR-084-AC-8 and FR-086-AC-7). With an
+environment variable unset, or with no device answering, each test fails with
+a "not executed" message ("not executed: <variable> unset" or
+"not executed: no FIDO device responded") and is never counted as passed.
 
 ## Before you start
+
+The tests run on Linux only: they need util-linux `script` with `-e` and `-c`
+and fail early when it lacks them.
 
 You need a FIDO2 security key such as a YubiKey, OpenSSH 8.2 or later, a
 terminal you can type a PIN into, and a checkout of this repository. The key
