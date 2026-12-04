@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Agent-IX
+
+//! Adapter for the `release` command (FR-094).
+//!
+//! The command drives the `release-decision` workflow in process, builds the
+//! release commit with git plumbing so that no branch moves, signs the tag
+//! through the code `approval-tag` uses, verifies it with `release-verify` and
+//! pushes only the tag.
+
+use std::{
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use engineering_assurance::approval_verify::{RECORD_DIGEST_TRAILER, SigningGesture};
+use ix_trace_rs::implements;
+use serde_json::{Value, json};
+use thiserror::Error;
+
+use crate::approval_tag_host::{ApprovalTagError, Git, SigningRun};
+use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
+use crate::{release_decision_host, release_host};
+
+const RESULT_PROTOCOL: &str = "engineering-assurance.release-result/v1";
+const DECISION_REQUEST_PROTOCOL: &str = "engineering-assurance.release-decision-request/v1";
+const VERIFY_REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
+const MEANING: &str = "approved for release";
+const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
+const MAX_TAG_BYTES: usize = 100;
+
+pub(crate) struct Options {
+    pub(crate) tag: String,
+    pub(crate) baseline: String,
+    pub(crate) decision_owner: Option<String>,
+    pub(crate) snapshot: Option<PathBuf>,
+    pub(crate) push: bool,
+    pub(crate) ix_flow: String,
+    pub(crate) skill_root: Option<PathBuf>,
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum ReleaseError {
+    #[error("release must run inside a git repository")]
+    NotARepository,
+    #[error(
+        "the tag name is not letters, digits, `.`, `_` and `-` starting with a letter or digit"
+    )]
+    TagInvalid,
+    #[error("the working tree has changes; commit or remove them first")]
+    WorkingTreeDirty,
+    #[error("the tag {0} already exists locally or on origin")]
+    TagExists(String),
+    #[error("origin cannot be read")]
+    RemoteUnavailable,
+    #[error("no decision owner: pass --decision-owner or set git user.email")]
+    DecisionOwnerMissing,
+    #[error("the signing key's public key cannot be read")]
+    SigningKeyUnreadable,
+    #[error(
+        ".engineering-assurance/allowed_signers does not list the configured signing key for {0}"
+    )]
+    SignerNotListed(String),
+    #[error("git could not build or read the release commit")]
+    Git,
+    #[error("{message}")]
+    Decision { code: &'static str, message: String },
+    #[error("release could not read or write a local file")]
+    Io,
+    #[error("the decision workflow returned no release outcome")]
+    DecisionIncomplete,
+    #[error("the tag message has no open Approved-Record-Digest line")]
+    TagMessageInvalid,
+    #[error(transparent)]
+    Tag(#[from] ApprovalTagError),
+    #[error("release-verify did not report released: {0}")]
+    NotVerified(String),
+    #[error("git could not push the tag; it remains local and verified")]
+    PushFailed,
+    #[error("release result cannot be encoded")]
+    Encoding,
+}
+
+impl ReleaseError {
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::NotARepository => "release_not_a_repository",
+            Self::TagInvalid => "release_tag_invalid",
+            Self::WorkingTreeDirty => "release_working_tree_dirty",
+            Self::TagExists(_) => "release_tag_exists",
+            Self::RemoteUnavailable => "release_remote_unavailable",
+            Self::DecisionOwnerMissing => "release_decision_owner_missing",
+            Self::SigningKeyUnreadable => "release_signing_key_unreadable",
+            Self::SignerNotListed(_) => "release_signer_not_listed",
+            Self::Git => "release_git_failed",
+            Self::Decision { code, .. } => code,
+            Self::Io => "release_io_failed",
+            Self::DecisionIncomplete => "release_decision_incomplete",
+            Self::TagMessageInvalid => "release_tag_message_invalid",
+            Self::Tag(error) => error.code(),
+            Self::NotVerified(_) => "release_not_verified",
+            Self::PushFailed => "release_push_failed",
+            Self::Encoding => "release_result_encoding_failed",
+        }
+    }
+}
+
+fn os(text: &str) -> &OsStr {
+    OsStr::new(text)
+}
+
+fn git_failed(_: ApprovalTagError) -> ReleaseError {
+    ReleaseError::Git
+}
+
+#[implements(
+    "FR-094-AC-1",
+    "FR-094-AC-2",
+    "FR-094-AC-3",
+    "FR-094-AC-4",
+    "FR-094-AC-5"
+)]
+pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
+    let here = std::env::current_dir().map_err(|_| ReleaseError::NotARepository)?;
+    let git = Git { repository: &here };
+    git.require_repository()
+        .map_err(|_| ReleaseError::NotARepository)?;
+    let top = PathBuf::from(
+        git.capture(&[os("rev-parse"), os("--show-toplevel")], &[])
+            .map_err(git_failed)?,
+    );
+    let git = Git { repository: &top };
+
+    let tag = options.tag.as_str();
+    check_tag_name(&git, tag)?;
+    if !git
+        .capture(
+            &[os("status"), os("--porcelain"), os("--untracked-files=all")],
+            &[],
+        )
+        .map_err(git_failed)?
+        .is_empty()
+    {
+        return Err(ReleaseError::WorkingTreeDirty);
+    }
+    check_tag_absent(&git, tag, options.push)?;
+    git.require_signing()?;
+    let owner = match &options.decision_owner {
+        Some(owner) => owner.clone(),
+        None => git
+            .config("user.email")
+            .map_err(git_failed)?
+            .filter(|email| !email.is_empty())
+            .ok_or(ReleaseError::DecisionOwnerMissing)?,
+    };
+    require_listed_signer(&git, &top, &owner)?;
+
+    let baseline_commit = git
+        .capture(&[os("rev-parse"), os("--verify"), os("HEAD^{commit}")], &[])
+        .map_err(git_failed)?;
+    let git_dir = PathBuf::from(
+        git.capture(&[os("rev-parse"), os("--absolute-git-dir")], &[])
+            .map_err(git_failed)?,
+    );
+    let state_dir = git_dir.join("engineering-assurance").join("release");
+    fs::create_dir_all(&state_dir).map_err(|_| ReleaseError::Io)?;
+
+    let record_path = format!("release/{tag}.md");
+    let snapshot_path = format!("release/{tag}.snapshot.json");
+    let snapshot_bytes = snapshot_bytes(options, &baseline_commit)?;
+    let snapshot_file = state_dir.join(format!("snapshot-{tag}.json"));
+    fs::write(&snapshot_file, &snapshot_bytes).map_err(|_| ReleaseError::Io)?;
+
+    let decision = decide(&Run {
+        options,
+        top: &top,
+        state_dir: &state_dir,
+        owner: &owner,
+        baseline_commit: &baseline_commit,
+        record_path: &record_path,
+        snapshot_path: &snapshot_path,
+        snapshot_file: &snapshot_file,
+    })?;
+
+    let release_commit = build_release_commit(
+        &git,
+        &baseline_commit,
+        tag,
+        [
+            (&record_path, decision.document.as_bytes()),
+            (&snapshot_path, snapshot_bytes.as_slice()),
+        ],
+    )?;
+    let blob = git
+        .capture(
+            &[
+                os("rev-parse"),
+                os("--verify"),
+                os(&format!("{release_commit}:{record_path}")),
+            ],
+            &[],
+        )
+        .map_err(git_failed)?;
+    let message = complete_digest(&decision.tag_message, &blob)?;
+
+    git.create(
+        tag,
+        &release_commit,
+        &message,
+        SigningRun::for_gesture(Some(SigningGesture::DeviceTouch)),
+    )?;
+    git.created_signed(tag)?;
+
+    let status = match verify(&top, tag, &record_path) {
+        Ok(verified) if verified.status == "released" => verified,
+        Ok(verified) => {
+            git.remove_written(tag);
+            return Err(ReleaseError::NotVerified(verified.reasons));
+        }
+        Err(error) => {
+            git.remove_written(tag);
+            return Err(error);
+        }
+    };
+    if options.push {
+        let refspec = format!("refs/tags/{tag}");
+        let pushed = git
+            .run(&[os("push"), os("origin"), os(&refspec)])
+            .map_err(git_failed)?;
+        if !pushed.status.success() {
+            return Err(ReleaseError::PushFailed);
+        }
+    }
+
+    let mut line = serde_json::to_vec(&json!({
+        "protocol": RESULT_PROTOCOL,
+        "tag": tag,
+        "release_commit": release_commit,
+        "baseline_commit": baseline_commit,
+        "record_path": record_path,
+        "snapshot_path": snapshot_path,
+        "status": status.status,
+        "pushed": options.push,
+    }))
+    .map_err(|_| ReleaseError::Encoding)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+fn check_tag_name(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
+    let plain = tag.len() <= MAX_TAG_BYTES
+        && tag
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    let full = format!("refs/tags/{tag}");
+    if plain
+        && git
+            .succeeds(&["check-ref-format", &full])
+            .map_err(git_failed)?
+    {
+        Ok(())
+    } else {
+        Err(ReleaseError::TagInvalid)
+    }
+}
+
+/// The tag exists neither here nor, when it will be pushed, on `origin`.
+fn check_tag_absent(git: &Git<'_>, tag: &str, push: bool) -> Result<(), ReleaseError> {
+    let full = format!("refs/tags/{tag}");
+    if git.resolve(&full).map_err(git_failed)?.is_some() {
+        return Err(ReleaseError::TagExists(tag.to_owned()));
+    }
+    if push {
+        let listed = git
+            .run(&[os("ls-remote"), os("--tags"), os("origin"), os(&full)])
+            .map_err(|_| ReleaseError::RemoteUnavailable)?;
+        if !listed.status.success() {
+            return Err(ReleaseError::RemoteUnavailable);
+        }
+        if !listed.stdout.is_empty() {
+            return Err(ReleaseError::TagExists(tag.to_owned()));
+        }
+    }
+    Ok(())
+}
+
+/// The configured signing key's public key is listed for `owner`.
+fn require_listed_signer(git: &Git<'_>, top: &Path, owner: &str) -> Result<(), ReleaseError> {
+    let configured = git
+        .config("user.signingkey")
+        .map_err(git_failed)?
+        .ok_or(ReleaseError::SigningKeyUnreadable)?;
+    let public_key = match configured.strip_prefix("key::") {
+        Some(literal) => {
+            let mut fields = literal.split_whitespace();
+            fields
+                .next()
+                .zip(fields.next())
+                .map(|(kind, body)| (kind.to_owned(), body.to_owned()))
+        }
+        None => {
+            let key = absolute_key_path(Path::new(&configured));
+            let from_file = |path: PathBuf| read_public_key(&path);
+            if key.extension().is_some_and(|extension| extension == "pub") {
+                from_file(key)
+            } else {
+                from_file(PathBuf::from(format!("{}.pub", key.display())))
+            }
+        }
+    }
+    .ok_or(ReleaseError::SigningKeyUnreadable)?;
+    let signers = fs::read_to_string(top.join(ALLOWED_SIGNERS_PATH)).unwrap_or_default();
+    if signers.lines().any(|line| lists(line, owner, &public_key)) {
+        Ok(())
+    } else {
+        Err(ReleaseError::SignerNotListed(owner.to_owned()))
+    }
+}
+
+/// Whether one allowed-signers line names `owner` as a principal and holds the
+/// key (its type token followed by its body token).
+fn lists(line: &str, owner: &str, (key_type, body): &(String, String)) -> bool {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    fields.first().is_some_and(|first| {
+        !first.starts_with('#') && first.split(',').any(|principal| principal == owner)
+    }) && fields
+        .windows(2)
+        .any(|pair| pair[0] == key_type && pair[1] == body)
+}
+
+fn snapshot_bytes(options: &Options, baseline_commit: &str) -> Result<Vec<u8>, ReleaseError> {
+    match &options.snapshot {
+        Some(path) => {
+            let metadata = fs::metadata(path).map_err(|_| ReleaseError::Io)?;
+            if !metadata.is_file() || metadata.len() > MAX_SNAPSHOT_BYTES {
+                return Err(ReleaseError::Io);
+            }
+            fs::read(path).map_err(|_| ReleaseError::Io)
+        }
+        None => {
+            let mut bytes = serde_json::to_vec(&json!({
+                "tag": options.tag,
+                "baseline_commit": baseline_commit,
+            }))
+            .map_err(|_| ReleaseError::Encoding)?;
+            bytes.push(b'\n');
+            Ok(bytes)
+        }
+    }
+}
+
+struct Decision {
+    document: String,
+    tag_message: String,
+}
+
+/// What one `release` run knows before it asks the decision workflow.
+struct Run<'a> {
+    options: &'a Options,
+    top: &'a Path,
+    state_dir: &'a Path,
+    owner: &'a str,
+    baseline_commit: &'a str,
+    record_path: &'a str,
+    snapshot_path: &'a str,
+    snapshot_file: &'a Path,
+}
+
+/// `present`, then `decide` with the choice `release`.
+fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
+    let Run {
+        options,
+        top,
+        state_dir,
+        owner,
+        baseline_commit,
+        record_path,
+        snapshot_path,
+        snapshot_file,
+    } = *run;
+    let skill_root = options
+        .skill_root
+        .clone()
+        .unwrap_or_else(default_skill_root);
+    let run_id = format!(
+        "release-{}-{}",
+        options.tag,
+        &baseline_commit[..baseline_commit.len().min(12)]
+    );
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let identity = json!({
+        "protocol": DECISION_REQUEST_PROTOCOL,
+        "state_dir": state_dir,
+        "skill_root": skill_root,
+        "ix_flow_executable": options.ix_flow,
+        "run_id": run_id,
+        "decision_owner": owner,
+        "repository": top,
+        "baseline_path": options.baseline,
+        "baseline_commit": baseline_commit,
+        "snapshot_path": snapshot_path,
+    });
+    let with = |extra: Value| {
+        let mut request = identity.clone();
+        if let (Some(request), Some(extra)) = (request.as_object_mut(), extra.as_object()) {
+            request.extend(extra.clone());
+        }
+        request
+    };
+    let present = with(json!({
+        "operation": "present",
+        "release_id": format!("REL-{seconds}"),
+        "record_path": record_path,
+        "snapshot_file": snapshot_file,
+    }));
+    run_decision(&present)?;
+    let decide = with(json!({
+        "operation": "decide",
+        "choice": "release",
+        "meaning": MEANING,
+    }));
+    let output = run_decision(&decide)?;
+    let release = &output["release"];
+    let text = |name: &str| release[name].as_str().map(str::to_owned);
+    match (text("document"), text("tag_message"), text("record_path")) {
+        (Some(document), Some(tag_message), Some(path)) if path == record_path => Ok(Decision {
+            document,
+            tag_message,
+        }),
+        _ => Err(ReleaseError::DecisionIncomplete),
+    }
+}
+
+fn run_decision(request: &Value) -> Result<Value, ReleaseError> {
+    let bytes =
+        release_decision_host::execute(request.to_string().as_bytes()).map_err(|error| {
+            ReleaseError::Decision {
+                code: error.code(),
+                message: error.to_string(),
+            }
+        })?;
+    serde_json::from_slice(&bytes).map_err(|_| ReleaseError::DecisionIncomplete)
+}
+
+fn default_skill_root() -> PathBuf {
+    let home = std::env::var_os("IX_HOME").map_or_else(
+        || Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".ix"),
+        PathBuf::from,
+    );
+    home.join("filament/modules/engineering-assurance/skills/assurance-onboarding")
+}
+
+/// The release commit of FR-047: one parent, the Baseline commit, and the two
+/// files added. It is built on a private index, so no branch, index or working
+/// file changes.
+fn build_release_commit(
+    git: &Git<'_>,
+    baseline_commit: &str,
+    tag: &str,
+    files: [(&String, &[u8]); 2],
+) -> Result<String, ReleaseError> {
+    let scratch = tempfile::tempdir().map_err(|_| ReleaseError::Io)?;
+    let index = scratch.path().join("index");
+    let environment = [(os("GIT_INDEX_FILE"), index.as_os_str())];
+    git.capture(&[os("read-tree"), os(baseline_commit)], &environment)
+        .map_err(git_failed)?;
+    for (position, (path, bytes)) in files.into_iter().enumerate() {
+        let source = scratch.path().join(format!("file-{position}"));
+        fs::write(&source, bytes).map_err(|_| ReleaseError::Io)?;
+        let blob = git
+            .capture(
+                &[os("hash-object"), os("-w"), os("--"), source.as_os_str()],
+                &[],
+            )
+            .map_err(git_failed)?;
+        let entry = format!("100644,{blob},{path}");
+        git.capture(
+            &[
+                os("update-index"),
+                os("--add"),
+                os("--cacheinfo"),
+                os(&entry),
+            ],
+            &environment,
+        )
+        .map_err(git_failed)?;
+    }
+    let tree = git
+        .capture(&[os("write-tree")], &environment)
+        .map_err(git_failed)?;
+    git.capture(
+        &[
+            os("-c"),
+            os("commit.gpgsign=false"),
+            os("commit-tree"),
+            os(&tree),
+            os("-p"),
+            os(baseline_commit),
+            os("-m"),
+            os(&format!("Release {tag}")),
+        ],
+        &[],
+    )
+    .map_err(git_failed)
+}
+
+/// The tag message with the open digest line completed with the blob id git
+/// reported.
+fn complete_digest(message: &str, blob: &str) -> Result<String, ReleaseError> {
+    let open = format!("{RECORD_DIGEST_TRAILER}: git-blob:");
+    let mut found = false;
+    let completed: Vec<String> = message
+        .split_inclusive('\n')
+        .map(|line| {
+            if line.trim_end_matches('\n') == open {
+                found = true;
+                format!("{open}{blob}\n")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    if found {
+        Ok(completed.concat())
+    } else {
+        Err(ReleaseError::TagMessageInvalid)
+    }
+}
+
+struct Verified {
+    status: String,
+    reasons: String,
+}
+
+/// `release-verify` in process against the allowed-signers file of the
+/// repository.
+fn verify(top: &Path, tag: &str, record_path: &str) -> Result<Verified, ReleaseError> {
+    let request = json!({
+        "protocol": VERIFY_REQUEST_PROTOCOL,
+        "repository": top,
+        "tag": tag,
+        "record_path": record_path,
+        "allowed_signers": top.join(ALLOWED_SIGNERS_PATH),
+    });
+    let bytes = release_host::execute(request.to_string().as_bytes())
+        .map_err(|error| ReleaseError::NotVerified(format!("{} ({})", error.code(), error)))?;
+    let result: Value = serde_json::from_slice(&bytes).map_err(|_| ReleaseError::Git)?;
+    Ok(Verified {
+        status: result["status"].as_str().unwrap_or("unknown").to_owned(),
+        reasons: result["reasons"].to_string(),
+    })
+}

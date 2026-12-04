@@ -200,7 +200,7 @@ fn verify(
         match verifier.verify_with_run_claims(payload, &bundle, policy) {
             Ok(claims) => {
                 let claims = claims.ok_or(Refusal::RunClaimsInvalid)?;
-                return observation(request, policy, &base_ref, claims, statement);
+                return observation(request, policy, claims, statement);
             }
             Err(VerificationFailure::UntrustedSigner) => {}
             Err(
@@ -262,26 +262,37 @@ fn require_subjects(subject_path: &Path, signed: &[SubjectV1]) -> Result<(), Ref
     Ok(())
 }
 
-/// Bind the certificate's claims to this repository's own workflow on its base
-/// branch, and take the commit and run from the certificate alone.
+/// Bind the certificate's claims to this repository's own workflow at a listed ref
+/// (its base branch, or a tag ref under a listed prefix), and take the commit and run from the certificate alone.
 #[implements("FR-092-AC-4")]
 fn observation(
     request: &Request,
     policy: &WorkflowIdentityPolicy,
-    base_ref: &str,
     claims: AuthenticatedRunClaims,
     statement: StatementV1,
 ) -> Result<Observation, Refusal> {
     let repository_uri = github_url(format_args!("{}", request.github_repository));
-    let config_uri = format!("{repository_uri}/{}@{base_ref}", policy.workflow_path);
     let workflow = claims.workflow;
+    let signer_ref = workflow
+        .source_repository_ref
+        .clone()
+        .ok_or(Refusal::UntrustedSigner)?;
+    let config_uri = format!("{repository_uri}/{}@{signer_ref}", policy.workflow_path);
+    let listed = policy.references.contains(&signer_ref)
+        || policy
+            .reference_prefixes
+            .iter()
+            .any(|prefix| signer_ref.starts_with(prefix.as_str()));
     if workflow.source_repository_uri.as_deref() != Some(repository_uri.as_str())
-        || workflow.source_repository_ref.as_deref() != Some(base_ref)
+        || !listed
         || workflow.build_config_uri.as_deref() != Some(config_uri.as_str())
     {
         return Err(Refusal::UntrustedSigner);
     }
     let event = workflow.build_trigger.ok_or(Refusal::RunClaimsInvalid)?;
+    if !policy.reference_prefixes.is_empty() && event != "push" {
+        return Err(Refusal::UntrustedSigner);
+    }
     let commit = claims
         .source_repository_digest
         .filter(|commit| receipt_host::is_full_object_id(commit))
@@ -296,7 +307,7 @@ fn observation(
     Ok(Observation {
         repository: request.github_repository.clone(),
         workflow_path: policy.workflow_path.clone(),
-        reference: base_ref.to_owned(),
+        reference: signer_ref,
         commit,
         run_id,
         run_attempt,
@@ -390,6 +401,16 @@ mod tests {
 
     impl Fixture {
         fn new(role: &str) -> Self {
+            Self::with_identities(json!([{
+                "role": role,
+                "issuer": "fictional-issuer",
+                "repository": REPOSITORY,
+                "workflow_path": WORKFLOW,
+                "ref": "refs/heads/main"
+            }]))
+        }
+
+        fn with_identities(identities: Value) -> Self {
             let root = tempfile::tempdir().expect("fixture root");
             let repository = root.path().join("repo");
             fs::create_dir_all(repository.join(".engineering-assurance")).expect("policy dir");
@@ -397,13 +418,7 @@ mod tests {
                 repository.join(".engineering-assurance/workflow-identities.json"),
                 json!({
                     "protocol": "engineering-assurance.workflow-identities/v1",
-                    "identities": [{
-                        "role": role,
-                        "issuer": "fictional-issuer",
-                        "repository": REPOSITORY,
-                        "workflow_path": WORKFLOW,
-                        "ref": "refs/heads/main"
-                    }]
+                    "identities": identities
                 })
                 .to_string(),
             )
@@ -629,5 +644,93 @@ mod tests {
             };
             assert_refused(&run(&request, &gh, &verifier), reason);
         }
+    }
+
+    fn tag_observer(extra: Value) -> Value {
+        let mut entry = json!({
+            "role": "execution_observer",
+            "issuer": "fictional-issuer",
+            "repository": REPOSITORY,
+            "workflow_path": WORKFLOW,
+            "event": "push",
+            "source_ref_prefix": "refs/tags/v"
+        });
+        entry
+            .as_object_mut()
+            .expect("entry")
+            .extend(extra.as_object().expect("extra").clone());
+        entry
+    }
+
+    fn tag_claims(reference: &str, event: &str) -> AuthenticatedRunClaims {
+        let mut claims = claims();
+        claims.workflow.source_repository_ref = Some(reference.into());
+        claims.workflow.build_config_uri = Some(url(&format!("{REPOSITORY}/{WORKFLOW}")));
+        claims.workflow.build_trigger = Some(event.into());
+        claims
+    }
+
+    fn with_claims(claims: AuthenticatedRunClaims) -> Verifier {
+        Verifier {
+            outcome: Ok(()),
+            claims: Some(claims),
+        }
+    }
+
+    #[trace("FR-092-AC-5")]
+    #[test]
+    fn a_tag_push_observation_verifies_against_a_source_ref_prefix_entry() {
+        let fixture = Fixture::with_identities(json!([tag_observer(json!({}))]));
+        let result = run(
+            &fixture.request(PREDICATE_TYPE, 1),
+            &fixture.gh(true),
+            &with_claims(tag_claims("refs/tags/v1.2.3", "push")),
+        );
+        assert_eq!(result["status"], "verified");
+        assert_eq!(result["ref"], "refs/tags/v1.2.3");
+        assert_eq!(result["event"], "push");
+    }
+
+    #[trace("FR-092-AC-5")]
+    #[test]
+    fn a_prefix_entry_refuses_other_refs_and_other_events() {
+        let fixture = Fixture::with_identities(json!([tag_observer(json!({}))]));
+        let request = fixture.request(PREDICATE_TYPE, 1);
+        let gh = fixture.gh(true);
+        for (reference, event) in [
+            ("refs/heads/main", "push"),
+            ("refs/pull/7/merge", "pull_request"),
+            ("refs/tags/release-1", "push"),
+            ("refs/tags/v1", "workflow_dispatch"),
+        ] {
+            assert_refused(
+                &run(&request, &gh, &with_claims(tag_claims(reference, event))),
+                "untrusted_signer",
+            );
+        }
+    }
+
+    #[trace("FR-092-AC-5")]
+    #[test]
+    fn a_branch_entry_does_not_trust_a_tag_ref_and_a_double_form_entry_is_invalid() {
+        let branch = Fixture::new("execution_observer");
+        assert_refused(
+            &run(
+                &branch.request(PREDICATE_TYPE, 1),
+                &branch.gh(true),
+                &with_claims(tag_claims("refs/tags/v1", "push")),
+            ),
+            "untrusted_signer",
+        );
+        let both =
+            Fixture::with_identities(json!([tag_observer(json!({"ref": "refs/heads/main"}))]));
+        assert_refused(
+            &run(
+                &both.request(PREDICATE_TYPE, 1),
+                &both.gh(true),
+                &with_claims(tag_claims("refs/tags/v1", "push")),
+            ),
+            "policy_unavailable",
+        );
     }
 }

@@ -409,6 +409,7 @@ fn verified_approval_statement_fixture(head_commit: &str) -> String {
         repository: APPROVAL_FIXTURE_REPOSITORY.into(),
         workflow_path: WRITER_WORKFLOW.into(),
         references: BTreeSet::from(["refs/heads/main".into()]),
+        reference_prefixes: Default::default(),
         issuer: "https://token.actions.githubusercontent.com".into(),
         transparency: TransparencyRequirement::PublicLog,
     };

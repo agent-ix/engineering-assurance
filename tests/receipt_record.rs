@@ -153,6 +153,7 @@ fn receipt_signer_policy(
         repository: repository.to_owned(),
         workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
         references: BTreeSet::from(["refs/heads/main".to_owned()]),
+        reference_prefixes: Default::default(),
         issuer: "https://token.actions.githubusercontent.com".to_owned(),
         transparency,
     }
@@ -924,6 +925,7 @@ fn verified_squash_merge_approvals(
         repository: REPO.to_owned(),
         workflow_path: ".github/workflows/review-gate.yml".to_owned(),
         references: BTreeSet::from(["refs/heads/main".to_owned()]),
+        reference_prefixes: Default::default(),
         issuer: "https://token.actions.githubusercontent.com".to_owned(),
         transparency: TransparencyRequirement::PublicLog,
     };

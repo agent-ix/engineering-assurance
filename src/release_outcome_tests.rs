@@ -196,6 +196,7 @@ fn policy_files(
     identities: &[u8],
     required_roles: &[&str],
     unstaffed: &[&str],
+    sink: Value,
 ) -> [(&'static str, Vec<u8>); 4] {
     let mut roles = serde_json::Map::new();
     let mut individuals = serde_json::Map::new();
@@ -228,16 +229,7 @@ fn policy_files(
             .to_string()
             .into_bytes(),
         ),
-        (
-            "sinks.json",
-            json!({
-                "protocol": "engineering-assurance.sink-config/v1",
-                "sink": "private_store",
-                "private_store": {"destination": "fictional/private-records"}
-            })
-            .to_string()
-            .into_bytes(),
-        ),
+        ("sinks.json", sink.to_string().into_bytes()),
     ]
 }
 
@@ -250,6 +242,18 @@ struct Release {
 
 impl Release {
     fn new(required_roles: &[&str], unstaffed: &[&str]) -> Self {
+        Self::with_sink(
+            required_roles,
+            unstaffed,
+            json!({
+                "protocol": "engineering-assurance.sink-config/v1",
+                "sink": "private_store",
+                "private_store": {"destination": "fictional/private-records"}
+            }),
+        )
+    }
+
+    fn with_sink(required_roles: &[&str], unstaffed: &[&str], sink: Value) -> Self {
         let root = tempfile::tempdir().expect("fixture root");
         let key = root.path().join("key");
         run(
@@ -262,7 +266,7 @@ impl Release {
         let policy_directory = repository.join(".engineering-assurance");
         fs::create_dir_all(&policy_directory).expect("policy directory");
         let identities = workflow_identities();
-        let files = policy_files(&public_key, &identities, required_roles, unstaffed);
+        let files = policy_files(&public_key, &identities, required_roles, unstaffed, sink);
         for (name, bytes) in files {
             fs::write(policy_directory.join(name), bytes).expect("policy file");
         }
@@ -481,6 +485,16 @@ impl Release {
 
     /// The role evaluation's result code, or the satisfied pull request.
     fn roles(&self, pull_requests: Option<Value>) -> Result<String, &'static str> {
+        self.outcome(pull_requests).map(|outcome| match outcome {
+            release_roles_host::RoleOutcome::Satisfied(pull_request) => pull_request,
+            release_roles_host::RoleOutcome::NotRetained => "not_retained".to_owned(),
+        })
+    }
+
+    fn outcome(
+        &self,
+        pull_requests: Option<Value>,
+    ) -> Result<release_roles_host::RoleOutcome, &'static str> {
         let gh = self.gh(pull_requests);
         release_roles_host::evaluate(
             &release_roles_host::Request {
@@ -499,6 +513,10 @@ impl Release {
     /// Write a two-artifact attestation set, signing the summary with the
     /// production builder, and return the `attestation-verify` request.
     fn attestation_set(&self) -> Vec<u8> {
+        self.attestation_set_with_role_status("satisfied")
+    }
+
+    fn attestation_set_with_role_status(&self, role_status: &str) -> Vec<u8> {
         let root = self.root.path();
         let mut subjects = Vec::new();
         let mut artifacts = Vec::new();
@@ -558,7 +576,7 @@ impl Release {
                 "signer_ref": EA_REF,
                 "transparency": "timestamp_only",
                 "release_status": "released",
-                "role_status": "satisfied",
+                "role_status": role_status,
                 "provenance_bundle": root.join("provenance.bundle"),
                 "sbom_bundle": root.join("sbom.bundle"),
                 "test_result_bundle": root.join("test_result.bundle"),
@@ -758,4 +776,54 @@ fn a_summary_is_refused_over_bundles_of_another_tag() {
     )
     .expect_err("bundles of another tag");
     assert_eq!(refused.code(), "release_summary_input_unverified");
+}
+
+fn no_sink() -> Value {
+    json!({"protocol": "engineering-assurance.sink-config/v1", "sink": "none"})
+}
+
+#[trace("FR-067-AC-11", "FR-068-AC-7", "FR-071-AC-5")]
+#[test]
+fn a_sink_none_release_attests_on_the_signed_tag_without_statements() {
+    let release = Release::with_sink(&["release_owner"], &[], no_sink());
+    // No pull request lookup and no private store read: the lookup would fail.
+    assert_eq!(
+        release.outcome(None),
+        Ok(release_roles_host::RoleOutcome::NotRetained)
+    );
+    let request = release.attestation_set_with_role_status("not_retained");
+    let result = release
+        .verify_set_with(&request, None)
+        .expect("set verifies");
+    assert_eq!(result["status"], "verified");
+    let summary: Value = serde_json::from_slice(
+        &fs::read(release.root.path().join("summary.json")).expect("summary"),
+    )
+    .expect("summary JSON");
+    assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
+    assert_eq!(summary["predicate"]["approvalSource"], "signed_tag");
+
+    // A summary that claims per-pull-request approvals is not the baseline tier.
+    let claimed = release.attestation_set_with_role_status("satisfied");
+    assert_eq!(
+        release.verify_set_with(&claimed, None),
+        Err("attestation_set_invalid")
+    );
+    // An unsigned tag is still no release.
+    release.tag(false);
+    assert_eq!(
+        release.verify_set_with(&request, None),
+        Err("release_not_verified")
+    );
+}
+
+#[trace("FR-067-AC-11", "FR-068-AC-7")]
+#[test]
+fn a_retaining_sink_never_accepts_the_signed_tag_as_the_only_approval() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    let request = release.attestation_set_with_role_status("not_retained");
+    assert_eq!(release.verify_set(&request), Err("attestation_set_invalid"));
+    let satisfied = release.attestation_set();
+    assert!(release.verify_set(&satisfied).is_ok());
 }

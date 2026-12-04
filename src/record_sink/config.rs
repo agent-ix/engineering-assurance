@@ -54,8 +54,6 @@ pub enum ErrorCode {
     ReleaseAttestationPublicLogRequired,
     /// A private release-attestation signing instance could not sign the record.
     ReleaseAttestationPrivateSigningUnavailable,
-    /// A release attestation resolved to `none` and cannot be retained.
-    ReleaseAttestationPrivateStoreRequired,
 }
 
 impl ErrorCode {
@@ -82,9 +80,6 @@ impl ErrorCode {
             Self::ReleaseAttestationPublicLogRequired => "release_attestation_public_log_required",
             Self::ReleaseAttestationPrivateSigningUnavailable => {
                 "release_attestation_private_signing_unavailable"
-            }
-            Self::ReleaseAttestationPrivateStoreRequired => {
-                "release_attestation_private_store_required"
             }
         }
     }

@@ -18,8 +18,8 @@ use engineering_assurance::{
         WorkflowIdentityPolicy, WorkflowRole,
     },
     attestation_verify::{
-        ArtifactSubject, ExpectedRelease, ReleaseInputs, ReleaseVerdicts, SignedStatement,
-        canonical_digest, policy_uri, verifier_id, verify_release_attestation_set,
+        ApprovalSource, ArtifactSubject, ExpectedRelease, ReleaseInputs, ReleaseVerdicts,
+        SignedStatement, canonical_digest, policy_uri, verifier_id, verify_release_attestation_set,
     },
     producer_execution::private_git_store::HttpsGitDestinationResolver,
 };
@@ -30,7 +30,7 @@ use thiserror::Error;
 use crate::{
     process_host::{self, ProcessLimits},
     receipt_host,
-    release_roles_host::{self, ReleaseRolesError, RoleSources},
+    release_roles_host::{self, ReleaseRolesError, RoleOutcome, RoleSources},
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.attestation-verify-request/v1";
@@ -180,15 +180,17 @@ pub(crate) fn execute_with(
     if !release_verified {
         return Err(AttestationVerifyError::Release);
     }
-    let roles = verify_role_statements(&request, &commit, sources);
-    let roles_satisfied = roles.is_ok();
-    roles?;
+    let approval_source = match verify_role_statements(&request, &commit, sources)? {
+        RoleOutcome::Satisfied(_) => ApprovalSource::PerPrStatements,
+        RoleOutcome::NotRetained => ApprovalSource::SignedTag,
+    };
     let attestations = read_attestations(&request)?;
     let expected = expected_release(
         &request,
         &commit,
         attestations.artifacts.clone(),
         attestations.input_digests.clone(),
+        approval_source,
     );
     let verifier =
         (sources.verifier_for)(policies.transparency).ok_or(AttestationVerifyError::Policy)?;
@@ -199,7 +201,8 @@ pub(crate) fn execute_with(
         &expected,
         ReleaseVerdicts {
             release_verified,
-            roles_satisfied,
+            roles_satisfied: true,
+            approval_source,
         },
         attestations.inputs(),
         attestations.summary.signed(),
@@ -350,6 +353,7 @@ fn expected_release(
     commit: &str,
     artifacts: Vec<ArtifactSubject>,
     input_digests: [String; 3],
+    approval_source: ApprovalSource,
 ) -> ExpectedRelease {
     let repository = request.github_repository.clone();
     let verifier_id = verifier_id(
@@ -366,6 +370,7 @@ fn expected_release(
         verifier_id,
         artifacts,
         input_digests,
+        approval_source,
     }
 }
 
@@ -407,7 +412,7 @@ fn verify_role_statements(
     request: &Request,
     commit: &str,
     sources: &RoleSources<'_>,
-) -> Result<(), AttestationVerifyError> {
+) -> Result<RoleOutcome, AttestationVerifyError> {
     release_roles_host::evaluate(
         &release_roles_host::Request {
             protocol: release_roles_host::REQUEST_PROTOCOL.to_owned(),
@@ -419,7 +424,6 @@ fn verify_role_statements(
         },
         sources,
     )
-    .map(drop)
     .map_err(AttestationVerifyError::Roles)
 }
 

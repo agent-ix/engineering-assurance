@@ -19,7 +19,7 @@ use engineering_assurance::{
         RecordPublisherIdentity,
     },
     record_sink::{
-        config::{SinkConfig, Visibility, resolve_sink_for_repository},
+        config::{SinkConfig, SinkKind, SinkSelection, Visibility, resolve_sink_for_repository},
         sink::ApprovalStatementLookup,
     },
 };
@@ -50,7 +50,8 @@ pub(crate) struct Request {
 struct ResultLine {
     protocol: &'static str,
     status: &'static str,
-    pull_request: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pull_request: Option<String>,
     commit: String,
     missing_roles: Vec<String>,
 }
@@ -101,6 +102,16 @@ pub(crate) struct RoleSources<'a> {
     pub(crate) verifier_for: &'a dyn Fn(TransparencyRequirement) -> Option<Box<dyn BundleVerifier>>,
 }
 
+/// What the role step found for a release.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum RoleOutcome {
+    /// Retained statements satisfied the roles; the merged pull request.
+    Satisfied(String),
+    /// The repository retains no approval statements (sink `none`); the signed
+    /// release tag is the only approval.
+    NotRetained,
+}
+
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(ReleaseRolesError::Request);
@@ -109,7 +120,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
     validate_request(&request)?;
     let resolver =
         HttpsGitDestinationResolver::new(GITHUB_ORIGIN).map_err(|_| ReleaseRolesError::Policy)?;
-    let pull_request = evaluate(
+    let outcome = evaluate(
         &request,
         &RoleSources {
             gh: OsStr::new("gh"),
@@ -120,7 +131,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
             },
         },
     )?;
-    encode_result(pull_request, request.commit)
+    encode_result(outcome, request.commit)
 }
 
 /// The one role evaluation of FR-067, shared by `release-roles` and
@@ -130,8 +141,15 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
 pub(crate) fn evaluate(
     request: &Request,
     sources: &RoleSources<'_>,
-) -> Result<String, ReleaseRolesError> {
-    let protected = protected_policy(request, sources.gh)?;
+) -> Result<RoleOutcome, ReleaseRolesError> {
+    let base =
+        receipt_host::protected_base(sources.gh, &request.github_repository, &request.base_branch)
+            .map_err(|()| ReleaseRolesError::Policy)?;
+    let sink = protected_sink(request, &base)?;
+    if sink.sink == SinkKind::None {
+        return Ok(RoleOutcome::NotRetained);
+    }
+    let protected = protected_policy(request, &base, &sink)?;
     let pull_request = merged_pull_request_for_commit(request, sources.gh)?;
     let verifier =
         (sources.verifier_for)(protected.transparency).ok_or(ReleaseRolesError::Policy)?;
@@ -178,7 +196,7 @@ pub(crate) fn evaluate(
     if let Some(error) = role_failure(&statements.role_verdict) {
         return Err(error);
     }
-    Ok(pull_request)
+    Ok(RoleOutcome::Satisfied(pull_request))
 }
 
 struct ProtectedPolicy {
@@ -205,10 +223,33 @@ impl engineering_assurance::record_sink::config::PolicySource for ProtectedPolic
     }
 }
 
-fn protected_policy(request: &Request, gh: &OsStr) -> Result<ProtectedPolicy, ReleaseRolesError> {
-    let base = receipt_host::protected_base(gh, &request.github_repository, &request.base_branch)
-        .map_err(|()| ReleaseRolesError::Policy)?;
-    let (base_commit, private, transparency) = (base.commit, base.private, base.transparency);
+/// The sink the repository's protected base branch configures.
+fn protected_sink(
+    request: &Request,
+    base: &receipt_host::ProtectedBase,
+) -> Result<SinkSelection, ReleaseRolesError> {
+    let sink_bytes = receipt_host::git_show_base_file(
+        &request.repository,
+        &base.commit,
+        ".engineering-assurance/sinks.json",
+    )
+    .map_err(|()| ReleaseRolesError::Policy)?;
+    let sink_config = SinkConfig::parse(&sink_bytes).map_err(|_| ReleaseRolesError::Policy)?;
+    let visibility = if base.private {
+        Visibility::Private
+    } else {
+        Visibility::Public
+    };
+    resolve_sink_for_repository(Some(&sink_config), visibility, &request.github_repository)
+        .map_err(|_| ReleaseRolesError::Policy)
+}
+
+fn protected_policy(
+    request: &Request,
+    base: &receipt_host::ProtectedBase,
+    sink_selection: &SinkSelection,
+) -> Result<ProtectedPolicy, ReleaseRolesError> {
+    let (base_commit, transparency) = (base.commit.clone(), base.transparency);
     let identities = receipt_host::git_show_base_file(
         &request.repository,
         &base_commit,
@@ -227,21 +268,6 @@ fn protected_policy(request: &Request, gh: &OsStr) -> Result<ProtectedPolicy, Re
         return Err(ReleaseRolesError::Policy);
     }
     let role_policy = parse_policy(&role_bytes).map_err(|_| ReleaseRolesError::Policy)?;
-    let sink_bytes = receipt_host::git_show_base_file(
-        &request.repository,
-        &base_commit,
-        ".engineering-assurance/sinks.json",
-    )
-    .map_err(|()| ReleaseRolesError::Policy)?;
-    let sink_config = SinkConfig::parse(&sink_bytes).map_err(|_| ReleaseRolesError::Policy)?;
-    let visibility = if private {
-        Visibility::Private
-    } else {
-        Visibility::Public
-    };
-    let sink_selection =
-        resolve_sink_for_repository(Some(&sink_config), visibility, &request.github_repository)
-            .map_err(|_| ReleaseRolesError::Policy)?;
     let record_publisher = identity_document
         .sole_signer_identity(WorkflowRole::RecordPublisher)
         .ok_or(ReleaseRolesError::Policy)?;
@@ -262,7 +288,7 @@ fn protected_policy(request: &Request, gh: &OsStr) -> Result<ProtectedPolicy, Re
             workflow_identities: identities,
         },
         role_policy,
-        private_store_destination: sink_selection.private_store_destination,
+        private_store_destination: sink_selection.private_store_destination.clone(),
         record_publisher,
         statement_signer,
         transparency,
@@ -372,10 +398,14 @@ fn validate_request(request: &Request) -> Result<(), ReleaseRolesError> {
     Ok(())
 }
 
-fn encode_result(pull_request: String, commit: String) -> Result<Vec<u8>, ReleaseRolesError> {
+fn encode_result(outcome: RoleOutcome, commit: String) -> Result<Vec<u8>, ReleaseRolesError> {
+    let (status, pull_request) = match outcome {
+        RoleOutcome::Satisfied(pull_request) => ("satisfied", Some(pull_request)),
+        RoleOutcome::NotRetained => ("not_retained", None),
+    };
     let mut bytes = serde_json::to_vec(&ResultLine {
         protocol: RESULT_PROTOCOL,
-        status: "satisfied",
+        status,
         pull_request,
         commit,
         missing_roles: Vec::new(),

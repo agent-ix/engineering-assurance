@@ -102,6 +102,10 @@ pub struct WorkflowIdentityPolicy {
     pub workflow_path: String,
     /// Exact signer refs allowed by protected workflow policy.
     pub references: std::collections::BTreeSet<String>,
+    /// Literal signer-ref prefixes (each `refs/tags/` followed by a tag
+    /// prefix) a signer ref may start with instead of equalling one of
+    /// `references`.
+    pub reference_prefixes: std::collections::BTreeSet<String>,
     /// The exact OIDC issuer.
     pub issuer: String,
     /// The log evidence this trusted workflow policy requires.
@@ -117,13 +121,28 @@ impl WorkflowIdentityPolicy {
     }
 
     fn matches_identity(&self, identity: &sigstore_verify::SubjectAltName) -> bool {
-        self.references.iter().any(|reference| {
+        let exact = self.references.iter().any(|reference| {
             let expected =
                 VerificationPolicy::any_identity().require_identity(self.identity_uri(reference));
             expected
                 .identity()
                 .is_some_and(|matcher| matcher.matches(identity))
-        })
+        });
+        exact || self.matches_prefix(identity)
+    }
+
+    /// Whether the identity is this workflow at a ref that starts with one of
+    /// the literal prefixes. The prefix is compared as text, never as a pattern.
+    fn matches_prefix(&self, identity: &sigstore_verify::SubjectAltName) -> bool {
+        let stem = self.identity_uri("");
+        identity
+            .as_str()
+            .strip_prefix(&stem)
+            .is_some_and(|reference| {
+                self.reference_prefixes
+                    .iter()
+                    .any(|prefix| reference.starts_with(prefix.as_str()))
+            })
     }
 }
 
@@ -167,7 +186,9 @@ pub struct WorkflowIdentityEntry {
     issuer: String,
     repository: String,
     workflow_path: String,
-    #[serde(rename = "ref")]
+    /// Empty only when the entry is an `execution_observer` carrying
+    /// `source_ref_prefix` instead.
+    #[serde(rename = "ref", default, deserialize_with = "deserialize_non_empty")]
     reference: String,
     #[serde(default, deserialize_with = "deserialize_non_null_option")]
     source_repository: Option<String>,
@@ -179,6 +200,17 @@ pub struct WorkflowIdentityEntry {
     source_ref: Option<String>,
     #[serde(default, deserialize_with = "deserialize_non_null_option")]
     source_ref_prefix: Option<String>,
+}
+
+fn deserialize_non_empty<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    if value.is_empty() {
+        return Err(serde::de::Error::custom("empty ref"));
+    }
+    Ok(value)
 }
 
 fn deserialize_non_null_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -238,6 +270,7 @@ impl WorkflowIdentityDocument {
                     entry.repository.as_str(),
                     entry.workflow_path.as_str(),
                     entry.reference.as_str(),
+                    entry.source_ref_prefix.as_deref(),
                 ))
         }) {
             return Err(WorkflowIdentityPolicyError::InvalidEntry);
@@ -247,8 +280,9 @@ impl WorkflowIdentityDocument {
         })
     }
 
-    /// Every `execution_observer` signer listed for `repository` at exactly
-    /// `reference`, the repository's protected base-branch ref.
+    /// Every `execution_observer` signer listed for `repository`: those at exactly
+    /// `reference`, the repository's protected base-branch ref, and those that
+    /// carry a literal `source_ref_prefix` for tag-push observations.
     #[implements("FR-092-AC-2")]
     #[must_use]
     pub fn execution_observers(
@@ -262,12 +296,17 @@ impl WorkflowIdentityDocument {
             .filter(|entry| {
                 entry.role == WorkflowRole::ExecutionObserver
                     && entry.repository == repository
-                    && entry.reference == reference
+                    && (entry.source_ref_prefix.is_some() || entry.reference == reference)
             })
             .map(|entry| WorkflowIdentityPolicy {
                 repository: entry.repository.clone(),
                 workflow_path: entry.workflow_path.clone(),
-                references: BTreeSet::from([entry.reference.clone()]),
+                references: if entry.source_ref_prefix.is_some() {
+                    BTreeSet::new()
+                } else {
+                    BTreeSet::from([entry.reference.clone()])
+                },
+                reference_prefixes: entry.source_ref_prefix.iter().cloned().collect(),
                 issuer: entry.issuer.clone(),
                 transparency,
             })
@@ -294,6 +333,7 @@ impl WorkflowIdentityDocument {
             repository: entry.repository.clone(),
             workflow_path: entry.workflow_path.clone(),
             references: BTreeSet::from([entry.reference.clone()]),
+            reference_prefixes: Default::default(),
             issuer: entry.issuer.clone(),
             transparency,
         })
@@ -323,6 +363,7 @@ impl WorkflowIdentityDocument {
                     repository: entry.repository.clone(),
                     workflow_path: entry.workflow_path.clone(),
                     references: BTreeSet::from([entry.reference.clone()]),
+                    reference_prefixes: Default::default(),
                     issuer: entry.issuer.clone(),
                     transparency,
                 };
@@ -397,6 +438,7 @@ impl WorkflowIdentityDocument {
             repository: source.repository,
             workflow_path: source.workflow_path,
             references: BTreeSet::from([source_reference.to_owned()]),
+            reference_prefixes: Default::default(),
             issuer: entry.issuer.clone(),
             transparency,
         })
@@ -434,6 +476,18 @@ impl WorkflowIdentityEntry {
             return false;
         }
         match self.role {
+            WorkflowRole::ExecutionObserver if self.source_ref_prefix.is_some() => {
+                // A tag-push observation: exactly one of `ref` and `source_ref_prefix`.
+                self.reference.is_empty()
+                    && self.event.as_deref() == Some("push")
+                    && self
+                        .source_ref_prefix
+                        .as_deref()
+                        .is_some_and(|prefix| prefix.starts_with("refs/tags/") && valid_ref(prefix))
+                    && self.source_repository.is_none()
+                    && self.source_workflow_path.is_none()
+                    && self.source_ref.is_none()
+            }
             WorkflowRole::StatementWriter
             | WorkflowRole::RecordPublisher
             | WorkflowRole::ExecutionObserver => {
@@ -1590,11 +1644,47 @@ mod tests {
         }
     }
 
+    #[trace("FR-064-AC-30")]
+    #[test]
+    fn an_execution_observer_prefix_entry_matches_only_literal_tag_prefixes() {
+        let entry = |extra: &str| {
+            format!(
+                r#"{{"protocol":"engineering-assurance.workflow-identities/v1","identities":[{{"role":"execution_observer","issuer":"i","repository":"fictional/project","workflow_path":".github/workflows/o.yml","event":"push",{extra}}}]}}"#
+            )
+        };
+        let document = WorkflowIdentityDocument::parse(
+            entry(r#""source_ref_prefix":"refs/tags/v""#).as_bytes(),
+        )
+        .expect("prefix form parses");
+        let policies = document.execution_observers(
+            "fictional/project",
+            "refs/heads/main",
+            TransparencyRequirement::PublicLog,
+        );
+        let [policy] = policies.as_slice() else {
+            panic!("one policy");
+        };
+        let identity =
+            |reference: &str| sigstore_verify::SubjectAltName::Uri(policy.identity_uri(reference));
+        assert!(policy.matches_identity(&identity("refs/tags/v1.0.0")));
+        for reference in ["refs/tags/x1", "refs/heads/main", "refs/pull/3/merge"] {
+            assert!(!policy.matches_identity(&identity(reference)));
+        }
+        let both = entry(r#""ref":"refs/heads/main","source_ref_prefix":"refs/tags/v""#);
+        assert_eq!(
+            WorkflowIdentityDocument::parse(both.as_bytes()).err(),
+            Some(WorkflowIdentityPolicyError::InvalidEntry)
+        );
+        let neither = entry(r#""source_repository":null"#);
+        assert!(WorkflowIdentityDocument::parse(neither.as_bytes()).is_err());
+    }
+
     fn policy() -> WorkflowIdentityPolicy {
         WorkflowIdentityPolicy {
             repository: "fictional/project".to_owned(),
             workflow_path: ".github/workflows/attest.yml".to_owned(),
             references: ["refs/heads/main".to_owned()].into(),
+            reference_prefixes: Default::default(),
             issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         }
@@ -1838,6 +1928,7 @@ mod tests {
             },
             WorkflowIdentityPolicy {
                 references: ["refs/heads/review".to_owned()].into(),
+                reference_prefixes: Default::default(),
                 ..policy()
             },
             WorkflowIdentityPolicy {
@@ -2007,6 +2098,7 @@ mod tests {
         };
         let outside_ref_policy = WorkflowIdentityPolicy {
             references: ["refs/heads/release".to_owned()].into(),
+            reference_prefixes: Default::default(),
             ..policy()
         };
         let trusted_policy = policy();

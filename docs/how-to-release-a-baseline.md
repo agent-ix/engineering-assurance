@@ -26,6 +26,37 @@ dossier document, which reads no other format.
 The decision owner is `alice@example.test` in this example. The person who holds
 that identity makes the choice and signs the tag.
 
+## Release with two commands
+
+Once per repository and maintainer, make a hardware-backed signing key (touch it
+when it blinks), list it in `.engineering-assurance/allowed_signers` and set
+git to sign with it:
+
+```sh
+engineering-assurance release-setup
+```
+
+Commit the changed `allowed_signers` through a pull request. For each release,
+with the Baseline committed at `HEAD` and a clean working tree:
+
+```sh
+engineering-assurance release v1.0.0 --baseline spec/baselines/BL-001.md
+```
+
+The command presents and decides the release for you as the decision owner
+(`user.email`, or `--decision-owner`), builds the release commit on top of the
+Baseline commit without moving your branch, signs the tag (one key touch),
+checks it with `release-verify` and pushes only the tag. `--no-push` stops after
+the local check. A repository whose record sink is `none` and whose only CI is
+the tag attestation needs nothing else: the signed tag is the approval.
+
+`--key-type` goes to `ssh-keygen` unchanged, so `release-setup --key-type
+ed25519 --key <path>` makes a software key for a machine without a security key.
+
+## By hand
+
+The steps below do the same work with the individual commands.
+
 ## Steps
 
 1. Commit a Baseline and the items it lists. Save this as

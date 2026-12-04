@@ -337,16 +337,13 @@ jobs:
         id: roles
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.private_store_read_token }}
+          GH_TOKEN: ${{ secrets.private_store_read_token || github.token }}
+          STORE_TOKEN: ${{ secrets.private_store_read_token }}
           EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
           INPUT_TAG: ${{ inputs.tag }}
           BASE_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::release_roles_source_unavailable"
-            exit 1
-          fi
           gh auth setup-git --hostname github.com
           release_commit="$(git -C source rev-parse --verify "refs/tags/${INPUT_TAG}^{commit}")"
           request="$(jq -n \
@@ -356,9 +353,15 @@ jobs:
             --arg tag "$INPUT_TAG" \
             --arg commit "$release_commit" \
             '{protocol:"engineering-assurance.release-roles-request/v1",repository:$repository,github_repository:$github_repository,base_branch:$base_branch,tag:$tag,commit:$commit}')"
-          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-roles --request "$request")"
-          status="$(jq -r '.status // "unknown"' <<<"$result")"
-          if [[ "$status" != "satisfied" ]]; then
+          roles_exit=0
+          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-roles --request "$request")" || roles_exit=$?
+          status="$(jq -r '.status // "unknown"' <<<"$result" || true)"
+          if [[ "$roles_exit" -eq 0 && "$status" == "not_retained" ]]; then
+            : # a sink of none retains no approval statements; the signed tag is the approval
+          elif [[ -z "$STORE_TOKEN" ]]; then
+            echo "::error::release_roles_source_unavailable"
+            exit 1
+          elif [[ "$roles_exit" -ne 0 || "$status" != "satisfied" ]]; then
             echo "::error::release_roles_unsatisfied"
             exit 1
           fi

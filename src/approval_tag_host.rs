@@ -85,7 +85,7 @@ struct ResultLine<'a> {
 
 /// How the git run that signs is hosted (FR-085).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct SigningRun {
+pub(crate) struct SigningRun {
     /// Whether git takes the terminal and passes its standard error through.
     interactive: bool,
     /// The wall-clock limit passed to the process host.
@@ -93,7 +93,7 @@ struct SigningRun {
 }
 
 impl SigningRun {
-    const fn for_gesture(gesture: Option<SigningGesture>) -> Self {
+    pub(crate) const fn for_gesture(gesture: Option<SigningGesture>) -> Self {
         Self {
             interactive: gesture.is_some(),
             deadline: Duration::from_secs(signing_deadline_seconds(gesture)),
@@ -291,8 +291,8 @@ fn resolve_record(path: &Path, record_id: &str) -> Result<(), ApprovalTagError> 
     }
 }
 
-struct Git<'a> {
-    repository: &'a Path,
+pub(crate) struct Git<'a> {
+    pub(crate) repository: &'a Path,
 }
 
 impl Git<'_> {
@@ -301,19 +301,45 @@ impl Git<'_> {
     /// reads them. Only the repository-selecting variables are removed, and
     /// `PATH` is cut to its absolute entries so that neither git nor the signing
     /// program it starts is found inside the repository.
-    fn run(&self, arguments: &[&OsStr]) -> Result<CompletedProcess, ApprovalTagError> {
-        self.run_raw(arguments).map_err(|error| match error {
-            ProcessError::Unavailable { .. }
-            | ProcessError::TimedOut { .. }
-            | ProcessError::OutputTooLarge { .. } => ApprovalTagError::GitUnavailable,
-            ProcessError::PipeUnavailable { .. }
-            | ProcessError::Observation { .. }
-            | ProcessError::OutputUnreadable { .. } => ApprovalTagError::GitFailed,
-        })
+    pub(crate) fn run(&self, arguments: &[&OsStr]) -> Result<CompletedProcess, ApprovalTagError> {
+        self.run_with_environment(arguments, &[])
+    }
+
+    /// As [`Self::run`], with extra environment variables for the one run.
+    pub(crate) fn run_with_environment(
+        &self,
+        arguments: &[&OsStr],
+        environment: &[(&OsStr, &OsStr)],
+    ) -> Result<CompletedProcess, ApprovalTagError> {
+        self.run_hosted(arguments, None, environment)
+            .map_err(|error| match error {
+                ProcessError::Unavailable { .. }
+                | ProcessError::TimedOut { .. }
+                | ProcessError::OutputTooLarge { .. } => ApprovalTagError::GitUnavailable,
+                ProcessError::PipeUnavailable { .. }
+                | ProcessError::Observation { .. }
+                | ProcessError::OutputUnreadable { .. } => ApprovalTagError::GitFailed,
+            })
+    }
+
+    /// The standard output of a git run that must exit 0, without its final
+    /// newline.
+    pub(crate) fn capture(
+        &self,
+        arguments: &[&OsStr],
+        environment: &[(&OsStr, &OsStr)],
+    ) -> Result<String, ApprovalTagError> {
+        let output = self.run_with_environment(arguments, environment)?;
+        if !output.status.success() {
+            return Err(ApprovalTagError::GitFailed);
+        }
+        String::from_utf8(output.stdout)
+            .map(|text| text.trim_end_matches('\n').to_owned())
+            .map_err(|_| ApprovalTagError::GitFailed)
     }
 
     fn run_raw(&self, arguments: &[&OsStr]) -> Result<CompletedProcess, ProcessError> {
-        self.run_hosted(arguments, None)
+        self.run_hosted(arguments, None, &[])
     }
 
     /// Runs git as `run_raw` does, or, for the `tag -s` run of a request that
@@ -324,13 +350,15 @@ impl Git<'_> {
         &self,
         arguments: &[&OsStr],
         signing: Option<SigningRun>,
+        extra_environment: &[(&OsStr, &OsStr)],
     ) -> Result<CompletedProcess, ProcessError> {
         let (git, path) = resolve_program("git")?;
         let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-        let environment = [
+        let mut environment = vec![
             (OsStr::new("PATH"), path.as_os_str()),
             (OsStr::new("GIT_OPTIONAL_LOCKS"), OsStr::new("0")),
         ];
+        environment.extend_from_slice(extra_environment);
         let limits = |timeout| ProcessLimits {
             timeout,
             max_output_bytes: MAX_OUTPUT_BYTES,
@@ -371,7 +399,7 @@ impl Git<'_> {
 
     /// Whether `git <arguments>` exits 0; exit 1 is "no", anything else is
     /// unreadable.
-    fn succeeds(&self, arguments: &[&str]) -> Result<bool, ApprovalTagError> {
+    pub(crate) fn succeeds(&self, arguments: &[&str]) -> Result<bool, ApprovalTagError> {
         let arguments: Vec<&OsStr> = arguments.iter().map(OsStr::new).collect();
         match self.run(&arguments)?.status.code() {
             Some(0) => Ok(true),
@@ -380,7 +408,7 @@ impl Git<'_> {
         }
     }
 
-    fn require_repository(&self) -> Result<(), ApprovalTagError> {
+    pub(crate) fn require_repository(&self) -> Result<(), ApprovalTagError> {
         if !self.repository.is_dir() {
             return Err(ApprovalTagError::RepositoryUnavailable);
         }
@@ -392,7 +420,7 @@ impl Git<'_> {
     }
 
     /// The full object id `expression` names, or `None` when it names nothing.
-    fn resolve(&self, expression: &str) -> Result<Option<String>, ApprovalTagError> {
+    pub(crate) fn resolve(&self, expression: &str) -> Result<Option<String>, ApprovalTagError> {
         let arguments = [
             "rev-parse",
             "--verify",
@@ -416,7 +444,7 @@ impl Git<'_> {
 
     /// The value of `key` in the configuration git itself would read, or `None`
     /// when it is unset.
-    fn config(&self, key: &str) -> Result<Option<String>, ApprovalTagError> {
+    pub(crate) fn config(&self, key: &str) -> Result<Option<String>, ApprovalTagError> {
         let arguments = ["config", "--get", key].map(OsStr::new);
         let output = self.run(&arguments)?;
         match output.status.code() {
@@ -430,7 +458,7 @@ impl Git<'_> {
 
     /// Refuses before any tag is written when git's configuration cannot sign a
     /// tag that `approval-verify` can verify.
-    fn require_signing(&self) -> Result<(), ApprovalTagError> {
+    pub(crate) fn require_signing(&self) -> Result<(), ApprovalTagError> {
         let format = self.config("gpg.format")?;
         let (key, command) = if format.as_deref() == Some("ssh") {
             (
@@ -459,7 +487,7 @@ impl Git<'_> {
     /// `git tag -s` of `target` as `name` with `message`. Signing goes through
     /// the caller's configuration alone: no key, program or format is passed,
     /// and `-f` is never passed, so an existing tag is never replaced.
-    fn create(
+    pub(crate) fn create(
         &self,
         name: &str,
         target: &str,
@@ -482,7 +510,7 @@ impl Git<'_> {
         // A timeout or kill can come after the ref update; the check below
         // removes whatever this run wrote.
         let created = self
-            .run_hosted(&arguments, Some(signing))
+            .run_hosted(&arguments, Some(signing), &[])
             .is_ok_and(|output| output.status.success());
         if created {
             Ok(())
@@ -496,7 +524,7 @@ impl Git<'_> {
     /// signature. Git 2.34 exits 0 from `git tag -s` after a failed SSH
     /// signature and leaves an unsigned tag, so the object is read back; an
     /// unsigned one is removed and refused.
-    fn created_signed(&self, name: &str) -> Result<String, ApprovalTagError> {
+    pub(crate) fn created_signed(&self, name: &str) -> Result<String, ApprovalTagError> {
         let full = format!("refs/tags/{name}");
         let id = self.resolve(&full)?.ok_or(ApprovalTagError::CreateFailed)?;
         let signed = self
@@ -514,7 +542,7 @@ impl Git<'_> {
 
     /// Deletes the ref `refs/tags/<name>` this run wrote, only if it still names
     /// the object it names now (compare-and-delete). Nothing else is deleted.
-    fn remove_written(&self, name: &str) {
+    pub(crate) fn remove_written(&self, name: &str) {
         let full = format!("refs/tags/{name}");
         if let Ok(Some(id)) = self.resolve(&full) {
             let arguments = ["update-ref", "-d", &full, &id].map(OsStr::new);

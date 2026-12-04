@@ -302,7 +302,7 @@ fn reusable_release_workflow_checks_tag_and_fails_closed_before_signing_without_
 }
 
 #[cfg(unix)]
-#[trace("FR-067-AC-1", "FR-067-AC-4", "FR-067-AC-5")]
+#[trace("FR-067-AC-1", "FR-067-AC-4", "FR-067-AC-5", "FR-070-AC-18")]
 #[test]
 fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
     let workflow = reusable_workflow();
@@ -314,7 +314,8 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
         .find(|step| step["name"] == "Verify exact merged-commit approval roles")
         .expect("role step exists");
     let role_script = role_step["run"].as_str().expect("role script");
-    assert!(role_script.contains("if [[ \"$status\" != \"satisfied\" ]]"));
+    assert!(role_script.contains("\"$status\" != \"satisfied\""));
+    assert!(role_script.contains("\"$status\" == \"not_retained\""));
     let role_index = verify_steps
         .iter()
         .position(|step| step["name"] == "Verify exact merged-commit approval roles")
@@ -357,9 +358,27 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
         std::env::join_paths(std::iter::once(bin_dir.clone()).chain(std::env::split_paths(&path)))
             .expect("fake PATH joins");
 
-    for (status, expected_exit, expected_error) in [
-        ("satisfied", Some(0), None),
-        ("unsatisfied", Some(1), Some("release_roles_unsatisfied")),
+    for (status, store_token, expected_exit, expected_error) in [
+        ("satisfied", "store-token", Some(0), None),
+        (
+            "unsatisfied",
+            "store-token",
+            Some(1),
+            Some("release_roles_unsatisfied"),
+        ),
+        ("not_retained", "", Some(0), None),
+        (
+            "satisfied",
+            "",
+            Some(1),
+            Some("release_roles_source_unavailable"),
+        ),
+        (
+            "unsatisfied",
+            "",
+            Some(1),
+            Some("release_roles_source_unavailable"),
+        ),
     ] {
         let output = Command::new("bash")
             .args(["-euo", "pipefail", "-c", role_script])
@@ -372,6 +391,7 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
             .env("INPUT_TAG", "v1.2.3")
             .env("BASE_BRANCH", "main")
             .env("GH_TOKEN", "read-only-test-token")
+            .env("STORE_TOKEN", store_token)
             .env("ROLE_RESULT_STATUS", status)
             .env("GITHUB_OUTPUT", root.path().join("github-output"))
             .output()

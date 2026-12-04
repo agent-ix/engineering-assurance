@@ -19,9 +19,9 @@ relationships:
 
 Tracked by Linear EA-192. The `release` command takes a committed Baseline to a signed release tag on the remote in one run, with one touch of the signing key:
 
-`engineering-assurance release <tag> --baseline <path> [--decision-owner <principal>] [--snapshot <file>] [--push | --no-push]`
+`engineering-assurance release <tag> --baseline <path> [--decision-owner <principal>] [--snapshot <file>] [--push | --no-push] [--ix-flow <program>] [--skill-root <dir>]`
 
-`<tag>` is the new tag, of letters, digits, `.`, `_` and `-` that starts with a letter or digit. `--baseline` is the repository-relative path of the Baseline document ([FR-046](./FR-046-baseline-archetype.md)); the Baseline commit is the commit `HEAD` names, which is why the working tree must be clean. The command does not choose a Baseline for the person: a repository that has none commits one first. `--decision-owner` defaults to the git `user.email`. `--snapshot` is a file whose bytes become the release evidence snapshot ([FR-051](./FR-051-release-evidence-snapshot-placement.md)); without it the snapshot is a small JSON object that names the tag and the Baseline commit. Pushing is the default; `--no-push` stops after local verification.
+`<tag>` is the new tag, of letters, digits, `.`, `_` and `-` that starts with a letter or digit. `--baseline` is the repository-relative path of the Baseline document ([FR-046](./FR-046-baseline-archetype.md)); the Baseline commit is the commit `HEAD` names, which is why the working tree must be clean. The command does not choose a Baseline for the person: a repository that has none commits one first. `--decision-owner` defaults to the git `user.email`. `--snapshot` is a file whose bytes become the release evidence snapshot ([FR-051](./FR-051-release-evidence-snapshot-placement.md)); without it the snapshot is a small JSON object that names the tag and the Baseline commit. Pushing is the default; `--no-push` stops after local verification. `--ix-flow` and `--skill-root` name the `ix-flow` executable and the installed `assurance-onboarding` skill that the decision workflow runs; they default to `ix-flow` on `PATH` and the skill under `IX_HOME` (or `~/.ix`).
 
 The command runs these steps in the current repository, and any refusal before the signing step changes nothing.
 
