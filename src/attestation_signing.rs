@@ -333,7 +333,7 @@ impl WorkflowIdentityDocument {
             repository: entry.repository.clone(),
             workflow_path: entry.workflow_path.clone(),
             references: BTreeSet::from([entry.reference.clone()]),
-            reference_prefixes: Default::default(),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: entry.issuer.clone(),
             transparency,
         })
@@ -363,7 +363,7 @@ impl WorkflowIdentityDocument {
                     repository: entry.repository.clone(),
                     workflow_path: entry.workflow_path.clone(),
                     references: BTreeSet::from([entry.reference.clone()]),
-                    reference_prefixes: Default::default(),
+                    reference_prefixes: std::collections::BTreeSet::new(),
                     issuer: entry.issuer.clone(),
                     transparency,
                 };
@@ -438,7 +438,7 @@ impl WorkflowIdentityDocument {
             repository: source.repository,
             workflow_path: source.workflow_path,
             references: BTreeSet::from([source_reference.to_owned()]),
-            reference_prefixes: Default::default(),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: entry.issuer.clone(),
             transparency,
         })
@@ -1684,7 +1684,7 @@ mod tests {
             repository: "fictional/project".to_owned(),
             workflow_path: ".github/workflows/attest.yml".to_owned(),
             references: ["refs/heads/main".to_owned()].into(),
-            reference_prefixes: Default::default(),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         }
@@ -1928,7 +1928,7 @@ mod tests {
             },
             WorkflowIdentityPolicy {
                 references: ["refs/heads/review".to_owned()].into(),
-                reference_prefixes: Default::default(),
+                reference_prefixes: std::collections::BTreeSet::new(),
                 ..policy()
             },
             WorkflowIdentityPolicy {
@@ -2098,7 +2098,7 @@ mod tests {
         };
         let outside_ref_policy = WorkflowIdentityPolicy {
             references: ["refs/heads/release".to_owned()].into(),
-            reference_prefixes: Default::default(),
+            reference_prefixes: std::collections::BTreeSet::new(),
             ..policy()
         };
         let trusted_policy = policy();

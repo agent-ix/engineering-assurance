@@ -147,7 +147,7 @@ pub(crate) fn summarize(
         repository: request.signer_repository.clone(),
         workflow_path: request.signer_workflow_path.clone(),
         references: [request.signer_ref.clone()].into(),
-        reference_prefixes: Default::default(),
+        reference_prefixes: std::collections::BTreeSet::new(),
         issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
         transparency,
     };

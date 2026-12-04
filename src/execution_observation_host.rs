@@ -686,7 +686,7 @@ mod tests {
             &fixture.gh(true),
             &with_claims(tag_claims("refs/tags/v1.2.3", "push")),
         );
-        assert_eq!(result["status"], "verified");
+        assert_eq!(result["status"], "verified", "{result}");
         assert_eq!(result["ref"], "refs/tags/v1.2.3");
         assert_eq!(result["event"], "push");
     }
