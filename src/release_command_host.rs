@@ -134,28 +134,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     let git = Git { repository: &top };
 
     let tag = options.tag.as_str();
-    check_tag_name(&git, tag)?;
-    if !git
-        .capture(
-            &[os("status"), os("--porcelain"), os("--untracked-files=all")],
-            &[],
-        )
-        .map_err(git_failed)?
-        .is_empty()
-    {
-        return Err(ReleaseError::WorkingTreeDirty);
-    }
-    check_tag_absent(&git, tag, options.push)?;
-    git.require_signing()?;
-    let owner = match &options.decision_owner {
-        Some(owner) => owner.clone(),
-        None => git
-            .config("user.email")
-            .map_err(git_failed)?
-            .filter(|email| !email.is_empty())
-            .ok_or(ReleaseError::DecisionOwnerMissing)?,
-    };
-    require_listed_signer(&git, &top, &owner)?;
+    let owner = preflight(options, &git, &top)?;
 
     let baseline_commit = git
         .capture(&[os("rev-parse"), os("--verify"), os("HEAD^{commit}")], &[])
@@ -244,6 +223,36 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     Ok(line)
 }
 
+/// Every refusal that precedes any work: the tag name, a clean tree, an unused
+/// tag, a git that can sign and a signer listed for the decision owner. Returns
+/// the decision owner.
+fn preflight(options: &Options, git: &Git<'_>, top: &Path) -> Result<String, ReleaseError> {
+    let tag = options.tag.as_str();
+    check_tag_name(git, tag)?;
+    if !git
+        .capture(
+            &[os("status"), os("--porcelain"), os("--untracked-files=all")],
+            &[],
+        )
+        .map_err(git_failed)?
+        .is_empty()
+    {
+        return Err(ReleaseError::WorkingTreeDirty);
+    }
+    check_tag_absent(git, tag, options.push)?;
+    git.require_signing()?;
+    let owner = match &options.decision_owner {
+        Some(owner) => owner.clone(),
+        None => git
+            .config("user.email")
+            .map_err(git_failed)?
+            .filter(|email| !email.is_empty())
+            .ok_or(ReleaseError::DecisionOwnerMissing)?,
+    };
+    require_listed_signer(git, top, &owner)?;
+    Ok(owner)
+}
+
 fn check_tag_name(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
     let plain = tag.len() <= MAX_TAG_BYTES
         && tag
@@ -291,22 +300,18 @@ fn require_listed_signer(git: &Git<'_>, top: &Path, owner: &str) -> Result<(), R
         .config("user.signingkey")
         .map_err(git_failed)?
         .ok_or(ReleaseError::SigningKeyUnreadable)?;
-    let public_key = match configured.strip_prefix("key::") {
-        Some(literal) => {
-            let mut fields = literal.split_whitespace();
-            fields
-                .next()
-                .zip(fields.next())
-                .map(|(kind, body)| (kind.to_owned(), body.to_owned()))
-        }
-        None => {
-            let key = absolute_key_path(Path::new(&configured));
-            let from_file = |path: PathBuf| read_public_key(&path);
-            if key.extension().is_some_and(|extension| extension == "pub") {
-                from_file(key)
-            } else {
-                from_file(PathBuf::from(format!("{}.pub", key.display())))
-            }
+    let public_key = if let Some(literal) = configured.strip_prefix("key::") {
+        let mut fields = literal.split_whitespace();
+        fields
+            .next()
+            .zip(fields.next())
+            .map(|(kind, body)| (kind.to_owned(), body.to_owned()))
+    } else {
+        let key = absolute_key_path(Path::new(&configured));
+        if key.extension().is_some_and(|extension| extension == "pub") {
+            read_public_key(&key)
+        } else {
+            read_public_key(&PathBuf::from(format!("{}.pub", key.display())))
         }
     }
     .ok_or(ReleaseError::SigningKeyUnreadable)?;
@@ -330,24 +335,20 @@ fn lists(line: &str, owner: &str, (key_type, body): &(String, String)) -> bool {
 }
 
 fn snapshot_bytes(options: &Options, baseline_commit: &str) -> Result<Vec<u8>, ReleaseError> {
-    match &options.snapshot {
-        Some(path) => {
-            let metadata = fs::metadata(path).map_err(|_| ReleaseError::Io)?;
-            if !metadata.is_file() || metadata.len() > MAX_SNAPSHOT_BYTES {
-                return Err(ReleaseError::Io);
-            }
-            fs::read(path).map_err(|_| ReleaseError::Io)
+    if let Some(path) = &options.snapshot {
+        let metadata = fs::metadata(path).map_err(|_| ReleaseError::Io)?;
+        if !metadata.is_file() || metadata.len() > MAX_SNAPSHOT_BYTES {
+            return Err(ReleaseError::Io);
         }
-        None => {
-            let mut bytes = serde_json::to_vec(&json!({
-                "tag": options.tag,
-                "baseline_commit": baseline_commit,
-            }))
-            .map_err(|_| ReleaseError::Encoding)?;
-            bytes.push(b'\n');
-            Ok(bytes)
-        }
+        return fs::read(path).map_err(|_| ReleaseError::Io);
     }
+    let mut bytes = serde_json::to_vec(&json!({
+        "tag": options.tag,
+        "baseline_commit": baseline_commit,
+    }))
+    .map_err(|_| ReleaseError::Encoding)?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 struct Decision {

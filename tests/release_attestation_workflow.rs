@@ -301,6 +301,32 @@ fn reusable_release_workflow_checks_tag_and_fails_closed_before_signing_without_
     assert_attest_job(&workflow);
 }
 
+/// Role result, private store token, exit status and error of the role step.
+type RoleStepCase = (&str, &str, Option<i32>, Option<&str>);
+
+const ROLE_STEP_CASES: [RoleStepCase; 5] = [
+    ("satisfied", "store-token", Some(0), None),
+    (
+        "unsatisfied",
+        "store-token",
+        Some(1),
+        Some("release_roles_unsatisfied"),
+    ),
+    ("not_retained", "", Some(0), None),
+    (
+        "satisfied",
+        "",
+        Some(1),
+        Some("release_roles_source_unavailable"),
+    ),
+    (
+        "unsatisfied",
+        "",
+        Some(1),
+        Some("release_roles_source_unavailable"),
+    ),
+];
+
 #[cfg(unix)]
 #[trace("FR-067-AC-1", "FR-067-AC-4", "FR-067-AC-5", "FR-070-AC-18")]
 #[test]
@@ -358,28 +384,7 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
         std::env::join_paths(std::iter::once(bin_dir.clone()).chain(std::env::split_paths(&path)))
             .expect("fake PATH joins");
 
-    for (status, store_token, expected_exit, expected_error) in [
-        ("satisfied", "store-token", Some(0), None),
-        (
-            "unsatisfied",
-            "store-token",
-            Some(1),
-            Some("release_roles_unsatisfied"),
-        ),
-        ("not_retained", "", Some(0), None),
-        (
-            "satisfied",
-            "",
-            Some(1),
-            Some("release_roles_source_unavailable"),
-        ),
-        (
-            "unsatisfied",
-            "",
-            Some(1),
-            Some("release_roles_source_unavailable"),
-        ),
-    ] {
+    for (status, store_token, expected_exit, expected_error) in ROLE_STEP_CASES {
         let output = Command::new("bash")
             .args(["-euo", "pipefail", "-c", role_script])
             .current_dir(&workspace)

@@ -903,7 +903,7 @@ mod tests {
                 repository: "fictional/ea".to_owned(),
                 workflow_path: ".github/workflows/attest.yml".to_owned(),
                 references: ["refs/tags/v1".to_owned()].into(),
-                reference_prefixes: Default::default(),
+                reference_prefixes: std::collections::BTreeSet::new(),
                 issuer: "fictional".to_owned(),
                 transparency: crate::attestation_signing::TransparencyRequirement::PublicLog,
             },

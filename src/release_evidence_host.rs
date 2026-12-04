@@ -431,7 +431,7 @@ mod tests {
             repository: "fictional/product".to_owned(),
             workflow_path: ".github/workflows/release.yml".to_owned(),
             references: BTreeSet::from(["refs/tags/v1.2.3".to_owned()]),
-            reference_prefixes: Default::default(),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         }
@@ -592,7 +592,7 @@ mod tests {
             repository,
             workflow_path: ".github/workflows/native-release-build.yml".to_owned(),
             references: BTreeSet::from([reference]),
-            reference_prefixes: Default::default(),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };

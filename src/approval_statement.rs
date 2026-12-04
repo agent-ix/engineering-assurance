@@ -416,7 +416,7 @@ mod tests {
             repository: "fictional/project".to_owned(),
             workflow_path: ".github/workflows/statement-writer.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
-            reference_prefixes: Default::default(),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         }

@@ -740,7 +740,7 @@ mod tests {
             repository: REPOSITORY.into(),
             workflow_path: workflow_path.into(),
             references: BTreeSet::from(["refs/heads/main".into()]),
-            reference_prefixes: Default::default(),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: GITHUB_ACTIONS_ISSUER.into(),
             transparency: TransparencyRequirement::PublicLog,
         }
