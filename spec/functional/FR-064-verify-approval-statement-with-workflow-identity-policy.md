@@ -34,7 +34,7 @@ read from the protected base branch ([FR-055](./FR-055-per-repo-sink-configurati
 `repository`, `workflow_path` and `ref`, matched against the signing certificate's signer workflow (the workflow whose
 code signed), its repository, path and ref. For `statement_writer`, `record_publisher` and
 `execution_observer` ([FR-092](./FR-092-execution-observation-verify.md)) the workflow runs in the
-repository itself and `ref` is the protected base branch's ref (`refs/heads/` followed by the branch name). For the
+repository itself and `ref` is the protected base branch's ref (`refs/heads/` followed by the branch name). An `execution_observer` entry that signs on a tag push instead carries `event` (the literal `push`) and `source_ref_prefix` (a literal prefix of the form `refs/tags/` followed by the tag prefix, such as `refs/tags/v`) and no `ref`: exactly one of `ref` and `source_ref_prefix` is present, and the signer ref of the certificate must start with that prefix, compared as literal text. For the
 reusable workflows `release_attester` and `receipt_writer` the signer workflow is an Engineering Assurance workflow
 called from another repository: `repository` and `workflow_path` name the Engineering Assurance reusable workflow, and
 `ref` is the `refs/heads/` or `refs/tags/` ref at which callers pin it. These two entries also carry `source_repository`
@@ -148,6 +148,7 @@ Out of scope: the git-signature `approval-verify` command of
 | FR-064-AC-15 | A release or receipt signed through the listed reusable workflow by a caller workflow at another path in the source repository, or from a run whose trigger event is `schedule`, `workflow_dispatch`, `issue_comment` or `pull_request_target`, yields `untrusted_signer`; an entry for these roles without `source_workflow_path` or `event`, or with an `event` other than `push`, is refused as invalid. | Test |
 | FR-064-AC-27 | A `release_attester` workflow identity entry without `source_repository`, or with both `source_ref` and `source_ref_prefix`, is refused as invalid. | Test |
 | FR-064-AC-28 | A `receipt_writer` workflow identity entry without `source_repository`, or with both `source_ref` and `source_ref_prefix`, is refused as invalid. | Test |
+| FR-064-AC-30 | An `execution_observer` entry with `source_ref_prefix`, `event` `push` and no `ref` is accepted and matches the listed workflow at a signer ref that starts with the prefix, and only there: a branch ref, a pull request ref and a tag ref outside the prefix match nothing. An entry with both `ref` and `source_ref_prefix` is refused as invalid. | Test |
 | FR-064-AC-16 | For a request naming one repository, merged pull-request reference and merged commit, the verifier retrieves every retained matching approval statement, including its exact statement bytes, associated signature bundle and publish outcome; with multiple matches it verifies every statement and does not choose one by storage order, and only `verified` statements contribute to the FR-061 role verdict. | Test |
 | FR-064-AC-17 | A private-store lookup with no retained statement matching the exact repository, merged pull-request reference and merged commit yields `unverifiable` with reason `statements_not_retained`. | Test |
 | FR-064-AC-18 | A private-store read failure yields `unverifiable` with reason `input_unreadable`. | Test |
