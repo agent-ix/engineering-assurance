@@ -301,8 +301,39 @@ fn reusable_release_workflow_checks_tag_and_fails_closed_before_signing_without_
     assert_attest_job(&workflow);
 }
 
+/// Role result, private store token, exit status and error of the role step.
+type RoleStepCase = (
+    &'static str,
+    &'static str,
+    Option<i32>,
+    Option<&'static str>,
+);
+
+const ROLE_STEP_CASES: [RoleStepCase; 5] = [
+    ("satisfied", "store-token", Some(0), None),
+    (
+        "unsatisfied",
+        "store-token",
+        Some(1),
+        Some("release_roles_unsatisfied"),
+    ),
+    ("not_retained", "", Some(0), None),
+    (
+        "satisfied",
+        "",
+        Some(1),
+        Some("release_roles_source_unavailable"),
+    ),
+    (
+        "unsatisfied",
+        "",
+        Some(1),
+        Some("release_roles_source_unavailable"),
+    ),
+];
+
 #[cfg(unix)]
-#[trace("FR-067-AC-1", "FR-067-AC-4", "FR-067-AC-5")]
+#[trace("FR-067-AC-1", "FR-067-AC-4", "FR-067-AC-5", "FR-070-AC-18")]
 #[test]
 fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
     let workflow = reusable_workflow();
@@ -314,7 +345,8 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
         .find(|step| step["name"] == "Verify exact merged-commit approval roles")
         .expect("role step exists");
     let role_script = role_step["run"].as_str().expect("role script");
-    assert!(role_script.contains("if [[ \"$status\" != \"satisfied\" ]]"));
+    assert!(role_script.contains("\"$status\" != \"satisfied\""));
+    assert!(role_script.contains("\"$status\" == \"not_retained\""));
     let role_index = verify_steps
         .iter()
         .position(|step| step["name"] == "Verify exact merged-commit approval roles")
@@ -357,10 +389,7 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
         std::env::join_paths(std::iter::once(bin_dir.clone()).chain(std::env::split_paths(&path)))
             .expect("fake PATH joins");
 
-    for (status, expected_exit, expected_error) in [
-        ("satisfied", Some(0), None),
-        ("unsatisfied", Some(1), Some("release_roles_unsatisfied")),
-    ] {
+    for (status, store_token, expected_exit, expected_error) in ROLE_STEP_CASES {
         let output = Command::new("bash")
             .args(["-euo", "pipefail", "-c", role_script])
             .current_dir(&workspace)
@@ -372,6 +401,7 @@ fn release_role_result_gates_the_attestation_inputs_and_four_statement_set() {
             .env("INPUT_TAG", "v1.2.3")
             .env("BASE_BRANCH", "main")
             .env("GH_TOKEN", "read-only-test-token")
+            .env("STORE_TOKEN", store_token)
             .env("ROLE_RESULT_STATUS", status)
             .env("GITHUB_OUTPUT", root.path().join("github-output"))
             .output()
@@ -1191,4 +1221,41 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
     assert_eq!(run("verified", tarball), (true, true));
     assert_eq!(run("verified", "echo other"), (false, false));
     assert_eq!(run("refused", tarball), (false, false));
+}
+
+#[trace("FR-070-AC-18")]
+#[test]
+fn every_verify_step_that_reads_through_gh_works_with_an_empty_store_token() {
+    let workflow = reusable_workflow();
+    let steps = workflow["jobs"]["verify"]["steps"]
+        .as_array()
+        .expect("verify steps");
+    let mut readers = 0;
+    for step in steps {
+        let Some(token) = step["env"]["GH_TOKEN"].as_str() else {
+            continue;
+        };
+        readers += 1;
+        if token.contains("private_store_read_token") {
+            assert_eq!(
+                token, "${{ secrets.private_store_read_token || github.token }}",
+                "{}",
+                step["name"]
+            );
+        }
+    }
+    assert!(readers >= 3, "the gh-using verify steps are found");
+    for name in [
+        "Validate the retained evidence store with the Quoin exporter",
+        "Verify exact merged-commit approval roles",
+    ] {
+        let step = steps
+            .iter()
+            .find(|step| step["name"] == name)
+            .expect("step exists");
+        assert_eq!(
+            step["env"]["GH_TOKEN"],
+            "${{ secrets.private_store_read_token || github.token }}"
+        );
+    }
 }

@@ -32,10 +32,12 @@ what the person decided (FR-037). `release-verify` adds no cryptography and
 restates no signature rule: it runs the `approval-verify` verification of
 FR-041 and adds only what a release needs.
 
-The release tag is written by the person with `git tag -s` and their own
-signing configuration, from the message the release-decision workflow
-([FR-048](./FR-048-human-release-decision-workflow.md)) supplies. This reuses
-git and adds no writer: `approval-tag`
+The release tag is written with the person's own signing configuration, from the
+message the release-decision workflow ([FR-048](./FR-048-human-release-decision-workflow.md))
+supplies, either by hand with `git tag -s` or by the `release` command
+([FR-094](./FR-094-release-command.md)), which makes the release commit and signs
+the tag with the same git invocation. `release-verify` itself is a reader. This reuses
+git and adds no writer to `release-verify`: `approval-tag`
 ([FR-042](./FR-042-create-signed-approval-tag-for-a-change-assurance-record.md))
 accepts only a change-assurance record, and amending it to accept a Release
 would add a second record kind to a writer that exists to compose one message,
@@ -55,7 +57,7 @@ Engineering Assurance reads it from git and computes no hash. The commit hash
 of the release commit already fixes the record and snapshot bytes, so the baseline is
 identified by its commit hash alone.
 
-Out of scope: creating the tag, the release commit or any ref, deciding who
+Out of scope of `release-verify`: creating the tag, the release commit or any ref, deciding who
 may release or which meaning suffices, and any release without a person's
 signature.
 

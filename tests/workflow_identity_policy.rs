@@ -19,6 +19,7 @@ fn release_identity_document() -> String {
             "ref": "refs/tags/v1.2.3",
             "source_repository": "fictional/product",
             "source_workflow_path": ".github/workflows/release.yml",
+            "provenance_workflow_path": ".github/workflows/native-release-build.yml",
             "event": "push",
             "source_ref_prefix": "refs/tags/v"
         }]
@@ -159,4 +160,30 @@ fn a_receipt_writer_with_a_source_ref_prefix_is_a_tag_receipt_identity() {
     assert!(
         WorkflowIdentityDocument::parse(&serde_json::to_vec(&refused).expect("bytes")).is_err()
     );
+}
+
+#[trace("FR-064-AC-31")]
+#[test]
+fn a_release_attester_entry_names_its_provenance_workflow_and_no_other_role_does() {
+    let valid = release_identity_document();
+    assert!(WorkflowIdentityDocument::parse(valid.as_bytes()).is_ok());
+    let without = valid.replace(
+        "\"provenance_workflow_path\":\".github/workflows/native-release-build.yml\",",
+        "",
+    );
+    assert_ne!(without, valid);
+    assert!(WorkflowIdentityDocument::parse(without.as_bytes()).is_err());
+    let observer = json!({
+        "protocol": "engineering-assurance.workflow-identities/v1",
+        "identities": [{
+            "role": "execution_observer",
+            "issuer": TEST_OIDC_ISSUER,
+            "repository": "fictional/product",
+            "workflow_path": ".github/workflows/observe.yml",
+            "ref": "refs/heads/main",
+            "provenance_workflow_path": ".github/workflows/native-release-build.yml"
+        }]
+    })
+    .to_string();
+    assert!(WorkflowIdentityDocument::parse(observer.as_bytes()).is_err());
 }

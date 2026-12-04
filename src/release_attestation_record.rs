@@ -99,11 +99,8 @@ pub fn publish_release_attestation(
         ));
     }
     if kind == SinkKind::None {
-        return Some(SinkResult::refused(
-            kind,
-            record.id(),
-            ErrorCode::ReleaseAttestationPrivateStoreRequired,
-        ));
+        // Nothing is retained; the signed release tag is the approval.
+        return Some(sink.publish(record));
     }
     if visibility == Visibility::Public && kind != SinkKind::PublicLog {
         return Some(SinkResult::refused(

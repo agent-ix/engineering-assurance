@@ -20,8 +20,8 @@ use engineering_assurance::{
         sign_statement_bytes, sign_statement_bytes_with_public_log,
     },
     attestation_verify::{
-        ReleaseInputs, ReleaseVerdicts, SignedStatement, SummaryFacts, build_verification_summary,
-        policy_uri, verifier_id,
+        ApprovalSource, ReleaseInputs, ReleaseVerdicts, SignedStatement, SummaryFacts,
+        build_verification_summary, policy_uri, verifier_id,
     },
 };
 use ix_trace_rs::implements;
@@ -147,6 +147,7 @@ pub(crate) fn summarize(
         repository: request.signer_repository.clone(),
         workflow_path: request.signer_workflow_path.clone(),
         references: [request.signer_ref.clone()].into(),
+        reference_prefixes: std::collections::BTreeSet::new(),
         issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
         transparency,
     };
@@ -165,7 +166,12 @@ pub(crate) fn summarize(
             .map_err(|_| ReleaseSummaryError::Signing)?,
         verdicts: ReleaseVerdicts {
             release_verified: request.release_status == "released",
-            roles_satisfied: request.role_status == "satisfied",
+            roles_satisfied: matches!(request.role_status.as_str(), "satisfied" | "not_retained"),
+            approval_source: if request.role_status == "not_retained" {
+                ApprovalSource::SignedTag
+            } else {
+                ApprovalSource::PerPrStatements
+            },
         },
     };
     // The three inputs must come from this repository at this tag, not only

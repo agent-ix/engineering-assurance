@@ -41,6 +41,7 @@ async fn verifies_public_good_sigstore_bundle_and_artifact_digest() {
         repository: "agent-ix/engineering-assurance".to_owned(),
         workflow_path: ".github/workflows/ea-106-live.yml".to_owned(),
         references: ["refs/heads/main".to_owned()].into(),
+        reference_prefixes: std::collections::BTreeSet::new(),
         issuer: "https://token.actions.githubusercontent.com".to_owned(),
         transparency: TransparencyRequirement::PublicLog,
     };
@@ -97,6 +98,7 @@ fn verifies_a_real_dsse_bundle_and_refuses_changed_payload_bytes() {
         repository: variable("EA_DSSE_REPOSITORY"),
         workflow_path: variable("EA_DSSE_WORKFLOW_PATH"),
         references: [variable("EA_DSSE_REF")].into(),
+        reference_prefixes: std::collections::BTreeSet::new(),
         issuer: "https://token.actions.githubusercontent.com".to_owned(),
         transparency: TransparencyRequirement::PublicLog,
     };
@@ -163,6 +165,7 @@ fn verifies_a_real_approval_statement_bundle_against_its_commit_object() {
         repository: variable("EA_APPROVAL_SIGNER_REPOSITORY"),
         workflow_path: variable("EA_APPROVAL_SIGNER_WORKFLOW_PATH"),
         references: [variable("EA_APPROVAL_SIGNER_REF")].into(),
+        reference_prefixes: std::collections::BTreeSet::new(),
         issuer: "https://token.actions.githubusercontent.com".to_owned(),
         transparency,
     };

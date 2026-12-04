@@ -333,7 +333,7 @@ fn tc_567_private_repository_uses_private_signing_and_never_the_public_log() {
 
 #[trace("FR-071-AC-5")]
 #[test]
-fn tc_568_none_sink_refuses_for_both_visibility_values_without_calls() {
+fn tc_568_none_sink_is_not_refused_for_either_visibility_value_and_makes_no_calls() {
     for visibility in [Visibility::Public, Visibility::Private] {
         with_sink(
             SinkKind::None,
@@ -349,9 +349,10 @@ fn tc_568_none_sink_refuses_for_both_visibility_values_without_calls() {
                 )
                 .expect("release route result");
                 assert_eq!(
-                    result.error,
-                    Some(ErrorCode::ReleaseAttestationPrivateStoreRequired)
+                    result.status,
+                    engineering_assurance::record_sink::sink::Status::Discarded
                 );
+                assert_eq!(result.error, None);
                 assert!(store.private.borrow().is_empty());
                 assert!(store.public.borrow().is_empty());
                 assert!(signer.calls.borrow().is_empty());

@@ -36,11 +36,12 @@ other member. A request that is not the closed request is a command error.
 ## Behavior
 
 - The command SHALL read the workflow-identity policy from the protected base branch and not from the worktree.
-- The command SHALL trust only an `execution_observer` entry that names the repository itself at the base branch ref.
+- The command SHALL trust only an `execution_observer` entry that names the repository itself, either at the base branch ref or, for a tag-push observation, with a `source_ref_prefix` that the certificate's signer ref starts with ([FR-064](./FR-064-verify-approval-statement-with-workflow-identity-policy.md)).
 - The command SHALL refuse a bundle whose predicate type or predicate version it does not know.
 - The command SHALL refuse a bundle whose subjects differ from the requested subjects.
 - The command SHALL take the commit, run id, run attempt and event from the signing certificate and not from the predicate.
-- The command SHALL refuse a certificate whose source repository, source ref or build configuration is not the listed workflow of the repository on the base branch.
+- The command SHALL refuse a certificate whose source repository, source ref or build configuration is not the listed workflow of the repository at the listed ref.
+- The command SHALL refuse a certificate matched through `source_ref_prefix` whose trigger event is not `push`.
 
 ## Acceptance Criteria
 
@@ -50,6 +51,7 @@ other member. A request that is not the closed request is a command error.
 | FR-092-AC-2 | An unprotected base branch yields `policy_unavailable`; a signer the base branch does not list as `execution_observer` yields `untrusted_signer`; an invalid signature yields `signature_invalid`. | Test |
 | FR-092-AC-3 | An unknown predicate type or version yields `predicate_unsupported`; other subjects yield `subject_mismatch`; a document that is not a signed bundle yields `bundle_invalid` and a missing one `bundle_unreadable`. | Test |
 | FR-092-AC-4 | Certificate claims naming another repository or ref yield `untrusted_signer`; a missing commit or a run URI of another repository yields `run_claims_invalid`. | Test |
+| FR-092-AC-5 | A bundle signed by the listed workflow at a tag ref under a `source_ref_prefix` entry, on a `push` event, yields `verified` with that tag ref; a branch ref, a pull request ref, a tag ref under another prefix and a non-`push` event yield `untrusted_signer`; an entry listing both `ref` and `source_ref_prefix` yields `policy_unavailable`; the base-branch form still verifies. | Test |
 
 ## Dependencies
 

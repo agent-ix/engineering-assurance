@@ -147,6 +147,7 @@ pub(crate) fn blob_signature_with(
         repository: request.repository,
         workflow_path: request.workflow_path,
         references: [request.reference].into(),
+        reference_prefixes: std::collections::BTreeSet::new(),
         issuer: GITHUB_ACTIONS_ISSUER.to_owned(),
         transparency: TransparencyRequirement::PublicLog,
     };

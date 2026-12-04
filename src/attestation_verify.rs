@@ -70,6 +70,8 @@ pub struct ExpectedRelease {
     pub artifacts: Vec<ArtifactSubject>,
     /// RFC 8785 digests of provenance, SBOM and Test Result statement bytes.
     pub input_digests: [String; 3],
+    /// The approval source the summary must record.
+    pub approval_source: ApprovalSource,
 }
 
 /// Result of evaluating the three required conditions for `PASSED`.
@@ -83,13 +85,38 @@ pub struct VerificationConditions {
     pub inputs_verified: bool,
 }
 
+/// Where the approval of a release came from (FR-068).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalSource {
+    /// Only the signed release tag: the baseline tier, where per-pull-request
+    /// approval statements are not retained.
+    SignedTag,
+    /// Retained per-pull-request approval statements that satisfied the roles.
+    PerPrStatements,
+}
+
+impl ApprovalSource {
+    /// The value as the summary spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SignedTag => "signed_tag",
+            Self::PerPrStatements => "per_pr_statements",
+        }
+    }
+}
+
 /// What the release verification and the role evaluation reported.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReleaseVerdicts {
     /// `release-verify` reported `released`.
     pub release_verified: bool,
-    /// The role evaluation was satisfied.
+    /// The role condition held: the roles were satisfied, or the role step
+    /// reported `not_retained` and the signed tag is the approval.
     pub roles_satisfied: bool,
+    /// The source of the approval the summary records.
+    pub approval_source: ApprovalSource,
 }
 
 /// The standard SLSA verification result.
@@ -157,6 +184,9 @@ pub(crate) struct VerificationSummaryPredicate {
     pub(crate) verification_result: String,
     #[serde(rename = "verifiedLevels")]
     pub(crate) verified_levels: Vec<serde_json::Value>,
+    /// Present on a release summary; a receipt summary has none.
+    #[serde(default, rename = "approvalSource")]
+    pub(crate) approval_source: Option<ApprovalSource>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -297,6 +327,10 @@ pub fn build_verification_summary(
         ),
         ("policy", serde_json::json!({"uri": facts.policy_uri})),
         ("inputAttestations", input_attestations.into()),
+        (
+            "approvalSource",
+            serde_json::json!(facts.verdicts.approval_source.as_str()),
+        ),
         (
             "verificationResult",
             serde_json::json!(if passed { "PASSED" } else { "FAILED" }),
@@ -539,6 +573,7 @@ fn validate_summary(
         || predicate.policy.uri != expected.policy_uri
         || predicate.verification_result != "PASSED"
         || !predicate.verified_levels.is_empty()
+        || predicate.approval_source != Some(expected.approval_source)
     {
         return Err(AttestationVerificationError::SummaryInvalid);
     }
@@ -587,6 +622,7 @@ mod tests {
                 sha256: "a".repeat(64),
             }],
             input_digests: ["b".repeat(64), "c".repeat(64), "d".repeat(64)],
+            approval_source: ApprovalSource::PerPrStatements,
         }
     }
 
@@ -612,7 +648,8 @@ mod tests {
                     {"uri":TEST_RESULT_PREDICATE, "digest":{"sha256":input_digests[2]}}
                 ],
                 "verificationResult":"PASSED",
-                "verifiedLevels":[]
+                "verifiedLevels":[],
+                "approvalSource":"per_pr_statements"
             }
         })
     }
@@ -725,6 +762,47 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-068-AC-7")]
+    fn the_summary_records_the_approval_source_and_the_verifier_expects_one() {
+        let expected = expected();
+        let baseline = ReleaseVerdicts {
+            release_verified: true,
+            roles_satisfied: true,
+            approval_source: ApprovalSource::SignedTag,
+        };
+        let summary = summarize(baseline, "PASSED", &"a".repeat(64), "signed")
+            .expect("a not_retained release builds a summary");
+        assert_eq!(summary.predicate["verificationResult"], "PASSED");
+        assert_eq!(summary.predicate["approvalSource"], "signed_tag");
+
+        let mut value = summary_json(&expected.input_digests);
+        value["predicate"]["approvalSource"] = json!("signed_tag");
+        let statement: VerificationSummaryStatement =
+            serde_json::from_value(value).expect("schema remains valid");
+        assert_eq!(
+            validate_summary(&statement.predicate, &expected),
+            Err(AttestationVerificationError::SummaryInvalid)
+        );
+        let tier = ExpectedRelease {
+            approval_source: ApprovalSource::SignedTag,
+            ..expected
+        };
+        assert_eq!(validate_summary(&statement.predicate, &tier), Ok(()));
+
+        let mut missing = summary_json(&tier.input_digests);
+        missing["predicate"]
+            .as_object_mut()
+            .expect("predicate")
+            .remove("approvalSource");
+        let statement: VerificationSummaryStatement =
+            serde_json::from_value(missing).expect("receipt summaries carry no source");
+        assert_eq!(
+            validate_summary(&statement.predicate, &tier),
+            Err(AttestationVerificationError::SummaryInvalid)
+        );
+    }
+
+    #[test]
     #[trace("FR-066-AC-2")]
     fn tc_531_summary_with_a_fifth_input_predicate_is_rejected() {
         let expected = expected();
@@ -825,6 +903,7 @@ mod tests {
                 repository: "fictional/ea".to_owned(),
                 workflow_path: ".github/workflows/attest.yml".to_owned(),
                 references: ["refs/tags/v1".to_owned()].into(),
+                reference_prefixes: std::collections::BTreeSet::new(),
                 issuer: "fictional".to_owned(),
                 transparency: crate::attestation_signing::TransparencyRequirement::PublicLog,
             },
@@ -866,6 +945,7 @@ mod tests {
                         ReleaseVerdicts {
                             release_verified,
                             roles_satisfied,
+                            approval_source: ApprovalSource::PerPrStatements,
                         },
                         test_result,
                         &digest,
@@ -878,6 +958,7 @@ mod tests {
                         if passed { "PASSED" } else { "FAILED" }
                     );
                     assert_eq!(summary.predicate["verifiedLevels"], json!([]));
+                    assert_eq!(summary.predicate["approvalSource"], "per_pr_statements");
                 }
             }
         }
@@ -889,6 +970,7 @@ mod tests {
         let verdicts = ReleaseVerdicts {
             release_verified: true,
             roles_satisfied: true,
+            approval_source: ApprovalSource::PerPrStatements,
         };
         assert_eq!(
             summarize(verdicts, "PASSED", &"f".repeat(64), "signed"),

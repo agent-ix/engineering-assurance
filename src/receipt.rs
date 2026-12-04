@@ -1353,6 +1353,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };
@@ -1390,6 +1391,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };
@@ -1461,6 +1463,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };
@@ -1527,6 +1530,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };
@@ -1553,6 +1557,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };
@@ -1651,6 +1656,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };
@@ -1684,6 +1690,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };
@@ -1722,6 +1729,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };
@@ -1796,6 +1804,7 @@ mod tests {
             repository: FIXTURE_REPOSITORY.to_owned(),
             workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         };

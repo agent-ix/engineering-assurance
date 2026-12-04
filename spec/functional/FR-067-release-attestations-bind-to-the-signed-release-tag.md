@@ -29,7 +29,7 @@ The workflow then evaluates the role policy ([FR-061](./FR-061-role-policy-and-d
 - If the source reports a merged pull request whose merge result is the tagged commit but no statements exist yet, the statement writer has not run: the result is `release_roles_statements_pending`, a retryable result, and nothing is written.
 - If no merged pull request has the tagged commit as its merge result (a direct push, or a rebased commit that is not the tip), the result is `release_roles_no_pull_request`.
 - If the source lookup of the merged pull request fails, the result is `release_roles_source_unavailable`, a retryable result, and nothing is written; a failed lookup is never reported as `release_roles_no_pull_request`.
-- A repository whose resolved sink is `none` never reaches this step: the workflow already failed with `release_attestation_private_store_required` ([FR-071](./FR-071-release-attestations-publish-through-the-sinks.md)), which is checked first.
+- A repository whose resolved sink is `none` retains no approval statement, so this step does not read the pull request or the store. Its result is `role_status=not_retained`, read from the sink configuration on the protected base branch, and the signed release tag is the only approval (the baseline tier). The verification summary records the approval source `signed_tag` for it and `per_pr_statements` for every other repository.
 - Otherwise the statements are verified under [FR-064](./FR-064-verify-approval-statement-with-workflow-identity-policy.md) and evaluated with the function of [FR-061](./FR-061-role-policy-and-distinct-individuals.md); an unsatisfied evaluation, including `approval_role_unstaffed`, writes nothing and reports the evaluation's named result.
 
 The `release-roles` command and the `attestation-verify` command run the same role evaluation; neither accepts a caller's verdict or statements. A private store that nothing was ever written to retains no statement, so it yields `release_roles_statements_pending`.
@@ -42,6 +42,7 @@ The verification summary names the tag in its resource and the release commit as
 - The release attestation workflow SHALL read the allowed-signers file from the protected base branch.
 - The release attestation workflow SHALL write nothing when `release-verify` reports a status other than `released`.
 - The release attestation workflow SHALL select the statements whose `merged_commit` equals the commit the tag peels to.
+- The release attestation workflow SHALL report `not_retained` and write no failure for a repository whose resolved sink is `none`, without reading the pull request or the private store.
 - The release attestation workflow SHALL evaluate the role policy over those statements with the evaluation function of FR-061.
 - The release attestation workflow SHALL write nothing and report `release_roles_statements_pending` when the source reports a merged pull request for the tagged commit and no statement exists.
 - The release attestation workflow SHALL write nothing and report `release_roles_no_pull_request` when no merged pull request has the tagged commit as its merge result.
@@ -64,6 +65,7 @@ The verification summary names the tag in its resource and the release commit as
 | FR-067-AC-7 | A source lookup that fails yields `release_roles_source_unavailable`, not `release_roles_no_pull_request`; after the source recovers the same run proceeds. | Test |
 | FR-067-AC-8 | A tag pointing at the release pull request's head commit instead of the merged commit finds no statements and yields `release_roles_no_pull_request`; a release pull request merged by a merge commit yields `not_released` with `release_commit_not_child_of_baseline` and no statement; a rebase merge whose tip is the release commit and a squash merge each attest. | Test |
 | FR-067-AC-9 | A fixture tag moved to another commit after attestation makes the verification of the set fail, and a satisfied role evaluation with no signed tag yields no statement. | Test |
+| FR-067-AC-11 | For a repository on sink `none`, `release-roles` reports `not_retained` without a pull request lookup or a store read, and the role step passes `not_retained` on; for a repository on any other sink with no private store token it still fails with `release_roles_source_unavailable`. | Test |
 | FR-067-AC-10 | Static inspection shows no code path of the release module reads an approval statement and that the role step is in the attestation workflow code (FR-065-AC-5). | Inspection |
 
 ## Dependencies

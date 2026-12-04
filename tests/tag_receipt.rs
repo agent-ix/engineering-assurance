@@ -125,6 +125,7 @@ fn signers() -> Vec<(WorkflowIdentityPolicy, SourceWorkflowPolicy)> {
             repository: "fictional/engineering-assurance".to_owned(),
             workflow_path: ".github/workflows/tag-receipt.yml".to_owned(),
             references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: std::collections::BTreeSet::new(),
             issuer: "issuer.example".to_owned(),
             transparency: TransparencyRequirement::PublicLog,
         },

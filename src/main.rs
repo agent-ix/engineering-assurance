@@ -30,6 +30,7 @@ mod producer_execute_host;
 mod producer_identity;
 mod proof_checkpoint_host;
 mod receipt_host;
+mod release_command_host;
 mod release_decision_host;
 mod release_evidence_host;
 mod release_history_host;
@@ -38,6 +39,7 @@ mod release_input_host;
 #[cfg(test)]
 mod release_outcome_tests;
 mod release_roles_host;
+mod release_setup_host;
 mod release_summary_host;
 mod request_schemas;
 mod scope_footprint_host;
@@ -87,6 +89,8 @@ const FEATURE_RISK_RATING_CAPABILITY: &str = "feature-risk-rating";
 const RATING_ACCEPTANCE_CAPABILITY: &str = "rating-acceptance";
 const RELEASE_VERIFY_CAPABILITY: &str = "release-verify";
 const RELEASE_EVIDENCE_VERIFY_CAPABILITY: &str = "release-evidence-verify";
+const RELEASE_CAPABILITY: &str = "release";
+const RELEASE_SETUP_CAPABILITY: &str = "release-setup";
 const RELEASE_ROLES_CAPABILITY: &str = "release-roles";
 const RELEASE_SUMMARY_CAPABILITY: &str = "release-summary";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
@@ -415,9 +419,11 @@ fn rating_acceptance_command() -> Command {
         )
 }
 
-/// The release verification commands and the observation verifier.
-fn release_commands() -> [Command; 7] {
+/// The release commands, the release verification commands and the observation verifier.
+fn release_commands() -> [Command; 9] {
     [
+        release_setup_command(),
+        release_cut_command(),
         release_verify_command(),
         release_evidence_verify_command(),
         release_roles_command(),
@@ -432,6 +438,93 @@ fn release_commands() -> [Command; 7] {
             "Verify a file a GitHub Actions workflow signed",
         ),
     ]
+}
+
+fn release_setup_command() -> Command {
+    Command::new(RELEASE_SETUP_CAPABILITY)
+        .about("Make or reuse a release signing key, list it for the maintainer and set git to sign with it")
+        .arg(
+            Arg::new("key-type")
+                .long("key-type")
+                .value_name("TYPE")
+                .default_value("ed25519-sk")
+                .help("Key type passed unchanged to ssh-keygen -t"),
+        )
+        .arg(
+            Arg::new("key")
+                .long("key")
+                .value_name("PATH")
+                .value_parser(clap::value_parser!(PathBuf))
+                .default_value("~/.ssh/release")
+                .help("The private key file"),
+        )
+        .arg(
+            Arg::new("principal")
+                .long("principal")
+                .value_name("EMAIL")
+                .help("The identity listed for the key; defaults to git user.email"),
+        )
+        .arg(
+            Arg::new("reuse")
+                .long("reuse")
+                .action(clap::ArgAction::SetTrue)
+                .help("Use the existing key instead of making one"),
+        )
+}
+
+fn release_cut_command() -> Command {
+    Command::new(RELEASE_CAPABILITY)
+        .about("Cut a signed, verified release tag from a committed Baseline and push it")
+        .arg(Arg::new("tag").value_name("TAG").required(true))
+        .arg(
+            Arg::new("baseline")
+                .long("baseline")
+                .value_name("PATH")
+                .required(true)
+                .help("Repository-relative path of the committed Baseline document"),
+        )
+        .arg(
+            Arg::new("decision-owner")
+                .long("decision-owner")
+                .value_name("PRINCIPAL")
+                .help("The person who decides and signs; defaults to git user.email"),
+        )
+        .arg(
+            Arg::new("snapshot")
+                .long("snapshot")
+                .value_name("FILE")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("The release evidence snapshot to commit"),
+        )
+        .arg(
+            Arg::new("push")
+                .long("push")
+                .action(clap::ArgAction::SetTrue)
+                .conflicts_with("no-push")
+                .help("Push the verified tag to origin (the default)"),
+        )
+        .arg(
+            Arg::new("no-push")
+                .long("no-push")
+                .action(clap::ArgAction::SetTrue)
+                .help("Stop after local verification"),
+        )
+        .arg(
+            Arg::new("ix-flow")
+                .long("ix-flow")
+                .value_name("PROGRAM")
+                .default_value("ix-flow")
+                .help("The ix-flow executable of the release-decision workflow"),
+        )
+        .arg(
+            Arg::new("skill-root")
+                .long("skill-root")
+                .value_name("DIR")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help(
+                    "The installed assurance-onboarding skill; defaults to the one under IX_HOME",
+                ),
+        )
 }
 
 fn release_verify_command() -> Command {
@@ -638,6 +731,8 @@ fn main() -> ExitCode {
         Some((APPROVAL_TAG_CAPABILITY, arguments)) => run_approval_tag(arguments),
         Some((APPROVAL_GATE_CAPABILITY, arguments)) => run_approval_gate(arguments),
         Some((APPROVAL_TRAIL_CAPABILITY, arguments)) => run_approval_trail(arguments),
+        Some((RELEASE_SETUP_CAPABILITY, arguments)) => run_release_setup(arguments),
+        Some((RELEASE_CAPABILITY, arguments)) => run_release(arguments),
         Some((RELEASE_VERIFY_CAPABILITY, arguments)) => run_release_verify(arguments),
         Some((RELEASE_EVIDENCE_VERIFY_CAPABILITY, arguments)) => {
             run_release_evidence_verify(arguments)
@@ -1318,6 +1413,67 @@ fn run_approval_gate(arguments: &ArgMatches) -> ExitCode {
             approval_gate_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
         },
     )
+}
+
+fn run_release_setup(arguments: &ArgMatches) -> ExitCode {
+    let options = release_setup_host::Options {
+        key_type: arguments
+            .get_one::<String>("key-type")
+            .cloned()
+            .unwrap_or_default(),
+        key: arguments
+            .get_one::<PathBuf>("key")
+            .cloned()
+            .unwrap_or_default(),
+        principal: arguments.get_one::<String>("principal").cloned(),
+        reuse: arguments.get_flag("reuse"),
+    };
+    emit_line(
+        RELEASE_SETUP_CAPABILITY,
+        release_setup_host::execute(&options).map_err(|error| (error.code(), error.to_string())),
+    )
+}
+
+fn run_release(arguments: &ArgMatches) -> ExitCode {
+    let options = release_command_host::Options {
+        tag: arguments
+            .get_one::<String>("tag")
+            .cloned()
+            .unwrap_or_default(),
+        baseline: arguments
+            .get_one::<String>("baseline")
+            .cloned()
+            .unwrap_or_default(),
+        decision_owner: arguments.get_one::<String>("decision-owner").cloned(),
+        snapshot: arguments.get_one::<PathBuf>("snapshot").cloned(),
+        push: !arguments.get_flag("no-push"),
+        ix_flow: arguments
+            .get_one::<String>("ix-flow")
+            .cloned()
+            .unwrap_or_default(),
+        skill_root: arguments.get_one::<PathBuf>("skill-root").cloned(),
+    };
+    emit_line(
+        RELEASE_CAPABILITY,
+        release_command_host::execute(&options).map_err(|error| (error.code(), error.to_string())),
+    )
+}
+
+/// Write one result line, or the machine error of a refusal.
+fn emit_line(
+    capability: &'static str,
+    result: Result<Vec<u8>, (&'static str, String)>,
+) -> ExitCode {
+    match result {
+        Ok(line) => match ix_cli_kit::streams::write_primary_stdout(&line) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("failed to write {capability} output: {error}");
+                ExitCode::from(2)
+            }
+        },
+        Err((code, message)) => emit_error(capability, code, &message),
+    }
 }
 
 fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
