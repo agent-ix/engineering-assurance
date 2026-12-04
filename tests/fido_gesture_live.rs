@@ -43,18 +43,68 @@ fn key_from(variable: &str) -> PathBuf {
     path
 }
 
-/// Fails early unless `script` is util-linux's, which has `--return` and
-/// `--command`.
-fn require_util_linux_script() {
+/// The pseudo-terminal wrapper `script` offers on this host.
+enum Script {
+    /// util-linux: `script -q -e -c '<command line>' /dev/null`.
+    UtilLinux,
+    /// BSD (macOS): `script -q /dev/null <command> <args>...`; the child's exit
+    /// status is `script`'s.
+    Bsd,
+}
+
+/// Finds the usable `script`, or fails early with "not executed" when neither
+/// util-linux's (`--return`, `--command`) nor the macOS system one is present.
+fn require_script() -> Script {
     let help = Command::new("/usr/bin/script")
         .arg("--help")
         .output()
-        .expect("not executed: /usr/bin/script missing; this lane needs Linux util-linux `script`");
+        .expect("not executed: /usr/bin/script missing; this lane needs util-linux `script` (Linux) or the system `script` (macOS)");
     let text = String::from_utf8_lossy(&help.stdout);
-    assert!(
-        text.contains("--return") && text.contains("--command"),
-        "not executed: `script` lacks -e/-c; this lane needs Linux util-linux `script`"
-    );
+    if text.contains("--return") && text.contains("--command") {
+        return Script::UtilLinux;
+    }
+    bsd_script()
+}
+
+/// The macOS system `script`.
+#[cfg(target_os = "macos")]
+fn bsd_script() -> Script {
+    Script::Bsd
+}
+
+/// No usable `script` off macOS: a loud "not executed", never a pass.
+#[cfg(not(target_os = "macos"))]
+fn bsd_script() -> Script {
+    panic!(
+        "not executed: `script` lacks -e/-c; this lane needs util-linux `script` (Linux) or the system `script` (macOS)"
+    )
+}
+
+/// The `script` invocation that runs `exe --exact name ...` under a
+/// pseudo-terminal.
+fn pty_command(script: &Script, exe: &Path, name: &str) -> Command {
+    const FLAGS: [&str; 3] = ["--include-ignored", "--nocapture", "--test-threads=1"];
+    let mut command = Command::new("/usr/bin/script");
+    match script {
+        Script::UtilLinux => {
+            command
+                .args(["-q", "-e", "-c"])
+                .arg(format!(
+                    "'{}' --exact {name} {}",
+                    exe.display(),
+                    FLAGS.join(" ")
+                ))
+                .arg("/dev/null");
+        }
+        Script::Bsd => {
+            command
+                .args(["-q", "/dev/null"])
+                .arg(exe)
+                .args(["--exact", name])
+                .args(FLAGS);
+        }
+    }
+    command
 }
 
 /// Runs `scenario` on the key named by `variable`: directly when this process
@@ -69,27 +119,25 @@ fn on_live_key(variable: &str, scenario: fn(&Path)) {
         fs::write(sentinel, "ok").expect("sentinel");
         return;
     }
-    require_util_linux_script();
+    let script = require_script();
     let name = std::thread::current()
         .name()
         .expect("libtest names the test thread")
         .to_owned();
     let work = tempfile::tempdir().expect("sentinel dir");
     let sentinel = work.path().join("done");
-    let status = Command::new("/usr/bin/script")
-        .args(["-q", "-e", "-c"])
-        .arg(format!(
-            "'{}' --exact {name} --include-ignored --nocapture --test-threads=1",
-            std::env::current_exe().expect("test binary").display()
-        ))
-        .arg("/dev/null")
-        .env(CHILD_MARKER, &sentinel)
-        .env("SHELL", "/bin/sh")
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .expect("script must start");
+    let status = pty_command(
+        &script,
+        &std::env::current_exe().expect("test binary"),
+        &name,
+    )
+    .env(CHILD_MARKER, &sentinel)
+    .env("SHELL", "/bin/sh")
+    .stdin(Stdio::inherit())
+    .stdout(Stdio::inherit())
+    .stderr(Stdio::inherit())
+    .status()
+    .expect("script must start");
     assert!(status.success(), "{name} failed on {variable}: {status}");
     assert!(sentinel.exists(), "{name} ran no scenario on {variable}");
 }
@@ -308,14 +356,14 @@ fn approval_with_a_touched_key_is_approved_and_evidenced(key: &Path) {
 }
 
 #[test]
-#[ignore = "needs a FIDO security key and Linux util-linux script; run make fido-integration"]
+#[ignore = "needs a FIDO security key and util-linux (Linux) or system (macOS) script; run make fido-integration"]
 #[trace("FR-084-AC-8")]
 fn a_touched_fido_key_reports_device_touch() {
     on_live_key(PLAIN_KEY, touched_key_reports_device_touch);
 }
 
 #[test]
-#[ignore = "needs a FIDO security key and Linux util-linux script; run make fido-integration"]
+#[ignore = "needs a FIDO security key and util-linux (Linux) or system (macOS) script; run make fido-integration"]
 #[trace("FR-084-AC-8")]
 fn a_verify_required_fido_key_with_its_pin_reports_device_touch_and_pin() {
     on_live_key(
@@ -325,14 +373,14 @@ fn a_verify_required_fido_key_with_its_pin_reports_device_touch_and_pin() {
 }
 
 #[test]
-#[ignore = "needs a FIDO security key and Linux util-linux script; run make fido-integration"]
+#[ignore = "needs a FIDO security key and util-linux (Linux) or system (macOS) script; run make fido-integration"]
 #[trace("FR-084-AC-8")]
 fn a_no_touch_required_fido_key_reports_none() {
     on_live_key(NO_TOUCH_KEY, no_touch_required_key_reports_none);
 }
 
 #[test]
-#[ignore = "needs a FIDO security key and Linux util-linux script; run make fido-integration"]
+#[ignore = "needs a FIDO security key and util-linux (Linux) or system (macOS) script; run make fido-integration"]
 #[trace("FR-086-AC-7")]
 fn an_approval_tag_signed_with_a_touched_fido_key_is_evidenced_as_device_touch() {
     on_live_key(
