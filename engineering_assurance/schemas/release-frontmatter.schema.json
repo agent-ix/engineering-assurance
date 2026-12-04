@@ -32,7 +32,8 @@
       "type": "string",
       "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
       "description": "Full lowercase hexadecimal hash of the baseline commit, the single parent of the release commit."
-    },    "snapshot_path": {
+    },
+    "snapshot_path": {
       "type": "string",
       "pattern": "^(?:[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.\\.[^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]+)(?:/(?:[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.\\.[^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]+))*$",
       "description": "Repository-relative path of the release evidence snapshot, with the path rules of a repository file. It must differ from the release record's own path; that comparison is made at verification, which knows the record path."

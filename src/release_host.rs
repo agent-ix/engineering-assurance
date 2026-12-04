@@ -307,6 +307,7 @@ impl<'a> ResultLine<'a> {
 }
 
 /// Runs one request document and returns the result line.
+#[implements("FR-047-AC-18")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseVerifyError> {
     let producer = ProducerIdentity::sample().ok_or(ReleaseVerifyError::ResultEncoding)?;
     let value: Value = serde_json::from_slice(bytes).map_err(|_| ReleaseVerifyError::Unreadable)?;

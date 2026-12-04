@@ -26,6 +26,7 @@ use engineering_assurance::{
         WorkflowSnapshot,
     },
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -236,6 +237,7 @@ fn invalid(detail: impl Into<String>) -> ReleaseDecisionError {
     }
 }
 
+#[implements("FR-048-AC-21")]
 fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
     if request.protocol != REQUEST_PROTOCOL {
         return Err(invalid(format!(
@@ -391,6 +393,7 @@ fn present(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisi
     })
 }
 
+#[implements("FR-048-AC-21")]
 fn gather(request: &Request) -> Result<Value, ReleaseDecisionError> {
     let repository = Path::new(&request.repository);
     let baseline_commit = commit_of(repository, &request.baseline_commit)
