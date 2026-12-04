@@ -30,19 +30,19 @@ needs a PIN set for the `verify-required` key.
    asks for the PIN.
 
    ```sh
-   mkdir -p ~/fido-test
-   ssh-keygen -t ed25519-sk -N '' -f ~/fido-test/plain
-   ssh-keygen -t ed25519-sk -O verify-required -N '' -f ~/fido-test/verify-required
-   ssh-keygen -t ed25519-sk -O no-touch-required -N '' -f ~/fido-test/no-touch
+   mkdir -p "$HOME/fido-test"
+   ssh-keygen -t ed25519-sk -N '' -f "$HOME/fido-test/plain"
+   ssh-keygen -t ed25519-sk -O verify-required -N '' -f "$HOME/fido-test/verify-required"
+   ssh-keygen -t ed25519-sk -O no-touch-required -N '' -f "$HOME/fido-test/no-touch"
    ```
 
 2. Run the tests from the repository root. Touch the key when it blinks and
    enter the PIN when asked:
 
    ```sh
-   EA_FIDO_KEY=~/fido-test/plain \
-   EA_FIDO_VERIFY_REQUIRED_KEY=~/fido-test/verify-required \
-   EA_FIDO_NO_TOUCH_KEY=~/fido-test/no-touch \
+   EA_FIDO_KEY="$HOME/fido-test/plain" \
+   EA_FIDO_VERIFY_REQUIRED_KEY="$HOME/fido-test/verify-required" \
+   EA_FIDO_NO_TOUCH_KEY="$HOME/fido-test/no-touch" \
    make fido-integration
    ```
 
