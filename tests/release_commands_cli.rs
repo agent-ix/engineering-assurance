@@ -386,6 +386,12 @@ fn release_pushes_only_the_verified_tag() {
         &repo,
         &["remote", "add", "origin", &remote.display().to_string()],
     );
+    // The person's own configuration must not widen the push.
+    git(&repo, &["config", "push.followTags", "true"]);
+    git(
+        &repo,
+        &["tag", "-a", "older", "-m", "an unpushed annotated tag"],
+    );
 
     let output = release(&fixture, &[]);
     assert!(output.status.success(), "{output:?}");
