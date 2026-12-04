@@ -17,8 +17,11 @@ a "not executed" message ("not executed: <variable> unset" or
 
 ## Before you start
 
-The tests run on Linux only: they need util-linux `script` with `-e` and `-c`
-and fail early when it lacks them.
+The tests run on Linux, with util-linux `script`, and on macOS, with the
+system `script`. They fail early with "not executed" when neither is
+available. On macOS put an OpenSSH with FIDO support first on `PATH` (for
+example Homebrew `openssh`), because Apple's `ssh-keygen` cannot create or use
+`-sk` keys.
 
 You need a FIDO2 security key such as a YubiKey, OpenSSH 8.2 or later, a
 terminal you can type a PIN into, and a checkout of this repository. The key
