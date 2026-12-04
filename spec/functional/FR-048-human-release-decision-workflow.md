@@ -89,9 +89,9 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 - With the `release` choice: the `meaning`, the text of the `Signed-off-meaning:` trailer, which the owner states
   because the tag has no default meaning ([FR-037](./FR-037-signer-mapping-and-signed-off-meaning.md)), and the
   accepted anomaly ids.
-- The anomaly report file at presentation, required, a regular file of at most 64 MiB (67108864 bytes). A `present` request without it is refused as
+- The anomaly report file at presentation, required, a regular file of at most 8 MiB (8388608 bytes). A `present` request without it is refused as
   `release_decision_request_invalid`, so a release is never decided with the anomaly report "not provided".
-- Optional files, each a regular file of at most 64 MiB (67108864 bytes): evidence status, SOUP report, risk summary, overall
+- Optional files, each a regular file of at most 8 MiB (8388608 bytes): evidence status, SOUP report, risk summary, overall
   residual-risk evaluation, risk management review, and the snapshot
   file Quoin wrote for the owner to commit ([FR-051](./FR-051-release-evidence-snapshot-placement.md)). The
   workflow reads these members: per criterion `id` and `evidence_status` (`requirements[].criteria[]`), per SOUP report
@@ -101,7 +101,7 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 ## Outputs
 
 - The review presentation above, retained with the run. Its size as the workflow engine prints it (indented, at the depth it has in an
-  answer) is bounded (16 MiB) so that the run stays readable by every later command.
+  answer) is bounded (8 MiB, the same bound as every supplied input, so that an ix-flow answer carrying it stays within the host read) so that the run stays readable by every later command.
 - On `release`: the Release document (decision owner, baseline commit,
   `snapshot_path` and accepted anomaly ids), the repository-relative `record_path` the owner is to
   commit it at, and the tag message text (subject paragraph, `Approved-Record-Id`,
@@ -154,7 +154,8 @@ scheduled, or agent-made release choice; signing; pushing the tag.
   `released` SHALL NOT open for a run that has no stored release outcome, whether the run is driven by the workflow
   command or by the generic workflow host.
 - A refused `release` choice SHALL change no state, and the outcome SHALL be stored only while the gate is unacknowledged.
-- If a supplied input file is not a regular file, is larger than 64 MiB (67108864 bytes), or would make the printed presentation larger
+- The `release` command SHALL apply the same bound to its `--snapshot` file and to the anomaly report it collects, and SHALL refuse a `--snapshot` file that is not a regular file or is larger than 8 MiB with `release_input_unreadable`.
+- If a supplied input file is not a regular file, is larger than 8 MiB (8388608 bytes), or would make the printed presentation larger
   than its bound, then the workflow SHALL refuse with `release_input_unreadable` naming the file, or with
   `release_presentation_too_large`, before it changes the run.
 - If `snapshot_path` exists at the baseline commit, then the workflow SHALL refuse the `release` choice with
@@ -187,7 +188,7 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 | FR-048-AC-12 | A supplied snapshot file is presented verbatim and unparsed with its `snapshot_path`, and an unsupplied one is shown "not provided". | Test |
 | FR-048-AC-13 | A repeated `release` choice returns the Release document, `record_path` and tag message retained when the choice was acknowledged, and a repeat whose `meaning` or accepted anomaly ids differ is refused with `release_decision_changed` and changes no state. | Test |
 | FR-048-AC-14 | Neither the workflow command nor the generic workflow host takes a run with no retained presentation past `evidence_ready` or to `released`, and the Rust and JavaScript invariant evaluators agree on the presentation invariant. | Test |
-| FR-048-AC-15 | A `decide` on a run id that does not exist creates no run; a supplied file that is a FIFO, not UTF-8 or over 64 MiB is refused naming the file, a file just over 1 MiB is accepted; a presentation over its printed bound, by escaping or by nesting, is refused before the run changes, and one just under it stays decidable. | Test |
+| FR-048-AC-15 | A `decide` on a run id that does not exist creates no run; a supplied file that is a FIFO, not UTF-8 or over 8 MiB is refused naming the file, a file just over 1 MiB is accepted; a presentation over its printed bound, by escaping or by nesting, is refused before the run changes, and one just under it stays decidable. | Test |
 | FR-048-AC-16 | A `release` choice is refused, writing no Release document, when `record_path` exists at the baseline commit (`record_path_present_at_baseline`); `reject` stays available. | Test |
 | FR-048-AC-17 | A non-empty `unreadable` list of the supplied anomaly report is shown, a `release` that does not name each entry's `path` as accepted is refused, and each supplied Quoin document is presented verbatim. | Test |
 | FR-048-AC-18 | A supplied risk summary, overall evaluation and risk management review are presented verbatim with their sources and an unsupplied one is shown "not provided". | Test |

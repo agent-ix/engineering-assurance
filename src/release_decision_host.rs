@@ -38,14 +38,21 @@ const REQUEST_PROTOCOL: &str = "engineering-assurance.release-decision-request/v
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-decision-result/v1";
 const WORKFLOW: &str = "release-decision";
 const WORKFLOW_VERSION: &str = "0.1.0";
-const PRESENTATION_LIMIT: usize = 16 * 1024 * 1024;
+/// The one bound on every supplied input file and on the printed presentation.
+pub(crate) const INPUT_LIMIT_BYTES: u64 = 8 * 1024 * 1024;
+const PRESENTATION_LIMIT: usize = INPUT_LIMIT_BYTES as usize;
+/// The room an ix-flow answer needs beyond the presentation it carries.
+const ANSWER_HEADROOM_BYTES: usize = 64 * 1024;
+const _: () = assert!(
+    PRESENTATION_LIMIT + ANSWER_HEADROOM_BYTES <= crate::workflow_host::MAX_HOST_OUTPUT_BYTES
+);
 const NOT_PROVIDED: &str = "not provided";
 /// The frontmatter `type` of the overall residual-risk evaluation and of the
 /// risk management review, as `spec-objects-safety` declares them.
 const OVERALL_EVALUATION_TYPE: &str = "overall_residual_risk_evaluation";
 const REVIEW_TYPE: &str = "risk_management_review";
 /// The largest supplied file read.
-const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_INPUT_BYTES: u64 = INPUT_LIMIT_BYTES;
 /// The largest presentation as ix-flow prints it. ix-flow pretty-prints its
 /// answers, and every answer carries the run's items (and the add-item event)
 /// at some depth, while the host reads at most 16 MiB of an answer. A larger

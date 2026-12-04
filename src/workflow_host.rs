@@ -22,7 +22,7 @@ use thiserror::Error;
 use crate::process_host::{self, ProcessError, ProcessLimits};
 
 const HOST_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_HOST_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_HOST_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 struct HostLimits {

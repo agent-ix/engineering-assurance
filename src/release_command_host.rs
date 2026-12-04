@@ -30,10 +30,9 @@ const RESULT_PROTOCOL: &str = "engineering-assurance.release-result/v1";
 const DECISION_REQUEST_PROTOCOL: &str = "engineering-assurance.release-decision-request/v1";
 const VERIFY_REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
 const MEANING: &str = "approved for release";
-const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 const MAX_TAG_BYTES: usize = 100;
 /// The most bytes of the anomaly report kept, as the decision workflow's input limit.
-const MAX_ANOMALY_REPORT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_ANOMALY_REPORT_BYTES: usize = release_decision_host::INPUT_LIMIT_BYTES as usize;
 const ANOMALY_REPORT_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) struct Options {
@@ -66,6 +65,8 @@ pub(crate) enum ReleaseError {
         "no release name: pass --name or set an origin remote whose URL ends in the repository name"
     )]
     NameUnknown,
+    #[error("a supplied input cannot be read: {0}")]
+    InputUnreadable(String),
     #[error("the anomaly report cannot be read: {0}")]
     AnomalyReportUnreadable(String),
     #[error("the tag {0} already exists locally or on origin")]
@@ -108,6 +109,7 @@ impl ReleaseError {
             Self::RepositoryShallow => "release_repository_shallow",
             Self::WorkingTreeDirty => "release_working_tree_dirty",
             Self::NameUnknown => "release_name_unknown",
+            Self::InputUnreadable(_) => "release_input_unreadable",
             Self::AnomalyReportUnreadable(_) => "release_input_unreadable",
             Self::TagExists(_) => "release_tag_exists",
             Self::RemoteUnavailable => "release_remote_unavailable",
@@ -430,9 +432,14 @@ fn lists(line: &str, owner: &str, (key_type, body): &(String, String)) -> bool {
 
 fn snapshot_bytes(options: &Options, baseline_commit: &str) -> Result<Vec<u8>, ReleaseError> {
     if let Some(path) = &options.snapshot {
-        let metadata = fs::metadata(path).map_err(|_| ReleaseError::Io)?;
-        if !metadata.is_file() || metadata.len() > MAX_SNAPSHOT_BYTES {
-            return Err(ReleaseError::Io);
+        let unreadable =
+            |detail: &str| ReleaseError::InputUnreadable(format!("{}: {detail}", path.display()));
+        let metadata = fs::metadata(path).map_err(|error| unreadable(&error.to_string()))?;
+        if !metadata.is_file() {
+            return Err(unreadable("the path is not a regular file"));
+        }
+        if metadata.len() > release_decision_host::INPUT_LIMIT_BYTES {
+            return Err(unreadable("the file exceeds the input limit"));
         }
         return fs::read(path).map_err(|_| ReleaseError::Io);
     }
