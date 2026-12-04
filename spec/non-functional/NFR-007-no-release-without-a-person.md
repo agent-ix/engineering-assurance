@@ -23,7 +23,7 @@ named decision owner.
 ## Scope
 
 - Applies to: `release-verify`, the `release-decision` workflow, and the
-  Baseline and Release archetypes.
+  Release archetype.
 
 ## Rationale
 
@@ -49,7 +49,7 @@ has every criterion `bound`, and a source inspection checks the second count.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| NFR-007-AC-1 | Across every generated combination of approval status, owner match, Baseline state and release commit facts, `released` is returned for exactly the combination with an approved status, the decision owner as approver, a resolved complete Baseline, the required record and snapshot changes, and no snapshot at the Baseline. | Test |
+| NFR-007-AC-1 | Across every generated combination of approval status, owner match and release commit facts, `released` is returned for exactly the combination with an approved status, the decision owner as approver, a release commit whose single parent is the baseline commit, the required record and snapshot changes, and no snapshot at the baseline commit. | Test |
 | NFR-007-AC-2 | Source inspection finds zero code paths in the release module and release-decision workflow that create, sign or push a tag or choose `release`. | Inspection |
 
 ## Dependencies

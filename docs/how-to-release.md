@@ -1,23 +1,27 @@
 ---
 type: how-to
-title: Release a baseline
+title: Release
 description: Present a release to its decision owner, sign the release tag and verify it.
 ---
 
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Agent-IX -->
 
-# Release a baseline
+# Release
 
-Take a committed Baseline from presentation to a verified, signed release tag.
+Take the committed `HEAD` from presentation to a verified, signed release tag.
 
 ## Before you start
 
-You need Engineering Assurance, `ix-flow`, `jq`, Git, an SSH signing key at
-`$HOME/.ssh/release` and the `assurance-onboarding` skill from the installed
+You need Engineering Assurance, Quoin, `ix-flow`, `jq`, Git, an SSH signing key
+at `$HOME/.ssh/release` and the `assurance-onboarding` skill from the installed
 `engineering-assurance` module (`quoin module ensure-defaults` installs it under
 `$HOME/.ix`; change `skill_root` below if you set `IX_HOME`). Run each command
 from the root of your Git repository.
+
+The release is the commit you tag: its single parent is the baseline commit, and
+the release commit adds only the release record and the evidence snapshot. No
+document lists the items of a release; the commit fixes every byte.
 
 The snapshot file in this example is a stand-in. Use the output of
 `quoin release snapshot` instead if you also want Quoin's `release-record`
@@ -37,18 +41,36 @@ engineering-assurance release-setup
 ```
 
 Commit the changed `allowed_signers` through a pull request. For each release,
-with the Baseline committed at `HEAD` and a clean working tree:
+with the release content committed at `HEAD`, a full clone and a clean working
+tree:
 
 ```sh
-engineering-assurance release v1.0.0 --baseline spec/baselines/BL-001.md
+engineering-assurance release v1.0.0
 ```
 
-The command presents and decides the release for you as the decision owner
-(`user.email`, or `--decision-owner`), builds the release commit on top of the
-Baseline commit without moving your branch, signs the tag (one key touch),
-checks it with `release-verify` and pushes only the tag. `--no-push` stops after
-the local check. A repository whose record sink is `none` and whose only CI is
-the tag attestation needs nothing else: the signed tag is the approval.
+The command runs `quoin anomaly report --json` at `HEAD`, presents the report to
+you as the decision owner (`user.email`, or `--decision-owner`), builds the
+release commit on top of `HEAD` without moving your branch, signs the tag (one
+key touch), checks it with `release-verify` and pushes only the tag. `--no-push`
+stops after the local check. A repository whose record sink is `none` and whose
+only CI is the tag attestation needs nothing else: the signed tag is the
+approval.
+
+The report lists every anomaly Quoin carries: not closed, closed as `wont-fix`,
+or unassessed in any status. The command refuses until you name each one with
+`--accept-anomaly <id>`, and each document Quoin could not read with
+`--accept-anomaly <path>`. Accepting is your act; the command never infers it:
+
+```sh
+engineering-assurance release v1.0.0 \
+  --accept-anomaly AN-001 --accept-anomaly spec/anomalies/AN-003.md
+```
+
+The release name is the last segment of the `origin` URL (`git remote get-url
+origin`, without a trailing `/` or `.git`). Pass `--name` when there is no
+origin or you want another name. `--quoin` names the Quoin executable.
+`--evidence-status` and `--soup-report` take the matching Quoin files; without
+them the decision shows "not provided".
 
 `--key-type` goes to `ssh-keygen` unchanged, so `release-setup --key-type
 ed25519 --key <path>` makes a software key for a machine without a security key.
@@ -57,38 +79,21 @@ ed25519 --key <path>` makes a software key for a machine without a security key.
 
 The steps below do the same work with the individual commands.
 
-## Steps
+1. Commit the content to release. The commit you present is the baseline commit.
 
-1. Commit a Baseline and the items it lists. Save this as
-   `spec/baselines/BL-001.md`:
-
-   ```markdown
-   ---
-   id: BL-001
-   title: Example baseline
-   type: Baseline
-   name: example-service
-   items:
-     - path: spec/functional/FR-001.md
-       kind: spec_artifact
-   ---
-
-   # Example baseline
-
-   ## Purpose
-
-   The configuration items of the example release.
-
-   ## Items
-
-   `spec/functional/FR-001.md` is the requirement this release implements.
-   ```
-
-2. Prepare the inputs and the present request:
+2. Capture the anomaly report. Quoin exits 1 when it could not read an anomaly
+   document and still writes the report, so keep the file whatever the exit
+   status:
 
    ```sh
    mkdir -p build "$HOME/release-state"
-   echo '{"anomalies": []}' > build/anomalies.json
+   quoin anomaly report --json > build/anomalies.json || true
+   test -s build/anomalies.json
+   ```
+
+3. Prepare the snapshot and the present request:
+
+   ```sh
    echo '{"note": "release snapshot"}' > build/release-snapshot.json
    cat > build/present.json <<EOF
    {
@@ -100,7 +105,7 @@ The steps below do the same work with the individual commands.
      "run_id": "rel-1",
      "decision_owner": "alice@example.test",
      "repository": "$PWD",
-     "baseline_path": "spec/baselines/BL-001.md",
+     "name": "example-service",
      "baseline_commit": "$(git rev-parse HEAD)",
      "snapshot_path": "release/snapshot.json",
      "release_id": "REL-1",
@@ -113,22 +118,23 @@ The steps below do the same work with the individual commands.
    ```
 
    The result has `"kind": "presentation"` and the run waits in
-   `decision_ready`. `evidence_status`, `soup_report` and the risk inputs are
-   optional.
+   `decision_ready`. `anomalies` is required. `evidence_status`, `soup_report`
+   and the risk inputs are optional.
 
-3. Record the decision owner's choice. Name each unresolved anomaly in
-   `accepted_anomalies`.
+4. Record the decision owner's choice. Name every anomaly the report lists and
+   every unreadable path in `accepted_anomalies`:
 
    ```sh
    jq 'del(.release_id, .record_path, .anomalies, .snapshot_file)
-       + {operation: "decide", choice: "release", meaning: "approved for release"}' \
+       + {operation: "decide", choice: "release", meaning: "approved for release",
+          accepted_anomalies: []}' \
      build/present.json > build/decide.json
    engineering-assurance release-decision --request - \
      < build/decide.json > build/decide.out
    ```
 
-4. Commit the emitted record and the snapshot as the only change on top of the
-   Baseline commit:
+5. Commit the emitted record and the snapshot as the only change on top of the
+   baseline commit:
 
    ```sh
    mkdir -p release
@@ -138,7 +144,7 @@ The steps below do the same work with the individual commands.
    git commit -m "Release REL-1"
    ```
 
-5. Complete the digest line of the tag message and sign the tag:
+6. Complete the digest line of the tag message and sign the tag:
 
    ```sh
    blob=$(git rev-parse HEAD:release/REL-1.md)
@@ -149,7 +155,7 @@ The steps below do the same work with the individual commands.
      tag -s -F build/tag.txt v1.0.0
    ```
 
-6. Map the decision owner to the signing key and verify the tag:
+7. Map the decision owner to the signing key and verify the tag:
 
    ```sh
    printf '%s %s\n' 'alice@example.test' "$(cat "$HOME/.ssh/release.pub")" \
@@ -168,5 +174,8 @@ The steps below do the same work with the individual commands.
 
 ## Result
 
-The verification result has `"status": "released"`, the `approver` and an empty
-`reasons` list.
+The verification result has `"status": "released"`, the `approver`, the
+`baseline_commit` and an empty `reasons` list. It is `not_released` when the
+record names a commit other than the release commit's single parent, so a base
+that moved after you presented the release does not verify. `release-verify`
+refuses a shallow clone.

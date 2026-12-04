@@ -8,7 +8,7 @@
     "title",
     "type",
     "name",
-    "baseline",
+    "baseline_commit",
     "snapshot_path",
     "decision_owner"
   ],
@@ -28,31 +28,15 @@
       "type": "string",
       "minLength": 1
     },
-    "baseline": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "path",
-        "commit"
-      ],
-      "description": "The Baseline file and the full git commit hash at which it is read.",
-      "properties": {
-        "path": {
-          "type": "string",
-          "pattern": "^(?:[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.\\.[^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]+)(?:/(?:[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.\\.[^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]+))*$",
-          "description": "Repository-relative file path: no leading slash, no `..` or `.` segment, no empty segment and no glob character, no control character and no segment starting with a space."
-        },
-        "commit": {
-          "type": "string",
-          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
-          "description": "Full lowercase hexadecimal git commit hash."
-        }
-      }
+    "baseline_commit": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+      "description": "Full lowercase hexadecimal hash of the baseline commit, the single parent of the release commit."
     },
     "snapshot_path": {
       "type": "string",
       "pattern": "^(?:[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.\\.[^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]+)(?:/(?:[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.\\.[^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]+))*$",
-      "description": "Repository-relative path of the release evidence snapshot, with the same path rules as a Baseline item. It must differ from the release record's own path; that comparison is made at verification, which knows the record path."
+      "description": "Repository-relative path of the release evidence snapshot, with the path rules of a repository file. It must differ from the release record's own path; that comparison is made at verification, which knows the record path."
     },
     "decision_owner": {
       "type": "string",

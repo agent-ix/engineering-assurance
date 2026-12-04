@@ -474,14 +474,13 @@ fn release_setup_command() -> Command {
 
 fn release_cut_command() -> Command {
     Command::new(RELEASE_CAPABILITY)
-        .about("Cut a signed, verified release tag from a committed Baseline and push it")
+        .about("Cut a signed, verified release tag from the committed HEAD and push it")
         .arg(Arg::new("tag").value_name("TAG").required(true))
         .arg(
-            Arg::new("baseline")
-                .long("baseline")
-                .value_name("PATH")
-                .required(true)
-                .help("Repository-relative path of the committed Baseline document"),
+            Arg::new("name")
+                .long("name")
+                .value_name("NAME")
+                .help("The release name; defaults to the last segment of the origin URL"),
         )
         .arg(
             Arg::new("decision-owner")
@@ -495,6 +494,34 @@ fn release_cut_command() -> Command {
                 .value_name("FILE")
                 .value_parser(clap::value_parser!(PathBuf))
                 .help("The release evidence snapshot to commit"),
+        )
+        .arg(
+            Arg::new("evidence-status")
+                .long("evidence-status")
+                .value_name("FILE")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("A Quoin evidence-status file to show the decision"),
+        )
+        .arg(
+            Arg::new("soup-report")
+                .long("soup-report")
+                .value_name("FILE")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("A Quoin SOUP report file to show the decision"),
+        )
+        .arg(
+            Arg::new("accept-anomaly")
+                .long("accept-anomaly")
+                .value_name("ID_OR_PATH")
+                .action(clap::ArgAction::Append)
+                .help("Accept a listed anomaly id or unreadable path; repeatable"),
+        )
+        .arg(
+            Arg::new("quoin")
+                .long("quoin")
+                .value_name("PROGRAM")
+                .default_value("quoin")
+                .help("The Quoin executable that writes the anomaly report"),
         )
         .arg(
             Arg::new("push")
@@ -529,7 +556,7 @@ fn release_cut_command() -> Command {
 
 fn release_verify_command() -> Command {
     Command::new(RELEASE_VERIFY_CAPABILITY)
-        .about("Report whether a signed annotated tag is a named person's release of one Baseline")
+        .about("Report whether a signed annotated tag is a named person's release of its parent commit")
         .args(request_schema_args("Release-verify request document"))
 }
 
@@ -1440,12 +1467,18 @@ fn run_release(arguments: &ArgMatches) -> ExitCode {
             .get_one::<String>("tag")
             .cloned()
             .unwrap_or_default(),
-        baseline: arguments
-            .get_one::<String>("baseline")
-            .cloned()
-            .unwrap_or_default(),
+        name: arguments.get_one::<String>("name").cloned(),
         decision_owner: arguments.get_one::<String>("decision-owner").cloned(),
         snapshot: arguments.get_one::<PathBuf>("snapshot").cloned(),
+        evidence_status: arguments.get_one::<PathBuf>("evidence-status").cloned(),
+        soup_report: arguments.get_one::<PathBuf>("soup-report").cloned(),
+        accept_anomalies: arguments
+            .get_many::<String>("accept-anomaly")
+            .map_or_default(|values| values.cloned().collect()),
+        quoin: arguments
+            .get_one::<String>("quoin")
+            .cloned()
+            .unwrap_or_default(),
         push: !arguments.get_flag("no-push"),
         ix_flow: arguments
             .get_one::<String>("ix-flow")

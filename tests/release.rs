@@ -5,7 +5,7 @@
 
 use engineering_assurance::approval_verify::ApprovalStatus;
 use engineering_assurance::release::{
-    BaselineState, Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
+    Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
 };
 use ix_trace_rs::trace;
 
@@ -19,18 +19,6 @@ const STATUSES: [ApprovalStatus; 7] = [
     ApprovalStatus::Unverifiable,
 ];
 
-const BASELINES: [BaselineState; 5] = [
-    BaselineState::CommitUnknown,
-    BaselineState::FileAbsent,
-    BaselineState::FileInvalid,
-    BaselineState::Resolved {
-        all_items_present: false,
-    },
-    BaselineState::Resolved {
-        all_items_present: true,
-    },
-];
-
 const TRI: [Option<bool>; 3] = [None, Some(false), Some(true)];
 const BOOL: [bool; 2] = [false, true];
 
@@ -38,34 +26,29 @@ fn all_facts() -> Vec<Facts> {
     let mut all = Vec::new();
     for approval in STATUSES {
         for approver_is_decision_owner in BOOL {
-            for baseline in BASELINES {
-                for child_of_baseline in TRI {
-                    for changes_only_record_and_snapshot in BOOL {
-                        for record_added in BOOL {
-                            for snapshot_added in BOOL {
-                                for snapshot_present_at_baseline in TRI {
-                                    // Both baseline-dependent facts are unknown
-                                    // exactly when the baseline commit is.
-                                    let unknown = baseline == BaselineState::CommitUnknown;
-                                    if unknown != child_of_baseline.is_none()
-                                        || unknown != snapshot_present_at_baseline.is_none()
-                                    {
-                                        continue;
-                                    }
-                                    all.push(Facts {
-                                        approval,
-                                        approver_is_decision_owner,
-                                        baseline,
-                                        child_of_baseline,
-                                        changes: Changes {
-                                            only_record_and_snapshot:
-                                                changes_only_record_and_snapshot,
-                                            record_added,
-                                            snapshot_added,
-                                        },
-                                        snapshot_present_at_baseline,
-                                    });
+            for child_of_baseline in TRI {
+                for changes_only_record_and_snapshot in BOOL {
+                    for record_added in BOOL {
+                        for snapshot_added in BOOL {
+                            for snapshot_present_at_baseline in TRI {
+                                // Both baseline-dependent facts are unknown
+                                // exactly when the baseline commit is.
+                                if child_of_baseline.is_none()
+                                    != snapshot_present_at_baseline.is_none()
+                                {
+                                    continue;
                                 }
+                                all.push(Facts {
+                                    approval,
+                                    approver_is_decision_owner,
+                                    child_of_baseline,
+                                    changes: Changes {
+                                        only_record_and_snapshot: changes_only_record_and_snapshot,
+                                        record_added,
+                                        snapshot_added,
+                                    },
+                                    snapshot_present_at_baseline,
+                                });
                             }
                         }
                     }
@@ -89,12 +72,6 @@ fn tc_415_released_is_returned_for_exactly_one_combination_of_the_facts() {
     };
     assert_eq!(only.approval, ApprovalStatus::Approved);
     assert!(only.approver_is_decision_owner);
-    assert_eq!(
-        only.baseline,
-        BaselineState::Resolved {
-            all_items_present: true
-        }
-    );
     assert_eq!(only.child_of_baseline, Some(true));
     assert_eq!(only.snapshot_present_at_baseline, Some(false));
     assert!(
@@ -155,9 +132,6 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
     let passing = Facts {
         approval: ApprovalStatus::Approved,
         approver_is_decision_owner: true,
-        baseline: BaselineState::Resolved {
-            all_items_present: true,
-        },
         child_of_baseline: Some(true),
         changes: Changes {
             only_record_and_snapshot: true,
@@ -171,33 +145,15 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
         [] as [engineering_assurance::release::Reason; 0]
     );
     let with_changes = |changes: Changes| Facts { changes, ..passing };
-    let with_baseline = |baseline| Facts {
-        baseline,
-        ..passing
-    };
+
     let cases = [
         (
             Facts {
-                baseline: BaselineState::CommitUnknown,
                 child_of_baseline: None,
                 snapshot_present_at_baseline: None,
                 ..passing
             },
             Check::BaselineCommitUnknown,
-        ),
-        (
-            with_baseline(BaselineState::FileAbsent),
-            Check::BaselineFileAbsent,
-        ),
-        (
-            with_baseline(BaselineState::FileInvalid),
-            Check::BaselineFileInvalid,
-        ),
-        (
-            with_baseline(BaselineState::Resolved {
-                all_items_present: false,
-            }),
-            Check::BaselineItemAbsent,
         ),
         (
             Facts {

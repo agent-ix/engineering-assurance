@@ -544,8 +544,8 @@ approval-tag = ["approval-verify"]
 # FR-043: pure ordering of an approval trail and the test of whether a tag names
 # a record; the listing and every verification stay in the binary's adapter.
 approval-trail = ["approval-verify", "dep:serde"]
-# FR-047, FR-051: pure decision of whether a signed tag is a release of a
-# Baseline and the path and frontmatter rules it reads; the git adapter lives
+# FR-047, FR-051: pure decision of whether a signed tag is a release of its
+# parent commit and the path and frontmatter rules it reads; the git adapter lives
 # in the binary.
 release = ["approval-verify", "dep:serde"]
 # FR-054 to FR-057: record forms, sink selection, the fail-closed leak check and

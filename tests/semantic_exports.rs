@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! The module exports its seven artifact types through the semantic contract.
+//! The module exports its six artifact types through the semantic contract.
 //!
 //! Each artifact type has ONE JSON Schema 2020-12 file, which is both its
 //! manifest `frontmatter_schema_ref` and its exported `data_schema`; there is no
@@ -42,7 +42,7 @@ const ID_BASE: &str = "https://schemas.agent-ix.org/agent-ix/engineering-assuran
 const RFC_3339_DATE_TIME: &str = r"^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:(?:0[048]|[2468][048]|[13579][26])00|[0-9]{2}(?:0[48]|[2468][048]|[13579][26]))-02-29)[Tt ](?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$";
 
 /// Artifact types; each one's schema is `schemas/<kebab-name>-frontmatter.schema.json`.
-const ARTIFACTS: [(&str, &str); 7] = [
+const ARTIFACTS: [(&str, &str); 6] = [
     (
         "AssuranceProfile",
         "assurance-profile-frontmatter.schema.json",
@@ -63,7 +63,6 @@ const ARTIFACTS: [(&str, &str); 7] = [
         "AssuranceArgument",
         "assurance-argument-frontmatter.schema.json",
     ),
-    ("Baseline", "baseline-frontmatter.schema.json"),
     ("Release", "release-frontmatter.schema.json"),
 ];
 
@@ -132,8 +131,8 @@ fn every_export_is_a_declared_type_with_a_2020_12_schema() {
     }
     assert_eq!(
         checked.len(),
-        9,
-        "seven artifact and two campaign exports are all checked"
+        8,
+        "six artifact and two campaign exports are all checked"
     );
 
     // One file per artifact type: its export IS its frontmatter schema.
@@ -469,7 +468,7 @@ fn content_rights_admits_exactly_the_manifest_data_schema_files() {
     );
 }
 
-// --- Baseline and Release archetypes -------------------------------------------
+// --- Release archetype ----------------------------------------------------------
 
 fn archetype_validator(name: &str) -> jsonschema::Validator {
     validator(&read_json(
@@ -490,117 +489,20 @@ fn refused(v: &jsonschema::Validator, document: &Value) -> bool {
     !v.is_valid(document)
 }
 
-#[trace("FR-046-AC-1")]
 #[test]
-fn baseline_skeleton_and_every_item_kind_validate() {
-    let v = archetype_validator("baseline");
-    assert!(v.is_valid(&frontmatter("Baseline")));
-    let skeleton = frontmatter("Baseline");
-    let kinds: Vec<&str> = skeleton["items"]
-        .as_array()
-        .expect("items")
-        .iter()
-        .map(|item| item["kind"].as_str().expect("kind"))
-        .collect();
-    assert_eq!(kinds, ["spec_artifact", "soup_record", "evidence"]);
-}
-
-#[trace("FR-046-AC-2")]
-#[test]
-fn baseline_refuses_unknown_members_empty_items_bad_paths_and_kinds() {
-    let v = archetype_validator("baseline");
-    let item = |path: &str, kind: &str| json!({"path": path, "kind": kind});
-
-    assert!(refused(
-        &v,
-        &skeleton_with("Baseline", &json!({"commit": "0".repeat(40)}))
-    ));
-    assert!(refused(
-        &v,
-        &skeleton_with("Baseline", &json!({"digest": "sha256:00"}))
-    ));
-    assert!(refused(
-        &v,
-        &skeleton_with("Baseline", &json!({"items": []}))
-    ));
-    assert!(refused(
-        &v,
-        &skeleton_with(
-            "Baseline",
-            &json!({"items": [item("a.md", "evidence"), item("a.md", "evidence")]})
-        )
-    ));
-    for bad in [
-        "/etc/a.md",
-        "../a.md",
-        "a/../b.md",
-        "a/..",
-        "specs/*.md",
-        "a/?.md",
-        "a/[b].md",
-        "a//b.md",
-        "a/",
-        "",
-        ".",
-        "a\nb.md",
-        "a\rb.md",
-        "a\tb.md",
-        "a\u{0}b.md",
-        " a.md",
-        "a/ /b.md",
-    ] {
-        assert!(
-            refused(
-                &v,
-                &skeleton_with("Baseline", &json!({"items": [item(bad, "evidence")]}))
-            ),
-            "path {bad:?} must be refused"
-        );
-    }
-    assert!(refused(
-        &v,
-        &skeleton_with("Baseline", &json!({"items": [item("a.md", "source")]}))
-    ));
-    assert!(refused(
-        &v,
-        &skeleton_with(
-            "Baseline",
-            &json!({"items": [{"path": "a.md", "kind": "evidence", "sha": "x"}]})
-        )
-    ));
-    assert!(refused(
-        &v,
-        &skeleton_with("Baseline", &json!({"name": ""}))
-    ));
-    assert!(v.is_valid(&skeleton_with(
-        "Baseline",
-        &json!({"items": [item(".github/a..b.md", "evidence")]})
-    )));
-}
-
-#[trace("FR-046-AC-2")]
-#[test]
-fn baseline_schema_has_no_member_for_a_commit_hash_or_computed_content() {
-    let schema = read_json(&module_root().join("schemas/baseline-frontmatter.schema.json"));
-    let members: BTreeSet<&str> = schema["properties"]
-        .as_object()
-        .expect("properties")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(
-        members,
-        BTreeSet::from(["id", "title", "type", "name", "items"])
+#[trace("FR-003-AC-7")]
+fn there_is_no_baseline_archetype_schema_skeleton_or_manifest_entry() {
+    let root = module_root();
+    assert!(
+        !root
+            .join("schemas/baseline-frontmatter.schema.json")
+            .exists()
     );
-    let item_members: BTreeSet<&str> = schema["properties"]["items"]["items"]["properties"]
-        .as_object()
-        .expect("item properties")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(item_members, BTreeSet::from(["path", "kind"]));
+    assert!(!root.join("skeletons/Baseline.md").exists());
+    let manifest = std::fs::read_to_string(root.join("manifest.yaml")).expect("manifest");
+    assert!(!manifest.contains("Baseline"), "manifest names Baseline");
+    assert!(!manifest.contains("baseline-frontmatter"));
 }
-
 #[test]
 #[trace("FR-047-AC-7", "FR-051-AC-4")]
 fn release_skeleton_validates_and_optional_anomalies_may_be_absent() {
@@ -640,17 +542,15 @@ fn release_refuses_unknown_members_and_malformed_members() {
         json!({"snapshot_path": "../snapshot.json"}),
         json!({"snapshot_path": "snapshots/*.json"}),
         json!({"name": ""}),
-        json!({"type": "Baseline"}),
+        json!({"type": "Other"}),
         json!({"id": "R-1"}),
         json!({"accepted_anomalies": [""]}),
         json!({"accepted_anomalies": "none"}),
-        json!({"baseline": {"path": "b.md"}}),
-        json!({"baseline": {"commit": commit}}),
-        json!({"baseline": {"path": "b.md", "commit": "main"}}),
-        json!({"baseline": {"path": "b.md", "commit": "0123456"}}),
-        json!({"baseline": {"path": "b.md", "commit": commit.to_uppercase()}}),
-        json!({"baseline": {"path": "../b.md", "commit": commit}}),
-        json!({"baseline": {"path": "b.md", "commit": commit, "digest": "x"}}),
+        json!({"baseline_commit": "main"}),
+        json!({"baseline_commit": "0123456"}),
+        json!({"baseline_commit": commit.to_uppercase()}),
+        json!({"baseline_commit": {"path": "b.md", "commit": commit}}),
+        json!({"baseline": {"path": "b.md", "commit": commit}}),
     ] {
         assert!(
             refused(&v, &skeleton_with("Release", &over)),
@@ -659,8 +559,14 @@ fn release_refuses_unknown_members_and_malformed_members() {
     }
     assert!(v.is_valid(&skeleton_with(
         "Release",
-        &json!({"baseline": {"path": "b.md", "commit": "a".repeat(64)}})
+        &json!({"baseline_commit": "a".repeat(64)})
     )));
+    let mut without_commit = frontmatter("Release");
+    without_commit
+        .as_object_mut()
+        .expect("object")
+        .remove("baseline_commit");
+    assert!(refused(&v, &without_commit), "baseline_commit is required");
 }
 
 #[test]
@@ -680,7 +586,7 @@ fn release_schema_has_no_score_decision_or_approval_member() {
             "title",
             "type",
             "name",
-            "baseline",
+            "baseline_commit",
             "snapshot_path",
             "decision_owner",
             "accepted_anomalies"

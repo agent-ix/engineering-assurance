@@ -1248,7 +1248,7 @@ fn release_presentation_ready(instance: &InvariantProjection) -> Option<Failure>
     let items = &instance.items;
     let presented = items.release_presentation.iter().any(|item| {
         nonempty(item.get("id").and_then(Value::as_str))
-            && item.get("baseline").is_some_and(Value::is_object)
+            && nonempty(item.get("baseline_commit").and_then(Value::as_str))
     });
     (items.release_request.is_empty() || !presented).then_some((
         InvariantFailureCode::ReleasePresentationMissing,

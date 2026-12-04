@@ -3,7 +3,8 @@
 
 //! Adapter for the `release` command (FR-094).
 //!
-//! The command drives the `release-decision` workflow in process, builds the
+//! The command runs `quoin anomaly report --json` at the clean `HEAD`, drives
+//! the `release-decision` workflow in process over that report, builds the
 //! release commit with git plumbing so that no branch moves, signs the tag
 //! through the code `approval-tag` uses, verifies it with `release-verify` and
 //! pushes only the tag.
@@ -12,7 +13,7 @@ use std::{
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use engineering_assurance::approval_verify::RECORD_DIGEST_TRAILER;
@@ -21,6 +22,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::approval_tag_host::{ApprovalTagError, Git, SigningRun};
+use crate::process_host::{self, ProcessLimits};
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::{release_decision_host, release_host};
 
@@ -30,12 +32,19 @@ const VERIFY_REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-requ
 const MEANING: &str = "approved for release";
 const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 const MAX_TAG_BYTES: usize = 100;
+/// The most bytes of the anomaly report kept, as the decision workflow's input limit.
+const MAX_ANOMALY_REPORT_BYTES: usize = 1024 * 1024;
+const ANOMALY_REPORT_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) struct Options {
     pub(crate) tag: String,
-    pub(crate) baseline: String,
+    pub(crate) name: Option<String>,
     pub(crate) decision_owner: Option<String>,
     pub(crate) snapshot: Option<PathBuf>,
+    pub(crate) evidence_status: Option<PathBuf>,
+    pub(crate) soup_report: Option<PathBuf>,
+    pub(crate) accept_anomalies: Vec<String>,
+    pub(crate) quoin: String,
     pub(crate) push: bool,
     pub(crate) ix_flow: String,
     pub(crate) skill_root: Option<PathBuf>,
@@ -49,8 +58,16 @@ pub(crate) enum ReleaseError {
         "the tag name is not letters, digits, `.`, `_` and `-` starting with a letter or digit"
     )]
     TagInvalid,
+    #[error("the repository is a shallow clone; fetch its full history first")]
+    RepositoryShallow,
     #[error("the working tree has changes; commit or remove them first")]
     WorkingTreeDirty,
+    #[error(
+        "no release name: pass --name or set an origin remote whose URL ends in the repository name"
+    )]
+    NameUnknown,
+    #[error("the anomaly report cannot be read: {0}")]
+    AnomalyReportUnreadable(String),
     #[error("the tag {0} already exists locally or on origin")]
     TagExists(String),
     #[error("origin cannot be read")]
@@ -88,7 +105,10 @@ impl ReleaseError {
         match self {
             Self::NotARepository => "release_not_a_repository",
             Self::TagInvalid => "release_tag_invalid",
+            Self::RepositoryShallow => "release_repository_shallow",
             Self::WorkingTreeDirty => "release_working_tree_dirty",
+            Self::NameUnknown => "release_name_unknown",
+            Self::AnomalyReportUnreadable(_) => "release_input_unreadable",
             Self::TagExists(_) => "release_tag_exists",
             Self::RemoteUnavailable => "release_remote_unavailable",
             Self::DecisionOwnerMissing => "release_decision_owner_missing",
@@ -120,7 +140,10 @@ fn git_failed(_: ApprovalTagError) -> ReleaseError {
     "FR-094-AC-2",
     "FR-094-AC-3",
     "FR-094-AC-4",
-    "FR-094-AC-5"
+    "FR-094-AC-5",
+    "FR-094-AC-6",
+    "FR-094-AC-7",
+    "FR-094-AC-8"
 )]
 pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     let here = std::env::current_dir().map_err(|_| ReleaseError::NotARepository)?;
@@ -135,6 +158,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
 
     let tag = options.tag.as_str();
     let owner = preflight(options, &git, &top)?;
+    let name = release_name(options, &git)?;
 
     let baseline_commit = git
         .capture(&[os("rev-parse"), os("--verify"), os("HEAD^{commit}")], &[])
@@ -151,16 +175,20 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     let snapshot_bytes = snapshot_bytes(options, &baseline_commit)?;
     let snapshot_file = state_dir.join(format!("snapshot-{tag}.json"));
     fs::write(&snapshot_file, &snapshot_bytes).map_err(|_| ReleaseError::Io)?;
+    let anomalies_file = state_dir.join(format!("anomalies-{tag}.json"));
+    fs::write(&anomalies_file, anomaly_report(options, &top)?).map_err(|_| ReleaseError::Io)?;
 
     let decision = decide(&Run {
         options,
         top: &top,
         state_dir: &state_dir,
         owner: &owner,
+        name: &name,
         baseline_commit: &baseline_commit,
         record_path: &record_path,
         snapshot_path: &snapshot_path,
         snapshot_file: &snapshot_file,
+        anomalies_file: &anomalies_file,
     })?;
 
     let release_commit = build_release_commit(
@@ -234,6 +262,9 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
 fn preflight(options: &Options, git: &Git<'_>, top: &Path) -> Result<String, ReleaseError> {
     let tag = options.tag.as_str();
     check_tag_name(git, tag)?;
+    if release_host::is_shallow(top).map_err(|_| ReleaseError::Git)? {
+        return Err(ReleaseError::RepositoryShallow);
+    }
     if !git
         .capture(
             &[os("status"), os("--porcelain"), os("--untracked-files=all")],
@@ -256,6 +287,64 @@ fn preflight(options: &Options, git: &Git<'_>, top: &Path) -> Result<String, Rel
     };
     require_listed_signer(git, top, &owner)?;
     Ok(owner)
+}
+
+/// The release name: `--name`, else the last segment of the origin URL.
+#[implements("FR-094-AC-7")]
+fn release_name(options: &Options, git: &Git<'_>) -> Result<String, ReleaseError> {
+    if let Some(name) = &options.name {
+        return if name.trim().is_empty() {
+            Err(ReleaseError::NameUnknown)
+        } else {
+            Ok(name.clone())
+        };
+    }
+    git.capture(&[os("remote"), os("get-url"), os("origin")], &[])
+        .ok()
+        .as_deref()
+        .and_then(name_of_url)
+        .ok_or(ReleaseError::NameUnknown)
+}
+
+/// The last segment of a remote URL after a trailing `/` and a trailing `.git`
+/// are removed, split at the last `/` or `:`.
+#[implements("FR-094-AC-7")]
+fn name_of_url(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let url = url.trim_end_matches('/');
+    let segment = url.rsplit(['/', ':']).next()?;
+    (!segment.is_empty()).then(|| segment.to_owned())
+}
+
+/// The output of `quoin anomaly report --json` at the clean `HEAD`. Quoin exits
+/// 1 when the report lists an unreadable document and still writes the JSON, so
+/// the output is kept whatever the exit status; it must be one JSON object.
+#[implements("FR-094-AC-6")]
+fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError> {
+    let unreadable = |detail: String| ReleaseError::AnomalyReportUnreadable(detail);
+    let completed = process_host::run_configured(
+        os(&options.quoin),
+        &[os("anomaly"), os("report"), os("--json")],
+        Some(top),
+        &[],
+        &[],
+        ProcessLimits {
+            timeout: ANOMALY_REPORT_TIMEOUT,
+            max_output_bytes: MAX_ANOMALY_REPORT_BYTES,
+        },
+    )
+    .map_err(|error| unreadable(format!("{} did not run: {error}", options.quoin)))?;
+    let report: Value = serde_json::from_slice(&completed.stdout)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or_else(|| {
+            unreadable(format!(
+                "{} anomaly report --json did not write one JSON object",
+                options.quoin
+            ))
+        })?;
+    serde_json::to_vec(&report).map_err(|_| ReleaseError::Encoding)
 }
 
 fn check_tag_name(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
@@ -367,10 +456,12 @@ struct Run<'a> {
     top: &'a Path,
     state_dir: &'a Path,
     owner: &'a str,
+    name: &'a str,
     baseline_commit: &'a str,
     record_path: &'a str,
     snapshot_path: &'a str,
     snapshot_file: &'a Path,
+    anomalies_file: &'a Path,
 }
 
 /// `present`, then `decide` with the choice `release`.
@@ -380,10 +471,12 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         top,
         state_dir,
         owner,
+        name,
         baseline_commit,
         record_path,
         snapshot_path,
         snapshot_file,
+        anomalies_file,
     } = *run;
     let skill_root = options
         .skill_root
@@ -405,7 +498,7 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         "run_id": run_id,
         "decision_owner": owner,
         "repository": top,
-        "baseline_path": options.baseline,
+        "name": name,
         "baseline_commit": baseline_commit,
         "snapshot_path": snapshot_path,
     });
@@ -421,12 +514,16 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         "release_id": format!("REL-{seconds}"),
         "record_path": record_path,
         "snapshot_file": snapshot_file,
+        "anomalies": anomalies_file,
+        "evidence_status": options.evidence_status.as_deref().map(absolute),
+        "soup_report": options.soup_report.as_deref().map(absolute),
     }));
     run_decision(&present)?;
     let decide = with(json!({
         "operation": "decide",
         "choice": "release",
         "meaning": MEANING,
+        "accepted_anomalies": options.accept_anomalies,
     }));
     let output = run_decision(&decide)?;
     let release = &output["release"];
@@ -438,6 +535,11 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         }),
         _ => Err(ReleaseError::DecisionIncomplete),
     }
+}
+
+/// `path` as an absolute path, which the decision workflow requires.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn run_decision(request: &Value) -> Result<Value, ReleaseError> {
@@ -459,7 +561,7 @@ fn default_skill_root() -> PathBuf {
     home.join("filament/modules/engineering-assurance/skills/assurance-onboarding")
 }
 
-/// The release commit of FR-047: one parent, the Baseline commit, and the two
+/// The release commit of FR-047: one parent, the baseline commit, and the two
 /// files added. It is built on a private index, so no branch, index or working
 /// file changes.
 fn build_release_commit(

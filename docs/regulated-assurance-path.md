@@ -12,7 +12,7 @@ own risk acceptance, safety classes, evidence sufficiency, and approval.
 ## Intended use and boundary
 
 Engineering Assurance supplies artifact schemas and Git-based checks for a
-Baseline and signed Release. Quoin and Quire provide safety records, reports,
+signed Release. Quoin and Quire provide safety records, reports,
 dossier documents, and exports.
 
 The public baseline uses Git, GitHub rulesets and attestations, public Sigstore,
@@ -67,17 +67,17 @@ Complete the change-assurance review and its signed approval tag after this
 gate. The release owner reviews that approval with the remaining release
 inputs.
 
-Prepare the evidence-status, SOUP report, anomaly list, risk summary, residual-risk evaluation, risk management review, and release snapshot. Engineering Assurance reads these files as supplied.
+Prepare the evidence-status, SOUP report, anomaly report, risk summary, residual-risk evaluation, risk management review, and release snapshot. Engineering Assurance reads these files as supplied.
 
 ## Record and verify the release
 
 Use `release-history` to list changes since the previous release. Present the
 release inputs through the human-gated `release-decision` workflow. The owner
-chooses release or reject and names each accepted anomaly.
+chooses release or reject and names every anomaly the report lists.
 
 The workflow emits a Release record and tag message. The owner commits the
 record and snapshot, signs the annotated tag, then runs `release-verify`.
-See [Release a baseline](how-to-release-a-baseline.md) for a worked example.
+See [Release](how-to-release.md) for a worked example.
 
 Follow these steps:
 
@@ -93,8 +93,8 @@ Dossier generation and export find your installed modules. See Quoin's
 
 ## Result
 
-`release-verify` reports whether the signed tag, Release record, Baseline, and
-release commit meet its checks. The result records the person's decision.
+`release-verify` reports whether the signed tag, Release record, and release
+commit meet its checks. The result records the person's decision.
 
 ## Request schemas
 

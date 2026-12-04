@@ -5,8 +5,8 @@
 //!
 //! The command gathers what a named person needs to decide one release, holds
 //! the run at the `hitl` gate of the `release-decision` workflow, and records
-//! the person's explicit `release` or `reject`. It reads the Baseline from git
-//! objects and the evidence status, SOUP report, anomaly list, risk management
+//! the person's explicit `release` or `reject`. It reads the baseline commit from git
+//! objects and the evidence status, SOUP report, anomaly report, risk management
 //! files and snapshot from supplied files; it computes none of them and judges
 //! no risk. It creates no commit and no tag,
 //! signs nothing and pushes nothing: the `release` outcome is the Release
@@ -26,11 +26,12 @@ use engineering_assurance::{
         WorkflowSnapshot,
     },
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::release_host::{BaselineError, path_exists_at, resolve_baseline};
+use crate::release_host::{commit_of, path_exists_at};
 use crate::workflow_host::{self, BoundRun, WorkflowHostError};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-decision-request/v1";
@@ -67,9 +68,11 @@ pub(crate) enum ReleaseDecisionError {
     Workflow(#[from] WorkflowHostError),
     #[error("release input {file} is unreadable: {detail}")]
     InputUnreadable { file: String, detail: String },
-    #[error("the Baseline cannot be resolved: {0}")]
-    Baseline(&'static str),
-    #[error("snapshot_path {path:?} breaks the path rules of a Baseline item")]
+    #[error("the baseline commit {commit:?} is not in the repository")]
+    BaselineCommitUnknown { commit: String },
+    #[error("git could not answer a read the release decision needs")]
+    GitFailed,
+    #[error("snapshot_path {path:?} is not a repository-relative path")]
     SnapshotPathInvalid { path: String },
     #[error("snapshot_path {path:?} exists at the baseline commit")]
     SnapshotPathPresentAtBaseline { path: String },
@@ -83,8 +86,7 @@ pub(crate) enum ReleaseDecisionError {
     PresentationMissing,
     #[error("record_path {path:?} exists at the baseline commit")]
     RecordPathPresentAtBaseline { path: String },
-    #[error("Baseline items are absent at the baseline commit: {paths:?}")]
-    BaselineItemAbsent { paths: Vec<String> },
+
     #[error(
         "the presentation is {observed} bytes as ix-flow prints it; the limit is {MAX_PRESENTATION_BYTES}"
     )]
@@ -99,7 +101,8 @@ impl ReleaseDecisionError {
             Self::Request { .. } => "release_decision_request_invalid",
             Self::Workflow(error) => error.code(),
             Self::InputUnreadable { .. } => "release_input_unreadable",
-            Self::Baseline(code) => code,
+            Self::BaselineCommitUnknown { .. } => "baseline_commit_unknown",
+            Self::GitFailed => "release_decision_git_failed",
             Self::SnapshotPathInvalid { .. } => "release_snapshot_path_invalid",
             Self::SnapshotPathPresentAtBaseline { .. } => "snapshot_path_present_at_baseline",
             Self::AcceptedAnomalyUnknown { .. } => "accepted_anomaly_unknown",
@@ -107,7 +110,7 @@ impl ReleaseDecisionError {
             Self::MeaningInvalid => "release_meaning_invalid",
             Self::PresentationMissing => "release_presentation_missing",
             Self::RecordPathPresentAtBaseline { .. } => "record_path_present_at_baseline",
-            Self::BaselineItemAbsent { .. } => "baseline_item_absent",
+
             Self::PresentationTooLarge { .. } => "release_presentation_too_large",
             Self::DecisionChanged { .. } => "release_decision_changed",
         }
@@ -141,7 +144,7 @@ struct Request {
     run_id: String,
     decision_owner: String,
     repository: String,
-    baseline_path: String,
+    name: String,
     baseline_commit: String,
     snapshot_path: String,
     // `present` only.
@@ -164,7 +167,7 @@ struct Request {
 /// refused by the workflow binding.
 #[derive(Serialize)]
 struct Boundary<'a> {
-    baseline_path: &'a str,
+    name: &'a str,
     baseline_commit: &'a str,
     snapshot_path: &'a str,
 }
@@ -234,6 +237,7 @@ fn invalid(detail: impl Into<String>) -> ReleaseDecisionError {
     }
 }
 
+#[implements("FR-048-AC-21")]
 fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
     if request.protocol != REQUEST_PROTOCOL {
         return Err(invalid(format!(
@@ -244,8 +248,8 @@ fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
     if !Path::new(&request.repository).is_absolute() {
         return Err(invalid("repository must be an absolute directory"));
     }
-    if !is_repository_path(&request.baseline_path) {
-        return Err(invalid("baseline_path is not a repository-relative path"));
+    if request.name.trim().is_empty() {
+        return Err(invalid("name is blank"));
     }
     if request.baseline_commit.trim().is_empty() {
         return Err(invalid("baseline_commit is blank"));
@@ -272,6 +276,9 @@ fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
                 return Err(invalid(
                     "present takes no choice, accepted_anomalies or meaning",
                 ));
+            }
+            if request.anomalies.is_none() {
+                return Err(invalid("present requires the anomaly report file"));
             }
             let release_id = request
                 .release_id
@@ -328,7 +335,7 @@ fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
 
 fn host_request(request: &Request) -> WorkflowHostRequest {
     let boundary = serde_json::to_string(&Boundary {
-        baseline_path: &request.baseline_path,
+        name: &request.name,
         baseline_commit: &request.baseline_commit,
         snapshot_path: &request.snapshot_path,
     })
@@ -359,7 +366,7 @@ fn present(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisi
                 "release",
                 &json!({
                     "release_id": request.release_id,
-                    "baseline_path": request.baseline_path,
+                    "name": request.name,
                     "baseline_commit": request.baseline_commit,
                     "snapshot_path": request.snapshot_path,
                     "record_path": request.record_path,
@@ -386,24 +393,14 @@ fn present(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisi
     })
 }
 
+#[implements("FR-048-AC-21")]
 fn gather(request: &Request) -> Result<Value, ReleaseDecisionError> {
     let repository = Path::new(&request.repository);
-    let baseline = resolve_baseline(repository, &request.baseline_commit, &request.baseline_path)
-        .map_err(|error| {
-        ReleaseDecisionError::Baseline(match error {
-            BaselineError::CommitUnknown => "baseline_commit_unknown",
-            BaselineError::FileAbsent => "baseline_file_absent",
-            BaselineError::FileInvalid => "baseline_file_invalid",
-            BaselineError::Git => "release_decision_git_failed",
-        })
-    })?;
-    let soup_records: Vec<Value> = baseline
-        .items
-        .iter()
-        .filter(|item| item.kind == crate::release_host::ItemKind::SoupRecord)
-        .map(|item| json!({"path": item.path, "present": item.present}))
-        .collect();
-
+    let baseline_commit = commit_of(repository, &request.baseline_commit)
+        .map_err(|_| ReleaseDecisionError::GitFailed)?
+        .ok_or_else(|| ReleaseDecisionError::BaselineCommitUnknown {
+            commit: request.baseline_commit.clone(),
+        })?;
     let evidence = supplied(request.evidence_status.as_deref(), |source, document| {
         let criteria = evidence_criteria(source, &document)?;
         Ok(json!({"criteria": criteria, "document": document}))
@@ -459,14 +456,10 @@ fn gather(request: &Request) -> Result<Value, ReleaseDecisionError> {
         "id": "presentation",
         "owner": request.decision_owner,
         "repository": request.repository,
-        "baseline": {
-            "path": request.baseline_path,
-            "name": baseline.name,
-            "commit": baseline.commit,
-            "items": baseline.items,
-        },
+        "name": request.name,
+        "baseline_commit": baseline_commit,
         "evidence_status": evidence,
-        "soup": {"baseline_records": soup_records, "report": soup_report},
+        "soup": {"report": soup_report},
         "anomalies": anomalies,
         "risk": {
             "summary": risk_summary,
@@ -726,18 +719,8 @@ fn prepare_release(
             path: request.snapshot_path.clone(),
         });
     }
-    let commit = text_at(presentation, &["baseline", "commit"]);
-    let name = text_at(presentation, &["baseline", "name"]);
-    let absent: Vec<String> = presentation["baseline"]["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|item| item["present"] == false)
-        .filter_map(|item| item["path"].as_str().map(str::to_owned))
-        .collect();
-    if !absent.is_empty() {
-        return Err(ReleaseDecisionError::BaselineItemAbsent { paths: absent });
-    }
+    let commit = text_at(presentation, &["baseline_commit"]);
+    let name = text_at(presentation, &["name"]);
     let stored = run
         .items("release_request")?
         .first()
@@ -745,7 +728,7 @@ fn prepare_release(
     let release_id = text_at(stored, &["release_id"]);
     let record_path = text_at(stored, &["record_path"]);
     let repository = Path::new(&request.repository);
-    let git_failed = |_| ReleaseDecisionError::Baseline("release_decision_git_failed");
+    let git_failed = |_| ReleaseDecisionError::GitFailed;
     if path_exists_at(repository, commit, &request.snapshot_path).map_err(git_failed)? {
         return Err(ReleaseDecisionError::SnapshotPathPresentAtBaseline {
             path: request.snapshot_path.clone(),
@@ -790,7 +773,6 @@ fn prepare_release(
         document: release_document(
             release_id,
             name,
-            &request.baseline_path,
             commit,
             &request.snapshot_path,
             &request.decision_owner,
@@ -817,7 +799,6 @@ fn quoted(value: &str) -> String {
 fn release_document(
     id: &str,
     name: &str,
-    baseline_path: &str,
     baseline_commit: &str,
     snapshot_path: &str,
     owner: &str,
@@ -833,14 +814,13 @@ fn release_document(
         format!("accepted_anomalies:\n{}", entries.concat())
     };
     format!(
-        "---\nid: {id}\ntitle: {}\ntype: Release\nname: {}\nbaseline:\n  path: {}\n  commit: {}\n\
+        "---\nid: {id}\ntitle: {}\ntype: Release\nname: {}\nbaseline_commit: {}\n\
          snapshot_path: {}\ndecision_owner: {}\n{accepted_section}---\n\n# Release of {}\n\n\
-         ## Release Summary\n\nThis record names the Baseline and the decision owner of the \
+         ## Release Summary\n\nThis record names the baseline commit and the decision owner of the \
          release. The release decision is the decision owner's signed release tag; this record \
          is not an approval.\n",
         quoted(&format!("Release of {name}")),
         quoted(name),
-        quoted(baseline_path),
         quoted(baseline_commit),
         quoted(snapshot_path),
         quoted(owner),

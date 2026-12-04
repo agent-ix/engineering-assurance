@@ -43,13 +43,12 @@ mod producer_identity;
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-verify-result/v1";
 const ALICE: &str = "alice@example.test";
-const BASELINE_PATH: &str = "baseline.md";
 const RECORD_PATH: &str = "release/REL-1.md";
 const SNAPSHOT_PATH: &str = "release/snapshot.json";
-const ITEMS: [(&str, &str); 3] = [
-    ("spec/a.md", "spec_artifact"),
-    ("soup/s.md", "soup_record"),
-    ("evidence/e.txt", "evidence"),
+const FILES: [(&str, &str); 3] = [
+    ("spec/a.md", "spec a\n"),
+    ("soup/s.md", "soup s\n"),
+    ("evidence/e.txt", "evidence e\n"),
 ];
 
 const APPROVAL_FIXTURE_REPOSITORY: &str = "agent-ix/approval-fixture";
@@ -245,34 +244,16 @@ fn head(fixture: &Fixture) -> String {
     git(&fixture.repo(), None, &["rev-parse", "HEAD"])
 }
 
-fn baseline_document(items: &[(&str, &str)]) -> String {
-    let mut text = String::from(
-        "---\nid: BL-1\ntitle: Baseline one\ntype: Baseline\nname: Baseline one\nitems:\n",
-    );
-    for (path, kind) in items {
-        let _ = write!(text, "  - path: {path}\n    kind: {kind}\n");
-    }
-    text.push_str("---\n\nThe baseline.\n");
-    text
-}
-
-/// Commits the three items and the Baseline file; returns the baseline commit.
+/// Commits three files and the `extra` ones; returns the baseline commit.
 fn commit_baseline(fixture: &Fixture, extra: &[(&str, &str)]) -> String {
-    let document = baseline_document(&ITEMS);
-    let mut files = vec![
-        ("spec/a.md", "spec a\n"),
-        ("soup/s.md", "soup s\n"),
-        ("evidence/e.txt", "evidence e\n"),
-        (BASELINE_PATH, document.as_str()),
-    ];
+    let mut files: Vec<(&str, &str)> = FILES.to_vec();
     files.extend_from_slice(extra);
     commit_files(fixture, &files, "baseline")
 }
-
 fn record_text(baseline_commit: &str, snapshot_path: &str, owner: &str) -> String {
     format!(
         "---\nid: REL-1\ntitle: Release one\ntype: Release\nname: Release one\n\
-         baseline:\n  path: {BASELINE_PATH}\n  commit: \"{baseline_commit}\"\n\
+         baseline_commit: \"{baseline_commit}\"\n\
          snapshot_path: {snapshot_path}\ndecision_owner: {owner}\n\
          accepted_anomalies:\n  - minor cosmetic defect\n---\n\nThe release record.\n"
     )
@@ -517,7 +498,13 @@ fn reasons(result: &Value) -> Vec<String> {
 fn assert_not_released(result: &Value, expected: &[&str]) {
     assert_eq!(result["status"], "not_released", "{result}");
     assert_eq!(reasons(result), expected, "{result}");
-    for member in ["release", "baseline", "approver", "meaning", "signed_at"] {
+    for member in [
+        "release",
+        "baseline_commit",
+        "approver",
+        "meaning",
+        "signed_at",
+    ] {
         assert!(result.get(member).is_none(), "{member}: {result}");
     }
 }
@@ -636,7 +623,7 @@ fn rewrite_tag(fixture: &Fixture, name: &str, edit: impl Fn(&str) -> String) {
 
 #[test]
 #[trace("FR-047-AC-1", "FR-051-AC-1")]
-fn tc_380_a_signed_release_of_a_present_baseline_is_released() {
+fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
     let fixture = fixture();
     let (baseline, _) = standard(&fixture);
     let result = verdict(&fixture, "v1");
@@ -654,16 +641,9 @@ fn tc_380_a_signed_release_of_a_present_baseline_is_released() {
         result["release"],
         json!({"id": "REL-1", "name": "Release one", "snapshot_path": SNAPSHOT_PATH})
     );
-    assert_eq!(result["baseline"]["name"], "Baseline one");
-    assert_eq!(result["baseline"]["commit"], baseline);
-    assert_eq!(
-        result["baseline"]["items"],
-        json!([
-            {"path": "spec/a.md", "kind": "spec_artifact"},
-            {"path": "soup/s.md", "kind": "soup_record"},
-            {"path": "evidence/e.txt", "kind": "evidence"},
-        ])
-    );
+    assert_eq!(result["baseline_commit"], baseline);
+    assert!(result.get("baseline").is_none(), "{result}");
+    assert!(result.get("absent_items").is_none(), "{result}");
     assert_eq!(
         result["accepted_anomalies"],
         json!(["minor cosmetic defect"])
@@ -818,40 +798,8 @@ fn tc_388_a_baseline_commit_not_in_the_repository_is_unknown() {
 }
 
 #[test]
-#[trace("FR-047-AC-5", "FR-046-AC-4")]
-fn tc_389_an_item_absent_at_the_baseline_commit_is_named_even_when_in_the_working_tree() {
-    let fixture = fixture();
-    let repo = fixture.repo();
-    // The evidence file is listed but never committed: it exists only in the
-    // working tree.
-    let document = baseline_document(&ITEMS);
-    commit_files(
-        &fixture,
-        &[
-            ("spec/a.md", "spec a\n"),
-            ("soup/s.md", "soup s\n"),
-            (BASELINE_PATH, &document),
-        ],
-        "baseline",
-    );
-    fs::create_dir_all(repo.join("evidence")).expect("directory");
-    fs::write(
-        repo.join("evidence/e.txt"),
-        "present only in the working tree\n",
-    )
-    .expect("file");
-    let baseline = head(&fixture);
-    let release = Release::standard(&baseline).commit(&fixture);
-    let digest = digest_at(&fixture, &release);
-    sign(&fixture, "a", "v1", &release, &message(&digest));
-    let result = verdict(&fixture, "v1");
-    assert_not_released(&result, &["baseline_item_absent"]);
-    assert_eq!(result["absent_items"], json!(["evidence/e.txt"]));
-}
-
-#[test]
-#[trace("FR-046-AC-4", "FR-046-AC-5")]
-fn tc_390_an_item_modified_in_the_working_tree_is_still_present_and_the_tree_is_untouched() {
+#[trace("FR-047-AC-8", "FR-049-AC-2")]
+fn tc_390_a_modified_working_tree_file_leaves_the_verdict_and_the_tree_unchanged() {
     let fixture = fixture();
     let repo = fixture.repo();
     standard(&fixture);
@@ -874,53 +822,7 @@ fn tc_390_an_item_modified_in_the_working_tree_is_still_present_and_the_tree_is_
 }
 
 #[test]
-#[trace("FR-047-AC-5", "FR-046-AC-6")]
-fn tc_391_a_baseline_file_absent_at_the_baseline_commit_is_absent() {
-    let fixture = fixture();
-    let baseline = commit_files(&fixture, &[("spec/a.md", "spec a\n")], "no baseline file");
-    let release = Release::standard(&baseline).commit(&fixture);
-    let digest = digest_at(&fixture, &release);
-    sign(&fixture, "a", "v1", &release, &message(&digest));
-    let result = verdict(&fixture, "v1");
-    assert_not_released(&result, &["baseline_file_absent"]);
-    assert!(result.get("absent_items").is_none());
-}
-
-#[test]
-#[trace("FR-047-AC-5", "FR-046-AC-6")]
-fn tc_392_a_baseline_file_with_invalid_frontmatter_is_invalid() {
-    let fixture = fixture();
-    let invalid = "---\nid: BL-1\ntitle: Baseline one\ntype: Baseline\nname: Baseline one\n---\n";
-    let baseline = commit_files(&fixture, &[(BASELINE_PATH, invalid)], "invalid baseline");
-    let release = Release::standard(&baseline).commit(&fixture);
-    let digest = digest_at(&fixture, &release);
-    sign(&fixture, "a", "v1", &release, &message(&digest));
-    let result = verdict(&fixture, "v1");
-    assert_not_released(&result, &["baseline_file_invalid"]);
-}
-
-#[test]
-#[trace("FR-046-AC-6", "FR-047-AC-5")]
-fn tc_393_a_baseline_listing_one_path_twice_is_invalid() {
-    let fixture = fixture();
-    // The same path with two different kinds: the archetype's schema cannot
-    // compare items by a member, so the resolution refuses it.
-    let duplicated =
-        baseline_document(&[("spec/a.md", "spec_artifact"), ("spec/a.md", "evidence")]);
-    let baseline = commit_files(
-        &fixture,
-        &[("spec/a.md", "spec a\n"), (BASELINE_PATH, &duplicated)],
-        "duplicate path",
-    );
-    let release = Release::standard(&baseline).commit(&fixture);
-    let digest = digest_at(&fixture, &release);
-    sign(&fixture, "a", "v1", &release, &message(&digest));
-    let result = verdict(&fixture, "v1");
-    assert_not_released(&result, &["baseline_file_invalid"]);
-}
-
-#[test]
-#[trace("FR-046-AC-3", "FR-049-AC-1")]
+#[trace("FR-047-AC-1", "FR-049-AC-1")]
 fn tc_394_two_baselines_report_the_two_commit_hashes_git_gives() {
     let fixture = fixture();
     let (first_baseline, _) = standard(&fixture);
@@ -953,15 +855,9 @@ fn tc_394_two_baselines_report_the_two_commit_hashes_git_gives() {
     let second = verdict(&fixture, "v2");
     assert_eq!(first["status"], "released", "{first}");
     assert_eq!(second["status"], "released", "{second}");
-    assert_eq!(first["baseline"]["commit"], first_baseline);
-    assert_eq!(second["baseline"]["commit"], second_baseline);
-    assert_ne!(first["baseline"]["commit"], second["baseline"]["commit"]);
-    // Nothing is derived from item content: the items carry a path and a kind.
-    for item in second["baseline"]["items"].as_array().expect("items") {
-        let mut members: Vec<&String> = item.as_object().expect("item").keys().collect();
-        members.sort();
-        assert_eq!(members, ["kind", "path"]);
-    }
+    assert_eq!(first["baseline_commit"], first_baseline);
+    assert_eq!(second["baseline_commit"], second_baseline);
+    assert_ne!(first["baseline_commit"], second["baseline_commit"]);
 }
 
 /// A release commit with two parents (the baseline and a side commit) whose
@@ -1108,10 +1004,9 @@ fn tc_401_a_snapshot_in_the_working_tree_or_a_later_commit_is_not_added() {
 #[test]
 #[trace("FR-047-AC-6", "FR-051-AC-8")]
 fn tc_402_a_snapshot_path_that_exists_at_the_baseline_is_present_at_baseline() {
-    // As a Baseline item, as the Baseline file, and as an earlier snapshot.
+    // As a file of the tree and as an earlier snapshot.
     for (label, snapshot_path, extra) in [
-        ("item", "spec/a.md", Vec::new()),
-        ("baseline file", BASELINE_PATH, Vec::new()),
+        ("file", "spec/a.md", Vec::new()),
         (
             "earlier snapshot",
             SNAPSHOT_PATH,
@@ -1167,9 +1062,13 @@ fn tc_404_an_invalid_record_or_one_outside_the_closed_schema_is_invalid_without_
             valid.replace("---\n\nThe", "extra: 1\n---\n\nThe"),
         ),
         ("no frontmatter", "The release record.\n".to_owned()),
+        ("wrong type", valid.replace("type: Release", "type: Other")),
         (
-            "wrong type",
-            valid.replace("type: Release", "type: Baseline"),
+            "baseline member",
+            valid.replace(
+                &format!("baseline_commit: \"{baseline}\"\n"),
+                &format!("baseline:\n  path: baseline.md\n  commit: \"{baseline}\"\n"),
+            ),
         ),
         ("bad id", valid.replace("id: REL-1", "id: X-1")),
         (
@@ -1408,23 +1307,6 @@ fn tc_426_a_non_utf8_path_is_not_mistaken_for_the_snapshot_path() {
             "release_commit_snapshot_not_added",
         ],
     );
-}
-
-#[test]
-#[trace("FR-046-AC-6")]
-fn tc_427_a_baseline_with_more_than_1024_items_is_invalid() {
-    let fixture = fixture();
-    let items: Vec<(String, &str)> = (0..1025)
-        .map(|n| (format!("f{n}.txt"), "evidence"))
-        .collect();
-    let refs: Vec<(&str, &str)> = items.iter().map(|(p, k)| (p.as_str(), *k)).collect();
-    let document = baseline_document(&refs);
-    let baseline = commit_files(&fixture, &[(BASELINE_PATH, &document)], "large baseline");
-    let release = Release::standard(&baseline).commit(&fixture);
-    let digest = digest_at(&fixture, &release);
-    sign(&fixture, "a", "v1", &release, &message(&digest));
-    let result = verdict(&fixture, "v1");
-    assert_not_released(&result, &["baseline_file_invalid"]);
 }
 
 #[test]
@@ -1697,7 +1579,7 @@ fn tc_412_the_result_is_complete_and_the_same_without_any_other_tool_on_the_path
         "meaning",
         "signed_at",
         "signed_at_source",
-        "baseline",
+        "baseline_commit",
         "accepted_anomalies",
         "approval",
         "release",
@@ -1707,26 +1589,68 @@ fn tc_412_the_result_is_complete_and_the_same_without_any_other_tool_on_the_path
 }
 
 #[test]
-#[trace("FR-046-AC-4")]
-fn tc_428_a_baseline_item_spelled_as_pathspec_magic_is_a_literal_path() {
+#[trace("FR-047-AC-6", "FR-094-AC-8")]
+fn tc_429_a_root_release_commit_is_not_a_child_of_the_baseline() {
     let fixture = fixture();
-    // `:(exclude)spec/a.md` is pathspec magic unless the path is taken literally.
-    let items = [
-        ("spec/a.md", "spec_artifact"),
-        (":(exclude)spec/a.md", "evidence"),
-    ];
-    let document = baseline_document(&items);
-    let baseline = commit_files(
-        &fixture,
-        &[("spec/a.md", "spec a\n"), (BASELINE_PATH, &document)],
-        "baseline",
-    );
+    let baseline = commit_baseline(&fixture, &[]);
+    let repo = fixture.repo();
+    // A release commit with no parent that holds the record and the snapshot.
+    git(&repo, None, &["checkout", "-q", "--orphan", "root-release"]);
+    git(&repo, None, &["rm", "-q", "-r", "-f", "--", "."]);
     let release = Release::standard(&baseline).commit(&fixture);
+    assert_eq!(
+        git(&repo, None, &["rev-list", "--parents", "-n", "1", &release]),
+        release
+    );
     let digest = digest_at(&fixture, &release);
     sign(&fixture, "a", "v1", &release, &message(&digest));
     let result = verdict(&fixture, "v1");
-    assert_not_released(&result, &["baseline_item_absent"]);
-    assert_eq!(result["absent_items"], json!([":(exclude)spec/a.md"]));
+    assert_not_released(&result, &["release_commit_not_child_of_baseline"]);
+}
+
+#[test]
+#[trace("FR-047-AC-6")]
+fn tc_430_a_record_that_names_another_commit_than_the_parent_is_not_released() {
+    let fixture = fixture();
+    let first = commit_baseline(&fixture, &[]);
+    // The base moved after the decision was presented at `first`.
+    commit_files(&fixture, &[("moved.txt", "the base moved\n")], "moved");
+    let release = Release::standard(&first).commit(&fixture);
+    let digest = digest_at(&fixture, &release);
+    sign(&fixture, "a", "v1", &release, &message(&digest));
+    let result = verdict(&fixture, "v1");
+    assert_not_released(&result, &["release_commit_not_child_of_baseline"]);
+    assert_eq!(result["approval"]["status"], "approved");
+    assert!(result.get("baseline_commit").is_none(), "{result}");
+}
+
+#[test]
+#[trace("FR-047-AC-18")]
+fn tc_431_a_shallow_clone_is_refused_and_a_full_clone_is_judged() {
+    let fixture = fixture();
+    standard(&fixture);
+    let source = format!("file://{}", fixture.repo().display());
+    let shallow = fixture.root().join("shallow");
+    let full = fixture.root().join("full");
+    for (directory, depth) in [(&shallow, Some("--depth=1")), (&full, None)] {
+        let mut arguments = vec!["clone", "-q"];
+        arguments.extend(depth);
+        arguments.extend([source.as_str(), directory.to_str().expect("utf-8")]);
+        run_program("git", fixture.root(), &arguments, None);
+    }
+    let mut body = request(&fixture, "v1");
+    body["repository"] = json!(shallow.display().to_string());
+    let output = run_command("release-verify", body.to_string().as_bytes(), None);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
+    assert_eq!(
+        error["code"], "release_verify_repository_shallow",
+        "{error}"
+    );
+    assert!(error.get("status").is_none(), "{error}");
+    body["repository"] = json!(full.display().to_string());
+    let result = result_on(&body, None);
+    assert_eq!(result["status"], "released", "{result}");
 }
 
 /// Commits `entries` as `registry.json` in a root commit that branch `registry`

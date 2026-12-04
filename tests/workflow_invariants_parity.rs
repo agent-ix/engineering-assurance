@@ -289,6 +289,26 @@ fn tc_106_failure_codes_and_time_boundaries_match_the_reference() {
         assert_parity(&request(&partial, &["release.presentation_ready"]));
     }
 
+    // A presentation without the baseline commit is not a presentation, and a
+    // pre-EA-195 `baseline` object no longer makes one.
+    for stale in [
+        json!({"baseline": {"commit": "c"}}),
+        json!({"baseline_commit": ""}),
+    ] {
+        let mut shaped = workflow_projection(
+            "release-decision",
+            &["decision_ready->released", "decision_ready->rejected"],
+            &["release_request", "release_presentation"],
+        );
+        shaped["items"]["release_presentation"][0] = stale;
+        shaped["items"]["release_presentation"][0]["id"] = json!("presentation");
+        assert_failed(
+            &request(&shaped, &["release.presentation_ready"]),
+            &["release_presentation_missing"],
+        );
+        assert_parity(&request(&shaped, &["release.presentation_ready"]));
+    }
+
     let mut outcome = workflow_projection(
         "release-decision",
         &["decision_ready->released", "decision_ready->rejected"],

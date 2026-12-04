@@ -13,7 +13,7 @@
     "run_id": { "type": "string" },
     "decision_owner": { "type": "string" },
     "repository": { "type": "string" },
-    "baseline_path": { "type": "string" },
+    "name": { "type": "string", "minLength": 1 },
     "baseline_commit": { "type": "string" },
     "snapshot_path": { "type": "string" },
     "release_id": { "type": ["string", "null"] },
@@ -29,13 +29,13 @@
     "accepted_anomalies": { "type": ["array", "null"], "items": { "type": "string" } },
     "meaning": { "type": ["string", "null"] }
   },
-  "required": ["protocol", "operation", "state_dir", "skill_root", "ix_flow_executable", "run_id", "decision_owner", "repository", "baseline_path", "baseline_commit", "snapshot_path"],
+  "required": ["protocol", "operation", "state_dir", "skill_root", "ix_flow_executable", "run_id", "decision_owner", "repository", "name", "baseline_commit", "snapshot_path"],
   "allOf": [
     {
       "if": { "properties": { "operation": { "const": "present" } }, "required": ["operation"] },
       "then": {
-        "required": ["release_id", "record_path"],
-        "properties": { "release_id": { "type": "string" }, "record_path": { "type": "string" }, "choice": { "type": "null" }, "accepted_anomalies": { "type": "null" }, "meaning": { "type": "null" } }
+        "required": ["release_id", "record_path", "anomalies"],
+        "properties": { "release_id": { "type": "string" }, "record_path": { "type": "string" }, "anomalies": { "type": "string" }, "choice": { "type": "null" }, "accepted_anomalies": { "type": "null" }, "meaning": { "type": "null" } }
       }
     },
     {

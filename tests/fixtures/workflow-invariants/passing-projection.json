@@ -146,7 +146,8 @@
     }],
     "release_presentation": [{
       "id": "presentation",
-      "baseline": {"path": "baseline.md", "name": "Fictional baseline", "commit": "0123456789abcdef0123456789abcdef01234567", "items": []}
+      "name": "Fictional release",
+      "baseline_commit": "0123456789abcdef0123456789abcdef01234567"
     }]
   }
 }

@@ -67,8 +67,6 @@ relationships:
     type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-045"
     type: rates_feature
-  - target: "ix://agent-ix/engineering-assurance/FR-046"
-    type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-050"
     type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-052"
@@ -147,7 +145,6 @@ Under IU-001, the features in this record are rated not-high because their own b
 | Validate retained Rust, npm, Python, and container SBOM fixtures; compare component counts and pkg:cargo purls, then run the adapter path and confirm it reads the exact retained artifact. | FR-039-AC-1–9 |
 | Run the declared request against retained npm, Rust, and container SBOM fixtures with the supplied local advisory database; assert known advisories and producer/version provenance in output. | FR-044-AC-1–14 |
 | Use stand-in converters to assert executable and argv, then convert the fixture with real pandoc and typst; inspect the DOCX document XML and PDF signature/content for the expected headings and code. | FR-045-AC-1–6 |
-| Build Baseline fixtures with exact path sets and commit ids; modify, omit, duplicate, or misname an item and assert schema and commit-tree checks reject the mismatch. | FR-046-AC-1–6 |
 | Inspect README and master spec for the named-person signed release decision statement and ensure each says the tool records/verifies the person’s choice rather than making it. | FR-050-AC-1–4 |
 | Construct a first-parent history with records added on selected commits; compare the ordered record list and adding commit, then test previous-tag, shallow-history, deleted-path, overflow, and non-UTF-8 failures. | FR-052-AC-1–17 |
 | Publish the same valid record through public_log, private_store, and none; assert published/discarded results and minimal public bytes, then race same-id preparations and verify one winner with no accepted incomplete marker. | FR-054-AC-1–18 |

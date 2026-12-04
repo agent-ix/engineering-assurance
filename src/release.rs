@@ -2,11 +2,11 @@
 // Copyright (C) 2026 Agent-IX
 
 //! Decision of whether a signed release tag is a named person's release of one
-//! Baseline (FR-047, FR-051).
+//! baseline commit, the single parent of the release commit (FR-047, FR-051).
 //!
 //! The module is pure. It takes the `approval-verify` status of the tag
 //! (FR-041), which owns every signature, trailer and meaning rule, and the
-//! facts the git adapter read about the baseline and the release commit, and
+//! facts the git adapter read about the baseline commit and the release commit, and
 //! lists every failed check. It holds no signature, certificate, trailer or
 //! hashing code, and it never opens the evidence snapshot.
 
@@ -14,8 +14,8 @@ use serde::Serialize;
 
 use crate::approval_verify::ApprovalStatus;
 
-/// Whether `path` is a repository-relative path of a Baseline item, a release
-/// record or a release evidence snapshot: not empty, no leading `/`, no empty,
+/// Whether `path` is a repository-relative path of a release record, a release
+/// evidence snapshot or another repository file: not empty, no leading `/`, no empty,
 /// `.` or `..` segment, no glob character, no control character and no segment
 /// starting with a space.
 #[must_use]
@@ -55,12 +55,8 @@ pub enum Check {
     RecordUnreadable,
     /// The release record is not a valid Release document.
     RecordInvalid,
-    /// The baseline commit is not in the repository.
+    /// The baseline commit the record names is not in the repository.
     BaselineCommitUnknown,
-    /// The Baseline file is absent at the baseline commit.
-    BaselineFileAbsent,
-    /// The Baseline file is invalid at the baseline commit.
-    BaselineFileInvalid,
     /// The release commit has no single parent equal to the baseline commit.
     ReleaseCommitNotChildOfBaseline,
     /// The release commit changes a path other than the record and the snapshot.
@@ -71,8 +67,6 @@ pub enum Check {
     ReleaseCommitSnapshotNotAdded,
     /// The snapshot path exists at the baseline commit.
     SnapshotPathPresentAtBaseline,
-    /// A Baseline item path is absent at the baseline commit.
-    BaselineItemAbsent,
     /// The approver is not the record's `decision_owner`.
     DecisionOwnerMismatch,
 }
@@ -85,22 +79,6 @@ pub enum Reason {
     Approval(ApprovalStatus),
     /// Another failed check.
     Check(Check),
-}
-
-/// How the Baseline resolved at the baseline commit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BaselineState {
-    /// The baseline commit is not in the repository.
-    CommitUnknown,
-    /// The Baseline file is absent at the baseline commit.
-    FileAbsent,
-    /// The Baseline file is invalid at the baseline commit.
-    FileInvalid,
-    /// The Baseline resolved.
-    Resolved {
-        /// Whether every item path is present at the baseline commit.
-        all_items_present: bool,
-    },
 }
 
 /// What a release commit changes against its parent.
@@ -122,10 +100,8 @@ pub struct Facts {
     /// Whether the FR-041 approver equals `decision_owner` byte for byte; only
     /// read when the approval is `approved`.
     pub approver_is_decision_owner: bool,
-    /// How the Baseline resolved.
-    pub baseline: BaselineState,
-    /// Whether the release commit has exactly one parent, the baseline commit;
-    /// `None` when the baseline commit is unknown.
+    /// Whether the release commit has exactly one parent, the baseline commit
+    /// the record names; `None` when that commit is not in the repository.
     pub child_of_baseline: Option<bool>,
     /// What the release commit changes.
     pub changes: Changes,
@@ -148,14 +124,10 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
             found.push(Reason::Check(reason));
         }
     };
-    match facts.baseline {
-        BaselineState::CommitUnknown => check(true, Check::BaselineCommitUnknown),
-        BaselineState::FileAbsent => check(true, Check::BaselineFileAbsent),
-        BaselineState::FileInvalid => check(true, Check::BaselineFileInvalid),
-        BaselineState::Resolved { all_items_present } => {
-            check(!all_items_present, Check::BaselineItemAbsent);
-        }
-    }
+    check(
+        facts.child_of_baseline.is_none(),
+        Check::BaselineCommitUnknown,
+    );
     check(
         facts.child_of_baseline == Some(false),
         Check::ReleaseCommitNotChildOfBaseline,
