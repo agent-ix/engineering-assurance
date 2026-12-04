@@ -49,6 +49,7 @@ enum Script {
     UtilLinux,
     /// BSD (macOS): `script -q /dev/null <command> <args>...`; the child's exit
     /// status is `script`'s.
+    #[cfg(target_os = "macos")]
     Bsd,
 }
 
@@ -96,6 +97,7 @@ fn pty_command(script: &Script, exe: &Path, name: &str) -> Command {
                 ))
                 .arg("/dev/null");
         }
+        #[cfg(target_os = "macos")]
         Script::Bsd => {
             command
                 .args(["-q", "/dev/null"])
