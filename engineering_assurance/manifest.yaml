@@ -13,7 +13,6 @@ semantic:
     - ArchitectureDescription
     - ComponentAssuranceContract
     - AssuranceArgument
-    - Baseline
     - Release
     - campaign_value
     - campaign_enum
@@ -49,10 +48,6 @@ archetypes:
     name: Assurance Argument
     doc_backed: true
     supports_membership: false
-  - kind: baseline
-    name: Baseline
-    doc_backed: true
-    supports_membership: false
   - kind: release
     name: Release
     doc_backed: true
@@ -67,7 +62,6 @@ grammars:
       - architecture-description
       - component-assurance-contract
       - assurance-argument
-      - baseline
       - release
 artifact_types:
   - name: AssuranceProfile
@@ -146,19 +140,6 @@ artifact_types:
           reasoning: { from: section_body, after_heading: Reasoning, required: true }
           sufficiency: { from: section_body, after_heading: Sufficiency Decision, required: true }
           challenges: { from: section_body, after_heading: Challenges, required: true }
-  - name: Baseline
-    grammar_ref: engineering-assurance
-    frontmatter_schema_ref: schemas/baseline-frontmatter.schema.json
-    data_schema:
-      schema: schemas/baseline-frontmatter.schema.json
-    defaults:
-      id_pattern: BL-{next:03d}
-    allowed_links: [references]
-    body_extraction:
-      yield_pattern:
-        match:
-          purpose: { from: section_body, after_heading: Purpose, required: true }
-          items: { from: section_body, after_heading: Items, required: true }
   - name: Release
     grammar_ref: engineering-assurance
     frontmatter_schema_ref: schemas/release-frontmatter.schema.json

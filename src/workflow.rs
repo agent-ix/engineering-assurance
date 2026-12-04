@@ -69,7 +69,7 @@ pub enum WorkflowKind {
     MeasurementPromotion,
     /// Bounded change assurance.
     ChangeAssurance,
-    /// A named person's decision to release one Baseline.
+    /// A named person's decision to release one baseline commit.
     ReleaseDecision,
     /// A named person's acceptance of a feature risk rating.
     FeatureRiskRating,

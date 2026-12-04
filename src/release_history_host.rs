@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::release_host::{GitFailure, git, object_id};
+use crate::release_host::{GitFailure, commit_of, git, is_shallow};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-history-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-history/v1";
@@ -181,22 +181,6 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseHistoryError> {
     let mut bytes = serde_json::to_vec(&line).map_err(|_| ReleaseHistoryError::ResultEncoding)?;
     bytes.push(b'\n');
     Ok(bytes)
-}
-
-fn is_shallow(repository: &Path) -> Result<bool, GitFailure> {
-    let output = git(repository, &["rev-parse", "--is-shallow-repository"])?;
-    if !output.status.success() {
-        return Err(GitFailure);
-    }
-    match output.stdout.as_slice() {
-        b"true\n" => Ok(true),
-        b"false\n" => Ok(false),
-        _ => Err(GitFailure),
-    }
-}
-
-fn commit_of(repository: &Path, revision: &str) -> Result<Option<String>, GitFailure> {
-    object_id(repository, &format!("{revision}^{{commit}}"))
 }
 
 /// A previous release: the release commit a tag peels to and its single parent.

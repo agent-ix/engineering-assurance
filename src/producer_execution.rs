@@ -1907,6 +1907,7 @@ fn supervise_child(
     let started = Instant::now();
     #[cfg(target_os = "linux")]
     let mut tracked_descendants = BTreeSet::new();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut escaped_descendant = false;
     #[cfg(not(target_os = "linux"))]
     let tracked_descendants = BTreeSet::new();

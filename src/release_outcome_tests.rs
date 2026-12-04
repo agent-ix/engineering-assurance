@@ -285,11 +285,6 @@ impl Release {
             fs::write(policy_directory.join(name), bytes).expect("policy file");
         }
         fs::write(repository.join("a.md"), "item\n").expect("item");
-        fs::write(
-            repository.join("baseline.md"),
-            "---\nid: BL-1\ntitle: B\ntype: Baseline\nname: B\nitems:\n  - path: a.md\n    kind: spec_artifact\n---\n\nBaseline.\n",
-        )
-        .expect("baseline");
         git(&repository, &["init", "-q", "-b", "main"]);
         git(&repository, &["add", "."]);
         git(&repository, &["commit", "-q", "-m", "baseline"]);
@@ -297,7 +292,7 @@ impl Release {
         fs::write(
             repository.join("record.md"),
             format!(
-                "---\nid: REL-1\ntitle: R\ntype: Release\nname: R\nbaseline:\n  path: baseline.md\n  commit: \"{baseline}\"\nsnapshot_path: snapshot.json\ndecision_owner: {OWNER}\naccepted_anomalies: []\n---\n\nRelease.\n"
+                "---\nid: REL-1\ntitle: R\ntype: Release\nname: R\nbaseline_commit: \"{baseline}\"\nsnapshot_path: snapshot.json\ndecision_owner: {OWNER}\naccepted_anomalies: []\n---\n\nRelease.\n"
             ),
         )
         .expect("record");

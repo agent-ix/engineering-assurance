@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Adapter for the `release-verify` command (FR-047, FR-051) and the Baseline
-//! resolution (FR-046).
+//! Adapter for the `release-verify` command (FR-047, FR-051).
 //!
 //! Everything about the tag's signature, trailers and meaning is the
 //! `approval-verify` adapter's result, used unchanged. This adapter reads the
-//! release record, the Baseline and the release commit's shape with the
+//! release record and the release commit's shape against the baseline commit
+//! the record names, with the
 //! `signature-verify` adapter's isolated git, hands the facts to the pure
 //! decision, and renders the result. It starts no process of its own, writes
 //! nothing and never reads the working tree. It computes no hash: every object
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use engineering_assurance::approval_verify::{Approval, ApprovalStatus, SigningTime, TrustedTime};
 use engineering_assurance::release::{
-    BaselineState, Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
+    Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
 };
 use engineering_assurance::signature_verify::is_plain_revision;
 use ix_trace_rs::implements;
@@ -35,80 +35,19 @@ use crate::signature_verify_host::{
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-verify-result/v1";
-/// The most items a Baseline may list, so that one git call tests every path.
-const MAX_BASELINE_ITEMS: usize = 1024;
 const RELEASE_SCHEMA: &str =
     include_str!("../engineering_assurance/schemas/release-frontmatter.schema.json");
-const BASELINE_SCHEMA: &str =
-    include_str!("../engineering_assurance/schemas/baseline-frontmatter.schema.json");
-
-/// The kind of a configuration item.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ItemKind {
-    SpecArtifact,
-    SoupRecord,
-    Evidence,
-}
 
 // The schema has already closed the document; only the members read are typed.
-#[derive(Deserialize)]
-struct BaselineDocument {
-    name: String,
-    items: Vec<ItemDocument>,
-}
-
-#[derive(Deserialize)]
-struct ItemDocument {
-    path: String,
-    kind: ItemKind,
-}
-
-#[derive(Deserialize)]
-struct BaselineRef {
-    path: String,
-    commit: String,
-}
-
 #[derive(Deserialize)]
 struct ReleaseDocument {
     id: String,
     name: String,
-    baseline: BaselineRef,
+    baseline_commit: String,
     snapshot_path: String,
     decision_owner: String,
     #[serde(default)]
     accepted_anomalies: Vec<String>,
-}
-
-/// One Baseline item at the resolved commit.
-#[derive(Debug, Serialize)]
-pub(crate) struct ResolvedItem {
-    pub(crate) path: String,
-    pub(crate) kind: ItemKind,
-    pub(crate) present: bool,
-}
-
-/// A Baseline read at one commit.
-#[derive(Debug)]
-pub(crate) struct Resolution {
-    pub(crate) name: String,
-    /// The commit hash as git resolves it.
-    pub(crate) commit: String,
-    pub(crate) items: Vec<ResolvedItem>,
-}
-
-/// Why a Baseline gives no item list.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum BaselineError {
-    /// The commit is not in the repository.
-    CommitUnknown,
-    /// The Baseline file is absent at the commit.
-    FileAbsent,
-    /// The Baseline file is invalid at the commit.
-    FileInvalid,
-    /// Git could not be run.
-    Git,
 }
 
 /// Git could not be run or its answer could not be read.
@@ -143,7 +82,7 @@ pub(crate) fn object_id(repository: &Path, expression: &str) -> Result<Option<St
 }
 
 /// The commit `revision` peels to.
-fn commit_of(repository: &Path, revision: &str) -> Result<Option<String>, GitFailure> {
+pub(crate) fn commit_of(repository: &Path, revision: &str) -> Result<Option<String>, GitFailure> {
     object_id(repository, &format!("{revision}^{{commit}}"))
 }
 
@@ -167,39 +106,6 @@ fn blob(repository: &Path, id: &str) -> Result<Option<Vec<u8>>, GitFailure> {
     } else {
         Err(GitFailure)
     }
-}
-
-/// The paths among `paths` that exist at `commit`, from one `ls-tree` call.
-fn paths_present(
-    repository: &Path,
-    commit: &str,
-    paths: &[&str],
-) -> Result<std::collections::BTreeSet<Vec<u8>>, GitFailure> {
-    let mut arguments = vec![
-        "--literal-pathspecs",
-        "ls-tree",
-        "-z",
-        "--full-tree",
-        commit,
-        "--",
-    ];
-    arguments.extend(paths);
-    let output = git(repository, &arguments)?;
-    if !output.status.success() {
-        return Err(GitFailure);
-    }
-    output
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| {
-            let tab = entry
-                .iter()
-                .position(|byte| *byte == b'\t')
-                .ok_or(GitFailure)?;
-            Ok(entry[tab + 1..].to_vec())
-        })
-        .collect()
 }
 
 fn is_valid(schema: &str, instance: &Value) -> bool {
@@ -230,62 +136,22 @@ pub(crate) fn path_exists_at(
     repository: &Path,
     commit: &str,
     path: &str,
-) -> Result<bool, BaselineError> {
-    object_at(repository, commit, path)
-        .map(|id| id.is_some())
-        .map_err(|_| BaselineError::Git)
+) -> Result<bool, GitFailure> {
+    object_at(repository, commit, path).map(|id| id.is_some())
 }
 
-/// Reads the Baseline file `path` at `commit` and tests each item path there,
-/// with git object access only (FR-046).
-pub(crate) fn resolve_baseline(
-    repository: &Path,
-    commit: &str,
-    path: &str,
-) -> Result<Resolution, BaselineError> {
-    let git_error = |_: GitFailure| BaselineError::Git;
-    let commit = commit_of(repository, commit)
-        .map_err(git_error)?
-        .ok_or(BaselineError::CommitUnknown)?;
-    let file = object_at(repository, &commit, path)
-        .map_err(git_error)?
-        .and_then(|id| blob(repository, &id).transpose())
-        .transpose()
-        .map_err(git_error)?
-        .ok_or(BaselineError::FileAbsent)?;
-    let baseline: BaselineDocument =
-        document(&file, BASELINE_SCHEMA).ok_or(BaselineError::FileInvalid)?;
-    if baseline.items.len() > MAX_BASELINE_ITEMS {
-        return Err(BaselineError::FileInvalid);
+/// Whether the repository is a shallow clone, which shows a release commit with
+/// no parent.
+pub(crate) fn is_shallow(repository: &Path) -> Result<bool, GitFailure> {
+    let output = git(repository, &["rev-parse", "--is-shallow-repository"])?;
+    if !output.status.success() {
+        return Err(GitFailure);
     }
-    let mut seen = std::collections::BTreeSet::new();
-    if !baseline
-        .items
-        .iter()
-        .all(|item| seen.insert(item.path.as_str()))
-    {
-        return Err(BaselineError::FileInvalid);
+    match output.stdout.as_slice() {
+        b"true\n" => Ok(true),
+        b"false\n" => Ok(false),
+        _ => Err(GitFailure),
     }
-    let paths: Vec<&str> = baseline
-        .items
-        .iter()
-        .map(|item| item.path.as_str())
-        .collect();
-    let present = paths_present(repository, &commit, &paths).map_err(git_error)?;
-    let items = baseline
-        .items
-        .into_iter()
-        .map(|item| ResolvedItem {
-            present: present.contains(item.path.as_bytes()),
-            path: item.path,
-            kind: item.kind,
-        })
-        .collect();
-    Ok(Resolution {
-        name: baseline.name,
-        commit,
-        items,
-    })
 }
 
 #[derive(Deserialize)]
@@ -323,6 +189,9 @@ pub(crate) enum ReleaseVerifyError {
     /// The identity registry source is invalid or its content is unusable.
     #[error("release-verify identity registry is not a usable committed registry")]
     IdentityRegistry,
+    /// The repository is a shallow clone.
+    #[error("release-verify repository is shallow")]
+    Shallow,
     /// The result cannot be encoded.
     #[error("release-verify result cannot be encoded")]
     ResultEncoding,
@@ -338,6 +207,7 @@ impl ReleaseVerifyError {
             Self::GitFailed => "release_verify_git_failed",
             Self::GitsignPrincipal => "release_verify_gitsign_principal_refused",
             Self::IdentityRegistry => "release_verify_identity_registry_invalid",
+            Self::Shallow => "release_verify_repository_shallow",
             Self::ResultEncoding => "release_verify_result_encoding_failed",
         }
     }
@@ -355,19 +225,6 @@ struct ReleaseInfo<'a> {
     id: &'a str,
     name: &'a str,
     snapshot_path: &'a str,
-}
-
-#[derive(Serialize)]
-struct BaselineInfo<'a> {
-    name: &'a str,
-    commit: &'a str,
-    items: Vec<ItemInfo<'a>>,
-}
-
-#[derive(Serialize)]
-struct ItemInfo<'a> {
-    path: &'a str,
-    kind: ItemKind,
 }
 
 /// The person, meaning and signing time of a released decision.
@@ -391,14 +248,12 @@ struct ResultLine<'a> {
     /// The trust of the run, kept on every verdict, including one with no `approval`.
     trust: Trust<'a>,
     reasons: Vec<Reason>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    absent_items: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     approval: Option<ApprovalLine<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     release: Option<ReleaseInfo<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    baseline: Option<BaselineInfo<'a>>,
+    baseline_commit: Option<&'a str>,
     #[serde(flatten)]
     decision: Option<DecisionInfo<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -419,10 +274,9 @@ impl<'a> ResultLine<'a> {
             trust,
             producer,
             reasons,
-            absent_items: Vec::new(),
             approval: None,
             release: None,
-            baseline: None,
+            baseline_commit: None,
             decision: None,
             accepted_anomalies: None,
         }
@@ -432,7 +286,7 @@ impl<'a> ResultLine<'a> {
     fn mark_released(
         &mut self,
         record: &'a ReleaseDocument,
-        resolution: &'a Resolution,
+        baseline_commit: &'a str,
         approved: &'a Approval,
     ) {
         self.status = Status::Released;
@@ -441,18 +295,7 @@ impl<'a> ResultLine<'a> {
             name: &record.name,
             snapshot_path: &record.snapshot_path,
         });
-        self.baseline = Some(BaselineInfo {
-            name: &resolution.name,
-            commit: &resolution.commit,
-            items: resolution
-                .items
-                .iter()
-                .map(|item| ItemInfo {
-                    path: &item.path,
-                    kind: item.kind,
-                })
-                .collect(),
-        });
+        self.baseline_commit = Some(baseline_commit);
         self.decision = Some(DecisionInfo {
             approver: &approved.approver,
             meaning: &approved.meaning,
@@ -479,6 +322,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseVerifyError> {
     }
     let source =
         AllowedSignersSource::parse(&request.allowed_signers).ok_or(ReleaseVerifyError::Invalid)?;
+
     let input = validate_gitsign(
         request.gitsign.as_ref(),
         request.identity_registry.as_deref(),
@@ -507,6 +351,9 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseVerifyError> {
             RegistryFailure::Invalid => ReleaseVerifyError::IdentityRegistry,
             RegistryFailure::Git(_) => ReleaseVerifyError::GitFailed,
         })?;
+    if is_shallow(&request.repository).map_err(|_| ReleaseVerifyError::GitFailed)? {
+        return Err(ReleaseVerifyError::Shallow);
+    }
     let mut line = match verify(&request, reading, gitsign.as_ref(), producer) {
         Ok(line) => line,
         Err(VerifyError::Git) => return Err(ReleaseVerifyError::GitFailed),
@@ -564,29 +411,6 @@ fn changes(
         found.push((status, path.to_vec()));
     }
     Ok(found)
-}
-
-/// How the Baseline of the record resolves at the baseline commit.
-fn baseline_state(
-    repository: &Path,
-    baseline_commit: Option<&str>,
-    record: &ReleaseDocument,
-) -> Result<(BaselineState, Option<Resolution>), VerifyError> {
-    let Some(commit) = baseline_commit else {
-        return Ok((BaselineState::CommitUnknown, None));
-    };
-    match resolve_baseline(repository, commit, &record.baseline.path) {
-        Ok(resolution) => Ok((
-            BaselineState::Resolved {
-                all_items_present: resolution.items.iter().all(|item| item.present),
-            },
-            Some(resolution),
-        )),
-        Err(BaselineError::FileAbsent) => Ok((BaselineState::FileAbsent, None)),
-        Err(BaselineError::FileInvalid) => Ok((BaselineState::FileInvalid, None)),
-        Err(BaselineError::CommitUnknown) => Ok((BaselineState::CommitUnknown, None)),
-        Err(BaselineError::Git) => Err(VerifyError::Git),
-    }
 }
 
 /// What git says about the release commit against the baseline commit.
@@ -695,8 +519,7 @@ fn verify(
     let status = approval.assessment().status();
     let approved = approval.assessment().approval().cloned();
 
-    let baseline_commit = commit_of(repository, &record.baseline.commit)?;
-    let (state, resolution) = baseline_state(repository, baseline_commit.as_deref(), &record)?;
+    let baseline_commit = commit_of(repository, &record.baseline_commit)?;
     let shape = commit_shape(
         repository,
         &release_commit,
@@ -708,26 +531,18 @@ fn verify(
         approver_is_decision_owner: approved
             .as_ref()
             .is_some_and(|approval| approval.approver == record.decision_owner),
-        baseline: state,
         child_of_baseline: shape.child_of_baseline,
         changes: shape.changes,
         snapshot_present_at_baseline: shape.snapshot_present_at_baseline,
     };
     let failed = reasons(&facts);
-    let absent_items = resolution.as_ref().map_or_default(|resolved| {
-        resolved
-            .items
-            .iter()
-            .filter(|item| !item.present)
-            .map(|item| item.path.clone())
-            .collect::<Vec<_>>()
-    });
     let released = failed.is_empty() && status == ApprovalStatus::Approved;
     let mut result = ResultLine::not_released(tag, trust, failed, producer);
-    result.absent_items = absent_items;
-    if released && let (Some(approved), Some(resolution)) = (approved.as_ref(), resolution.as_ref())
+    if released
+        && let (Some(approved), Some(baseline_commit)) =
+            (approved.as_ref(), baseline_commit.as_deref())
     {
-        result.mark_released(&record, resolution, approved);
+        result.mark_released(&record, baseline_commit, approved);
     }
     result.approval = Some(approval);
     encode(&result)

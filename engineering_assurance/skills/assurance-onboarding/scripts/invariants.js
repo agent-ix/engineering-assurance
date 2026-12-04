@@ -326,7 +326,7 @@ const changeReviewReady = ({ instance }) =>
 const releasePresentationReady = ({ instance }) =>
   values(instance, "release_request").length > 0 &&
   values(instance, "release_presentation").some(
-    (item) => nonempty(item.id) && object(item.baseline) !== null,
+    (item) => nonempty(item.id) && nonempty(item.baseline_commit),
   )
     ? true
     : failure("release_presentation_missing");
