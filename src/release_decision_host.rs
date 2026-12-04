@@ -38,7 +38,7 @@ const REQUEST_PROTOCOL: &str = "engineering-assurance.release-decision-request/v
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-decision-result/v1";
 const WORKFLOW: &str = "release-decision";
 const WORKFLOW_VERSION: &str = "0.1.0";
-const PRESENTATION_LIMIT: usize = 2 * 1024 * 1024;
+const PRESENTATION_LIMIT: usize = 16 * 1024 * 1024;
 const NOT_PROVIDED: &str = "not provided";
 /// The frontmatter `type` of the overall residual-risk evaluation and of the
 /// risk management review, as `spec-objects-safety` declares them.

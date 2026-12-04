@@ -101,7 +101,7 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 ## Outputs
 
 - The review presentation above, retained with the run. Its size as the workflow engine prints it (indented, at the depth it has in an
-  answer) is bounded (2 MiB) so that the run stays readable by every later command.
+  answer) is bounded (16 MiB) so that the run stays readable by every later command.
 - On `release`: the Release document (decision owner, baseline commit,
   `snapshot_path` and accepted anomaly ids), the repository-relative `record_path` the owner is to
   commit it at, and the tag message text (subject paragraph, `Approved-Record-Id`,

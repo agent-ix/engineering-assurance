@@ -826,8 +826,8 @@ fn nested_evidence(count: usize, depth: usize) -> String {
 #[trace("FR-048-AC-15")]
 fn tc_464_the_printed_presentation_is_bounded_so_no_input_can_wedge_a_run() {
     let fixture = fixture();
-    // 700 KiB of U+0001 is within the file limit and 4.2 MiB once escaped.
-    let heavy = "\u{1}".repeat(700 * 1024);
+    // 3 MiB of U+0001 is within the file limit and 18 MiB once escaped.
+    let heavy = "\u{1}".repeat(3 * 1024 * 1024);
     let mut request = present_request(&fixture, "run-heavy");
     request["snapshot_file"] = json!(fixture.input("heavy.txt", &heavy));
     refused(&request, "release_presentation_too_large");
@@ -838,10 +838,10 @@ fn tc_464_the_printed_presentation_is_bounded_so_no_input_can_wedge_a_run() {
     let value = refused(&request, "release_input_unreadable");
     assert!(value["message"].as_str().expect("message").contains(&huge));
 
-    // A 1 MiB file of zeros nested 20 deep is small compact but huge as ix-flow
+    // A 2 MiB file of zeros nested 20 deep is small compact but huge as ix-flow
     // prints it; it is refused before the run changes.
     let mut nested = present_request(&fixture, "run-nested");
-    nested["evidence_status"] = json!(fixture.input("nested.json", &nested_evidence(500_000, 20)));
+    nested["evidence_status"] = json!(fixture.input("nested.json", &nested_evidence(1_000_000, 20)));
     refused(&nested, "release_presentation_too_large");
     assert_eq!(phase(&fixture, "run-nested"), "capture");
     let status = ix_flow(&fixture, &["status", "run-nested"]);
