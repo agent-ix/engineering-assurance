@@ -770,7 +770,7 @@ mod tests {
             roles_satisfied: true,
             approval_source: ApprovalSource::SignedTag,
         };
-        let summary = summarize(baseline, "PASSED", &"f".repeat(64), "signed")
+        let summary = summarize(baseline, "PASSED", &"a".repeat(64), "signed")
             .expect("a not_retained release builds a summary");
         assert_eq!(summary.predicate["verificationResult"], "PASSED");
         assert_eq!(summary.predicate["approvalSource"], "signed_tag");
