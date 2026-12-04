@@ -15,7 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use engineering_assurance::approval_verify::{RECORD_DIGEST_TRAILER, SigningGesture};
+use engineering_assurance::approval_verify::RECORD_DIGEST_TRAILER;
 use ix_trace_rs::implements;
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -205,12 +205,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
         .map_err(git_failed)?;
     let message = complete_digest(&decision.tag_message, &blob)?;
 
-    git.create(
-        tag,
-        &release_commit,
-        &message,
-        SigningRun::for_gesture(Some(SigningGesture::DeviceTouch)),
-    )?;
+    git.create(tag, &release_commit, &message, SigningRun::for_person())?;
     git.created_signed(tag)?;
 
     let status = match verify(&top, tag, &record_path) {

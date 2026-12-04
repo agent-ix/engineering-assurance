@@ -43,6 +43,11 @@ pub(crate) fn run_configured(
     )
 }
 
+/// Whether the process has a controlling terminal to hand to a child.
+pub(crate) fn has_controlling_terminal() -> bool {
+    std::fs::File::open("/dev/tty").is_ok()
+}
+
 /// Runs with the child's group in the terminal's foreground and its standard
 /// error passed through (FR-085).
 pub(crate) fn run_configured_foreground(

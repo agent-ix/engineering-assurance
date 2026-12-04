@@ -189,16 +189,23 @@ fn generate_key(repository: &Path, key_type: &str, key: &Path) -> Result<(), Rel
         key.as_os_str(),
     ];
     let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-    let output = process_host::run_configured_foreground(
+    let environment = [(OsStr::new("PATH"), search.as_os_str())];
+    let limits = ProcessLimits {
+        timeout: KEYGEN_DEADLINE,
+        max_output_bytes: MAX_OUTPUT_BYTES,
+    };
+    let run = if process_host::has_controlling_terminal() {
+        process_host::run_configured_foreground
+    } else {
+        process_host::run_configured
+    };
+    let output = run(
         program.as_os_str(),
         &arguments,
         Some(repository),
-        &[(OsStr::new("PATH"), search.as_os_str())],
+        &environment,
         &removed,
-        ProcessLimits {
-            timeout: KEYGEN_DEADLINE,
-            max_output_bytes: MAX_OUTPUT_BYTES,
-        },
+        limits,
     )
     .map_err(|_| ReleaseSetupError::KeygenFailed)?;
     if output.status.success() {

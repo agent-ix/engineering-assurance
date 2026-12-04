@@ -93,6 +93,17 @@ pub(crate) struct SigningRun {
 }
 
 impl SigningRun {
+    /// The run of a person's touch or PIN: the terminal in the foreground when
+    /// the process has one, and the longer deadline of a declared gesture.
+    pub(crate) fn for_person() -> Self {
+        Self {
+            interactive: process_host::has_controlling_terminal(),
+            deadline: Duration::from_secs(signing_deadline_seconds(Some(
+                SigningGesture::DeviceTouch,
+            ))),
+        }
+    }
+
     pub(crate) const fn for_gesture(gesture: Option<SigningGesture>) -> Self {
         Self {
             interactive: gesture.is_some(),
@@ -353,7 +364,12 @@ impl Git<'_> {
         extra_environment: &[(&OsStr, &OsStr)],
     ) -> Result<CompletedProcess, ProcessError> {
         let (git, path) = resolve_program("git")?;
-        let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
+        // A variable the caller sets for this one run is not also removed.
+        let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT
+            .iter()
+            .map(OsStr::new)
+            .filter(|name| extra_environment.iter().all(|(set, _)| set != name))
+            .collect();
         let mut environment = vec![
             (OsStr::new("PATH"), path.as_os_str()),
             (OsStr::new("GIT_OPTIONAL_LOCKS"), OsStr::new("0")),
