@@ -459,9 +459,10 @@ pub(crate) enum CaptureFailure {
 /// Reads the allowed-signers source once, before git is started on the target,
 /// digests exactly the bytes read, and writes them to a private temporary file
 /// that is the only allowed-signers file `git` and `ssh-keygen` are given
-/// (FR-037). A file git should not be given is refused here: not a regular
-/// file, over 1 MiB, unreadable, or not UTF-8. The grammar of the content is
-/// git's and `ssh-keygen`'s to read.
+/// (FR-037). Optional adjacent enrollment is captured and digest-bound to those
+/// same bytes before verification (FR-095). A file git should not be given is
+/// refused here: not regular, over 1 MiB, unreadable, or not UTF-8. Allowed-signers
+/// grammar remains git's and `ssh-keygen`'s to read.
 #[implements("FR-037-AC-25", "FR-095-AC-3", "FR-095-AC-4")]
 pub(crate) fn capture_allowed_signers(
     repository: &Path,
@@ -1423,9 +1424,9 @@ impl Git<'_> {
         })
     }
 
-    /// The gesture one `ssh-keygen -Y verify -vv` run on the tag's own signature
-    /// block shows on standard error (FR-084). The block is passed as extracted
-    /// and never parsed; a run that fails or cannot start evidences nothing.
+    /// Observes flags on stderr independently of a successful-verification
+    /// record on stdout. The tag's signature block is passed as extracted and
+    /// never parsed; a run that fails or cannot start evidences nothing.
     #[implements("FR-084-AC-2", "FR-084-AC-4", "FR-095-AC-5")]
     fn ssh_verification_observation(
         &self,

@@ -841,8 +841,8 @@ fn audit_pure_signature_classifier() {
     assert_import_roots_are_known(&pure_audit.imported_roots, &pure_audit.dependency_roots);
     assert_eq!(
         pure_audit.external_roots,
-        BTreeSet::from(["serde".to_owned()]),
-        "the classifier may depend only on its serialization crate"
+        BTreeSet::from(["serde".to_owned(), "ix_trace_rs".to_owned()]),
+        "the classifier may depend only on serialization and compile-time trace markers"
     );
     assert!(
         !pure_audit.direct_process_api,
@@ -871,12 +871,12 @@ fn audit_signature_adapter_delegation() {
             "ix_trace_rs".to_owned(),
             "serde".to_owned(),
             "serde_json".to_owned(),
-            // The SHA-256 digest of the allowed-signers bytes (FR-037-CON-3).
+            // Digests of the captured allowed-signers and enrollment bytes (FR-037-CON-3).
             "sigstore_verify".to_owned(),
             "tempfile".to_owned(),
             "thiserror".to_owned(),
         ]),
-        "the signature adapter may import no signature or cryptography crate beyond the allowed-signers digest"
+        "the signature adapter may import no signature or cryptography crate beyond the trust snapshot digests"
     );
     assert!(
         !adapter_audit.direct_process_api,

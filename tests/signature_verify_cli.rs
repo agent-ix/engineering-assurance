@@ -1889,6 +1889,7 @@ fn enrollment_is_omitted_for_all_unaccepted_signature_states() {
 #[trace("FR-095-AC-3")]
 fn enrollment_invalid_present_documents_refuse_before_verification() {
     let fixture = fixture();
+    signed_commit(&fixture, "a", "signed");
     let good = enrollment_document(&fixture, &[("a", "software")]);
     let mut documents = vec![json!([]), json!({})];
     for (key, value) in [
@@ -1917,13 +1918,26 @@ fn enrollment_invalid_present_documents_refuse_before_verification() {
     let mut duplicate = good.clone();
     duplicate["entries"] = json!([good["entries"][0], good["entries"][0]]);
     documents.push(duplicate);
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let unique_entries: Vec<Value> = (0_usize..4097)
+        .map(|index| {
+            let fingerprint = format!(
+                "SHA256:{}{}{}{}A",
+                "A".repeat(39),
+                char::from(alphabet[index / 4096]),
+                char::from(alphabet[index / 64 % 64]),
+                char::from(alphabet[index % 64])
+            );
+            json!({"key_fingerprint":fingerprint, "authenticator_class":"software"})
+        })
+        .collect();
     let mut many = good.clone();
-    many["entries"] = json!(vec![good["entries"][0].clone(); 4097]);
+    many["entries"] = json!(unique_entries);
     documents.push(many);
     let marker = fixture.root().join("verifier-started");
     let bin = fixture.root().join("enrollment-shim");
     fs::create_dir(&bin).expect("bin");
-    fs::write(bin.join("git"), format!("#!/bin/sh\ncase \"$*\" in *verify-commit*|*verify-tag*) touch '{}' ;; esac\nexec /usr/bin/git \"$@\"\n", marker.display())).expect("shim");
+    fs::write(bin.join("git"), format!("#!/bin/sh\ncase \"$*\" in *verify-commit*|*verify-tag*) /usr/bin/touch '{}' ;; esac\nexec /usr/bin/git \"$@\"\n", marker.display())).expect("shim");
     fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
     for document in documents {
         fs::write(enrollment_path(&fixture), document.to_string()).expect("metadata");
@@ -1937,7 +1951,9 @@ fn enrollment_invalid_present_documents_refuse_before_verification() {
             "signature_verify_allowed_signers_invalid"
         );
     }
-    for bytes in [vec![b'x'; 1024 * 1024 + 1], vec![0xff], b"{".to_vec()] {
+    let mut oversized = serde_json::to_vec(&good).expect("valid JSON");
+    oversized.resize(1024 * 1024 + 1, b' ');
+    for bytes in [oversized, vec![0xff], b"{".to_vec()] {
         fs::write(enrollment_path(&fixture), bytes).expect("invalid bytes");
         let output = run_with(
             request(&fixture, "HEAD", "commit").to_string().as_bytes(),
