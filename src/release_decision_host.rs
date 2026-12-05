@@ -40,7 +40,7 @@ const WORKFLOW: &str = "release-decision";
 const WORKFLOW_VERSION: &str = "0.1.0";
 /// The one bound on every supplied input file and on the printed presentation.
 pub(crate) const INPUT_LIMIT_BYTES: u64 = 8 * 1024 * 1024;
-const PRESENTATION_LIMIT: usize = INPUT_LIMIT_BYTES as usize;
+const PRESENTATION_LIMIT: usize = 8 * 1024 * 1024;
 /// The room an ix-flow answer needs beyond the presentation it carries.
 const ANSWER_HEADROOM_BYTES: usize = 64 * 1024;
 const _: () = assert!(
@@ -57,7 +57,7 @@ const MAX_INPUT_BYTES: u64 = INPUT_LIMIT_BYTES;
 /// answers, and every answer carries the run's items (and the add-item event)
 /// at some depth, while the host reads at most 16 MiB of an answer. A larger
 /// item would leave a run no command can read again.
-const MAX_PRESENTATION_BYTES: usize = PRESENTATION_LIMIT;
+pub(crate) const MAX_PRESENTATION_BYTES: usize = PRESENTATION_LIMIT;
 /// The closed Evidence Status vocabulary of `ix://agent-ix/quoin/FR-115`.
 const EVIDENCE_STATUSES: [&str; 5] = [
     "bound",

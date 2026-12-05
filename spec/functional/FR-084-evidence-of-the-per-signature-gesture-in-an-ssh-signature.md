@@ -22,7 +22,7 @@ agent can use proves a key was used, not that a person was present. A FIDO secur
 SSH key (`ed25519-sk` or `ecdsa-sk`) differs: the key never leaves the device, and the
 device records in each signature a flags byte, with bit 0x01 set when the user touched the
 device (user presence) and bit 0x04 set when the user also verified, for example with a
-PIN (user verification). `ssh-keygen -Y verify` does not enforce either bit; at debug
+PIN or biometric (user verification). The existing `device_touch_and_pin` string means user presence and user verification; it does not identify a PIN, biometric, physical touch, or authenticator model. `ssh-keygen -Y verify` does not enforce either bit; at debug
 level `-vv` it prints them on standard error, only for a security-key signature and after
 the signature check, as the line `debug2: sig_verify: signature details: counter = N,
 flags = 0xNN` followed by a carriage return and a line feed. A key created with `-O no-touch-required` signs with the 0x01 bit clear, and the

@@ -647,3 +647,59 @@ fn tc_298_config_output_is_read_line_by_line_for_a_gitsign_key() {
         "core.editor caf\u{e9}\n".as_bytes()
     ));
 }
+
+#[test]
+#[trace("FR-095-AC-5")]
+fn enrollment_success_record_lookup_preserves_independent_flags() {
+    use engineering_assurance::signature_verify::{EvidencedGesture, SshVerificationObservation};
+    let fingerprint = format!("SHA256:{}", "A".repeat(43));
+    let record = format!("Good \"git\" signature for reviewer with ED25519 key {fingerprint}\n");
+    let stderr = format!(
+        "debug1: Valid (unverified) signature from key {fingerprint}\ndebug2: sig_verify: signature details: counter = 3, flags = 0x05\r\n"
+    );
+    let observed = SshVerificationObservation::from_successful_output(
+        record.as_bytes(),
+        stderr.as_bytes(),
+        "reviewer",
+    );
+    assert_eq!(observed.fingerprint.as_deref(), Some(fingerprint.as_str()));
+    assert_eq!(observed.gesture, EvidencedGesture::DeviceTouchAndPin);
+    for stdout in [
+        String::new(),
+        format!("{record}{record}"),
+        record.replace("ED25519", "unknown"),
+        record.replace("reviewer", "intruder"),
+        format!("{record}Good malformed\n"),
+        record.replace(&fingerprint, &format!("{fingerprint}=")),
+        format!("prefix {record}"),
+        record.replace("reviewer", "reviewer with ED25519 key SHA256:injected"),
+    ] {
+        let observed = SshVerificationObservation::from_successful_output(
+            stdout.as_bytes(),
+            stderr.as_bytes(),
+            "reviewer",
+        );
+        assert_eq!(observed.fingerprint, None, "{stdout}");
+        assert_eq!(observed.gesture, EvidencedGesture::DeviceTouchAndPin);
+    }
+}
+
+#[test]
+#[trace("FR-095-AC-3")]
+fn enrollment_canonical_fingerprints_reject_nonzero_unused_bits() {
+    use engineering_assurance::signature_verify::is_ssh_sha256_fingerprint;
+    let stem = format!("SHA256:{}", "A".repeat(42));
+    for last in "AEIMQUYcgkosw048".chars() {
+        assert!(is_ssh_sha256_fingerprint(&format!("{stem}{last}")));
+    }
+    for invalid in [
+        format!("{stem}B"),
+        format!("{stem}="),
+        format!("{stem}/"),
+        "SHA256:short".into(),
+        format!("sha256:{}", "A".repeat(43)),
+        format!("{stem}A trailing"),
+    ] {
+        assert!(!is_ssh_sha256_fingerprint(&invalid), "{invalid}");
+    }
+}

@@ -533,7 +533,7 @@ package-membership = ["dep:serde", "dep:thiserror"]
 scope-footprint = ["content-rights", "dep:serde", "dep:thiserror"]
 # FR-036, FR-040: pure classification of git's and `gitsign`'s verdict on a signed
 # commit or tag; the git, `ssh-keygen` and `gitsign` adapter lives in the binary.
-signature-verify = ["dep:serde"]
+signature-verify = ["dep:serde", "dep:ix-trace-rs"]
 # FR-041: pure decision of whether a signed tag approves a record; the trailer
 # reading and every signature rule stay in `signature-verify`.
 approval-verify = ["signature-verify", "dep:serde"]

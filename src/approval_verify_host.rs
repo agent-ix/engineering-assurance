@@ -54,6 +54,8 @@ pub(crate) struct Trust<'a> {
     pub(crate) allowed_signers: &'a str,
     pub(crate) allowed_signers_sha256: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) enrollment_sha256: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) allowed_signers_commit: Option<&'a str>,
     pub(crate) ea_version: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +102,7 @@ pub(crate) struct TrustReading<'a> {
 impl<'a> Trust<'a> {
     /// The trust of a run that read `reading` and `loaded`, or no registry
     /// commit when the revision did not resolve or no registry was named.
+    #[implements("FR-095-AC-6")]
     pub(crate) fn new(
         reading: TrustReading<'a>,
         echo: GitsignEcho<'a>,
@@ -108,6 +111,7 @@ impl<'a> Trust<'a> {
         Self {
             allowed_signers: reading.requested,
             allowed_signers_sha256: reading.snapshot.sha256(),
+            enrollment_sha256: reading.snapshot.enrollment_sha256(),
             allowed_signers_commit: reading.snapshot.commit(),
             ea_version: env!("CARGO_PKG_VERSION"),
             git_version: reading.git_version,

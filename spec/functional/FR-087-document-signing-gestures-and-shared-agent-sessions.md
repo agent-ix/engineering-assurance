@@ -37,7 +37,7 @@ checks, 21 CFR 11.200(a), by section only, and quotes no paywalled standard.
 - The README SHALL state that a key unlocked in an agent whose socket other processes of
   the session can reach lets each such process, including an AI agent, sign without a
   person, and that the result then reports `evidenced` `none`.
-- The README SHALL state that the evidence is the signature's own touch and PIN flags read
+- The README SHALL state that the evidence is the signature's own user-presence and user-verification flags read
   for a signed tag, that a security key created with `-O no-touch-required` shows `none`,
   and that a signed commit shows `none`.
 - The README SHALL state that Engineering Assurance assigns no score, class or
@@ -47,6 +47,7 @@ checks, 21 CFR 11.200(a), by section only, and quotes no paywalled standard.
   member of `approval-verify` and `approval-trail`.
 - The README SHALL replace the statement that `approval-tag` requires a signer without a terminal
   prompt with the rule of FR-085.
+- The README SHALL explain that `and_pin` means user verification by PIN or biometric, without identifying which, and describe the four declared enrollment classes and caller-trusted snapshot limits of FR-095.
 - The README SHALL name no paywalled standard.
 
 ## Acceptance Criteria
