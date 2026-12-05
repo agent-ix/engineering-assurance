@@ -795,8 +795,8 @@ fn audit_signature_feature_dependencies() {
     let signature_dependencies = direct_dependencies_for(&["signature-verify"]);
     assert_eq!(
         signature_dependencies,
-        BTreeSet::from(["serde".to_owned()]),
-        "the signature-verify feature must add only its data-serialization dependency"
+        BTreeSet::from(["ix-trace-rs".to_owned(), "serde".to_owned()]),
+        "the signature-verify feature may add serialization and compile-time trace dependencies only"
     );
 }
 
