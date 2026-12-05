@@ -2034,3 +2034,69 @@ fn enrollment_committed_pair_ignores_worktree_and_uses_one_revision() {
         invalid_commit
     );
 }
+
+#[test]
+#[trace("FR-095-AC-5")]
+fn enrollment_tag_lookup_failures_preserve_valid_status_and_independent_gesture() {
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    signed_tag(&fixture, "a", "v1");
+    let document = enrollment_document(&fixture, &[("a", "macos_se_biometric")]);
+    fs::write(enrollment_path(&fixture), document.to_string()).expect("metadata");
+    let bin = path_with(&fixture, "lookup-bin", &["git"]);
+    let real = env::split_paths(&env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("ssh-keygen"))
+        .find(|path| path.is_file())
+        .expect("ssh-keygen");
+    let script = format!(
+        r#"#!/bin/sh
+case "$*" in *-vv*)
+  '{}' "$@" >/dev/null
+  rc=$?
+  printf 'debug2: sig_verify: signature details: counter = 3, flags = 0x05\r\n' >&2
+  /bin/cat "${{0%/*}}/record"
+  read -r override < "${{0%/*}}/exit"
+  [ "$override" = 1 ] && exit 1
+  exit "$rc"
+  ;;
+*) exec '{}' "$@" ;;
+esac
+"#,
+        real.display(),
+        real.display()
+    );
+    fs::write(bin.join("ssh-keygen"), script).expect("shim");
+    fs::set_permissions(bin.join("ssh-keygen"), fs::Permissions::from_mode(0o755)).expect("mode");
+    let record = format!(
+        "Good \"git\" signature for signer@example.invalid with ED25519 key {}\n",
+        fixture.fingerprint("a")
+    );
+    for (stdout, fail, expected_gesture, class_present) in [
+        (record.clone(), false, "device_touch_and_pin", true),
+        (String::new(), false, "device_touch_and_pin", false),
+        (
+            format!("{record}{record}"),
+            false,
+            "device_touch_and_pin",
+            false,
+        ),
+        (
+            record.replace("ED25519", "unknown"),
+            false,
+            "device_touch_and_pin",
+            false,
+        ),
+        (record, true, "none", false),
+    ] {
+        fs::write(bin.join("record"), stdout).expect("record");
+        fs::write(bin.join("exit"), if fail { "1\n" } else { "0\n" }).expect("exit");
+        let result = verdict_with(&request(&fixture, "v1", "tag"), Some(&bin));
+        assert_eq!(result["status"], "signed_valid", "{result}");
+        assert_eq!(result["gesture"], json!({"evidenced":expected_gesture}));
+        assert_eq!(
+            result.get("authenticator").is_some(),
+            class_present,
+            "{result}"
+        );
+    }
+}
