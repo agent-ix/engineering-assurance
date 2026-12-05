@@ -32,7 +32,7 @@ const VERIFY_REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-requ
 const MEANING: &str = "approved for release";
 const MAX_TAG_BYTES: usize = 100;
 /// The most bytes of the anomaly report kept, as the decision workflow's input limit.
-const MAX_ANOMALY_REPORT_BYTES: usize = release_decision_host::INPUT_LIMIT_BYTES as usize;
+const MAX_ANOMALY_REPORT_BYTES: usize = release_decision_host::MAX_PRESENTATION_BYTES;
 const ANOMALY_REPORT_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) struct Options {
@@ -102,6 +102,7 @@ pub(crate) enum ReleaseError {
 }
 
 impl ReleaseError {
+    #[implements("FR-094-AC-6")]
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::NotARepository => "release_not_a_repository",
@@ -109,8 +110,9 @@ impl ReleaseError {
             Self::RepositoryShallow => "release_repository_shallow",
             Self::WorkingTreeDirty => "release_working_tree_dirty",
             Self::NameUnknown => "release_name_unknown",
-            Self::InputUnreadable(_) => "release_input_unreadable",
-            Self::AnomalyReportUnreadable(_) => "release_input_unreadable",
+            Self::InputUnreadable(_) | Self::AnomalyReportUnreadable(_) => {
+                "release_input_unreadable"
+            }
             Self::TagExists(_) => "release_tag_exists",
             Self::RemoteUnavailable => "release_remote_unavailable",
             Self::DecisionOwnerMissing => "release_decision_owner_missing",

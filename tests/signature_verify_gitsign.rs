@@ -1268,6 +1268,7 @@ fn tc_292_real_gitsign_verifies_a_public_signed_commit_and_tag() {
     );
 }
 
+#[cfg(feature = "real-tool-tests")]
 fn assert_gitsign_018_version(version: &str) {
     let token = version
         .lines()
@@ -1282,6 +1283,7 @@ fn assert_gitsign_018_version(version: &str) {
     );
 }
 
+#[cfg(feature = "real-tool-tests")]
 fn assert_live_identity_cases(
     fixture: &Fixture,
     repository: &Path,
@@ -1315,6 +1317,7 @@ fn assert_live_identity_cases(
     assert_eq!(wrong_issuer["mismatch"], "issuer", "{wrong_issuer}");
 }
 
+#[cfg(feature = "real-tool-tests")]
 fn live_verdict(
     fixture: &Fixture,
     repository: &Path,
@@ -1336,6 +1339,7 @@ fn live_verdict(
     verdict_on(fixture, &body, Path::new(&path))
 }
 
+#[cfg(feature = "real-tool-tests")]
 fn mutate_live_tag(
     fixture: &Fixture,
     repository: &Path,
@@ -1369,6 +1373,7 @@ fn mutate_live_tag(
     (original_id, changed_id)
 }
 
+#[cfg(feature = "real-tool-tests")]
 fn git_store_tag(repository: &str, object: &str) -> String {
     let output = Command::new("git")
         .args([
