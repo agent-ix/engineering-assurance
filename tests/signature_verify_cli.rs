@@ -1810,7 +1810,8 @@ fn enrollment_classes_follow_the_actual_key_even_for_one_principal() {
     let fixture = fixture();
     let public_b = fs::read_to_string(fixture.public("b")).expect("b");
     let mut allowed = fs::read_to_string(fixture.allowed()).expect("allowed");
-    allowed.push_str(&format!("signer@example.invalid {public_b}"));
+    allowed.push_str("signer@example.invalid ");
+    allowed.push_str(&public_b);
     fs::write(fixture.allowed(), allowed).expect("both keys");
     let commit = signed_commit(&fixture, "a", "signed");
     signed_tag(&fixture, "a", "a-tag");

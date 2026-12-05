@@ -480,7 +480,7 @@ pub const AUTHENTICATOR_ENROLLMENT_PROTOCOL: &str =
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthenticatorClass {
-    /// A declared YubiKey FIDO2 authenticator.
+    /// A declared `YubiKey` FIDO2 authenticator.
     YubikeyFido2,
     /// A declared macOS Secure Enclave biometric authenticator.
     MacosSeBiometric,
@@ -504,7 +504,7 @@ pub struct AuthenticatorEnrollmentEntry {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthenticatorEnrollment {
-    /// Must equal AUTHENTICATOR_ENROLLMENT_PROTOCOL.
+    /// Must equal `AUTHENTICATOR_ENROLLMENT_PROTOCOL`.
     pub protocol: String,
     /// Digest binding these declarations to the captured allowed-signers bytes.
     pub allowed_signers_sha256: String,
