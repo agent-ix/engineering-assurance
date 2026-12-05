@@ -544,6 +544,7 @@ fn read_optional_enrollment(path: &Path) -> Result<Option<Vec<u8>>, CaptureFailu
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(CaptureFailure::Invalid),
+        Ok(metadata) if !metadata.file_type().is_file() => Err(CaptureFailure::Invalid),
         Ok(_) => read_allowed_signers(path)
             .map(Some)
             .ok_or(CaptureFailure::Invalid),

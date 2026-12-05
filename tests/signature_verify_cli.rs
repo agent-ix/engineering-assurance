@@ -1973,6 +1973,41 @@ fn enrollment_invalid_present_documents_refuse_before_verification() {
 }
 
 #[test]
+#[trace("FR-095-AC-3")]
+fn enrollment_absolute_symlink_to_regular_file_refuses_before_verification() {
+    let fixture = fixture();
+    signed_commit(&fixture, "a", "signed");
+    let target = fixture.root().join("external-enrollment.json");
+    let document = enrollment_document(&fixture, &[("a", "software")]);
+    fs::write(&target, document.to_string()).expect("external metadata");
+    symlink(&target, enrollment_path(&fixture)).expect("absolute enrollment symlink");
+
+    let marker = fixture.root().join("verifier-started");
+    let bin = fixture.root().join("enrollment-symlink-shim");
+    fs::create_dir(&bin).expect("bin");
+    fs::write(
+        bin.join("git"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *verify-commit*|*verify-tag*) /usr/bin/touch '{}' ;; esac\nexec /usr/bin/git \"$@\"\n",
+            marker.display()
+        ),
+    )
+    .expect("git shim");
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
+
+    let output = run_with(
+        request(&fixture, "HEAD", "commit").to_string().as_bytes(),
+        Some(&bin),
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(
+        error_code(&output),
+        "signature_verify_allowed_signers_invalid"
+    );
+    assert!(!marker.exists(), "verification started before refusal");
+}
+
+#[test]
 #[trace("FR-095-AC-4")]
 fn enrollment_committed_pair_ignores_worktree_and_uses_one_revision() {
     let fixture = fixture();
