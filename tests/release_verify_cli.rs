@@ -1822,3 +1822,96 @@ fn every_verdict_keeps_the_trust_identity_of_the_run() {
     assert!(without["trust"]["allowed_signers_sha256"].is_string());
     assert_eq!(without["trust"]["ea_version"], env!("CARGO_PKG_VERSION"));
 }
+
+#[test]
+#[trace("FR-095-AC-6")]
+fn enrollment_declaration_and_provenance_agree_on_all_four_routes() {
+    use engineering_assurance::signature_verify::{
+        AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollment,
+        AuthenticatorEnrollmentEntry,
+    };
+    let fixture = fixture();
+    let (_, release) = standard(&fixture);
+    let fingerprint_output = run_program(
+        "ssh-keygen",
+        fixture.root(),
+        &["-lf", fixture.public("a").to_str().expect("path")],
+        None,
+    );
+    let fingerprint_text = String::from_utf8(fingerprint_output).expect("fingerprint");
+    let fingerprint = fingerprint_text
+        .split_whitespace()
+        .nth(1)
+        .expect("fingerprint");
+    let signers = fs::read(fixture.allowed()).expect("signers");
+    let enrollment = AuthenticatorEnrollment {
+        protocol: AUTHENTICATOR_ENROLLMENT_PROTOCOL.into(),
+        allowed_signers_sha256: format!(
+            "sha256:{}",
+            sigstore_verify::crypto::sha256(&signers).to_hex()
+        ),
+        entries: vec![AuthenticatorEnrollmentEntry {
+            key_fingerprint: fingerprint.into(),
+            authenticator_class: AuthenticatorClass::MacosSeBiometric,
+        }],
+    };
+    let enrollment_bytes = serde_json::to_vec(&enrollment).expect("enrollment");
+    let enrollment_digest = format!(
+        "sha256:{}",
+        sigstore_verify::crypto::sha256(&enrollment_bytes).to_hex()
+    );
+    fs::write(
+        fixture.root().join("allowed_signers.enrollment.json"),
+        &enrollment_bytes,
+    )
+    .expect("metadata");
+    let invoke = |subcommand: &str, body: Value| -> Value {
+        let output = run_command(subcommand, body.to_string().as_bytes(), None);
+        assert!(output.status.success(), "{subcommand}: {output:?}");
+        serde_json::from_slice(&output.stdout).expect("result")
+    };
+    let common = json!({"repository": fixture.repo(), "allowed_signers": fixture.allowed()});
+    let mut signature_request = common.clone();
+    signature_request["protocol"] = json!("engineering-assurance.signature-verify-request/v1");
+    signature_request["revision"] = json!("v1");
+    signature_request["kind"] = json!("tag");
+    let signature = invoke("signature-verify", signature_request);
+    assert_eq!(signature["status"], "signed_valid");
+    assert_eq!(signature["authenticator"]["declared"], "macos_se_biometric");
+    assert_eq!(signature["gesture"], json!({"evidenced":"none"}));
+    let mut approval_request = common.clone();
+    approval_request["protocol"] = json!("engineering-assurance.approval-verify-request/v1");
+    approval_request["tag"] = json!("v1");
+    approval_request["record_id"] = json!("REL-1");
+    approval_request["record_digest"] = json!(digest_at(&fixture, &release));
+    let approval = invoke("approval-verify", approval_request.clone());
+    assert_eq!(approval["status"], "approved", "{approval}");
+    let mut trail_request = approval_request;
+    trail_request
+        .as_object_mut()
+        .expect("request")
+        .remove("tag");
+    trail_request["protocol"] = json!("engineering-assurance.approval-trail-request/v1");
+    let trail = invoke("approval-trail", trail_request);
+    let released = verdict(&fixture, "v1");
+    assert_eq!(released["status"], "released");
+    assert_eq!(
+        approval["signature"]["authenticator"],
+        signature["authenticator"]
+    );
+    assert_eq!(
+        trail["entries"][0]["signature"]["authenticator"], signature["authenticator"],
+        "{trail}"
+    );
+    assert_eq!(
+        released["approval"]["signature"]["authenticator"],
+        signature["authenticator"]
+    );
+    for result in [&approval, &trail, &released] {
+        assert_eq!(
+            result["trust"]["enrollment_sha256"], enrollment_digest,
+            "{result}"
+        );
+        assert!(result["trust"].get("allowed_signers_commit").is_none());
+    }
+}

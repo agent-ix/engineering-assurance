@@ -26,12 +26,13 @@ use std::{
 };
 
 use engineering_assurance::signature_verify::{
-    CommitObservation, EvidencedGesture, GitGrade, GitsignIdentity, GitsignTrust,
-    IDENTITY_REGISTRY_PROTOCOL, IdentityRegistry, PrincipalLookup, Probe, Reason, RegistryEntry,
-    Run, SignatureFormat, SignedAt, SplitTag, SshCheck, Status, TagObservation, TargetKind,
+    AuthenticatorDeclaration, AuthenticatorEnrollment, CommitObservation, EvidencedGesture,
+    GitGrade, GitsignIdentity, GitsignTrust, IDENTITY_REGISTRY_PROTOCOL, IdentityRegistry,
+    PrincipalLookup, Probe, Reason, RegistryEntry, Run, SignatureFormat, SignatureKind, SignedAt,
+    SplitTag, SshCheck, SshVerificationObservation, Status, TagObservation, TargetKind,
     TrustSourceAddress, Verdict, classify_commit, classify_gitsign, classify_tag,
-    commit_signature_format, config_sets_gitsign_key, is_plain_revision, object_message,
-    signed_off_meaning, split_tag_object, tagger_signed_at, trailer_values,
+    commit_signature_format, config_sets_gitsign_key, is_plain_revision, is_ssh_sha256_fingerprint,
+    object_message, signed_off_meaning, split_tag_object, tagger_signed_at, trailer_values,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
@@ -184,6 +185,7 @@ pub(crate) fn load_gitsign(
     let git = Git {
         repository,
         allowed_signers: PathBuf::from("/dev/null"),
+        trust: None,
         gitsign: None,
     };
     let (commit, content) = git.read_trust_source(&input.address)?;
@@ -343,6 +345,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, SignatureVerifyError> {
     let git = Git {
         repository: &request.repository,
         allowed_signers: allowed_signers.path.clone(),
+        trust: Some(&allowed_signers),
         gitsign: gitsign.as_ref(),
     };
     let checked = match request.kind {
@@ -459,20 +462,22 @@ pub(crate) enum CaptureFailure {
 /// (FR-037). A file git should not be given is refused here: not a regular
 /// file, over 1 MiB, unreadable, or not UTF-8. The grammar of the content is
 /// git's and `ssh-keygen`'s to read.
-#[implements("FR-037-CON-3")]
+#[implements("FR-037-AC-25", "FR-095-AC-3", "FR-095-AC-4")]
 pub(crate) fn capture_allowed_signers(
     repository: &Path,
     source: &AllowedSignersSource,
 ) -> Result<AllowedSignersSnapshot, CaptureFailure> {
-    let (bytes, commit) = match source {
+    let (bytes, commit, enrollment_bytes) = match source {
         AllowedSignersSource::File(path) => (
             read_allowed_signers(path).ok_or(CaptureFailure::Invalid)?,
             None,
+            read_optional_enrollment(&enrollment_path(path))?,
         ),
         AllowedSignersSource::Committed(address) => {
             let git = Git {
                 repository,
                 allowed_signers: PathBuf::from("/dev/null"),
+                trust: None,
                 gitsign: None,
             };
             let (commit, content) =
@@ -481,7 +486,15 @@ pub(crate) fn capture_allowed_signers(
                         RegistryFailure::Invalid => CaptureFailure::Invalid,
                         RegistryFailure::Git(reason) => CaptureFailure::Git(reason),
                     })?;
-            (content.into_bytes(), Some(commit))
+            let enrollment_path = format!("{}.enrollment.json", address.path());
+            let enrollment_bytes = git
+                .read_optional_trust_blob(&commit, &enrollment_path)
+                .map_err(|failure| match failure {
+                    RegistryFailure::Invalid => CaptureFailure::Invalid,
+                    RegistryFailure::Git(reason) => CaptureFailure::Git(reason),
+                })?
+                .map(String::into_bytes);
+            (content.into_bytes(), Some(commit), enrollment_bytes)
         }
     };
     let directory = tempfile::tempdir().map_err(|_| CaptureFailure::Invalid)?;
@@ -489,7 +502,20 @@ pub(crate) fn capture_allowed_signers(
     std::fs::write(&path, &bytes).map_err(|_| CaptureFailure::Invalid)?;
     let sha256 = sigstore_verify::crypto::sha256(&bytes);
     let sha256 = format!("sha256:{}", sha256.to_hex());
+    let enrollment = enrollment_bytes
+        .as_deref()
+        .map(|bytes| {
+            let document: AuthenticatorEnrollment =
+                serde_json::from_slice(bytes).map_err(|_| CaptureFailure::Invalid)?;
+            if !document.is_valid_for(&sha256) {
+                return Err(CaptureFailure::Invalid);
+            }
+            let digest = sigstore_verify::crypto::sha256(bytes);
+            Ok((document, format!("sha256:{}", digest.to_hex())))
+        })
+        .transpose()?;
     Ok(AllowedSignersSnapshot {
+        enrollment,
         sha256,
         commit,
         _directory: directory,
@@ -497,6 +523,25 @@ pub(crate) fn capture_allowed_signers(
     })
 }
 
+#[implements("FR-095-AC-3", "FR-095-AC-4")]
+fn enrollment_path(path: &Path) -> PathBuf {
+    let mut path = path.as_os_str().to_owned();
+    path.push(".enrollment.json");
+    PathBuf::from(path)
+}
+
+#[implements("FR-095-AC-2", "FR-095-AC-3")]
+fn read_optional_enrollment(path: &Path) -> Result<Option<Vec<u8>>, CaptureFailure> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(CaptureFailure::Invalid),
+        Ok(_) => read_allowed_signers(path)
+            .map(Some)
+            .ok_or(CaptureFailure::Invalid),
+    }
+}
+
+#[implements("FR-037-AC-25", "FR-095-AC-3")]
 fn read_allowed_signers(path: &Path) -> Option<Vec<u8>> {
     // The type is checked before the open: opening a FIFO would block.
     let before = std::fs::metadata(path).ok()?;
@@ -575,6 +620,7 @@ pub(crate) fn check_tag(
     Git {
         repository,
         allowed_signers: allowed_signers.path.clone(),
+        trust: Some(allowed_signers),
         gitsign,
     }
     .tag_checked(revision)
@@ -583,6 +629,7 @@ pub(crate) fn check_tag(
 /// The allowed-signers bytes of one run, held as the private file the verifiers
 /// are given, with the identity of what that file holds.
 pub(crate) struct AllowedSignersSnapshot {
+    enrollment: Option<(AuthenticatorEnrollment, String)>,
     _directory: tempfile::TempDir,
     pub(crate) path: PathBuf,
     sha256: String,
@@ -590,6 +637,37 @@ pub(crate) struct AllowedSignersSnapshot {
 }
 
 impl AllowedSignersSnapshot {
+    /// Digest of the optional captured enrollment bytes.
+    pub(crate) fn enrollment_sha256(&self) -> Option<&str> {
+        self.enrollment.as_ref().map(|(_, digest)| digest.as_str())
+    }
+
+    #[implements("FR-095-AC-1", "FR-095-AC-2", "FR-095-AC-6")]
+    fn authenticator(
+        &self,
+        verdict: &Verdict,
+        fingerprint: Option<&str>,
+    ) -> Option<AuthenticatorDeclaration> {
+        if verdict.status != Status::SignedValid
+            || verdict.signature_kind != Some(SignatureKind::Ssh)
+        {
+            return None;
+        }
+        let fingerprint = fingerprint.filter(|value| is_ssh_sha256_fingerprint(value))?;
+        let (enrollment, digest) = self.enrollment.as_ref()?;
+        let entry = enrollment
+            .entries
+            .iter()
+            .find(|entry| entry.key_fingerprint == fingerprint)?;
+        Some(AuthenticatorDeclaration {
+            declared: entry.authenticator_class,
+            key_fingerprint: fingerprint.to_owned(),
+            enrollment_sha256: digest.clone(),
+            allowed_signers_sha256: self.sha256.clone(),
+            enrollment_commit: self.commit.clone(),
+        })
+    }
+
     /// `sha256:` and 64 lowercase hexadecimal digits of the bytes the run used.
     pub(crate) fn sha256(&self) -> &str {
         &self.sha256
@@ -640,6 +718,7 @@ pub(crate) fn list_tags(
     let git = Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
+        trust: None,
         gitsign: None,
     };
     git.require_repository().ok()?;
@@ -703,6 +782,7 @@ pub(crate) fn load_listed_tag(
     Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
+        trust: None,
         gitsign: None,
     }
     .load_listed(name)
@@ -719,6 +799,7 @@ pub(crate) fn load_tag_ref(
     Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
+        trust: None,
         gitsign: None,
     }
     .load(&format!("refs/tags/{name}"))
@@ -730,6 +811,7 @@ pub(crate) fn run_git(repository: &Path, arguments: &[&str]) -> Result<Completed
     Git {
         repository,
         allowed_signers: PathBuf::from("/dev/null"),
+        trust: None,
         gitsign: None,
     }
     .run(arguments)
@@ -745,6 +827,7 @@ pub(crate) fn verify_loaded_tag(
     Git {
         repository,
         allowed_signers: allowed_signers.path.clone(),
+        trust: Some(allowed_signers),
         gitsign,
     }
     .verify_loaded(loaded)
@@ -754,6 +837,7 @@ struct Git<'a> {
     repository: &'a Path,
     allowed_signers: PathBuf,
     gitsign: Option<&'a LoadedGitsign>,
+    trust: Option<&'a AllowedSignersSnapshot>,
 }
 
 /// Name of the verifier program for CMS signatures; never taken from input.
@@ -877,8 +961,12 @@ impl Git<'_> {
         self.gitsign.map(|gitsign| gitsign.commit.clone())
     }
 
+    #[implements("FR-095-AC-1", "FR-095-AC-2")]
     fn commit_checked(&self, revision: &str) -> CheckedMessage {
-        let checked = self.commit_checked_unlabelled(revision);
+        let mut checked = self.commit_checked_unlabelled(revision);
+        checked.verdict.authenticator = self.trust.and_then(|trust| {
+            trust.authenticator(&checked.verdict, checked.verdict.key_fingerprint.as_deref())
+        });
         CheckedMessage {
             verdict: checked
                 .verdict
@@ -1120,19 +1208,34 @@ impl Git<'_> {
             Err(Reason::RevisionUnresolved) => return Err(RegistryFailure::Invalid),
             Err(reason) => return Err(git_failed(reason)),
         };
+        let content = self
+            .read_optional_trust_blob(&commit, address.path())?
+            .ok_or(RegistryFailure::Invalid)?;
+        Ok((commit, content))
+    }
+
+    #[implements("FR-095-AC-3", "FR-095-AC-4")]
+    fn read_optional_trust_blob(
+        &self,
+        commit: &str,
+        path: &str,
+    ) -> Result<Option<String>, RegistryFailure> {
+        let git_failed = RegistryFailure::Git;
         let listing = self
             .successful(&[
                 "--literal-pathspecs",
                 "ls-tree",
                 "-z",
                 "--full-tree",
-                &commit,
+                commit,
                 "--",
-                address.path(),
+                path,
             ])
             .map_err(git_failed)?;
-        let object =
-            regular_file_object(&listing, address.path()).ok_or(RegistryFailure::Invalid)?;
+        if listing.is_empty() {
+            return Ok(None);
+        }
+        let object = regular_file_object(&listing, path).ok_or(RegistryFailure::Invalid)?;
         let size = self
             .successful(&["cat-file", "-s", &object])
             .map_err(git_failed)?;
@@ -1147,7 +1250,7 @@ impl Git<'_> {
             .successful(&["cat-file", "blob", &object])
             .map_err(git_failed)?;
         let content = String::from_utf8(bytes).map_err(|_| RegistryFailure::Invalid)?;
-        Ok((commit, content))
+        Ok(Some(content))
     }
 
     fn grade(&self, id: &str) -> Result<GitGrade, Reason> {
@@ -1273,6 +1376,14 @@ impl Git<'_> {
         }
     }
 
+    #[implements(
+        "FR-084-AC-2",
+        "FR-084-AC-4",
+        "FR-095-AC-1",
+        "FR-095-AC-2",
+        "FR-095-AC-5",
+        "FR-095-AC-6"
+    )]
     fn tag_verdict(&self, id: &str, split: Option<&SplitTag<'_>>) -> Result<Verdict, Reason> {
         if split.is_some_and(|split| split.format == SignatureFormat::Cms) {
             return self.gitsign_verdict(TargetKind::Tag, id);
@@ -1286,8 +1397,13 @@ impl Git<'_> {
         let principal = verdict.signer.as_ref().and_then(|s| s.principal.as_deref());
         Ok(match (verdict.status, split, principal) {
             (Status::SignedValid, Some(split), Some(principal)) => {
-                let evidenced = self.evidenced_gesture(split, principal);
-                verdict.with_gesture(evidenced)
+                let observation = self.ssh_verification_observation(split, principal);
+                let authenticator = self.trust.and_then(|trust| {
+                    trust.authenticator(&verdict, observation.fingerprint.as_deref())
+                });
+                let mut verdict = verdict.with_gesture(observation.gesture);
+                verdict.authenticator = authenticator;
+                verdict
             }
             _ => verdict,
         })
@@ -1296,8 +1412,13 @@ impl Git<'_> {
     /// The gesture one `ssh-keygen -Y verify -vv` run on the tag's own signature
     /// block shows on standard error (FR-084). The block is passed as extracted
     /// and never parsed; a run that fails or cannot start evidences nothing.
-    fn evidenced_gesture(&self, split: &SplitTag<'_>, principal: &str) -> EvidencedGesture {
-        let run = || -> Option<EvidencedGesture> {
+    #[implements("FR-084-AC-2", "FR-084-AC-4", "FR-095-AC-5")]
+    fn ssh_verification_observation(
+        &self,
+        split: &SplitTag<'_>,
+        principal: &str,
+    ) -> SshVerificationObservation {
+        let run = || -> Option<SshVerificationObservation> {
             let directory = tempfile::tempdir().ok()?;
             let signature_path = directory.path().join("signature");
             let payload_path = directory.path().join("payload");
@@ -1328,12 +1449,18 @@ impl Git<'_> {
                 limits(),
             )
             .ok()?;
-            output
-                .status
-                .success()
-                .then(|| EvidencedGesture::from_verify_stderr(&output.stderr))
+            output.status.success().then(|| {
+                SshVerificationObservation::from_successful_output(
+                    &output.stdout,
+                    &output.stderr,
+                    principal,
+                )
+            })
         };
-        run().unwrap_or(EvidencedGesture::None)
+        run().unwrap_or(SshVerificationObservation {
+            gesture: EvidencedGesture::None,
+            fingerprint: None,
+        })
     }
 
     /// Whether `revision` names a ref under `refs/tags/`.

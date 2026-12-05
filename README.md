@@ -334,7 +334,7 @@ what the signer claims; it does not say whether that is enough.
 
 | Gesture | Result value | Reported as |
 | --- | --- | --- |
-| FIDO security-key SSH key (`ed25519-sk`, `ecdsa-sk`) | `device_touch`, `device_touch_and_pin` | `evidenced`: read from the signature's own touch (0x01) and PIN (0x04) flags |
+| FIDO security-key SSH key (`ed25519-sk`, `ecdsa-sk`) | `device_touch`, `device_touch_and_pin` | `evidenced`: read from the signature's own user-presence (0x01) and user-verification (0x04) flags |
 | `ssh-add -c` (the agent asks on each use) | `agent_confirm` | `declared` only: no signature shows it |
 | Interactive `gitsign` login | `oidc_interactive` | `declared` only: no signature shows it |
 
@@ -358,6 +358,29 @@ what the signer claims; it does not say whether that is enough.
 
 An approved result then carries `"gesture": {"declared": "device_touch"}` and
 `"signature": {"gesture": {"evidenced": "device_touch"}, "...": "..."}`.
+
+
+The existing `device_touch_and_pin` value means user presence and user verification.
+User verification can use a PIN or biometric; the flags identify neither the method
+nor the authenticator model.
+
+Enroll a key's declared class in the adjacent `allowed_signers.enrollment.json` file.
+The versioned document binds its entries to the allowed-signers SHA256 digest:
+
+```json
+{"protocol":"engineering-assurance.authenticator-enrollment/v1","allowed_signers_sha256":"sha256:<digest>","entries":[{"key_fingerprint":"SHA256:<fingerprint>","authenticator_class":"software"}]}
+```
+
+The four declared classes are `yubikey_fido2`, `macos_se_biometric`,
+`windows_hello_tpm`, and `software`. Accepted SSH results with a matching verified key
+carry `authenticator.declared`, its `key_fingerprint`, and the enrollment and signers
+digests. Approval, trail and release results embed the same declaration.
+
+For a committed trust source, both blobs come from the caller-selected reviewed revision;
+`enrollment_commit` records that resolved commit. Absolute paths provide a caller-trusted,
+non-atomic, digest-bound snapshot without commit provenance. The binding cannot prove a
+declaration is true or current. Missing enrollment omits the class; invalid present
+metadata is refused. Every class remains declared, including biometric classes.
 
 ## Using as a library: Cargo features
 

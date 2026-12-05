@@ -12,6 +12,7 @@
 //! text. The binary's git adapter runs the programs and builds the
 //! observation.
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 /// Longest accepted revision in bytes.
@@ -466,6 +467,136 @@ pub struct Verdict {
     /// The gesture the signature itself evidences (FR-084); `signed_valid` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gesture: Option<GestureEvidence>,
+    /// Caller-declared enrollment class of the actual verified key (FR-095).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authenticator: Option<AuthenticatorDeclaration>,
+}
+
+/// Enrollment metadata protocol (FR-095).
+pub const AUTHENTICATOR_ENROLLMENT_PROTOCOL: &str =
+    "engineering-assurance.authenticator-enrollment/v1";
+
+/// Caller-declared authenticator class; no variant constitutes evidence.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthenticatorClass {
+    /// A declared YubiKey FIDO2 authenticator.
+    YubikeyFido2,
+    /// A declared macOS Secure Enclave biometric authenticator.
+    MacosSeBiometric,
+    /// A declared Windows Hello TPM authenticator.
+    WindowsHelloTpm,
+    /// A declared software-held key.
+    Software,
+}
+
+/// One key's enrollment declaration.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthenticatorEnrollmentEntry {
+    /// Canonical OpenSSH SHA256 public-key fingerprint.
+    pub key_fingerprint: String,
+    /// The enrollment author's claim, never signature evidence.
+    pub authenticator_class: AuthenticatorClass,
+}
+
+/// The strict adjacent enrollment wire document, shared by readers and writers.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthenticatorEnrollment {
+    /// Must equal AUTHENTICATOR_ENROLLMENT_PROTOCOL.
+    pub protocol: String,
+    /// Digest binding these declarations to the captured allowed-signers bytes.
+    pub allowed_signers_sha256: String,
+    /// At most 4096 unique enrolled keys.
+    pub entries: Vec<AuthenticatorEnrollmentEntry>,
+}
+
+impl AuthenticatorEnrollment {
+    /// Checks the protocol, digest binding, bounds and canonical unique keys.
+    #[must_use]
+    #[implements("FR-095-AC-3")]
+    pub fn is_valid_for(&self, allowed_signers_sha256: &str) -> bool {
+        let mut fingerprints = std::collections::BTreeSet::new();
+        self.protocol == AUTHENTICATOR_ENROLLMENT_PROTOCOL
+            && self.allowed_signers_sha256 == allowed_signers_sha256
+            && self.entries.len() <= 4096
+            && self.entries.iter().all(|entry| {
+                is_ssh_sha256_fingerprint(&entry.key_fingerprint)
+                    && fingerprints.insert(&entry.key_fingerprint)
+            })
+    }
+}
+
+/// Declared class and provenance for one accepted SSH signature.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AuthenticatorDeclaration {
+    /// The enrollment author's claim.
+    pub declared: AuthenticatorClass,
+    /// Fingerprint observed from the actual successful verifier.
+    pub key_fingerprint: String,
+    /// Digest of the exact enrollment document used.
+    pub enrollment_sha256: String,
+    /// Digest of the allowed-signers bytes bound by the document.
+    pub allowed_signers_sha256: String,
+    /// Same resolved commit used for both trust blobs; absent for absolute files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enrollment_commit: Option<String>,
+}
+
+/// Whether a value is the canonical textual OpenSSH SHA256 fingerprint.
+#[must_use]
+#[implements("FR-095-AC-3", "FR-095-AC-5")]
+pub fn is_ssh_sha256_fingerprint(value: &str) -> bool {
+    let Some(encoded) = value.strip_prefix("SHA256:") else {
+        return false;
+    };
+    encoded.len() == 43
+        && encoded
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+        && encoded
+            .as_bytes()
+            .last()
+            .is_some_and(|byte| b"AEIMQUYcgkosw048".contains(byte))
+}
+
+/// Independent observations of one successful auxiliary SSH verification.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SshVerificationObservation {
+    /// Gesture from signature flags, independent of fingerprint lookup.
+    pub gesture: EvidencedGesture,
+    /// A unique complete success record's canonical terminal fingerprint.
+    pub fingerprint: Option<String>,
+}
+
+impl SshVerificationObservation {
+    /// Reads successful stdout records and stderr flags without parsing SSH formats.
+    #[must_use]
+    #[implements("FR-095-AC-5")]
+    pub fn from_successful_output(stdout: &[u8], stderr: &[u8], principal: &str) -> Self {
+        let fingerprint = std::str::from_utf8(stdout).ok().and_then(|text| {
+            let mut records = text.lines().filter(|line| line.starts_with("Good "));
+            let record = records.next()?;
+            if records.next().is_some() {
+                return None;
+            }
+            let prefix = format!("Good \"git\" signature for {principal} with ");
+            let rest = record.strip_prefix(&prefix)?;
+            let (algorithm, fingerprint) = rest.split_once(" key ")?;
+            if !matches!(
+                algorithm,
+                "RSA" | "DSA" | "ECDSA" | "ED25519" | "ED25519-SK" | "ECDSA-SK"
+            ) {
+                return None;
+            }
+            is_ssh_sha256_fingerprint(fingerprint).then(|| fingerprint.to_owned())
+        });
+        Self {
+            gesture: EvidencedGesture::from_verify_stderr(stderr),
+            fingerprint,
+        }
+    }
 }
 
 /// The per-signature gesture a signature evidences (FR-084). It is evidence
@@ -473,7 +604,7 @@ pub struct Verdict {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidencedGesture {
-    /// The flags show user presence (0x01) and user verification (0x04).
+    /// User presence (0x01) and user verification (0x04), by PIN or biometric.
     DeviceTouchAndPin,
     /// The flags show user presence (0x01) and no user verification.
     DeviceTouch,
@@ -488,7 +619,7 @@ pub struct GestureEvidence {
     pub evidenced: EvidencedGesture,
 }
 
-/// Flag bit the device sets when the user touched it (user presence).
+/// Flag bit the device sets for user presence.
 const FLAG_USER_PRESENT: u8 = 0x01;
 /// Flag bit the device sets when the user also verified (user verification).
 const FLAG_USER_VERIFIED: u8 = 0x04;
@@ -565,6 +696,7 @@ impl Verdict {
             mismatch: None,
             signed_off_meaning: None,
             identity_registry_commit: None,
+            authenticator: None,
             gesture: None,
         }
     }
@@ -610,6 +742,7 @@ impl Verdict {
             mismatch: None,
             signed_off_meaning: None,
             identity_registry_commit: None,
+            authenticator: None,
             gesture: match status {
                 Status::SignedValid => Some(GestureEvidence::NONE),
                 _ => None,

@@ -1775,3 +1775,236 @@ fn git_2_35_judges_a_backdated_tag_at_the_claimed_date() {
     let backdated = status(&fixture, "v-backdated", "tag");
     assert_eq!(backdated["status"], "signed_valid", "{backdated}");
 }
+
+fn enrollment_path(fixture: &Fixture) -> PathBuf {
+    fixture.root().join("allowed_signers.enrollment.json")
+}
+
+fn enrollment_document(fixture: &Fixture, entries: &[(&str, &str)]) -> Value {
+    use engineering_assurance::signature_verify::{
+        AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollment,
+        AuthenticatorEnrollmentEntry,
+    };
+    let bytes = fs::read(fixture.allowed()).expect("signers");
+    let document = AuthenticatorEnrollment {
+        protocol: AUTHENTICATOR_ENROLLMENT_PROTOCOL.into(),
+        allowed_signers_sha256: format!(
+            "sha256:{}",
+            sigstore_verify::crypto::sha256(&bytes).to_hex()
+        ),
+        entries: entries
+            .iter()
+            .map(|(key, class)| AuthenticatorEnrollmentEntry {
+                key_fingerprint: fixture.fingerprint(key),
+                authenticator_class: serde_json::from_value::<AuthenticatorClass>(json!(class))
+                    .expect("class"),
+            })
+            .collect(),
+    };
+    serde_json::to_value(document).expect("enrollment")
+}
+
+#[test]
+#[trace("FR-095-AC-1", "FR-095-AC-2")]
+fn enrollment_classes_follow_the_actual_key_even_for_one_principal() {
+    let fixture = fixture();
+    let public_b = fs::read_to_string(fixture.public("b")).expect("b");
+    let mut allowed = fs::read_to_string(fixture.allowed()).expect("allowed");
+    allowed.push_str(&format!("signer@example.invalid {public_b}"));
+    fs::write(fixture.allowed(), allowed).expect("both keys");
+    let commit = signed_commit(&fixture, "a", "signed");
+    signed_tag(&fixture, "a", "a-tag");
+    signed_tag(&fixture, "b", "b-tag");
+    for class in [
+        "yubikey_fido2",
+        "macos_se_biometric",
+        "windows_hello_tpm",
+        "software",
+    ] {
+        let enrollment = enrollment_document(&fixture, &[("a", class), ("b", "software")]);
+        fs::write(enrollment_path(&fixture), enrollment.to_string()).expect("metadata");
+        for (revision, kind, key, expected) in [
+            (&*commit, "commit", "a", class),
+            ("a-tag", "tag", "a", class),
+            ("b-tag", "tag", "b", "software"),
+        ] {
+            let result = status(&fixture, revision, kind);
+            assert_eq!(result["status"], "signed_valid", "{result}");
+            assert_eq!(result["gesture"], json!({"evidenced":"none"}));
+            assert_eq!(result["authenticator"]["declared"], expected, "{result}");
+            assert_eq!(
+                result["authenticator"]["key_fingerprint"],
+                fixture.fingerprint(key)
+            );
+            assert!(result["authenticator"].get("enrollment_commit").is_none());
+            assert!(result["authenticator"].get("evidenced").is_none());
+            if kind == "tag" {
+                assert!(result.get("key_fingerprint").is_none());
+            }
+        }
+    }
+    fs::write(
+        enrollment_path(&fixture),
+        enrollment_document(&fixture, &[("b", "software")]).to_string(),
+    )
+    .expect("other key");
+    assert!(
+        status(&fixture, "a-tag", "tag")
+            .get("authenticator")
+            .is_none()
+    );
+    fs::remove_file(enrollment_path(&fixture)).expect("remove");
+    assert!(
+        status(&fixture, "b-tag", "tag")
+            .get("authenticator")
+            .is_none()
+    );
+}
+
+#[test]
+#[trace("FR-095-AC-2")]
+fn enrollment_is_omitted_for_all_unaccepted_signature_states() {
+    let fixture = fixture();
+    let unsigned = plain_commit(&fixture, "plain");
+    let good = signed_commit(&fixture, "a", "original message");
+    let bad = rewrite(&fixture, "commit", &good, |object| {
+        object.replace("original message", "tampered message")
+    });
+    let untrusted = signed_commit(&fixture, "b", "untrusted");
+    let document = enrollment_document(&fixture, &[("a", "software"), ("b", "yubikey_fido2")]);
+    fs::write(enrollment_path(&fixture), document.to_string()).expect("metadata");
+    for (revision, expected) in [
+        (&*unsigned, "unsigned"),
+        (&*bad, "signed_bad"),
+        (&*untrusted, "signed_untrusted"),
+        ("absent", "unverifiable"),
+    ] {
+        let result = status(&fixture, revision, "commit");
+        assert_eq!(result["status"], expected, "{result}");
+        assert!(result.get("authenticator").is_none());
+    }
+}
+
+#[test]
+#[trace("FR-095-AC-3")]
+fn enrollment_invalid_present_documents_refuse_before_verification() {
+    let fixture = fixture();
+    let good = enrollment_document(&fixture, &[("a", "software")]);
+    let mut documents = vec![json!([]), json!({})];
+    for (key, value) in [
+        ("protocol", json!("wrong")),
+        ("extra", json!(true)),
+        (
+            "allowed_signers_sha256",
+            json!(format!("sha256:{}", "0".repeat(64))),
+        ),
+        ("entries", json!("wrong")),
+    ] {
+        let mut document = good.clone();
+        document[key] = value;
+        documents.push(document);
+    }
+    for (key, value) in [
+        ("key_fingerprint", json!("SHA256:short")),
+        ("authenticator_class", json!("biometric")),
+        ("extra", json!(true)),
+        ("authenticator_class", json!(3)),
+    ] {
+        let mut document = good.clone();
+        document["entries"][0][key] = value;
+        documents.push(document);
+    }
+    let mut duplicate = good.clone();
+    duplicate["entries"] = json!([good["entries"][0], good["entries"][0]]);
+    documents.push(duplicate);
+    let mut many = good.clone();
+    many["entries"] = json!(vec![good["entries"][0].clone(); 4097]);
+    documents.push(many);
+    let marker = fixture.root().join("verifier-started");
+    let bin = fixture.root().join("enrollment-shim");
+    fs::create_dir(&bin).expect("bin");
+    fs::write(bin.join("git"), format!("#!/bin/sh\ncase \"$*\" in *verify-commit*|*verify-tag*) touch '{}' ;; esac\nexec /usr/bin/git \"$@\"\n", marker.display())).expect("shim");
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
+    for document in documents {
+        fs::write(enrollment_path(&fixture), document.to_string()).expect("metadata");
+        let output = run_with(
+            request(&fixture, "HEAD", "commit").to_string().as_bytes(),
+            Some(&bin),
+        );
+        assert_eq!(output.status.code(), Some(2), "{document}: {output:?}");
+        assert_eq!(
+            error_code(&output),
+            "signature_verify_allowed_signers_invalid"
+        );
+    }
+    for bytes in [vec![b'x'; 1024 * 1024 + 1], vec![0xff], b"{".to_vec()] {
+        fs::write(enrollment_path(&fixture), bytes).expect("invalid bytes");
+        let output = run_with(
+            request(&fixture, "HEAD", "commit").to_string().as_bytes(),
+            Some(&bin),
+        );
+        assert_eq!(output.status.code(), Some(2));
+    }
+    fs::remove_file(enrollment_path(&fixture)).expect("remove");
+    fs::create_dir(enrollment_path(&fixture)).expect("directory");
+    let output = run_with(
+        request(&fixture, "HEAD", "commit").to_string().as_bytes(),
+        Some(&bin),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!marker.exists());
+}
+
+#[test]
+#[trace("FR-095-AC-4")]
+fn enrollment_committed_pair_ignores_worktree_and_uses_one_revision() {
+    let fixture = fixture();
+    let commit = signed_commit(&fixture, "a", "signed");
+    signed_tag(&fixture, "a", "signed-tag");
+    let trust = fixture.repo().join("trust");
+    fs::create_dir(&trust).expect("trust");
+    fs::copy(fixture.allowed(), trust.join("allowed")).expect("signers");
+    let document = enrollment_document(&fixture, &[("a", "windows_hello_tpm")]).to_string();
+    fs::write(trust.join("allowed.enrollment.json"), &document).expect("metadata");
+    git(&fixture.repo(), None, &["add", "trust"]);
+    git(&fixture.repo(), None, &["commit", "-qm", "trust"]);
+    let pin = git(&fixture.repo(), None, &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    git(&fixture.repo(), None, &["tag", "trust-pin"]);
+    fs::write(trust.join("allowed.enrollment.json"), "malformed").expect("worktree changed");
+    for (revision, kind) in [(&*commit, "commit"), ("signed-tag", "tag")] {
+        let result = verdict(&committed_request(
+            &fixture,
+            revision,
+            kind,
+            "trust-pin:trust/allowed",
+        ));
+        assert_eq!(
+            result["authenticator"]["declared"], "windows_hello_tpm",
+            "{result}"
+        );
+        assert_eq!(result["authenticator"]["enrollment_commit"], pin);
+        assert_eq!(
+            result["authenticator"]["enrollment_sha256"],
+            format!(
+                "sha256:{}",
+                sigstore_verify::crypto::sha256(document.as_bytes()).to_hex()
+            )
+        );
+    }
+    fs::remove_file(trust.join("allowed.enrollment.json")).expect("remove");
+    symlink("allowed", trust.join("allowed.enrollment.json")).expect("symlink");
+    git(&fixture.repo(), None, &["add", "trust"]);
+    git(&fixture.repo(), None, &["commit", "-qm", "invalid trust"]);
+    let output = run_with(
+        committed_request(&fixture, &commit, "commit", "HEAD:trust/allowed")
+            .to_string()
+            .as_bytes(),
+        None,
+    );
+    assert_eq!(
+        error_code(&output),
+        "signature_verify_allowed_signers_invalid"
+    );
+}
