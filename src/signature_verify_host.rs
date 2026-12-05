@@ -490,7 +490,9 @@ pub(crate) fn capture_allowed_signers(
             let enrollment_bytes = git
                 .read_optional_trust_blob(&commit, &enrollment_path)
                 .map_err(|failure| match failure {
-                    RegistryFailure::Invalid => CaptureFailure::Invalid,
+                    RegistryFailure::Invalid | RegistryFailure::Git(Reason::UnrecognizedOutput) => {
+                        CaptureFailure::Invalid
+                    }
                     RegistryFailure::Git(reason) => CaptureFailure::Git(reason),
                 })?
                 .map(String::into_bytes);
@@ -504,15 +506,7 @@ pub(crate) fn capture_allowed_signers(
     let sha256 = format!("sha256:{}", sha256.to_hex());
     let enrollment = enrollment_bytes
         .as_deref()
-        .map(|bytes| {
-            let document: AuthenticatorEnrollment =
-                serde_json::from_slice(bytes).map_err(|_| CaptureFailure::Invalid)?;
-            if !document.is_valid_for(&sha256) {
-                return Err(CaptureFailure::Invalid);
-            }
-            let digest = sigstore_verify::crypto::sha256(bytes);
-            Ok((document, format!("sha256:{}", digest.to_hex())))
-        })
+        .map(|bytes| capture_enrollment(bytes, &sha256))
         .transpose()?;
     Ok(AllowedSignersSnapshot {
         enrollment,
@@ -521,6 +515,20 @@ pub(crate) fn capture_allowed_signers(
         _directory: directory,
         path,
     })
+}
+
+#[implements("FR-095-AC-3", "FR-095-AC-4")]
+fn capture_enrollment(
+    bytes: &[u8],
+    allowed_signers_sha256: &str,
+) -> Result<(AuthenticatorEnrollment, String), CaptureFailure> {
+    let document: AuthenticatorEnrollment =
+        serde_json::from_slice(bytes).map_err(|_| CaptureFailure::Invalid)?;
+    if !document.is_valid_for(allowed_signers_sha256) {
+        return Err(CaptureFailure::Invalid);
+    }
+    let digest = sigstore_verify::crypto::sha256(bytes);
+    Ok((document, format!("sha256:{}", digest.to_hex())))
 }
 
 #[implements("FR-095-AC-3", "FR-095-AC-4")]
@@ -611,6 +619,7 @@ impl CheckedTag {
 
 /// Verifies the tag `revision` exactly as `signature-verify` does for kind
 /// `tag`, and returns the parsed trailer block read for the same verdict.
+#[implements("FR-095-AC-6")]
 pub(crate) fn check_tag(
     repository: &Path,
     revision: &str,
@@ -818,6 +827,7 @@ pub(crate) fn run_git(repository: &Path, arguments: &[&str]) -> Result<Completed
 }
 
 /// Verifies a tag read by [`load_listed_tag`], exactly as [`check_tag`] verifies it.
+#[implements("FR-095-AC-6")]
 pub(crate) fn verify_loaded_tag(
     repository: &Path,
     allowed_signers: &AllowedSignersSnapshot,
@@ -1197,6 +1207,7 @@ impl Git<'_> {
     /// annotated tag peeled, replace refs and grafts ignored) and the content is
     /// the blob at the path in that commit's tree, never the working tree or the
     /// index. Returns the commit id and the content.
+    #[implements("FR-037-AC-24", "FR-095-AC-4")]
     fn read_trust_source(
         &self,
         address: &TrustSourceAddress,
@@ -1249,6 +1260,9 @@ impl Git<'_> {
         let bytes = self
             .successful(&["cat-file", "blob", &object])
             .map_err(git_failed)?;
+        if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_TRUST_SOURCE_BYTES) {
+            return Err(RegistryFailure::Invalid);
+        }
         let content = String::from_utf8(bytes).map_err(|_| RegistryFailure::Invalid)?;
         Ok(Some(content))
     }
@@ -1832,5 +1846,86 @@ mod tests {
             Reason::GitNotStarted,
         );
         assert_eq!(not_started, Reason::GitNotStarted);
+    }
+}
+
+#[cfg(test)]
+mod enrollment_tests {
+    use super::*;
+    use engineering_assurance::signature_verify::{
+        AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollmentEntry,
+    };
+    use ix_trace_rs::trace;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    #[trace("FR-095-AC-4", "FR-095-AC-2")]
+    fn enrollment_absolute_snapshot_retains_both_original_inputs() {
+        let directory = tempfile::tempdir().expect("directory");
+        let signers = directory.path().join("allowed");
+        let original = b"fixture signer bytes\n";
+        std::fs::write(&signers, original).expect("signers");
+        let fingerprint = format!("SHA256:{}", "A".repeat(43));
+        let metadata = AuthenticatorEnrollment {
+            protocol: AUTHENTICATOR_ENROLLMENT_PROTOCOL.into(),
+            allowed_signers_sha256: format!(
+                "sha256:{}",
+                sigstore_verify::crypto::sha256(original).to_hex()
+            ),
+            entries: vec![AuthenticatorEnrollmentEntry {
+                key_fingerprint: fingerprint.clone(),
+                authenticator_class: AuthenticatorClass::Software,
+            }],
+        };
+        let metadata = serde_json::to_vec(&metadata).expect("metadata");
+        std::fs::write(enrollment_path(&signers), &metadata).expect("metadata");
+        let snapshot = capture_allowed_signers(
+            directory.path(),
+            &AllowedSignersSource::File(signers.clone()),
+        )
+        .expect("snapshot");
+        std::fs::write(&signers, "replacement").expect("replace signers");
+        std::fs::write(enrollment_path(&signers), "invalid replacement").expect("replace metadata");
+        assert_eq!(std::fs::read(&snapshot.path).expect("captured"), original);
+        assert_eq!(
+            snapshot.enrollment_sha256(),
+            Some(
+                format!(
+                    "sha256:{}",
+                    sigstore_verify::crypto::sha256(&metadata).to_hex()
+                )
+                .as_str()
+            )
+        );
+        let mut verdict = Verdict::unverifiable(TargetKind::Tag, Reason::UnrecognizedOutput);
+        verdict.status = Status::SignedValid;
+        verdict.signature_kind = Some(SignatureKind::Ssh);
+        let declaration = snapshot
+            .authenticator(&verdict, Some(&fingerprint))
+            .expect("declaration");
+        assert_eq!(declaration.declared, AuthenticatorClass::Software);
+        assert_eq!(declaration.enrollment_commit, None);
+        verdict.signature_kind = Some(SignatureKind::Gitsign);
+        assert_eq!(snapshot.authenticator(&verdict, Some(&fingerprint)), None);
+    }
+
+    #[test]
+    #[trace("FR-095-AC-3", "FR-095-AC-2")]
+    fn enrollment_absence_is_distinct_from_unreadable_and_dangling_sources() {
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("metadata");
+        assert_eq!(read_optional_enrollment(&path).expect("absent"), None);
+        std::fs::write(&path, "{}").expect("present");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("mode");
+        assert!(matches!(
+            read_optional_enrollment(&path),
+            Err(CaptureFailure::Invalid)
+        ));
+        std::fs::remove_file(&path).expect("remove");
+        std::os::unix::fs::symlink("absent", &path).expect("dangling link");
+        assert!(matches!(
+            read_optional_enrollment(&path),
+            Err(CaptureFailure::Invalid)
+        ));
     }
 }

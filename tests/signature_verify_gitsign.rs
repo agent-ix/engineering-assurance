@@ -343,9 +343,29 @@ fn verdict_on(fixture: &Fixture, request: &Value, path: &Path) -> Value {
 }
 
 #[test]
-#[trace("FR-040-AC-1", "FR-040-CON-1")]
+#[trace("FR-040-AC-1", "FR-040-CON-1", "FR-095-AC-2")]
 fn tc_278_an_accepted_commit_and_tag_are_signed_valid_with_the_request_identity() {
     let fixture = fixture();
+    let signers = fs::read(fixture.root().join("allowed_signers")).expect("signers");
+    let document = engineering_assurance::signature_verify::AuthenticatorEnrollment {
+        protocol: engineering_assurance::signature_verify::AUTHENTICATOR_ENROLLMENT_PROTOCOL.into(),
+        allowed_signers_sha256: format!(
+            "sha256:{}",
+            sigstore_verify::crypto::sha256(&signers).to_hex()
+        ),
+        entries: vec![
+            engineering_assurance::signature_verify::AuthenticatorEnrollmentEntry {
+                key_fingerprint: format!("SHA256:{}", "A".repeat(43)),
+                authenticator_class:
+                    engineering_assurance::signature_verify::AuthenticatorClass::Software,
+            },
+        ],
+    };
+    fs::write(
+        fixture.root().join("allowed_signers.enrollment.json"),
+        serde_json::to_vec(&document).expect("metadata"),
+    )
+    .expect("metadata file");
     let id = forged_commit(&fixture, "signed", CMS_BLOCK);
     forged_tag(&fixture, "v-cms", "tag message", CMS_BLOCK);
     for (revision, kind) in [(id.as_str(), "commit"), ("v-cms", "tag")] {
@@ -360,6 +380,7 @@ fn tc_278_an_accepted_commit_and_tag_are_signed_valid_with_the_request_identity(
             result["signer"],
             json!({"source": "gitsign_registry", "mapping": "mapped", "principal": PRINCIPAL})
         );
+        assert!(result.get("authenticator").is_none());
         assert!(result.get("reason").is_none());
         assert!(result.get("key_fingerprint").is_none());
     }

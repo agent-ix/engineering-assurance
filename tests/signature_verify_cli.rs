@@ -2007,4 +2007,30 @@ fn enrollment_committed_pair_ignores_worktree_and_uses_one_revision() {
         error_code(&output),
         "signature_verify_allowed_signers_invalid"
     );
+    let invalid_commit = git(&fixture.repo(), None, &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    git(
+        &fixture.repo(),
+        None,
+        &["update-ref", "refs/tags/trust-moving", &pin],
+    );
+    let bin = fixture.root().join("moving-bin");
+    fs::create_dir(&bin).expect("bin");
+    symlink("/usr/bin/ssh-keygen", bin.join("ssh-keygen")).expect("ssh-keygen");
+    fs::write(bin.join("git"), format!("#!/bin/sh\ncase \"$*\" in *\"rev-parse --verify --quiet --end-of-options trust-moving^{{commit}}\"*) /usr/bin/git \"$@\"; /usr/bin/git -C '{}' update-ref refs/tags/trust-moving {}; exit 0 ;; esac\nexec /usr/bin/git \"$@\"\n", fixture.repo().display(), invalid_commit)).expect("shim");
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
+    let result = verdict_with(
+        &committed_request(&fixture, "signed-tag", "tag", "trust-moving:trust/allowed"),
+        Some(&bin),
+    );
+    assert_eq!(
+        result["authenticator"]["enrollment_commit"], pin,
+        "{result}"
+    );
+    assert_eq!(result["authenticator"]["declared"], "windows_hello_tpm");
+    assert_eq!(
+        git(&fixture.repo(), None, &["rev-parse", "trust-moving"]).trim(),
+        invalid_commit
+    );
 }

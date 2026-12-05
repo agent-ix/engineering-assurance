@@ -334,7 +334,7 @@ what the signer claims; it does not say whether that is enough.
 
 | Gesture | Result value | Reported as |
 | --- | --- | --- |
-| FIDO security-key SSH key (`ed25519-sk`, `ecdsa-sk`) | `device_touch`, `device_touch_and_pin` | `evidenced`: read from the signature's own user-presence (0x01) and user-verification (0x04) flags |
+| FIDO security-key SSH key (`ed25519-sk`, `ecdsa-sk`) | `device_touch`, `device_touch_and_pin` | `evidenced`: signature user-presence (0x01) and user-verification (0x04) flags |
 | `ssh-add -c` (the agent asks on each use) | `agent_confirm` | `declared` only: no signature shows it |
 | Interactive `gitsign` login | `oidc_interactive` | `declared` only: no signature shows it |
 
