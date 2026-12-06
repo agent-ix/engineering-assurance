@@ -3,6 +3,8 @@ id: FR-084
 title: "Report the per-signature gesture that an SSH signature evidences"
 type: FR
 relationships:
+  - target: "ix://agent-ix/signet/FR-003"
+    type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-036"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-037"
@@ -71,6 +73,12 @@ through a seam, which reports its own gesture.
 
 ## Behavior
 
+- The command SHALL consume Signet's shared successful-output observation and gesture
+  types, without duplicating OpenSSH diagnostic parsing. EA retains the Git object,
+  namespace, process bounds, accepted-verdict policy and auxiliary-failure fallback.
+- The observer SHALL use the first valid flags diagnostic, skipping malformed lines;
+  later diagnostics do not replace that value. Unknown flag bits do not change the
+  user-presence and user-verification bit meanings.
 - The command SHALL, for a `signed_valid` SSH tag, extract the armored SSH signature block
   from the tag object read with `git cat-file tag`, byte for byte, without interpreting it.
 - The command SHALL make one `ssh-keygen -Y verify -vv` run on that block, with the

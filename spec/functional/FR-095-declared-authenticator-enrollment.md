@@ -3,6 +3,8 @@ id: FR-095
 title: "Report a declared authenticator class for the verified enrolled key"
 type: FR
 relationships:
+  - target: "ix://agent-ix/signet/FR-003"
+    type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-037"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-084"
@@ -19,8 +21,10 @@ relationships:
 
 Enrollment records a caller-trusted declaration about one SSH public key. It never
 establishes an authenticator model, biometric action, gesture, score or policy verdict.
-The shared signature result owns the class enum, enrollment wire document and output
-type; approval, trail and release routes reuse those types without parallel formats.
+Signet owns the shared class enum, enrollment wire document, declaration output type,
+canonical fingerprint predicate and successful-verification observer. EA's shared
+signature result re-exports those definitions; approval, trail and release routes reuse
+them without parallel formats. EA owns immutable trust capture and policy acceptance.
 
 ## Inputs
 
@@ -75,7 +79,8 @@ are retained. No evidenced authenticator field exists.
   the existing successful `ssh-keygen -Y verify -vv` call on the exact signature block.
   A typed observation retains gesture and fingerprint independently. Select exactly one
   complete stdout record `Good "git" signature for <principal> with <algorithm> key <fingerprint>`
-  matching the verified principal and a recognized OpenSSH algorithm. Extract only its
+  matching the verified principal and a recognized OpenSSH algorithm, including its
+  certificate variant. Extract only its
   terminal canonical SHA256 fingerprint. Reject missing, malformed or multiple success
   records for lookup. Never scan arbitrary tokens, debug stderr, key or signature formats.
 - Fingerprint lookup failure preserves independently valid gesture and status. Auxiliary
