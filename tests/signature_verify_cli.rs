@@ -1600,6 +1600,15 @@ fn gesture_is_the_only_member_added_to_a_signed_valid_result() {
     assert_eq!(members(&touched), members(&plain));
     touched.as_object_mut().expect("object").remove("gesture");
     plain.as_object_mut().expect("object").remove("gesture");
+    // Each invocation's host-clock timestamp is validated by verdict_with.
+    touched
+        .as_object_mut()
+        .expect("object")
+        .remove("generated_at");
+    plain
+        .as_object_mut()
+        .expect("object")
+        .remove("generated_at");
     assert_eq!(touched, plain);
     assert_eq!(
         touched["protocol"],

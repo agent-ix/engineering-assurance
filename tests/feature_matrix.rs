@@ -202,6 +202,26 @@ fn resolved(root: &Path, feature: &str) -> (BTreeSet<String>, bool) {
     (crates, exact)
 }
 
+#[test]
+#[trace("FR-014-AC-8")]
+fn shared_signature_observation_graph_excludes_product_runtime() {
+    let (crates, exact) = resolved(Path::new(env!("CARGO_MANIFEST_DIR")), "signature-verify");
+    assert!(
+        crates.contains("ix-signet"),
+        "shared observer missing: {crates:?}"
+    );
+    for product_dependency in ["clap", "tempfile", "ratatui", "crossterm", "ix-cli-kit"] {
+        assert!(
+            !crates.contains(product_dependency),
+            "pure signature observations resolve {product_dependency}: {crates:?}"
+        );
+    }
+    assert!(
+        !exact,
+        "signature observations must not enable exact-numbers"
+    );
+}
+
 /// For every feature (not just `source-audit`): its normal-dependency graph
 /// resolves none of the binary-only or host-runtime crates (only `full` may); and
 /// `serde_json/arbitrary_precision` is on exactly for the features that imply

@@ -1156,6 +1156,7 @@ impl Git<'_> {
     /// alternate, so the snapshot holds the object itself. The source repository
     /// is neither read nor reachable during verification, and a moved source ref
     /// or changed source configuration cannot affect it.
+    #[implements("FR-040-AC-21", "FR-040-AC-22", "FR-040-AC-24", "FR-041-AC-18")]
     fn snapshot_tag_repository(&self, id: &str) -> Result<TagSnapshot, Reason> {
         let object = self.successful(&["cat-file", "tag", id])?;
         let directory = tempfile::tempdir().map_err(|_| Reason::SnapshotUnavailable)?;
@@ -1182,7 +1183,7 @@ impl Git<'_> {
         std::fs::write(&object_path, &object).map_err(unavailable)?;
         let stdin = File::open(&object_path).map_err(unavailable)?;
         let stored = self.run_with_stdin(
-            &["hash-object", "-t", "tag", "-w", "--stdin"],
+            &["hash-object", "--literally", "-t", "tag", "-w", "--stdin"],
             Some(stdin),
             Some(directory.path()),
         )?;

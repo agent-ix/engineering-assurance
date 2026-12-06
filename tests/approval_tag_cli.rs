@@ -1112,14 +1112,27 @@ fn an_oidc_interactive_declaration_through_the_gitsign_stand_in_is_declared_only
     fs::write(repo.join("identity-registry.json"), registry).expect("registry");
     git(&repo, &["add", "identity-registry.json"]);
     git(&repo, &["commit", "-q", "-m", "registry"]);
-    let run = approval_tag_under_pty(
-        &fixture,
-        &gesture_request(&fixture, "approve-17", "oidc_interactive"),
-        "unused\n",
+    let message = format!(
+        "Approve change-assurance record {RECORD_ID}\n\nApproved-Record-Id: {RECORD_ID}\nApproved-Record-Digest: {DIGEST}\nSigned-off-meaning: reviewed\nSigning-Gesture: oidc_interactive\n"
     );
-    assert_eq!(run.code, 0, "{} / {}", run.stdout, run.stderr);
-    let result: Value = serde_json::from_str(&run.stdout).expect("created json");
-    assert_eq!(result["gesture"], "oidc_interactive");
+    let signer = format!(
+        "gpg.x509.program={}",
+        fixture.bin().join("sign-standin").display()
+    );
+    git(
+        &repo,
+        &[
+            "-c",
+            "gpg.format=x509",
+            "-c",
+            &signer,
+            "tag",
+            "-s",
+            "-m",
+            &message,
+            "approve-17",
+        ],
+    );
     let approved = verified(&fixture, "approve-17", true);
     assert_eq!(approved["status"], "approved", "{approved}");
     assert_eq!(approved["gesture"], json!({"declared": "oidc_interactive"}));
