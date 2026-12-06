@@ -533,7 +533,7 @@ package-membership = ["dep:serde", "dep:thiserror"]
 scope-footprint = ["content-rights", "dep:serde", "dep:thiserror"]
 # FR-036, FR-040: pure classification of git's and `gitsign`'s verdict on a signed
 # commit or tag; the git, `ssh-keygen` and `gitsign` adapter lives in the binary.
-signature-verify = ["dep:serde", "dep:ix-trace-rs"]
+signature-verify = ["dep:serde", "dep:ix-trace-rs", "dep:ix-signet"]
 # FR-041: pure decision of whether a signed tag approves a record; the trailer
 # reading and every signature rule stay in `signature-verify`.
 approval-verify = ["signature-verify", "dep:serde"]
@@ -689,6 +689,7 @@ full = [
 ]
 
 [dependencies]
+ix-signet = { git = "https://github.com/agent-ix/signet", rev = "8802a60b6f26634b324a2c1619f94b5f86a62a16", optional = true }
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }
 der = { version = "0.7", optional = true }
