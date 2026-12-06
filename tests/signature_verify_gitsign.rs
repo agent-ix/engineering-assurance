@@ -551,7 +551,7 @@ fn tc_1035_a_snapshot_ref_that_changes_during_verification_fails_closed() {
         let change = if name == "moved" {
             format!("echo '{other_id}' > .git/refs/tags/verified")
         } else {
-            "/usr/bin/rm .git/refs/tags/verified".to_owned()
+            "/bin/rm .git/refs/tags/verified".to_owned()
         };
         let stand_in = STAND_IN.replace("exit \"$status\"", &format!("{change}\nexit \"$status\""));
         fs::write(fixture.bin().join("gitsign"), stand_in).expect("gitsign stand-in");

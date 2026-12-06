@@ -3,6 +3,8 @@ id: FR-095
 title: "Report a declared authenticator class for the verified enrolled key"
 type: FR
 relationships:
+  - target: "ix://agent-ix/signet/FR-003"
+    type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-037"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-084"
@@ -19,8 +21,10 @@ relationships:
 
 Enrollment records a caller-trusted declaration about one SSH public key. It never
 establishes an authenticator model, biometric action, gesture, score or policy verdict.
-The shared signature result owns the class enum, enrollment wire document and output
-type; approval, trail and release routes reuse those types without parallel formats.
+Signet owns the shared class enum, enrollment wire document, declaration output type,
+canonical fingerprint predicate and successful-verification observer. EA's shared
+signature result re-exports those definitions; approval, trail and release routes reuse
+them without parallel formats. EA owns immutable trust capture and policy acceptance.
 
 ## Inputs
 
@@ -75,7 +79,8 @@ are retained. No evidenced authenticator field exists.
   the existing successful `ssh-keygen -Y verify -vv` call on the exact signature block.
   A typed observation retains gesture and fingerprint independently. Select exactly one
   complete stdout record `Good "git" signature for <principal> with <algorithm> key <fingerprint>`
-  matching the verified principal and a recognized OpenSSH algorithm. Extract only its
+  matching the verified principal and a recognized OpenSSH algorithm, including its
+  certificate variant. Extract only its
   terminal canonical SHA256 fingerprint. Reject missing, malformed or multiple success
   records for lookup. Never scan arbitrary tokens, debug stderr, key or signature formats.
 - Fingerprint lookup failure preserves independently valid gesture and status. Auxiliary
@@ -83,6 +88,9 @@ are retained. No evidenced authenticator field exists.
 - Lookup uses the actual verified key, never a principal, key type, trailer or gesture.
   Classes remain declared for every value. Valid metadata cannot change status, signer,
   approver, meaning, binding or evidenced gesture; absent metadata retains old results.
+- The content-rights policy SHALL admit the exact Signet dependency URL and Cargo
+  revision suffixes in root Cargo metadata and its source policy, while refusing
+  look-alike repositories, nested manifests and unrelated prose links.
 
 ## Constraints
 
@@ -102,6 +110,7 @@ are retained. No evidenced authenticator field exists.
 | FR-095-AC-5 | Exactly one complete successful stdout record supplies a tag fingerprint. Missing, malformed, duplicated, principal-injected or stderr-only records omit class without erasing observed flags or changing valid status. Auxiliary failure yields none and no class. | Test |
 | FR-095-AC-6 | Signature, approval, trail and release results for the same tag carry equal declaration/provenance from the shared snapshot and optional enrollment trust digest. | Test |
 | FR-095-AC-7 | README explains user verification as PIN or biometric, preserves existing gesture strings, describes declared enrollment classes and the caller-trusted, non-atomic digest-bound snapshot. | Inspection |
+| FR-095-AC-8 | The exact Signet dependency URL and revision suffixes pass root Cargo metadata and source policy checks; look-alike repositories, nested manifests and unrelated prose links refuse. | Test |
 
 ## Dependencies
 

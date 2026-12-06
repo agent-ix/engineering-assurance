@@ -258,7 +258,17 @@ fn forged_tag_with_tagger(
     let commit = git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
     let tagger = tagger.map_or_else(String::new, |line| format!("tagger {line}\n"));
     let object = format!("object {commit}\ntype commit\ntag {name}\n{tagger}\n{message}\n{block}");
-    let id = store(&repo, "tag", &object);
+    // These adverse fixtures intentionally include missing or malformed taggers.
+    let id = run_program(
+        &repo,
+        "git",
+        &["hash-object", "--literally", "-t", "tag", "-w", "--stdin"],
+        Some(object.as_bytes()),
+    );
+    let id = String::from_utf8(id)
+        .expect("UTF-8 object id")
+        .trim()
+        .to_owned();
     git(&repo, &["update-ref", &format!("refs/tags/{name}"), &id]);
     id
 }

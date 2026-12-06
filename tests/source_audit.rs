@@ -795,8 +795,12 @@ fn audit_signature_feature_dependencies() {
     let signature_dependencies = direct_dependencies_for(&["signature-verify"]);
     assert_eq!(
         signature_dependencies,
-        BTreeSet::from(["ix-trace-rs".to_owned(), "serde".to_owned()]),
-        "the signature-verify feature may add serialization and compile-time trace dependencies only"
+        BTreeSet::from([
+            "ix-signet".to_owned(),
+            "ix-trace-rs".to_owned(),
+            "serde".to_owned(),
+        ]),
+        "the signature-verify feature delegates shared observations to Signet, with serialization and compile-time trace dependencies"
     );
 }
 
@@ -841,8 +845,8 @@ fn audit_pure_signature_classifier() {
     assert_import_roots_are_known(&pure_audit.imported_roots, &pure_audit.dependency_roots);
     assert_eq!(
         pure_audit.external_roots,
-        BTreeSet::from(["serde".to_owned(), "ix_trace_rs".to_owned()]),
-        "the classifier may depend only on serialization and compile-time trace markers"
+        BTreeSet::from(["serde".to_owned(), "ix_signet".to_owned()]),
+        "the classifier imports serialization and shared Signet observations without a direct cryptographic implementation"
     );
     assert!(
         !pure_audit.direct_process_api,

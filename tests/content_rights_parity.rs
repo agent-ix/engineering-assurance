@@ -1002,3 +1002,40 @@ fn only_public_first_party_repositories_and_reserved_hosts_are_admitted_in_sourc
         );
     }
 }
+
+#[test]
+#[trace("FR-095-AC-8")]
+fn signet_dependency_allowance_is_exact_and_metadata_only() {
+    let dependency = ["https://github.com/agent-ix/signet"].concat();
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "deny.toml",
+        "src/content_rights.rs",
+        "tests/content_rights_parity.rs",
+    ] {
+        for suffix in ["", "?rev=fictional#fictional"] {
+            assert!(
+                findings(path, format!("{dependency}{suffix}").as_bytes(), &[]).is_empty(),
+                "{path} {suffix}"
+            );
+        }
+        for suffix in ["-evil", "/unrelated", ".git"] {
+            assert!(
+                !findings(path, format!("{dependency}{suffix}").as_bytes(), &[]).is_empty(),
+                "{path} {suffix}"
+            );
+        }
+    }
+    for path in [
+        "spec/candidate.md",
+        "nested/Cargo.toml",
+        "nested/deny.toml",
+        "src/other.rs",
+    ] {
+        assert!(
+            !findings(path, dependency.as_bytes(), &[]).is_empty(),
+            "{path}"
+        );
+    }
+}

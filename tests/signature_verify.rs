@@ -703,3 +703,76 @@ fn enrollment_canonical_fingerprints_reject_nonzero_unused_bits() {
         assert!(!is_ssh_sha256_fingerprint(&invalid), "{invalid}");
     }
 }
+
+#[test]
+#[trace("FR-084-AC-2", "FR-084-AC-3", "FR-084-AC-4", "FR-095-AC-5")]
+fn shared_observer_preserves_first_valid_flags_and_literal_principals() {
+    use engineering_assurance::signature_verify::{EvidencedGesture, SshVerificationObservation};
+    let principal = "reviewer équipe with spaces";
+    let fingerprint = format!("SHA256:{}", "A".repeat(43));
+    let record = format!("Good \"git\" signature for {principal} with ED25519 key {fingerprint}\n");
+    let prefix = "debug2: sig_verify: signature details: counter = ";
+    for (stderr, expected) in [
+        (String::new(), EvidencedGesture::None),
+        (format!("{prefix}3, flags = 0x00\n"), EvidencedGesture::None),
+        (format!("{prefix}3, flags = 0x04\n"), EvidencedGesture::None),
+        (
+            format!("{prefix}3, flags = 0x21\r\n"),
+            EvidencedGesture::DeviceTouch,
+        ),
+        (
+            format!("{prefix}3, flags = 0x85\n"),
+            EvidencedGesture::DeviceTouchAndPin,
+        ),
+        (
+            format!("{prefix}x, flags = 0x05\n{prefix}3, flags = 0x01\n{prefix}4, flags = 0x05\n"),
+            EvidencedGesture::DeviceTouch,
+        ),
+        (format!("{prefix}3, flags = 0xGG\n"), EvidencedGesture::None),
+        (
+            format!("{prefix}3, flags = 0x105\n"),
+            EvidencedGesture::None,
+        ),
+        (
+            format!("{prefix}3, flags = 0x05 trailing\n"),
+            EvidencedGesture::None,
+        ),
+    ] {
+        let observation = SshVerificationObservation::from_successful_output(
+            record.as_bytes(),
+            stderr.as_bytes(),
+            principal,
+        );
+        assert_eq!(observation.gesture, expected, "{stderr:?}");
+        assert_eq!(
+            observation.fingerprint.as_deref(),
+            Some(fingerprint.as_str())
+        );
+    }
+}
+
+#[test]
+#[trace("FR-095-AC-5")]
+fn shared_observer_recognizes_canonical_certificate_success_records() {
+    use engineering_assurance::signature_verify::{EvidencedGesture, SshVerificationObservation};
+    let fingerprint = format!("SHA256:{}", "A".repeat(43));
+    for algorithm in [
+        "RSA-CERT",
+        "DSA-CERT",
+        "ECDSA-CERT",
+        "ED25519-CERT",
+        "ED25519-SK-CERT",
+        "ECDSA-SK-CERT",
+    ] {
+        let stdout =
+            format!("Good \"git\" signature for reviewer with {algorithm} key {fingerprint}\n");
+        let observed =
+            SshVerificationObservation::from_successful_output(stdout.as_bytes(), b"", "reviewer");
+        assert_eq!(
+            observed.fingerprint.as_deref(),
+            Some(fingerprint.as_str()),
+            "{algorithm}"
+        );
+        assert_eq!(observed.gesture, EvidencedGesture::None);
+    }
+}

@@ -528,6 +528,7 @@ dependencies = [
  "der",
  "flate2",
  "ix-cli-kit",
+ "ix-signet",
  "ix-trace-rs",
  "jiff",
  "jsonschema",
@@ -1076,6 +1077,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "ix-signet"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/signet?rev=88aee3929394a657f9ee084b326fbc1ff01ec801#88aee3929394a657f9ee084b326fbc1ff01ec801"
+dependencies = [
+ "ix-trace-rs",
+ "serde",
 ]
 
 [[package]]

@@ -1600,6 +1600,15 @@ fn gesture_is_the_only_member_added_to_a_signed_valid_result() {
     assert_eq!(members(&touched), members(&plain));
     touched.as_object_mut().expect("object").remove("gesture");
     plain.as_object_mut().expect("object").remove("gesture");
+    // Each invocation's host-clock timestamp is validated by verdict_with.
+    touched
+        .as_object_mut()
+        .expect("object")
+        .remove("generated_at");
+    plain
+        .as_object_mut()
+        .expect("object")
+        .remove("generated_at");
     assert_eq!(touched, plain);
     assert_eq!(
         touched["protocol"],
@@ -2151,4 +2160,36 @@ esac
             "{result}"
         );
     }
+}
+
+#[test]
+#[trace("FR-036-AC-1", "FR-084-AC-1", "FR-095-AC-1")]
+fn shared_observation_retains_ea_tag_payload_limits() {
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    let message = fixture.root().join("large-message");
+    fs::write(&message, "fictional approval text\n".repeat(50_000)).expect("message");
+    assert!(fs::metadata(&message).expect("metadata").len() > 1_048_576);
+    let public = fixture.public("a");
+    git(
+        &fixture.repo(),
+        Some(public.to_str().expect("UTF-8")),
+        &[
+            "tag",
+            "-s",
+            "-F",
+            message.to_str().expect("UTF-8"),
+            "large-tag",
+        ],
+    );
+    let enrollment = enrollment_document(&fixture, &[("a", "software")]);
+    fs::write(enrollment_path(&fixture), enrollment.to_string()).expect("enrollment");
+    let result = status(&fixture, "large-tag", "tag");
+    assert_eq!(result["status"], "signed_valid", "{result}");
+    assert_eq!(result["gesture"], json!({"evidenced":"none"}));
+    assert_eq!(result["authenticator"]["declared"], "software");
+    assert_eq!(
+        result["authenticator"]["key_fingerprint"],
+        fixture.fingerprint("a")
+    );
 }

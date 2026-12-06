@@ -942,7 +942,7 @@ fn parse_official_clause_source_rules(
 #[implements("FR-079-AC-2")]
 #[implements("FR-079-AC-3")]
 #[implements("FR-079-AC-4")]
-#[implements("FR-091-AC-2")]
+#[implements("FR-028-AC-4", "FR-091-AC-2", "FR-095-AC-8")]
 fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownloadRegistry) -> bool {
     let source =
         has_extension(path, &["rs"]) && (path.starts_with("src/") || path.starts_with("tests/"));
@@ -968,6 +968,7 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
     let approved_dependencies = [
         "https://github.com/agent-ix/ix-trace-rs",
         "https://github.com/agent-ix/ix-cli-kit",
+        "https://github.com/agent-ix/signet",
     ];
     let project_metadata = path.ends_with("README.md")
         || path.ends_with(".claude-plugin/plugin.json")
@@ -1032,7 +1033,12 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || campaign_schema && campaign_schema_url
         || campaign_license && campaign_license_url
         || cargo_manifest && url == cargo_registry
-        || cargo_manifest && is_approved_dependency_url
+        || (cargo_manifest
+            || matches!(
+                path,
+                "src/content_rights.rs" | "tests/content_rights_parity.rs"
+            ))
+            && is_approved_dependency_url
         || project_metadata && (url == discord_badge || url == discord_invite)
         || project_metadata && (url == agent_ix_bare || url.starts_with(agent_ix_org_prefix))
         || registered_test_tool_download
