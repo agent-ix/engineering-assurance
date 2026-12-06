@@ -88,6 +88,9 @@ are retained. No evidenced authenticator field exists.
 - Lookup uses the actual verified key, never a principal, key type, trailer or gesture.
   Classes remain declared for every value. Valid metadata cannot change status, signer,
   approver, meaning, binding or evidenced gesture; absent metadata retains old results.
+- The content-rights policy SHALL admit the exact Signet dependency URL and Cargo
+  revision suffixes in root Cargo metadata and its source policy, while refusing
+  look-alike repositories, nested manifests and unrelated prose links.
 
 ## Constraints
 
@@ -107,6 +110,7 @@ are retained. No evidenced authenticator field exists.
 | FR-095-AC-5 | Exactly one complete successful stdout record supplies a tag fingerprint. Missing, malformed, duplicated, principal-injected or stderr-only records omit class without erasing observed flags or changing valid status. Auxiliary failure yields none and no class. | Test |
 | FR-095-AC-6 | Signature, approval, trail and release results for the same tag carry equal declaration/provenance from the shared snapshot and optional enrollment trust digest. | Test |
 | FR-095-AC-7 | README explains user verification as PIN or biometric, preserves existing gesture strings, describes declared enrollment classes and the caller-trusted, non-atomic digest-bound snapshot. | Inspection |
+| FR-095-AC-8 | The exact Signet dependency URL and revision suffixes pass root Cargo metadata and source policy checks; look-alike repositories, nested manifests and unrelated prose links refuse. | Test |
 
 ## Dependencies
 
