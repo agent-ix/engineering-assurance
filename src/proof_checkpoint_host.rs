@@ -264,6 +264,7 @@ fn execute_checked_tag(
         SignatureStatus::SignedBad => ("signed_bad", None),
         SignatureStatus::Unsigned => ("unsigned", None),
         SignatureStatus::Unverifiable => ("unverifiable", None),
+        SignatureStatus::Graded(grade) => (grade.as_str(), None),
     };
     encode_result(
         request,

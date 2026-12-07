@@ -13,6 +13,7 @@ use std::{
 
 use engineering_assurance::{
     release::frontmatter,
+    signature_grade::SignatureGrade,
     structured_yaml::parse_unambiguous_yaml_json,
     workflow::{
         DecisionChoice, DecisionEvent, REQUEST_PROTOCOL as HOST_PROTOCOL, WorkflowBinding,
@@ -1046,6 +1047,7 @@ fn verify_rating_commit_with_executable_and_timeout(
     classify_signature_response(&value, rated_by)
 }
 
+#[implements("FR-097-AC-16")]
 fn classify_signature_response(value: &Value, rated_by: &str) -> Option<&'static str> {
     if value.get("protocol").and_then(Value::as_str) != Some(SIGNATURE_RESULT_PROTOCOL)
         || value.get("kind").and_then(Value::as_str) != Some("commit")
@@ -1057,7 +1059,17 @@ fn classify_signature_response(value: &Value, rated_by: &str) -> Option<&'static
         Some("signed_bad") => return Some("signature_bad"),
         Some("signed_untrusted") => return Some("signer_unmapped"),
         Some("signed_valid") => {}
-        _ => return Some("unverifiable"),
+        // A status FR-097 adds is its own reason; any other is refused as
+        // unverifiable.
+        status => {
+            return Some(
+                SignatureGrade::ALL
+                    .into_iter()
+                    .map(SignatureGrade::as_str)
+                    .find(|name| Some(*name) == status)
+                    .unwrap_or("unverifiable"),
+            );
+        }
     }
     let Some(signer) = value.get("signer") else {
         return Some("unverifiable");
@@ -1280,6 +1292,25 @@ mod tests {
         assert_eq!(
             classify_signature_response(&valid_response(), "alice@example.test"),
             None
+        );
+    }
+
+    #[test]
+    #[trace("FR-097-AC-16")]
+    fn every_grade_is_its_own_not_accepted_reason() {
+        for grade in engineering_assurance::signature_grade::SignatureGrade::ALL {
+            let mut response = valid_response();
+            response["status"] = json!(grade.as_str());
+            assert_eq!(
+                classify_signature_response(&response, "alice@example.test"),
+                Some(grade.as_str())
+            );
+        }
+        let mut response = valid_response();
+        response["status"] = json!("a_status_no_release_writes");
+        assert_eq!(
+            classify_signature_response(&response, "alice@example.test"),
+            Some("unverifiable")
         );
     }
 

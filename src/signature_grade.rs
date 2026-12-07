@@ -83,6 +83,20 @@ impl SignatureGrade {
         Self::BelowPolicy,
         Self::PostQuantumMissing,
     ];
+
+    /// The status name a result carries.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SecondSignatureBad => "second_signature_bad",
+            Self::KeyTypeMismatch => "key_type_mismatch",
+            Self::RoleMismatch => "role_mismatch",
+            Self::SecondSignatureMissing => "second_signature_missing",
+            Self::WeakAlgorithm => "weak_algorithm",
+            Self::BelowPolicy => "below_policy",
+            Self::PostQuantumMissing => "post_quantum_missing",
+        }
+    }
 }
 
 /// Whether the message of an annotated tag holds a line whose trailer key is

@@ -13,6 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::signature_grade::SignatureGrade;
 use crate::signature_verify::{
     Mapping, Presence, Reason, SignatureKind, SignedAt, Status, Verdict,
 };
@@ -176,6 +177,10 @@ pub enum ApprovalStatus {
     Unsigned,
     /// No decision is possible.
     Unverifiable,
+    /// The signature was graded below acceptance (FR-097), written as the
+    /// grade's own name.
+    #[serde(untagged)]
+    Graded(SignatureGrade),
 }
 
 /// The reason for an `unverifiable` approval.
@@ -362,6 +367,7 @@ pub fn decide(
     match verdict.status {
         Status::Unsigned => Decision::status(ApprovalStatus::Unsigned),
         Status::SignedBad => Decision::status(ApprovalStatus::SignedBad),
+        Status::Graded(grade) => Decision::status(ApprovalStatus::Graded(grade)),
         Status::Unverifiable => verdict.reason.map_or_else(
             || Decision::status(ApprovalStatus::Unverifiable),
             |reason| Decision::unverifiable(UnverifiableReason::Signature(reason)),

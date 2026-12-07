@@ -10,7 +10,8 @@ use engineering_assurance::signature_grade::{
 };
 use engineering_assurance::signature_verify::{
     AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollment,
-    AuthenticatorEnrollmentEntry, KeyRole, KeyType, Reason, TargetKind,
+    AuthenticatorEnrollmentEntry, EvidencedGesture, KeyRole, KeyType, Mapping, Reason,
+    SignatureKind, Signer, SignerSource, Status, TargetKind, Verdict,
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
@@ -768,4 +769,55 @@ fn only_a_real_utc_instant_is_a_cut_over() {
         assert!(deferred(seconds - 1), "{text}");
         assert!(!deferred(seconds), "{text}");
     }
+}
+
+/// A `signed_valid` verdict with everything only an accepted signature carries.
+fn accepted_verdict() -> Verdict {
+    let mut verdict = Verdict::unverifiable(TargetKind::Tag, Reason::UnrecognizedOutput)
+        .with_signature_kind(Some(SignatureKind::Ssh));
+    verdict.status = Status::SignedValid;
+    verdict.reason = None;
+    verdict.signer = Some(Signer {
+        source: SignerSource::AllowedSigners,
+        mapping: Mapping::Mapped,
+        principal: Some(SIGNER.to_owned()),
+    });
+    verdict.with_gesture(EvidencedGesture::DeviceTouch)
+}
+
+#[test]
+#[trace("FR-097-AC-14", "FR-097-AC-16", "FR-095-AC-5")]
+fn a_graded_verdict_keeps_only_what_its_status_allows() {
+    let policy = VerifierPolicy::built_in();
+    let graded = |input: &GradeInput<'_>| accepted_verdict().graded(grade(input, &policy));
+
+    let valid = graded(&tag(record(KeyType::Ed25519, 'a')));
+    assert_eq!(valid.status, Status::SignedValid);
+    assert!(valid.signer.is_some() && valid.gesture.is_some() && valid.grading.is_some());
+
+    let weak = graded(&tag(record(KeyType::Rsa, 'a')));
+    assert_eq!(weak.status, Status::Graded(SignatureGrade::WeakAlgorithm));
+    assert!(weak.signer.is_some() && weak.grading.is_some());
+    assert!(weak.gesture.is_none() && weak.authenticator.is_none());
+    assert_eq!(
+        serde_json::to_value(&weak).expect("verdict")["status"],
+        "weak_algorithm"
+    );
+
+    let mut unobserved = tag(record(KeyType::Ed25519, 'a'));
+    unobserved.primary = Primary::Ssh(None);
+    let unobserved = graded(&unobserved);
+    assert_eq!(unobserved.status, Status::Unverifiable);
+    assert_eq!(unobserved.reason, Some(Reason::KeyTypeUnobserved));
+    assert!(unobserved.signer.is_none() && unobserved.authenticator.is_none());
+    assert_eq!(
+        serde_json::to_value(&unobserved).expect("verdict")["gesture"],
+        json!({"evidenced": "device_touch"})
+    );
+
+    let mut carrier = tag(record(KeyType::Ed25519, 'a'));
+    carrier.second = SecondEvidence::Unchecked(Reason::SecondSignatureUnsupported);
+    let carrier = graded(&carrier);
+    assert_eq!(carrier.status, Status::Unverifiable);
+    assert!(carrier.signer.is_none() && carrier.gesture.is_none());
 }

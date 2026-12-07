@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+use crate::signature_grade::{GradeOutcome, Graded, SignatureGrade, SignatureGrading};
+
 /// Longest accepted revision in bytes.
 pub const MAX_REVISION_BYTES: usize = 256;
 
@@ -58,6 +60,10 @@ pub enum Status {
     Unsigned,
     /// No classification is possible.
     Unverifiable,
+    /// A status grading puts in place of `signed_valid` (FR-097), written as
+    /// the grade's own name.
+    #[serde(untagged)]
+    Graded(SignatureGrade),
 }
 
 /// Why a verdict is `unsigned` (lightweight tag) or `unverifiable`.
@@ -484,6 +490,9 @@ pub struct Verdict {
     /// Caller-declared enrollment class of the actual verified key (FR-095).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authenticator: Option<AuthenticatorDeclaration>,
+    /// What grading rested on (FR-097); on every verdict grading reached.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grading: Option<SignatureGrading>,
 }
 
 /// Shared declaration metadata and canonical key fingerprint validation (FR-095).
@@ -495,6 +504,38 @@ pub use ix_signet::authenticator::{
 pub use ix_signet::keys::{KeyRole, KeyType, Tier};
 /// Shared successful OpenSSH observation and wire-compatible gesture evidence (FR-084).
 pub use ix_signet::openssh::{EvidencedGesture, GestureEvidence, SshVerificationObservation};
+
+impl Verdict {
+    /// The verdict after grading a `signed_valid` signature with a mapped
+    /// signer. A grade keeps who signed and drops what only an accepted
+    /// signature carries; a grading that could not complete also drops the
+    /// signer, and keeps the observed gesture only when the key type was
+    /// unobserved.
+    #[implements("FR-097-AC-14", "FR-097-AC-16", "FR-095-AC-5")]
+    #[must_use]
+    pub fn graded(mut self, graded: Graded) -> Self {
+        match graded.outcome {
+            GradeOutcome::SignedValid => {}
+            GradeOutcome::Grade(grade) => {
+                self.status = Status::Graded(grade);
+                self.gesture = None;
+                self.authenticator = None;
+            }
+            GradeOutcome::Unverifiable(reason) => {
+                self.status = Status::Unverifiable;
+                self.reason = Some(reason);
+                self.signer = None;
+                self.certificate = None;
+                self.authenticator = None;
+                if reason != Reason::KeyTypeUnobserved {
+                    self.gesture = None;
+                }
+            }
+        }
+        self.grading = Some(graded.grading);
+        self
+    }
+}
 
 impl Verdict {
     /// The verdict with the gesture its signature evidences; only a
@@ -525,6 +566,7 @@ impl Verdict {
             signed_off_meaning: None,
             identity_registry_commit: None,
             authenticator: None,
+            grading: None,
             gesture: None,
         }
     }
@@ -571,6 +613,7 @@ impl Verdict {
             signed_off_meaning: None,
             identity_registry_commit: None,
             authenticator: None,
+            grading: None,
             gesture: match status {
                 Status::SignedValid => Some(GestureEvidence::NONE),
                 _ => None,

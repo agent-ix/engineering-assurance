@@ -7,6 +7,7 @@ use engineering_assurance::approval_verify::{
     ApprovalStatus, Binding, Bindings, MAX_RECORD_VALUE_BYTES, TrailerUnreadable,
     UnverifiableReason, bind, decide, is_record_value,
 };
+use engineering_assurance::signature_grade::SignatureGrade;
 use engineering_assurance::signature_verify::{
     Mapping, Presence, Reason, SignatureKind, SignedAt, SignedOffMeaning, Signer, SignerSource,
     Status, TargetKind, Verdict, tagger_signed_at, trailer_values,
@@ -84,6 +85,7 @@ fn verdict_mapped(
         signed_off_meaning,
         identity_registry_commit: None,
         authenticator: None,
+        grading: None,
         gesture: None,
     }
 }
@@ -458,4 +460,29 @@ fn tc_333_a_time_is_reported_only_on_approved_and_a_missing_one_is_explicit() {
         time_at(1_772_598_600),
     );
     assert_eq!(wrong.approval, None);
+}
+
+#[test]
+#[trace("FR-097-AC-16")]
+fn every_grade_is_its_own_approval_status_and_approves_nothing() {
+    const MATCHING: Bindings = Bindings {
+        record_id: Binding::Match,
+        record_digest: Binding::Match,
+    };
+    for grade in SignatureGrade::ALL {
+        for bindings in [None, Some(MATCHING)] {
+            let decision = decide(
+                &verdict(Status::Graded(grade), Some(Presence::Present)),
+                bindings,
+                None,
+            );
+            assert_eq!(decision.status, ApprovalStatus::Graded(grade));
+            assert!(decision.approval.is_none());
+            assert!(decision.reason.is_none());
+            assert_eq!(
+                serde_json::to_value(decision.status).expect("status"),
+                serde_json::json!(grade.as_str())
+            );
+        }
+    }
 }
