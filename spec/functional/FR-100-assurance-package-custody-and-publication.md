@@ -63,8 +63,8 @@ wrapper to stand in for that capability.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-100-AC-1 | A closed versioned custody plan round-trips record owner, optional retention reference, archive destination, retrieval and recovery responsibilities, exact historical references, and publication inventory; absent retention policy is accepted without a duration. | Test |
-| FR-100-AC-2 | Validation rejects missing responsibilities, duplicate or unsafe publication paths, unresolved historical references, unknown fields, and unsupported versions; empty publication inventory means no paths are authorized. | Test |
-| FR-100-AC-3 | A derivative requires a new identity, source digest reference, transformation, actor, valid time, and unique withheld-evidence identities; the contract preserves the source reference unchanged. | Test |
+| FR-100-AC-2 | Validation rejects missing responsibilities, duplicate or unsafe publication paths, incomplete historical references, unknown fields, and unsupported versions; empty publication inventory means no paths are authorized. | Test |
+| FR-100-AC-3 | A derivative requires an identity distinct from its source, a source digest reference, transformation, actor, valid time, and unique withheld-evidence identities; the contract preserves the source reference unchanged. | Test |
 | FR-100-AC-4 | Documentation and dependency inspection identify that current private-record storage has no package archive/retrieval/restore capability and does not claim such capability through the custody contract. | Inspection |
 
 ## Dependencies

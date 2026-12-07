@@ -433,6 +433,7 @@ integrator-package = [
 # filesystem access, report generation, and verification adapters stay outside.
 release-assurance-contracts = [
   "dep:ix-trace-rs",
+  "package-membership",
   "dep:serde",
   "dep:serde_json",
   "dep:serde_json_canonicalizer",

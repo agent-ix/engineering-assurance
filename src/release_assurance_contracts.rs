@@ -864,7 +864,7 @@ pub fn validate_package_custody_plan(plan: &PackageCustodyPlan) -> Result<(), Co
     }
     let mut publication_paths = BTreeSet::new();
     for item in &plan.publication_inventory {
-        if !is_safe_relative_package_path(&item.path) {
+        if !crate::package_membership::is_safe_package_member_path(&item.path) {
             return Err(ContractError::new(ContractErrorCode::PackagePathInvalid));
         }
         if !publication_paths.insert(item.path.as_str()) {
@@ -912,20 +912,13 @@ pub fn validate_package_derivative(
     {
         return Err(ContractError::new(ContractErrorCode::FieldEmpty));
     }
+    if derivative.derivative_id == derivative.source.id {
+        return Err(ContractError::new(ContractErrorCode::IdentityConflict));
+    }
     if OffsetDateTime::parse(&derivative.occurred_at, &Rfc3339).is_err() {
         return Err(ContractError::new(ContractErrorCode::TimestampInvalid));
     }
     unique_non_empty(&derivative.withheld_required_evidence)
-}
-
-fn is_safe_relative_package_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains('\\')
-        && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|segment| !matches!(segment, "" | "." | ".."))
 }
 
 /// Returns the process status assigned to a completed verification outcome.

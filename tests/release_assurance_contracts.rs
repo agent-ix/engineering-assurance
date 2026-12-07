@@ -575,20 +575,22 @@ fn tc_006_custody_plan_requires_explicit_inventory_and_responsibilities() {
         ContractErrorCode::PackagePathConflict
     );
 
-    let unsafe_path = PackageCustodyPlan {
-        publication_inventory: vec![PublicationInventoryEntry {
-            path: "../private.json".to_owned(),
-            visibility: PublicationVisibility::Public,
-            derivative_of: None,
-        }],
-        ..decoded.clone()
-    };
-    assert_eq!(
-        validate_package_custody_plan(&unsafe_path)
-            .expect_err("unsafe publication path is refused")
-            .code,
-        ContractErrorCode::PackagePathInvalid
-    );
+    for path in ["../private.json", "C:/private.json"] {
+        let unsafe_path = PackageCustodyPlan {
+            publication_inventory: vec![PublicationInventoryEntry {
+                path: path.to_owned(),
+                visibility: PublicationVisibility::Public,
+                derivative_of: None,
+            }],
+            ..decoded.clone()
+        };
+        assert_eq!(
+            validate_package_custody_plan(&unsafe_path)
+                .expect_err("unsafe publication path is refused")
+                .code,
+            ContractErrorCode::PackagePathInvalid
+        );
+    }
 
     let no_history = PackageCustodyPlan {
         historical_verification_references: vec![],
@@ -657,5 +659,16 @@ fn tc_007_derivative_lineage_preserves_source_and_discloses_withheld_evidence() 
             .expect_err("duplicate withheld identities are refused")
             .code,
         ContractErrorCode::IdentityDuplicate
+    );
+
+    let same_identity = PackageDerivativeLineage {
+        derivative_id: "pkg-controlled-001".to_owned(),
+        ..derivative
+    };
+    assert_eq!(
+        validate_package_derivative(&same_identity)
+            .expect_err("derivative has a distinct identity from its source")
+            .code,
+        ContractErrorCode::IdentityConflict
     );
 }
