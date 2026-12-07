@@ -15,6 +15,9 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/verifier_marker.rs"]
+mod verifier_marker;
+
 #[path = "support/unread_signer.rs"]
 mod unread_signer;
 
@@ -772,7 +775,10 @@ fn tc_1032_malformed_expected_object_id_is_rejected_before_git() {
     let output = run_request(&request);
     assert_eq!(output.status.code(), Some(2));
     let error: Value = serde_json::from_slice(&output.stdout).expect("machine error stdout");
-    assert_eq!(error["code"], "proof_checkpoint_verify_request_invalid");
+    assert_eq!(
+        error["code"],
+        "proof_checkpoint_verify_allowed_signers_invalid"
+    );
 }
 
 #[test]
@@ -803,4 +809,39 @@ fn a_failed_check_never_verifies_a_checkpoint_whether_bad_or_unverifiable() {
     for output in [bad, unread] {
         assert!(output["signer"].is_null(), "{output}");
     }
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    // A lightweight tag reaches no signature check, so only a capture that
+    // comes before the tag is read can refuse it.
+    git(&fixture, &["tag", "lightweight"]);
+    let object_id = git(&fixture, &["rev-parse", "HEAD"]);
+    let signed_id = signed_tag(&fixture, "proof", &checkpoint_message(&[]));
+    let (path, marker) = verifier_marker::verifier_marker(fixture.root());
+    verifier_marker::broken_policies(&fixture.allowed(), || {
+        for (tag, id) in [("lightweight", &object_id), ("proof", &signed_id)] {
+            let output = run_request_with_path(&request(&fixture, tag, id), Some(&path));
+            assert_eq!(output.status.code(), Some(2), "{tag}: {output:?}");
+            let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+            assert_eq!(
+                error["code"],
+                "proof_checkpoint_verify_allowed_signers_invalid"
+            );
+            assert!(!marker.exists());
+        }
+    });
+}
+
+#[test]
+#[trace("FR-097-AC-16")]
+fn a_graded_checkpoint_tag_is_never_verified() {
+    let fixture = fixture();
+    let object_id = signed_tag(&fixture, "proof", &checkpoint_message(&[]));
+    verifier_marker::strict_kind_policy(&fixture.allowed(), "proof_checkpoint");
+    let output = result(run_request(&request(&fixture, "proof", &object_id)));
+    assert_eq!(output["status"], "below_policy", "{output}");
+    assert!(output["signer"].is_null(), "{output}");
 }

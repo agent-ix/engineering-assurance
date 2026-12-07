@@ -832,7 +832,13 @@ fn audit_full_feature_direct_signature_dependencies() {
 
 fn audit_pure_signature_classifier() {
     let signature_dependencies = direct_dependencies_for(&["signature-verify"]);
-    let pure_source = repository_source("src/signature_verify.rs");
+    for module in ["src/signature_verify.rs", "src/signature_grade.rs"] {
+        audit_pure_signature_module(module, &signature_dependencies);
+    }
+}
+
+fn audit_pure_signature_module(module: &str, signature_dependencies: &BTreeSet<String>) {
+    let pure_source = repository_source(module);
     let pure_syntax = syn::parse_file(&pure_source).expect("classifier parses");
     let mut pure_audit = SignatureVerifierAudit {
         dependency_roots: signature_dependencies
@@ -845,7 +851,12 @@ fn audit_pure_signature_classifier() {
     assert_import_roots_are_known(&pure_audit.imported_roots, &pure_audit.dependency_roots);
     assert_eq!(
         pure_audit.external_roots,
-        BTreeSet::from(["serde".to_owned(), "ix_signet".to_owned()]),
+        BTreeSet::from([
+            "serde".to_owned(),
+            "ix_signet".to_owned(),
+            // Compile-time-only requirement markers; ix-trace-rs is a proc-macro crate.
+            "ix_trace_rs".to_owned(),
+        ]),
         "the classifier imports serialization and shared Signet observations without a direct cryptographic implementation"
     );
     assert!(

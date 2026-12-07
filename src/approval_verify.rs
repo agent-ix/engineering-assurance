@@ -13,9 +13,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::signature_grade::SignatureGrade;
 use crate::signature_verify::{
     Mapping, Presence, Reason, SignatureKind, SignedAt, Status, Verdict,
 };
+use ix_trace_rs::implements;
 
 /// Trailer naming the record the tag approves.
 pub const RECORD_ID_TRAILER: &str = "Approved-Record-Id";
@@ -176,6 +178,10 @@ pub enum ApprovalStatus {
     Unsigned,
     /// No decision is possible.
     Unverifiable,
+    /// The signature was graded below acceptance (FR-097), written as the
+    /// grade's own name.
+    #[serde(untagged)]
+    Graded(SignatureGrade),
 }
 
 /// The reason for an `unverifiable` approval.
@@ -353,6 +359,7 @@ impl Decision {
 /// UTC instant the tag's tagger line claims, or `None` when it has none; it
 /// only fills the signing time of an `approved` result and never changes a
 /// status.
+#[implements("FR-097-AC-16")]
 #[must_use]
 pub fn decide(
     verdict: &Verdict,
@@ -362,6 +369,7 @@ pub fn decide(
     match verdict.status {
         Status::Unsigned => Decision::status(ApprovalStatus::Unsigned),
         Status::SignedBad => Decision::status(ApprovalStatus::SignedBad),
+        Status::Graded(grade) => Decision::status(ApprovalStatus::Graded(grade)),
         Status::Unverifiable => verdict.reason.map_or_else(
             || Decision::status(ApprovalStatus::Unverifiable),
             |reason| Decision::unverifiable(UnverifiableReason::Signature(reason)),

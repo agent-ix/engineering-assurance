@@ -13,6 +13,7 @@ use std::{
 
 use engineering_assurance::{
     release::frontmatter,
+    signature_grade::SignatureGrade,
     structured_yaml::parse_unambiguous_yaml_json,
     workflow::{
         DecisionChoice, DecisionEvent, REQUEST_PROTOCOL as HOST_PROTOCOL, WorkflowBinding,
@@ -51,6 +52,8 @@ pub(crate) enum FeatureRiskRatingError {
     Request { detail: String },
     #[error("invalid rating-acceptance request: {detail}")]
     AcceptanceRequest { detail: String },
+    #[error("rating-acceptance allowed-signers source is not usable")]
+    AllowedSigners,
     #[error("feature-risk-rating workflow failed: {0}")]
     Workflow(#[from] WorkflowHostError),
     #[error("quire check could not run: {detail}")]
@@ -66,6 +69,7 @@ impl FeatureRiskRatingError {
         match self {
             Self::Request { .. } => "feature_risk_rating_request_invalid",
             Self::AcceptanceRequest { .. } => "rating_acceptance_request_invalid",
+            Self::AllowedSigners => "rating_acceptance_allowed_signers_invalid",
             Self::Workflow(error) => error.code(),
             Self::Validation { .. } => "feature_risk_rating_validation_failed",
             Self::RatingFile { .. } => "rating_acceptance_file_invalid",
@@ -707,6 +711,7 @@ pub(crate) fn execute_acceptance(bytes: &[u8]) -> Result<(Vec<u8>, bool), Featur
     Ok((line, complete))
 }
 
+#[implements("FR-097-AC-2")]
 fn acceptance_results(
     repository: &Path,
     allowed_signers: &Path,
@@ -722,13 +727,20 @@ fn acceptance_results(
             detail: "repository is not a directory".to_owned(),
         });
     }
+    // One snapshot of the trust source for the whole run: every rating is
+    // verified against the private copy of what was captured here.
+    let snapshot = signature_verify_host::capture_allowed_signers(
+        &root,
+        &signature_verify_host::AllowedSignersSource::File(allowed_signers.to_path_buf()),
+    )
+    .map_err(|_| FeatureRiskRatingError::AllowedSigners)?;
     let directory = root.join("spec/validation");
     let mut files = Vec::new();
     collect_rating_files(&directory, &root, &mut files, 0)?;
     files.sort();
     files
         .into_iter()
-        .map(|path| evaluate_rating_file(&root, &path, allowed_signers))
+        .map(|path| evaluate_rating_file(&root, &path, &snapshot.path))
         .collect()
 }
 
@@ -974,6 +986,7 @@ fn verify_rating_commit_with_executable(
     )
 }
 
+#[implements("FR-097-AC-17")]
 fn verify_rating_commit_with_executable_and_timeout(
     repository: &Path,
     revision: &str,
@@ -988,6 +1001,7 @@ fn verify_rating_commit_with_executable_and_timeout(
         "revision": revision,
         "kind": "commit",
         "allowed_signers": allowed_signers,
+        "approval_kind": "risk_rating",
     });
     let Ok(bytes) = serde_json::to_vec(&request) else {
         return Some("unverifiable");
@@ -1035,6 +1049,7 @@ fn verify_rating_commit_with_executable_and_timeout(
     classify_signature_response(&value, rated_by)
 }
 
+#[implements("FR-097-AC-16")]
 fn classify_signature_response(value: &Value, rated_by: &str) -> Option<&'static str> {
     if value.get("protocol").and_then(Value::as_str) != Some(SIGNATURE_RESULT_PROTOCOL)
         || value.get("kind").and_then(Value::as_str) != Some("commit")
@@ -1046,7 +1061,17 @@ fn classify_signature_response(value: &Value, rated_by: &str) -> Option<&'static
         Some("signed_bad") => return Some("signature_bad"),
         Some("signed_untrusted") => return Some("signer_unmapped"),
         Some("signed_valid") => {}
-        _ => return Some("unverifiable"),
+        // A status FR-097 adds is its own reason; any other is refused as
+        // unverifiable.
+        status => {
+            return Some(
+                SignatureGrade::ALL
+                    .into_iter()
+                    .map(SignatureGrade::as_str)
+                    .find(|name| Some(*name) == status)
+                    .unwrap_or("unverifiable"),
+            );
+        }
     }
     let Some(signer) = value.get("signer") else {
         return Some("unverifiable");
@@ -1269,6 +1294,25 @@ mod tests {
         assert_eq!(
             classify_signature_response(&valid_response(), "alice@example.test"),
             None
+        );
+    }
+
+    #[test]
+    #[trace("FR-097-AC-16")]
+    fn every_grade_is_its_own_not_accepted_reason() {
+        for grade in engineering_assurance::signature_grade::SignatureGrade::ALL {
+            let mut response = valid_response();
+            response["status"] = json!(grade.as_str());
+            assert_eq!(
+                classify_signature_response(&response, "alice@example.test"),
+                Some(grade.as_str())
+            );
+        }
+        let mut response = valid_response();
+        response["status"] = json!("a_status_no_release_writes");
+        assert_eq!(
+            classify_signature_response(&response, "alice@example.test"),
+            Some("unverifiable")
         );
     }
 

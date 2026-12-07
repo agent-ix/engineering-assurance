@@ -101,8 +101,8 @@ of "the signature" describe SSH signatures unless FR-040 is named.
   `output_exceeded`, `signature_unchecked` (grade `E`),
   `ssh_keygen_not_started`, `unsupported_signature_format`, `unrecognized_output`,
   `unsupported_key_type` (a signature check failed and `ssh-keygen` does not
-  read some entry of the allowed-signers bytes), and the reason
-  `key_type_unobserved` that FR-097 adds.
+  read some entry of the allowed-signers bytes), and the reasons
+  `key_type_unobserved` and `second_signature_unsupported` that FR-097 adds.
 - Every verdict also carries `ea_version` (the running executable's Cargo
   package version), `ea_source_revision` (the full commit id of the Engineering
   Assurance source used to build the executable, or JSON `null` when the build

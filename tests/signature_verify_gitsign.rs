@@ -355,6 +355,9 @@ fn tc_278_an_accepted_commit_and_tag_are_signed_valid_with_the_request_identity(
         ),
         entries: vec![
             engineering_assurance::signature_verify::AuthenticatorEnrollmentEntry {
+                principal: PRINCIPAL.into(),
+                role: engineering_assurance::signature_verify::KeyRole::Primary,
+                key_type: engineering_assurance::signature_verify::KeyType::Ed25519,
                 key_fingerprint: format!("SHA256:{}", "A".repeat(43)),
                 authenticator_class:
                     engineering_assurance::signature_verify::AuthenticatorClass::Software,

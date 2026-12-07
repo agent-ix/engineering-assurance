@@ -179,3 +179,8 @@ The verification result has `"status": "released"`, the `approver`, the
 record names a commit other than the release commit's single parent, so a base
 that moved after you presented the release does not verify. `release-verify`
 refuses a shallow clone.
+
+It is also `not_released`, with the grade in `reasons`, when the signing key
+falls short of the verifier policy's rule for `release`. `release-verify` grades
+under that rule; see
+[how strong a signature must be](how-to-verify-a-signature.md#set-how-strong-a-signature-must-be).

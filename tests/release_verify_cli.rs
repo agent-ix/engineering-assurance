@@ -35,6 +35,9 @@ use engineering_assurance::{
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+
+#[path = "support/verifier_marker.rs"]
+mod verifier_marker;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "support/producer_identity.rs"]
@@ -481,6 +484,13 @@ fn without_generated_at(result: &Value) -> Value {
             .as_object_mut()
             .expect("approval object")
             .remove("generated_at");
+        // The grading instant is the same clock sample.
+        if let Some(grading) = approval["signature"]
+            .get_mut("grading")
+            .and_then(Value::as_object_mut)
+        {
+            grading.remove("evaluated_at");
+        }
     }
     result
 }
@@ -526,6 +536,10 @@ fn assert_workflow_rejects_release_verdict(result: &Value) {
         None,
         &["commit", "-q", "-m", "protected policy"],
     );
+    // The step fetches the protected commit into the source checkout.
+    let source = temp.path().join("source");
+    fs::create_dir(&source).expect("source directory");
+    git(&source, None, &["init", "-q"]);
 
     let runner_temp = temp.path().join("runner-temp");
     let tooling = runner_temp.join("ea-tooling");
@@ -1314,34 +1328,46 @@ fn tc_426_a_non_utf8_path_is_not_mistaken_for_the_snapshot_path() {
 }
 
 #[test]
-#[trace("FR-047-AC-10", "FR-047-AC-17")]
+#[trace("FR-047-AC-10", "FR-047-AC-17", "FR-097-AC-4")]
 fn tc_408_the_approval_member_equals_the_approval_verify_output() {
     let fixture = fixture();
     let (_, release) = standard(&fixture);
     let digest = digest_at(&fixture, &release);
-    let result = verdict(&fixture, "v1");
-    let approval = json!({
-        "protocol": "engineering-assurance.approval-verify-request/v1",
-        "repository": fixture.repo().display().to_string(),
-        "tag": "v1",
-        "record_id": "REL-1",
-        "record_digest": digest,
-        "allowed_signers": fixture.allowed().display().to_string(),
-    });
-    let output = run_command("approval-verify", approval.to_string().as_bytes(), None);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let mut expected: Value = serde_json::from_slice(&output.stdout).expect("json");
-    let mut embedded = result["approval"].clone();
-    assert_eq!(embedded["generated_at"], result["generated_at"]);
-    expected
-        .as_object_mut()
-        .expect("approval result")
-        .remove("generated_at");
-    embedded
-        .as_object_mut()
-        .expect("embedded approval")
-        .remove("generated_at");
-    assert_eq!(embedded, expected);
+    // With no policy, and with one that gives both kinds the same rule, the
+    // two commands differ only in the kind they name and in their instants.
+    let compare = |status: &str| {
+        let result = verdict(&fixture, "v1");
+        let approval = json!({
+            "protocol": "engineering-assurance.approval-verify-request/v1",
+            "repository": fixture.repo().display().to_string(),
+            "tag": "v1",
+            "record_id": "REL-1",
+            "record_digest": digest,
+            "allowed_signers": fixture.allowed().display().to_string(),
+        });
+        let output = run_command("approval-verify", approval.to_string().as_bytes(), None);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let mut expected: Value = serde_json::from_slice(&output.stdout).expect("json");
+        let mut embedded = result["approval"].clone();
+        assert_eq!(embedded["generated_at"], result["generated_at"]);
+        assert_eq!(embedded["signature"]["status"], status, "{embedded}");
+        assert_eq!(embedded["signature"]["grading"]["kind"], "release");
+        assert_eq!(expected["signature"]["grading"]["kind"], "change_approval");
+        for side in [&mut embedded, &mut expected] {
+            side.as_object_mut()
+                .expect("approval result")
+                .remove("generated_at");
+            let mut signature = without_instant(side["signature"].take());
+            let grading = signature["grading"].as_object_mut().expect("grading");
+            grading.remove("kind");
+            grading.remove("rule");
+            side["signature"] = signature;
+        }
+        assert_eq!(embedded, expected);
+    };
+    compare("signed_valid");
+    verifier_marker::strict_kinds_policy(&fixture.allowed(), &["release", "change_approval"]);
+    compare("below_policy");
 }
 
 #[test]
@@ -1553,7 +1579,7 @@ fn tc_411_a_snapshot_that_is_not_json_does_not_change_the_verdict_or_the_members
 fn tc_412_the_result_is_complete_and_the_same_without_any_other_tool_on_the_path() {
     let fixture = fixture();
     standard(&fixture);
-    let mut with_path = verdict(&fixture, "v1");
+    let with_path = verdict(&fixture, "v1");
     // A path that holds only git and ssh-keygen: no Quoin or Quire executable.
     let bin = fixture.root().join("only-git");
     fs::create_dir(&bin).expect("bin");
@@ -1565,18 +1591,11 @@ fn tc_412_the_result_is_complete_and_the_same_without_any_other_tool_on_the_path
             .expect("tool on the machine");
         std::os::unix::fs::symlink(found, bin.join(tool)).expect("symlink");
     }
-    let mut restricted = result_on(&request(&fixture, "v1"), Some(&bin));
-    for result in [&mut with_path, &mut restricted] {
-        result
-            .as_object_mut()
-            .expect("release result")
-            .remove("generated_at");
-        result["approval"]
-            .as_object_mut()
-            .expect("approval result")
-            .remove("generated_at");
-    }
-    assert_eq!(restricted, with_path);
+    let restricted = result_on(&request(&fixture, "v1"), Some(&bin));
+    assert_eq!(
+        without_generated_at(&restricted),
+        without_generated_at(&with_path)
+    );
     for member in [
         "status",
         "approver",
@@ -1832,7 +1851,7 @@ fn every_verdict_keeps_the_trust_identity_of_the_run() {
 fn enrollment_declaration_and_provenance_agree_on_all_four_routes() {
     use engineering_assurance::signature_verify::{
         AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollment,
-        AuthenticatorEnrollmentEntry,
+        AuthenticatorEnrollmentEntry, KeyRole, KeyType,
     };
     let fixture = fixture();
     let (_, release) = standard(&fixture);
@@ -1855,8 +1874,11 @@ fn enrollment_declaration_and_provenance_agree_on_all_four_routes() {
             sigstore_verify::crypto::sha256(&signers).to_hex()
         ),
         entries: vec![AuthenticatorEnrollmentEntry {
+            principal: ALICE.into(),
+            role: KeyRole::Primary,
+            key_type: KeyType::Ed25519,
             key_fingerprint: fingerprint.into(),
-            authenticator_class: AuthenticatorClass::MacosSeBiometric,
+            authenticator_class: AuthenticatorClass::YubikeyFido2,
         }],
     };
     let enrollment_bytes = serde_json::to_vec(&enrollment).expect("enrollment");
@@ -1881,7 +1903,7 @@ fn enrollment_declaration_and_provenance_agree_on_all_four_routes() {
     signature_request["kind"] = json!("tag");
     let signature = invoke("signature-verify", signature_request);
     assert_eq!(signature["status"], "signed_valid");
-    assert_eq!(signature["authenticator"]["declared"], "macos_se_biometric");
+    assert_eq!(signature["authenticator"]["declared"], "yubikey_fido2");
     assert_eq!(signature["gesture"], json!({"evidenced":"none"}));
     let mut approval_request = common.clone();
     approval_request["protocol"] = json!("engineering-assurance.approval-verify-request/v1");
@@ -1939,4 +1961,111 @@ fn a_failed_check_is_not_released_whether_bad_or_unverifiable() {
         "{unread}"
     );
     assert_workflow_rejects_release_verdict(&unread);
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    standard(&fixture);
+    let (path, marker) = verifier_marker::verifier_marker(fixture.root());
+    verifier_marker::broken_policies(&fixture.allowed(), || {
+        let output = run_command(
+            "release-verify",
+            request(&fixture, "v1").to_string().as_bytes(),
+            Some(&path),
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "release_verify_allowed_signers_invalid");
+        assert!(!marker.exists());
+    });
+}
+
+/// A signature verdict without the evaluation instant, which is each run's own
+/// clock sample.
+fn without_instant(mut verdict: Value) -> Value {
+    let removed = verdict["grading"]
+        .as_object_mut()
+        .and_then(|grading| grading.remove("evaluated_at"));
+    assert!(removed.is_some(), "graded verdict: {verdict}");
+    verdict
+}
+
+#[test]
+#[trace("FR-097-AC-4", "FR-097-AC-16", "FR-047-AC-10")]
+fn the_release_kind_rule_refuses_a_tag_that_approval_verify_accepts() {
+    let fixture = fixture();
+    let (_, release) = standard(&fixture);
+    verifier_marker::strict_kind_policy(&fixture.allowed(), "release");
+    let approval = json!({
+        "protocol": "engineering-assurance.approval-verify-request/v1",
+        "repository": fixture.repo().display().to_string(),
+        "tag": "v1",
+        "record_id": "REL-1",
+        "record_digest": digest_at(&fixture, &release),
+        "allowed_signers": fixture.allowed().display().to_string(),
+    });
+    let output = run_command("approval-verify", approval.to_string().as_bytes(), None);
+    let approved: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(approved["status"], "approved", "{approved}");
+    assert_eq!(
+        approved["signature"]["grading"]["rule"],
+        "configured_default"
+    );
+    let result = verdict(&fixture, "v1");
+    assert_not_released(&result, &["below_policy"]);
+    assert_eq!(result["approval"]["status"], "below_policy");
+    assert_eq!(
+        result["approval"]["signature"]["grading"]["rule"],
+        "release"
+    );
+    assert!(result.get("release").is_none(), "{result}");
+}
+
+#[test]
+#[trace("FR-067-AC-12", "FR-097-AC-3")]
+fn a_policy_committed_beside_the_trust_source_decides_the_release_result() {
+    let fixture = fixture();
+    standard(&fixture);
+    let repo = fixture.repo();
+    // The trust commit is a branch of its own, as a protected base is.
+    git(&repo, None, &["checkout", "-q", "--orphan", "trust"]);
+    git(&repo, None, &["rm", "-qrf", "."]);
+    fs::copy(fixture.allowed(), repo.join("allowed_signers")).expect("signers");
+    let pin = |message: &str| {
+        git(&repo, None, &["add", "-A"]);
+        git(&repo, None, &["commit", "-qm", message]);
+        format!("{}:allowed_signers", head(&fixture))
+    };
+    let judged = |source: &str| {
+        let mut body = request(&fixture, "v1");
+        body["allowed_signers"] = json!(source);
+        run_command("release-verify", body.to_string().as_bytes(), None)
+    };
+    let result = |source: &str| -> Value {
+        let output = judged(source);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("result")
+    };
+    let plain = pin("signers only");
+    assert_eq!(result(&plain)["status"], "released");
+    verifier_marker::strict_kind_policy(&repo.join("allowed_signers"), "release");
+    let strict = pin("policy beside the signers");
+    assert_not_released(&result(&strict), &["below_policy"]);
+
+    let policy = repo.join("allowed_signers.verifier-policy.json");
+    fs::rename(&policy, repo.join("elsewhere.json")).expect("move");
+    std::os::unix::fs::symlink("elsewhere.json", &policy).expect("symlink");
+    let linked = pin("symlinked policy");
+    fs::remove_file(&policy).expect("remove");
+    fs::create_dir(&policy).expect("directory");
+    fs::write(policy.join("inner"), "{}").expect("inner");
+    let directory = pin("directory policy");
+    for source in [linked, directory] {
+        let output = judged(&source);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "release_verify_allowed_signers_invalid");
+    }
 }

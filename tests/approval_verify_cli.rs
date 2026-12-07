@@ -18,6 +18,9 @@ use engineering_assurance::approval_gate::{
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+
+#[path = "support/verifier_marker.rs"]
+mod verifier_marker;
 use std::collections::BTreeMap;
 
 #[path = "support/producer_identity.rs"]
@@ -343,6 +346,7 @@ fn tc_317_unrelated_trailers_keep_the_unchanged_signature_verdict() {
         "revision": "v-other",
         "kind": "tag",
         "allowed_signers": fixture.allowed().display().to_string(),
+        "approval_kind": "change_approval",
     });
     let output = run_command("signature-verify", body.to_string().as_bytes(), None);
     let mut plain: Value = serde_json::from_slice(&output.stdout).expect("json");
@@ -356,7 +360,10 @@ fn tc_317_unrelated_trailers_keep_the_unchanged_signature_verdict() {
     ] {
         plain.remove(member);
     }
-    assert_eq!(approval["signature"], Value::Object(plain.clone()));
+    assert_eq!(
+        without_instant(approval["signature"].clone()),
+        without_instant(Value::Object(plain.clone()))
+    );
 }
 
 #[test]
@@ -950,11 +957,12 @@ fn tc_334_an_approval_carries_person_meaning_and_utc_signing_time_together() {
         "revision": "v-east",
         "kind": "tag",
         "allowed_signers": fixture.allowed().display().to_string(),
+        "approval_kind": "change_approval",
     });
     let output = run_command("signature-verify", body.to_string().as_bytes(), None);
     let plain: Value = serde_json::from_slice(&output.stdout).expect("json");
     assert!(plain.get("signed_at").is_none(), "{plain}");
-    assert_eq!(east["signature"], {
+    let plain = {
         let mut plain = plain;
         let object = plain.as_object_mut().expect("object");
         for member in [
@@ -967,7 +975,11 @@ fn tc_334_an_approval_carries_person_meaning_and_utc_signing_time_together() {
             object.remove(member);
         }
         plain
-    });
+    };
+    assert_eq!(
+        without_instant(east["signature"].clone()),
+        without_instant(plain)
+    );
 }
 
 #[test]
@@ -1528,9 +1540,15 @@ fn a_tag_signed_by_a_composite_post_quantum_key_is_approved() {
     let listing = String::from_utf8(listing).expect("utf-8");
     let fingerprint = listing.split_whitespace().nth(1).expect("fingerprint");
     let enrollment = json!({
-        "protocol": "engineering-assurance.authenticator-enrollment/v1",
+        "protocol": "engineering-assurance.authenticator-enrollment/v2",
         "allowed_signers_sha256": sha256_of(allowed.as_bytes()),
-        "entries": [{"key_fingerprint": fingerprint, "authenticator_class": "software"}],
+        "entries": [{
+            "principal": QUINN,
+            "role": "primary",
+            "key_type": "mldsa44_ed25519",
+            "key_fingerprint": fingerprint,
+            "authenticator_class": "software",
+        }],
     });
     fs::write(
         fixture.root().join("allowed_signers.enrollment.json"),
@@ -1580,5 +1598,56 @@ fn a_failed_check_is_not_approved_whether_bad_or_unverifiable() {
         for member in ["approver", "meaning", "signature_kind"] {
             assert!(result.get(member).is_none(), "{member}: {result}");
         }
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v1", &good_message());
+    let (path, marker) = verifier_marker::verifier_marker(fixture.root());
+    verifier_marker::broken_policies(&fixture.allowed(), || {
+        let output = run_command(
+            "approval-verify",
+            request(&fixture, "v1").to_string().as_bytes(),
+            Some(&path),
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "approval_verify_allowed_signers_invalid");
+        assert!(!marker.exists());
+    });
+}
+
+/// A signature verdict without the evaluation instant, which is each run's own
+/// clock sample.
+fn without_instant(mut verdict: Value) -> Value {
+    let removed = verdict["grading"]
+        .as_object_mut()
+        .and_then(|grading| grading.remove("evaluated_at"));
+    assert!(removed.is_some(), "graded verdict: {verdict}");
+    verdict
+}
+
+#[test]
+#[trace("FR-097-AC-16", "FR-097-AC-4")]
+fn a_grade_is_the_approval_status_and_carries_no_approval_members() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v1", &good_message());
+    verifier_marker::strict_kind_policy(&fixture.allowed(), "change_approval");
+    let result = status(&fixture, "v1");
+    assert_eq!(result["status"], "below_policy", "{result}");
+    assert_eq!(result["signature"]["status"], "below_policy");
+    assert_eq!(result["signature"]["grading"]["rule"], "change_approval");
+    for member in [
+        "approver",
+        "meaning",
+        "signature_kind",
+        "signed_at",
+        "trusted_at_missing",
+        "gesture",
+    ] {
+        assert!(result.get(member).is_none(), "{member}: {result}");
     }
 }

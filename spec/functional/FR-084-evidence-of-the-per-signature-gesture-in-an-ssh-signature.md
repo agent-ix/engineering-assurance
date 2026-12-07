@@ -68,6 +68,10 @@ through a seam, which reports its own gesture.
     key type that is not a security-key type, the signature is a gitsign signature, or
     the verdict is for a commit.
 - No other status carries `gesture`: a signature that is not accepted evidences nothing.
+  The one exception is `unverifiable` with reason `key_type_unobserved`
+  ([FR-097](./FR-097-grade-signatures-by-algorithm-under-a-verifier-policy.md)): the
+  signature check succeeded and only the key-type reading failed, so the observed
+  `gesture` stays, as FR-095 requires.
 - The protocol value `engineering-assurance.signature-verify-result/v1` and every
   existing member are unchanged.
 
@@ -90,8 +94,10 @@ through a seam, which reports its own gesture.
 - The command SHALL report `none` when that run prints no flags line, when its exit status
   is nonzero, or when it cannot start.
 - The command SHALL report `none` for a gitsign signature and for a commit.
-- The command SHALL omit `gesture` for `signed_untrusted`, `signed_bad`, `unsigned` and
-  `unverifiable`.
+- The command SHALL omit `gesture` for `signed_untrusted`, `signed_bad`, `unsigned`,
+  every status FR-097 adds, and `unverifiable` with any reason but `key_type_unobserved`.
+- The command SHALL keep the observed `gesture` on `unverifiable` with reason
+  `key_type_unobserved`.
 - The command SHALL NOT read the tag message text or any trailer to decide `evidenced`.
 
 ## Constraints
@@ -116,7 +122,7 @@ carries no such line. Where no FIDO device is present, only the stand-in criteri
 | FR-084-AC-3 | With the stand-in printing `flags = 0x01`, an accepted tag signature reports `device_touch`, and the verdict status stays `signed_valid`. | Test (stand-in) |
 | FR-084-AC-4 | With the stand-in printing `flags = 0x00`, an accepted tag signature reports `none`; with the stand-in printing no flags line, or exiting nonzero, it reports `none`. | Test (stand-in) |
 | FR-084-AC-5 | A gitsign tag signature accepted through the FR-040 stand-in, and a signed commit accepted with a security-key stand-in, each report `gesture` equal to `{"evidenced":"none"}`. | Test (stand-in) |
-| FR-084-AC-6 | A `signed_untrusted`, `signed_bad`, `unsigned` and `unverifiable` verdict each carry no `gesture` member. | Test |
+| FR-084-AC-6 | A `signed_untrusted`, `signed_bad`, `unsigned` and `unverifiable` verdict each carry no `gesture` member, apart from `unverifiable` with reason `key_type_unobserved`. | Test |
 | FR-084-AC-7 | A tag signed by a software key whose message carries a `Signing-Gesture: device_touch` trailer reports `gesture` equal to `{"evidenced":"none"}`. | Test |
 | FR-084-AC-8 | With a real FIDO security key present, a tag signed with the key touched reports `device_touch`, one signed with a key created with `-O verify-required` and the PIN given reports `device_touch_and_pin`, and one signed with a key created with `-O no-touch-required` reports `none`; where no device is present the test is reported not executed and is not counted as passed. | Test (hardware) |
 | FR-084-AC-9 | Every pre-existing member and the protocol value of a `signed_valid` result are equal to the result without `gesture`. | Test |

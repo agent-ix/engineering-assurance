@@ -64,7 +64,7 @@ other key type.
    only `signed_valid` therefore refuses a weak signature without change, and a
    consumer that meets an unknown status refuses. Only `signed_valid` with a
    mapped signer is graded; every other verdict is already refusing.
-7. **Key type from the verifier's own record.** The observed key type is read
+7. **Key type from the verifier's own record.** The verified key type is read
    from the one success record the verifying run prints: the tag run of FR-095,
    git's `%GG` text for a commit, and the second-signature run. Without exactly
    one record a primary is `unverifiable` with reason `key_type_unobserved`, and
@@ -72,7 +72,7 @@ other key type.
 8. **Enrollment pins what it records.** A signature whose key has an entry must
    match the entry's key type, its role and its principal. When a principal has
    an enrolled companion, only that key can make its second signature. A key
-   without an entry is graded on its observed type alone. Declared classes
+   without an entry is graded on its verified type alone. Declared classes
    grade nothing.
 9. **One time input, compared each run.** The grading function receives the
    evaluation instant as an argument and never consults a clock. SSH signatures

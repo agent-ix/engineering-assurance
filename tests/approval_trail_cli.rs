@@ -9,12 +9,22 @@ use std::{
     fmt::Write as _,
     fs,
     io::Write,
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
+use cms::{
+    content_info::ContentInfo,
+    signed_data::{SignedData, SignerInfos},
+};
+use der::{Any, Decode, Encode, asn1::SetOfVec};
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+
+#[path = "support/verifier_marker.rs"]
+mod verifier_marker;
 
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
@@ -564,7 +574,23 @@ fn tc_355_each_entry_is_the_approval_verify_result_for_its_tag() {
             Some(result["generated_at"].clone()),
             "trail entry shares the invocation timestamp"
         );
-        assert!(verified_generated_at.is_some());
+        // Each command grades at its own clock sample. An untrusted signer is
+        // not graded.
+        let verified_generated_at = verified_generated_at.expect("generated_at");
+        if tag == "v-untrusted" {
+            assert!(listed["signature"].get("grading").is_none(), "{listed}");
+        } else {
+            assert_eq!(
+                listed["signature"]["grading"]["evaluated_at"],
+                result["generated_at"]
+            );
+            assert_eq!(
+                verified["signature"]["grading"]["evaluated_at"],
+                verified_generated_at
+            );
+            listed["signature"] = without_instant(listed["signature"].take());
+            verified["signature"] = without_instant(verified["signature"].take());
+        }
         assert_eq!(listed, verified, "{tag}");
         assert_eq!(claimed, Some(json!("2026-05-01T17:00:00Z")), "{tag}");
     }
@@ -1246,4 +1272,170 @@ fn a_failed_check_is_listed_and_approves_nothing_whether_bad_or_unverifiable() {
         entry(&unread, "v-tampered")["reason"],
         "unsupported_key_type"
     );
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v1", &good("reviewed"), "1700000000 +0000");
+    let (path, marker) = verifier_marker::verifier_marker(fixture.root());
+    let body = request(&fixture).to_string();
+    verifier_marker::broken_policies(&fixture.allowed(), || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["approval-trail", "--request", "-"])
+            .env("PATH", &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the Cargo-built CLI must start");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(body.as_bytes())
+            .expect("request");
+        let output = child.wait_with_output().expect("output");
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "approval_trail_allowed_signers_invalid");
+        assert!(!marker.exists());
+    });
+}
+
+/// A signature verdict without the evaluation instant, which is each run's own
+/// clock sample.
+fn without_instant(mut verdict: Value) -> Value {
+    let removed = verdict["grading"]
+        .as_object_mut()
+        .and_then(|grading| grading.remove("evaluated_at"));
+    assert!(removed.is_some(), "graded verdict: {verdict}");
+    verdict
+}
+
+/// The armored CMS block of the offline Rekor fixture with its log entry taken
+/// out: readable, and carrying no entry.
+fn cms_block_without_a_log_entry() -> String {
+    const FIXTURE: &str = include_str!("fixtures/approval-rekor/tag-object.txt");
+    let armored: String = FIXTURE
+        .lines()
+        .skip_while(|line| *line != "-----BEGIN SIGNED MESSAGE-----")
+        .skip(1)
+        .take_while(|line| *line != "-----END SIGNED MESSAGE-----")
+        .collect();
+    let der_bytes = STANDARD.decode(armored).expect("fixture base64");
+    let mut content = ContentInfo::from_der(&der_bytes).expect("content info");
+    let mut data: SignedData = content.content.decode_as().expect("signed data");
+    let mut signer = data.signer_infos.0.as_slice()[0].clone();
+    assert!(signer.unsigned_attrs.take().is_some(), "fixture entry");
+    data.signer_infos = SignerInfos(SetOfVec::try_from(vec![signer]).expect("one signer"));
+    content.content = Any::encode_from(&data).expect("signed data encodes");
+    let encoded = STANDARD.encode(content.to_der().expect("content info encodes"));
+    let lines: Vec<&str> = encoded
+        .as_bytes()
+        .chunks(64)
+        .map(|line| std::str::from_utf8(line).expect("base64 is ASCII"))
+        .collect();
+    format!(
+        "-----BEGIN SIGNED MESSAGE-----\n{}\n-----END SIGNED MESSAGE-----\n",
+        lines.join("\n")
+    )
+}
+
+#[test]
+#[trace("FR-043-AC-27", "FR-097-AC-13")]
+fn a_gitsign_entry_carries_the_log_lookup_approval_verify_reports() {
+    const IDENTITY: &str = "alice@example.test";
+    const ISSUER: &str = "https://issuer.example.test";
+    let fixture = fixture();
+    let repo = fixture.repo();
+    let registry = json!({
+        "protocol": "engineering-assurance.gitsign-identity-registry/v1",
+        "entries": [{
+            "certificate_identity": IDENTITY,
+            "certificate_oidc_issuer": ISSUER,
+            "principal": ALICE,
+        }],
+    });
+    fs::write(repo.join("registry.json"), registry.to_string()).expect("registry");
+    git(&repo, &["add", "registry.json"]);
+    git(&repo, &["commit", "-qm", "registry"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let object = format!(
+        "object {}\ntype commit\ntag keyless\ntagger t <t@example.invalid> 1700000000 +0000\n\n{}\n{}",
+        commit.trim(),
+        good("approved"),
+        cms_block_without_a_log_entry()
+    );
+    let id = run_program(
+        "git",
+        &repo,
+        &["hash-object", "-t", "tag", "-w", "--stdin"],
+        Some(object.as_bytes()),
+    );
+    let id = String::from_utf8(id).expect("utf-8");
+    git(&repo, &["update-ref", "refs/tags/keyless", id.trim()]);
+    let bin = fixture.root().join("gitsign-bin");
+    fs::create_dir(&bin).expect("bin");
+    fs::write(bin.join("gitsign"), "#!/bin/sh\nexit 0\n").expect("stand-in");
+    fs::set_permissions(bin.join("gitsign"), fs::Permissions::from_mode(0o755)).expect("mode");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let run = |subcommand: &str, body: &Value| -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args([subcommand, "--request", "-"])
+            .env("PATH", &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the Cargo-built CLI must start");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(body.to_string().as_bytes())
+            .expect("request");
+        let output = child.wait_with_output().expect("output");
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("result")
+    };
+    let mut body = request(&fixture);
+    body["gitsign"] = json!({"certificate_identity": IDENTITY, "certificate_oidc_issuer": ISSUER});
+    body["identity_registry"] = json!("main:registry.json");
+    let trail = run("approval-trail", &body);
+    let listed = entry(&trail, "keyless");
+    body["protocol"] = json!("engineering-assurance.approval-verify-request/v1");
+    body["tag"] = json!("keyless");
+    let verified = run("approval-verify", &body);
+    for result in [&verified, listed] {
+        assert_eq!(result["status"], "approved", "{result}");
+        assert_eq!(result["signature_kind"], "gitsign");
+        assert_eq!(result["trusted_at_missing"], "no_log_entry", "{result}");
+        // Without a verified entry the tag is graded at the host clock.
+        let grading = &result["signature"]["grading"];
+        assert_eq!(grading["evaluated_at_source"], "host_clock");
+        assert_eq!(grading["tier"], "classical_256");
+        assert!(grading["signatures"][0].get("key_type").is_none());
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-16")]
+fn a_graded_approval_is_listed_and_approves_nothing() {
+    let fixture = fixture();
+    signed_tag(
+        &fixture,
+        "a",
+        "v1",
+        &good("approved"),
+        "2026-05-01T09:00:00-0800",
+    );
+    let complete_before = trail(&fixture)["complete"].clone();
+    verifier_marker::strict_kind_policy(&fixture.allowed(), "change_approval");
+    let result = trail(&fixture);
+    let listed = entry(&result, "v1");
+    assert_eq!(listed["status"], "below_policy", "{listed}");
+    assert!(listed.get("approver").is_none(), "{listed}");
+    assert_eq!(result["complete"], complete_before);
 }

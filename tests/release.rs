@@ -7,6 +7,7 @@ use engineering_assurance::approval_verify::ApprovalStatus;
 use engineering_assurance::release::{
     Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
 };
+use engineering_assurance::signature_grade::SignatureGrade;
 use ix_trace_rs::trace;
 
 const STATUSES: [ApprovalStatus; 7] = [
@@ -200,5 +201,33 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
     ];
     for (facts, check) in cases {
         assert_eq!(reasons(&facts), vec![Reason::Check(check)], "{check:?}");
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-16")]
+fn every_grade_keeps_an_otherwise_releasable_tag_unreleased() {
+    for grade in SignatureGrade::ALL {
+        let facts = Facts {
+            approval: ApprovalStatus::Graded(grade),
+            approver_is_decision_owner: true,
+            child_of_baseline: Some(true),
+            changes: Changes {
+                only_record_and_snapshot: true,
+                record_added: true,
+                snapshot_added: true,
+            },
+            snapshot_present_at_baseline: Some(false),
+        };
+        let found = reasons(&facts);
+        assert_eq!(
+            found,
+            [Reason::Approval(ApprovalStatus::Graded(grade))],
+            "{grade:?}"
+        );
+        assert_eq!(
+            serde_json::to_value(&found).expect("reasons"),
+            serde_json::json!([grade.as_str()])
+        );
     }
 }

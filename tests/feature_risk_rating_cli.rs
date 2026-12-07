@@ -17,6 +17,9 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/verifier_marker.rs"]
+mod verifier_marker;
+
 #[path = "support/unread_signer.rs"]
 mod unread_signer;
 
@@ -297,7 +300,7 @@ fn unsigned_rating_commit_has_exact_reason() {
 
 #[test]
 /// PLAT-1448 FR‑021 / FR‑027 allowed-signers obligation: invalid trust input is never accepted.
-#[trace("FR-037-AC-3", "FR-014-AC-3")]
+#[trace("FR-037-AC-3", "FR-014-AC-3", "FR-097-AC-2")]
 fn missing_or_malformed_allowed_signers_fails_closed() {
     for malformed in [false, true] {
         let fixture = fixture();
@@ -310,9 +313,12 @@ fn missing_or_malformed_allowed_signers_fails_closed() {
         }
 
         let (output, result) = acceptance(&fixture);
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        assert_eq!(result["results"][0]["status"], "not_accepted", "{result}");
-        assert_eq!(result["results"][0]["reason"], "unverifiable", "{result}");
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert_eq!(
+            result["code"], "rating_acceptance_allowed_signers_invalid",
+            "{result}"
+        );
+        assert!(result.get("results").is_none(), "{result}");
     }
 }
 
@@ -428,4 +434,45 @@ fn a_failed_check_never_accepts_a_rating_whether_bad_or_unverifiable() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_ne!(result["results"][0]["status"], "accepted", "{result}");
     assert_eq!(result["results"][0]["reason"], "unverifiable", "{result}");
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    rating_file(&fixture);
+    commit_rating(&fixture, true);
+    let (path, marker) = verifier_marker::verifier_marker(fixture.root.path());
+    let request = json!({
+        "protocol": "engineering-assurance.rating-acceptance-request/v1",
+        "repository": fixture.repo(),
+        "allowed_signers": fixture.allowed_signers(),
+    })
+    .to_string();
+    verifier_marker::broken_policies(&fixture.allowed_signers(), || {
+        let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["rating-acceptance", "--request", &request])
+            .env("PATH", &path)
+            .output()
+            .expect("rating-acceptance starts");
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "rating_acceptance_allowed_signers_invalid");
+        assert!(!marker.exists());
+    });
+}
+
+#[test]
+#[trace("FR-097-AC-16", "FR-097-AC-17")]
+fn rating_acceptance_grades_under_the_risk_rating_rule() {
+    let fixture = fixture();
+    rating_file(&fixture);
+    commit_rating(&fixture, true);
+    verifier_marker::strict_kind_policy(&fixture.allowed_signers(), "risk_rating");
+    // The same commit passes with no kind, so the refusal comes from the kind.
+    assert_eq!(verify_head(&fixture)["status"], "signed_valid");
+    let (output, result) = acceptance(&fixture);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(result["results"][0]["status"], "not_accepted", "{result}");
+    assert_eq!(result["results"][0]["reason"], "below_policy", "{result}");
 }

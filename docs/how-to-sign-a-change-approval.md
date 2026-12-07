@@ -85,6 +85,9 @@ sign.
    ```
 
    The command exits 0 for every verdict, so check `status` in a script.
+   A signature by a key that falls short of the verifier policy gives the grade
+   as `status`, such as `weak_algorithm`; see
+   [how strong a signature must be](how-to-verify-a-signature.md#set-how-strong-a-signature-must-be).
 
 5. List every approval tag that names the record, oldest first:
 

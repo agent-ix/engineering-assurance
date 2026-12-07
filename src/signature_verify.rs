@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+use crate::signature_grade::{GradeOutcome, Graded, SignatureGrade, SignatureGrading};
+
 /// Longest accepted revision in bytes.
 pub const MAX_REVISION_BYTES: usize = 256;
 
@@ -58,6 +60,10 @@ pub enum Status {
     Unsigned,
     /// No classification is possible.
     Unverifiable,
+    /// A status grading puts in place of `signed_valid` (FR-097), written as
+    /// the grade's own name.
+    #[serde(untagged)]
+    Graded(SignatureGrade),
 }
 
 /// Why a verdict is `unsigned` (lightweight tag) or `unverifiable`.
@@ -103,6 +109,12 @@ pub enum Reason {
     SnapshotObjectMismatch,
     /// The snapshot's tag ref did not name the resolved id around a run.
     SnapshotRefChanged,
+    /// No single success record named the key type of an accepted SSH
+    /// signature (FR-097).
+    KeyTypeUnobserved,
+    /// The tag carries a `Second-Signature` line, which this command does not
+    /// check (FR-097).
+    SecondSignatureUnsupported,
 }
 
 /// Which verifier a signature belongs to.
@@ -478,6 +490,9 @@ pub struct Verdict {
     /// Caller-declared enrollment class of the actual verified key (FR-095).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authenticator: Option<AuthenticatorDeclaration>,
+    /// What grading rested on (FR-097); on every verdict grading reached.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grading: Option<SignatureGrading>,
 }
 
 /// Shared declaration metadata and canonical key fingerprint validation (FR-095).
@@ -485,8 +500,42 @@ pub use ix_signet::authenticator::{
     AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorDeclaration,
     AuthenticatorEnrollment, AuthenticatorEnrollmentEntry, is_ssh_sha256_fingerprint,
 };
+/// Shared key types, strength tiers and enrolled key roles (FR-095, FR-097).
+pub use ix_signet::keys::{KeyRole, KeyType, Tier};
 /// Shared successful OpenSSH observation and wire-compatible gesture evidence (FR-084).
 pub use ix_signet::openssh::{EvidencedGesture, GestureEvidence, SshVerificationObservation};
+
+impl Verdict {
+    /// The verdict after grading a `signed_valid` signature with a mapped
+    /// signer. A grade keeps who signed and drops what only an accepted
+    /// signature carries; a grading that could not complete also drops the
+    /// signer, and keeps the observed gesture only when the key type was
+    /// unobserved.
+    #[implements("FR-097-AC-14", "FR-097-AC-16", "FR-095-AC-5")]
+    #[must_use]
+    pub fn graded(mut self, graded: Graded) -> Self {
+        match graded.outcome {
+            GradeOutcome::SignedValid => {}
+            GradeOutcome::Grade(grade) => {
+                self.status = Status::Graded(grade);
+                self.gesture = None;
+                self.authenticator = None;
+            }
+            GradeOutcome::Unverifiable(reason) => {
+                self.status = Status::Unverifiable;
+                self.reason = Some(reason);
+                self.signer = None;
+                self.certificate = None;
+                self.authenticator = None;
+                if reason != Reason::KeyTypeUnobserved {
+                    self.gesture = None;
+                }
+            }
+        }
+        self.grading = Some(graded.grading);
+        self
+    }
+}
 
 impl Verdict {
     /// The verdict with the gesture its signature evidences; only a
@@ -517,6 +566,7 @@ impl Verdict {
             signed_off_meaning: None,
             identity_registry_commit: None,
             authenticator: None,
+            grading: None,
             gesture: None,
         }
     }
@@ -563,6 +613,7 @@ impl Verdict {
             signed_off_meaning: None,
             identity_registry_commit: None,
             authenticator: None,
+            grading: None,
             gesture: match status {
                 Status::SignedValid => Some(GestureEvidence::NONE),
                 _ => None,
@@ -1153,7 +1204,7 @@ pub fn tagger_signed_at(tag_payload: &[u8]) -> Option<SignedAt> {
 
 /// Formats seconds since the epoch as `YYYY-MM-DDTHH:MM:SSZ` (proleptic
 /// Gregorian calendar, years 1970 to 9999).
-fn format_utc(seconds: u64) -> String {
+pub(crate) fn format_utc(seconds: u64) -> String {
     let (days, rest) = (seconds / 86_400, seconds % 86_400);
     // Days since 1970-01-01 to a civil date, counting years from 1 March.
     let shifted = days + 719_468;

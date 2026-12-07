@@ -176,7 +176,7 @@ pub(crate) fn execute_with(
         &request.base_branch,
     )?;
     let policies = load_verification_policies(&request, &base_commit)?;
-    let (commit, release_status) = verify_release_tag(&request, policies.allowed_signers.path())?;
+    let (commit, release_status) = verify_release_tag(&request, &base_commit)?;
     let release_verified = release_status == "released";
     if !release_verified {
         return Err(AttestationVerifyError::Release);
@@ -213,7 +213,6 @@ pub(crate) fn execute_with(
 }
 
 struct VerificationPolicies {
-    allowed_signers: tempfile::NamedTempFile,
     signer: WorkflowIdentityPolicy,
     source: SourceWorkflowPolicy,
     transparency: TransparencyRequirement,
@@ -238,17 +237,6 @@ fn load_verification_policies(
     request: &Request,
     base_commit: &str,
 ) -> Result<VerificationPolicies, AttestationVerifyError> {
-    let allowed_signers_bytes = git_show_base_file(
-        &request.repository,
-        base_commit,
-        &request.allowed_signers_path,
-        1024 * 1024,
-    )
-    .map_err(|()| AttestationVerifyError::Policy)?;
-    let mut allowed_signers =
-        tempfile::NamedTempFile::new().map_err(|_| AttestationVerifyError::Policy)?;
-    std::io::Write::write_all(&mut allowed_signers, &allowed_signers_bytes)
-        .map_err(|_| AttestationVerifyError::Policy)?;
     let identity_bytes = git_show_base_file(
         &request.repository,
         base_commit,
@@ -281,26 +269,38 @@ fn load_verification_policies(
         )
         .ok_or(AttestationVerifyError::Policy)?;
     Ok(VerificationPolicies {
-        allowed_signers,
         signer,
         source,
         transparency,
     })
 }
 
-fn verify_release_tag(
-    request: &Request,
-    allowed_signers: &Path,
-) -> Result<(String, String), AttestationVerifyError> {
-    let release_request = serde_json::json!({
+/// The `release-verify` request for the tag. Its trust source is the committed
+/// file at the protected base commit, so the enrollment and the verifier
+/// policy beside it are captured with it (FR-095, FR-097).
+#[implements("FR-067-AC-3", "FR-067-AC-12")]
+fn release_request(request: &Request, base_commit: &str) -> serde_json::Value {
+    serde_json::json!({
         "protocol": "engineering-assurance.release-verify-request/v1",
         "repository": &request.repository,
         "tag": &request.tag,
         "record_path": &request.record_path,
-        "allowed_signers": allowed_signers.to_string_lossy(),
-    });
+        "allowed_signers": format!("{base_commit}:{}", request.allowed_signers_path),
+    })
+}
+
+fn verify_release_tag(
+    request: &Request,
+    base_commit: &str,
+) -> Result<(String, String), AttestationVerifyError> {
+    let release_request = release_request(request, base_commit);
     let release_output = crate::release_host::execute(release_request.to_string().as_bytes())
-        .map_err(|_| AttestationVerifyError::Release)?;
+        .map_err(|error| match error {
+            crate::release_host::ReleaseVerifyError::AllowedSigners => {
+                AttestationVerifyError::Policy
+            }
+            _ => AttestationVerifyError::Release,
+        })?;
     let release_value: serde_json::Value =
         serde_json::from_slice(&release_output).map_err(|_| AttestationVerifyError::Release)?;
     let status = release_value
@@ -837,6 +837,17 @@ mod tests {
             )
             .expect("base policy reads"),
             b"protected base policy\n"
+        );
+    }
+
+    #[trace("FR-067-AC-12", "FR-067-AC-3")]
+    #[test]
+    fn release_verify_is_given_the_committed_source_of_the_base_commit() {
+        let request: Request = serde_json::from_value(request_json()).expect("request");
+        let commit = "a".repeat(40);
+        assert_eq!(
+            release_request(&request, &commit)["allowed_signers"],
+            format!("{commit}:.engineering-assurance/allowed_signers")
         );
     }
 

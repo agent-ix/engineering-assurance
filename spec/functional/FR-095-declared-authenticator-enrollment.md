@@ -52,7 +52,7 @@ definition and never a rejected-tier type. EA refuses a document in which a
 principal lacks a `primary` entry or has two, has two `companion` entries, has a
 `companion` of any key type but `mldsa44_ed25519`, or has a `primary` declared
 `macos_se_biometric` or `windows_hello_tpm` with no `companion`.
-Documents are at most 1 MiB and contain at most 4096 unique fingerprint entries.
+Documents are at most 1 MiB and contain one to 4096 unique fingerprint entries.
 Unknown fields, wrong types/protocol (version 1 included), invalid values, duplicate
 fingerprints and a broken per-principal rule refuse.
 
@@ -107,7 +107,7 @@ are retained. No evidenced authenticator field exists.
 - Lookup uses the actual verified key, never a principal, key type, trailer or gesture.
   Classes remain declared for every value. Apart from the key-type and role comparison
   of FR-097, valid metadata cannot change status, signer, approver, meaning, binding or
-  evidenced gesture; absent metadata leaves signatures graded on observed key types alone.
+  evidenced gesture; absent metadata leaves signatures graded on verified key types alone.
 - The content-rights policy SHALL admit the exact Signet dependency URL and Cargo
   revision suffixes in root Cargo metadata and its source policy, while refusing
   look-alike repositories, nested manifests and unrelated prose links.
@@ -117,7 +117,7 @@ are retained. No evidenced authenticator field exists.
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
 | FR-095-CON-1 | No signature, key-blob or certificate parser is added; the only delegated observations are the complete successful-verification records: the tag run's stdout record here, and the commit record in git's `%GG` output and the second-signature record that FR-097 and FR-098 read. | Architecture | Inspection |
-| FR-095-CON-2 | No declared class is raised to evidence or used to score or decide an approval. The enrolled key type and role are not declarations: a verified signature whose observed key type or role differs from its entry is refused as FR-097 defines. | Safety | Inspection |
+| FR-095-CON-2 | No declared class is raised to evidence or used to score or decide an approval. The enrolled key type and role are not declarations: a verified signature whose verified key type or role differs from its entry is refused as FR-097 defines. | Safety | Inspection |
 
 ## Acceptance Criteria
 

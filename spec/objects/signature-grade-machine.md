@@ -32,7 +32,7 @@ answers every failed check of one command, the primary's included.
 
 Enrollment checks apply to a signature whose fingerprint has an entry in the
 captured enrollment. A signature by a key with no entry is graded by its
-observed key type alone. A gitsign primary has no SSH key, so neither the
+verified key type alone. A gitsign primary has no SSH key, so neither the
 enrollment checks nor the accepted key-type list apply to it; its tier is
 always `classical_256`.
 
@@ -42,7 +42,7 @@ always `classical_256`.
   dependency, called on the validated rule after the shared cut-over step has
   been given the policy's cut-over and the evaluation instant, both converted
   to Unix seconds. This machine names its outcomes; it does not restate how
-  they are reached. An SSH signature enters the judgment with its observed
+  they are reached. An SSH signature enters the judgment with its verified
   key type; a gitsign primary enters with the fixed tier `classical_256`, to
   which the accepted list does not apply.
 - The evaluation instant only decides whether `require_post_quantum` applies.
@@ -89,7 +89,7 @@ always `classical_256`.
   type
 - `second_same_key`: the second signature's fingerprint equals the primary's
 - `type_mismatch`: some valid signature has an enrollment entry whose key type
-  differs from the observed key type
+  differs from the verified key type
 - `role_mismatch`: an enrollment entry of a valid signature names another
   principal than the mapped one; or the primary's entry has role `companion`;
   or the second signature's entry has role `primary`; or the principal has an
