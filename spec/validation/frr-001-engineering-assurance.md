@@ -93,6 +93,18 @@ relationships:
     type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-092"
     type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-093"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-094"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-095"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-096"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-097"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-098"
+    type: rates_feature
 ---
 # Engineering Assurance high process-risk supplier assessment
 
@@ -148,6 +160,12 @@ The listed features can affect whether engineering evidence is complete, correct
 | FR-090 | rating verification can accept a proposed record as a human-accepted decision. |
 | FR-091 | a modified source, checksum, license, owner, purpose, or consumer entry can permit an unreviewed test binary to produce evidence treated as valid. |
 | FR-092 | execution-observation verification can report an unsigned, foreign or altered execution record as one a named run signed. |
+| FR-093 | release setup can add a trust entry for a key or principal other than the one the maintainer intends to sign releases with. |
+| FR-094 | the release command can sign and push a release tag for the wrong commit, with unaccepted anomalies, or without a `released` verification. |
+| FR-095 | enrollment reporting can attach a declared authenticator class, role or key type to a key other than the one that signed. |
+| FR-096 | package contracts can let a machine assertion, a decision on earlier evidence, or an altered member appear as a satisfied release package. |
+| FR-097 | signature grading can report `signed_valid` for a signature that falls short of the receiver's verifier policy. |
+| FR-098 | second-signature verification can count a signature that does not cover the verified tag toward its tier. |
 
 ## Assurance activities
 
@@ -193,3 +211,9 @@ The listed features can affect whether engineering evidence is complete, correct
 | Create tags with and without gesture under a pseudo-terminal; assert process-group/terminal behavior, exact message trailers and result fields, and that signer cancellation/failure writes no tag. | FR-085-AC-1–13 |
 | Verify software-key and declared-gesture tags through both commands; compare declared/evidenced fields and assert status is identical with and without the gesture declaration. | FR-086-AC-1–8 |
 | Verify observation bundles under a stand-in verifier; vary signer workflow, ref, predicate type and subject list, and assert only the exact signed record from a listed observer is verified and a refusal carries one reason alone. | FR-092-AC-1–4 |
+| Run release setup twice with a software key, then with missing key and missing or invalid principal; assert the exact trust line and git settings, no change on refusal, and inspect that no key-type list exists. | FR-093-AC-1–4 |
+| Run the release command in fixture repositories with dirty, existing-tag, shallow, unlisted-signer, unaccepted-anomaly and unverified cases; assert stable codes, no remaining tag or push, and that a passing run pushes only the verified tag. | FR-094-AC-1–8 |
+| Verify signatures with matching, absent, malformed and digest-mismatched enrollment; assert the declaration follows only the actual verified key from one captured snapshot, and refusal precedes verification. | FR-095-AC-1–8 |
+| Round-trip each package contract, then submit unknown fields, malformed or conflicting digests, stale decisions and machine assertions as decisions; assert typed refusals and the exit class for each required-check outcome. | FR-096-AC-1–7 |
+| Grade signed fixtures under built-in, file and malformed policies, mismatched enrollment, weak and below-tier keys and either side of the cut-over; assert each consumer's refusing result, and record live gitsign cases as not run when unavailable. | FR-097-AC-1–19 |
+| Create tags with a second signature, then alter the payload, tagger line or carrier, reuse the tag key and make verification fail; assert no tier credit and that only the newly written tag is deleted. | FR-098-AC-1–11 |
