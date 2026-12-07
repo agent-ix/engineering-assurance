@@ -103,6 +103,12 @@ pub enum Reason {
     SnapshotObjectMismatch,
     /// The snapshot's tag ref did not name the resolved id around a run.
     SnapshotRefChanged,
+    /// No single success record named the key type of an accepted SSH
+    /// signature (FR-097).
+    KeyTypeUnobserved,
+    /// The tag carries a `Second-Signature` line, which this command does not
+    /// check (FR-097).
+    SecondSignatureUnsupported,
 }
 
 /// Which verifier a signature belongs to.
@@ -1155,7 +1161,7 @@ pub fn tagger_signed_at(tag_payload: &[u8]) -> Option<SignedAt> {
 
 /// Formats seconds since the epoch as `YYYY-MM-DDTHH:MM:SSZ` (proleptic
 /// Gregorian calendar, years 1970 to 9999).
-fn format_utc(seconds: u64) -> String {
+pub(crate) fn format_utc(seconds: u64) -> String {
     let (days, rest) = (seconds / 86_400, seconds % 86_400);
     // Days since 1970-01-01 to a civil date, counting years from 1 March.
     let shifted = days + 719_468;

@@ -322,6 +322,11 @@ path = "tests/signature_verify.rs"
 required-features = ["signature-verify"]
 
 [[test]]
+name = "signature_grade"
+path = "tests/signature_grade.rs"
+required-features = ["signature-verify"]
+
+[[test]]
 name = "signature_verify_cli"
 path = "tests/signature_verify_cli.rs"
 required-features = ["full"]
