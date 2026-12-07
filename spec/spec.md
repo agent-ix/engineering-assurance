@@ -271,7 +271,12 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-096](./functional/FR-096-release-assurance-package-contracts.md) — define
   frozen evidence, separated human decisions, detached package binding, and
   historical/current verification contracts.
-- [FR-097](./functional/FR-097-assurance-package-operations.md) — prepare, seal,
+- [FR-097](./functional/FR-097-grade-signatures-by-algorithm-under-a-verifier-policy.md) — grade
+  verified signatures by algorithm under the receiver's verifier policy; the
+  [signature grade machine](./objects/signature-grade-machine.md) decides the status.
+- [FR-098](./functional/FR-098-second-signature-in-the-tag-message.md) — carry a
+  second signature in the tag message, covered by the tag signature.
+- [FR-099](./functional/FR-099-assurance-package-operations.md) — prepare, seal,
   and independently verify release assurance packages.
 
 ### Non-Functional Requirements

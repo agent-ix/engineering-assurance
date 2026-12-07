@@ -1,5 +1,5 @@
 ---
-id: FR-097
+id: FR-099
 title: "Prepare, seal, and independently verify release assurance packages"
 type: FR
 relationships:
@@ -11,7 +11,7 @@ relationships:
     type: "requires"
 ---
 
-# FR-097: Prepare, seal, and independently verify release assurance packages
+# FR-099: Prepare, seal, and independently verify release assurance packages
 
 ## Description
 
@@ -64,23 +64,23 @@ A valid package signature SHALL NOT imply human approval.
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-097-CON-1 | The package command SHALL use existing Engineering Assurance signing, attestation verification, process, and record contracts. | Security | Inspection |
-| FR-097-CON-2 | The package command SHALL NOT introduce an independent cryptographic implementation. | Security | Inspection |
-| FR-097-CON-3 | The Engineering Assurance crate SHALL NOT depend on Quoin. | Architecture | Inspection |
-| FR-097-CON-4 | Report rendering SHALL cross the installed executable boundary. | Architecture | Inspection |
+| FR-099-CON-1 | The package command SHALL use existing Engineering Assurance signing, attestation verification, process, and record contracts. | Security | Inspection |
+| FR-099-CON-2 | The package command SHALL NOT introduce an independent cryptographic implementation. | Security | Inspection |
+| FR-099-CON-3 | The Engineering Assurance crate SHALL NOT depend on Quoin. | Architecture | Inspection |
+| FR-099-CON-4 | Report rendering SHALL cross the installed executable boundary. | Architecture | Inspection |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-097-AC-1 | A bounded, closed request selects exactly one prepare, seal, or verify operation; unknown fields, operation mismatch, oversized input, and malformed required declarations are rejected with stable errors. | Test |
-| FR-097-AC-2 | Preparation validates frozen evidence and the required authenticated statement population before invoking the explicitly digest-pinned installed renderer with bounded execution and removed release credentials. | Test |
-| FR-097-AC-3 | Preparation confines renderer and report paths, verifies report outputs against declared input evidence, and accepts only the exact declared package inventory. | Test |
-| FR-097-AC-4 | Sealing verifies exact handoff bytes, signs canonical manifest bytes as a detached bundle, refuses overwrites, and performs no checkout code execution. | Test |
-| FR-097-AC-5 | The verify command accepts a package root and caller-supplied expected identities and trust roots without a release-checkout input, then checks the exact package and software subjects and required signed statement population. | Test |
-| FR-097-AC-6 | Valid signatures do not alter producer-reported negative outcomes or imply human approval; offline receipts distinguish historical and not-repeated live checks and apply exit classes 0/1/2. | Test |
-| FR-097-AC-7 | Package inspection rejects traversal, symlinks, special files, omitted or unlisted members, duplicate declared paths, byte mismatches, and declared size or total bounds violations. | Test |
-| FR-097-AC-8 | The operational adapter has no Quoin crate dependency and invokes report rendering only through the installed executable boundary. | Inspection |
+| FR-099-AC-1 | A bounded, closed request selects exactly one prepare, seal, or verify operation; unknown fields, operation mismatch, oversized input, and malformed required declarations are rejected with stable errors. | Test |
+| FR-099-AC-2 | Preparation validates frozen evidence and the required authenticated statement population before invoking the explicitly digest-pinned installed renderer with bounded execution and removed release credentials. | Test |
+| FR-099-AC-3 | Preparation confines renderer and report paths, verifies report outputs against declared input evidence, and accepts only the exact declared package inventory. | Test |
+| FR-099-AC-4 | Sealing verifies exact handoff bytes, signs canonical manifest bytes as a detached bundle, refuses overwrites, and performs no checkout code execution. | Test |
+| FR-099-AC-5 | The verify command accepts a package root and caller-supplied expected identities and trust roots without a release-checkout input, then checks the exact package and software subjects and required signed statement population. | Test |
+| FR-099-AC-6 | Valid signatures do not alter producer-reported negative outcomes or imply human approval; offline receipts distinguish historical and not-repeated live checks and apply exit classes 0/1/2. | Test |
+| FR-099-AC-7 | Package inspection rejects traversal, symlinks, special files, omitted or unlisted members, duplicate declared paths, byte mismatches, and declared size or total bounds violations. | Test |
+| FR-099-AC-8 | The operational adapter has no Quoin crate dependency and invokes report rendering only through the installed executable boundary. | Inspection |
 
 ## Dependencies
 

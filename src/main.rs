@@ -1310,7 +1310,7 @@ fn run_signature_verify(arguments: &ArgMatches) -> ExitCode {
     )
 }
 
-#[implements("FR-097-AC-1")]
+#[implements("FR-099-AC-1")]
 fn run_assurance_package(arguments: &ArgMatches) -> ExitCode {
     let Some((operation, selected)) = arguments.subcommand() else {
         return emit_error(

@@ -287,7 +287,7 @@ struct PrepareResultLine {
     manifest: PackageManifest,
 }
 
-#[implements("FR-097-AC-2", "FR-097-AC-3")]
+#[implements("FR-099-AC-2", "FR-099-AC-3")]
 fn prepare_package(
     root: &Path,
     request: &PrepareRequest,
@@ -361,7 +361,7 @@ fn prepare_package(
     })
 }
 
-#[implements("FR-097-AC-2")]
+#[implements("FR-099-AC-2")]
 fn verify_prepare_statement_population(
     root: &Path,
     request: &PrepareRequest,
@@ -413,7 +413,7 @@ fn verify_prepare_statement_population(
     Ok(())
 }
 
-#[implements("FR-097-AC-3")]
+#[implements("FR-099-AC-3")]
 fn collect_prepared_members(
     root: &Path,
     request: &PrepareRequest,
@@ -518,7 +518,7 @@ fn canonical_regular_file(path: &Path) -> Result<PathBuf, AssurancePackageError>
     Ok(canonical)
 }
 
-#[implements("FR-097-AC-3")]
+#[implements("FR-099-AC-3")]
 fn validate_report_request(
     bytes: &[u8],
     request_path: &Path,
@@ -649,7 +649,7 @@ struct ProducerVerificationFlags {
     unavailable: bool,
 }
 
-#[implements("FR-097-AC-2", "FR-097-AC-5")]
+#[implements("FR-099-AC-2", "FR-099-AC-5")]
 fn verify_producer_statements(
     root: &Path,
     members: &[PackageMember],
@@ -744,7 +744,7 @@ fn verify_producer_statements(
     })
 }
 
-#[implements("FR-097-AC-2", "FR-097-AC-5")]
+#[implements("FR-099-AC-2", "FR-099-AC-5")]
 fn verify_one_producer_statement(
     root: &Path,
     members: &[PackageMember],
@@ -824,7 +824,7 @@ fn verify_one_producer_statement(
     Ok(flags)
 }
 
-#[implements("FR-097-AC-2")]
+#[implements("FR-099-AC-2")]
 fn run_report_renderer(
     executable: &Path,
     request: &Path,
@@ -856,7 +856,7 @@ fn run_report_renderer(
     }
 }
 
-#[implements("FR-097-AC-4")]
+#[implements("FR-099-AC-4")]
 fn seal_package(
     root: &Path,
     request: &SealRequest,
@@ -865,7 +865,7 @@ fn seal_package(
     seal_package_with_signer(root, &request.manifest, &signer)
 }
 
-#[implements("FR-097-AC-4")]
+#[implements("FR-099-AC-4")]
 fn seal_package_with_signer(
     root: &Path,
     manifest: &PackageManifest,
@@ -914,7 +914,7 @@ fn seal_package_with_signer(
     })
 }
 
-#[implements("FR-097-AC-5", "FR-097-AC-6")]
+#[implements("FR-099-AC-5", "FR-099-AC-6")]
 fn verify_package(
     root: &Path,
     request: &VerifyRequest,
@@ -966,7 +966,7 @@ struct VerificationData {
     report: ReportCheck,
 }
 
-#[implements("FR-097-AC-5")]
+#[implements("FR-099-AC-5")]
 fn load_verification_data(
     root: &Path,
     request: &VerifyRequest,
@@ -1020,7 +1020,7 @@ struct PackageTrustChecks {
     package_signature: VerificationCheck,
 }
 
-#[implements("FR-097-AC-5")]
+#[implements("FR-099-AC-5")]
 fn verify_package_trust(
     root: &Path,
     request: &VerifyRequest,
@@ -1112,7 +1112,7 @@ fn verify_package_trust(
     })
 }
 
-#[implements("FR-097-AC-6")]
+#[implements("FR-099-AC-6")]
 fn assemble_verification_checks(
     data: &VerificationData,
     trust: &PackageTrustChecks,
@@ -1202,7 +1202,7 @@ fn assemble_verification_checks(
     checks
 }
 
-#[implements("FR-097-AC-6")]
+#[implements("FR-099-AC-6")]
 fn classify_required_checks(
     checks: &[VerificationCheck],
     required: &[String],
@@ -1234,7 +1234,7 @@ struct ReportCheck {
     fact_paths: Vec<String>,
 }
 
-#[implements("FR-097-AC-3", "FR-097-AC-6")]
+#[implements("FR-099-AC-3", "FR-099-AC-6")]
 fn verify_report(
     root: &Path,
     manifest: &PackageManifest,
@@ -1322,7 +1322,7 @@ fn verify_report(
     })
 }
 
-#[implements("FR-097-AC-6")]
+#[implements("FR-099-AC-6")]
 fn report_fact_state(report: &Value) -> Result<CheckState, AssurancePackageError> {
     let activities = report
         .get("testActivities")
@@ -1513,7 +1513,7 @@ fn verify_evidence_bytes(
     Ok(())
 }
 
-#[implements("FR-097-AC-5")]
+#[implements("FR-099-AC-5")]
 fn compare_expected_subjects(
     evidence_set: &EvidenceSetManifest,
     expected: &[ExpectedSoftwareSubject],
@@ -1761,7 +1761,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("FR-097-AC-1")]
+    #[trace("FR-099-AC-1")]
     fn operation_requests_are_closed_and_match_the_selected_command() {
         let root = tempfile::tempdir().expect("temporary package root");
         let valid = serde_json::to_vec(&json!({
@@ -1816,7 +1816,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-097-AC-5")]
+    #[trace("FR-099-AC-5")]
     fn caller_subject_expectations_bind_every_frozen_subject_field() {
         let digest = "a".repeat(64);
         let evidence_set = EvidenceSetManifest {
@@ -1867,7 +1867,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-097-AC-6")]
+    #[trace("FR-099-AC-6")]
     fn required_negative_outcomes_survive_valid_signatures_and_optional_checks() {
         let required = vec![
             "producer_attestations".to_owned(),
@@ -1910,7 +1910,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-097-AC-6")]
+    #[trace("FR-099-AC-6")]
     fn report_fact_checks_preserve_negative_and_incomplete_results() {
         let failed = json!({
             "testActivities": [{"record": {"entries": [{"outcome": "fail"}]}}]
@@ -1933,7 +1933,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-097-AC-3")]
+    #[trace("FR-099-AC-3")]
     fn report_invocation_is_confined_to_the_package_tree() {
         let work = tempfile::tempdir().expect("temporary work directory");
         let package_directory = work.path().join("package");
@@ -2003,7 +2003,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-097-AC-4")]
+    #[trace("FR-099-AC-4")]
     fn seal_signs_canonical_manifest_and_refuses_replacement() {
         let directory = tempfile::tempdir().expect("temporary package root");
         let content = b"exact released bytes";
@@ -2083,7 +2083,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-097-AC-2")]
+    #[trace("FR-099-AC-2")]
     fn producer_statement_checks_cover_the_declared_population_and_subject() {
         let directory = tempfile::tempdir().expect("temporary package root");
         let expected_subject = "c".repeat(64);

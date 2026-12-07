@@ -138,7 +138,7 @@ impl PackageTreeError {
 ///
 /// Returns a stable typed error when the declared inventory, exact bytes, or
 /// filesystem shape cannot be established within the fixed limits.
-#[implements("FR-097-AC-7")]
+#[implements("FR-099-AC-7")]
 pub fn inspect_package_tree(
     root: &Path,
     manifest: &PackageManifest,
@@ -233,7 +233,7 @@ pub fn inspect_package_tree(
     finish_package_tree(manifest, stage, observed, total, manifest_digest)
 }
 
-#[implements("FR-097-AC-7")]
+#[implements("FR-099-AC-7")]
 fn finish_package_tree(
     manifest: &PackageManifest,
     stage: PackageTreeStage,
@@ -419,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-097-AC-7")]
+    #[trace("FR-099-AC-7")]
     fn accepts_exact_handoff_and_sealed_member_populations() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let manifest = fixture(directory.path());
@@ -441,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-097-AC-7")]
+    #[trace("FR-099-AC-7")]
     fn rejects_unlisted_files_changed_bytes_and_links() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let manifest = fixture(directory.path());
