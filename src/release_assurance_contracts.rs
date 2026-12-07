@@ -373,7 +373,9 @@ pub enum VerificationCheckCode {
     PackageIntegrityVerified,
     /// Package inventory or member bytes fail integrity checks.
     PackageIntegrityFailure,
-    /// Signer and trust policy establish the required trust.
+    /// The caller-selected trust policy loaded. It authenticates nothing.
+    TrustPolicyLoaded,
+    /// A signature satisfied the caller-selected trust policy.
     TrustEstablished,
     /// Signer or trust policy does not establish required trust.
     TrustUntrusted,
@@ -392,6 +394,7 @@ impl VerificationCheckCode {
             | Self::FactsPassed
             | Self::SubjectVerified
             | Self::PackageIntegrityVerified
+            | Self::TrustPolicyLoaded
             | Self::TrustEstablished => true,
             Self::EvidenceIncomplete
             | Self::FactsFailed

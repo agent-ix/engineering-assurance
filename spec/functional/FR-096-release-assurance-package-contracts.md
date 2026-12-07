@@ -116,9 +116,13 @@ and publishes through the common sink in [FR-054](./FR-054-record-sink-interface
   or unavailable required verification.
 - A verification check whose state is satisfied SHALL carry a success code:
   `package_integrity_verified`, `evidence_complete`, `facts_passed`,
-  `subject_verified` or `trust_established`.
+  `subject_verified`, `trust_policy_loaded` or `trust_established`.
 - A verification check whose state is not satisfied SHALL NOT carry a success
   code.
+- The package verifier SHALL report `trust_established` only for a check in
+  which a signature satisfied the caller-selected trust policy.
+- The package verifier SHALL report a loaded trust policy, which authenticates
+  nothing by itself, as `trust_policy_loaded`.
 - Receipt validation SHALL reject a check whose code and state disagree with
   `verification_check_code_state_mismatch`.
 - A correction, withdrawal, or superseding package SHALL append a linked
@@ -145,7 +149,7 @@ and publishes through the common sink in [FR-054](./FR-054-record-sink-interface
 | FR-096-AC-5 | Each attempt, correction, invalidation, withdrawal, or supersession has a distinct linked history identity retaining predecessor receipt reference, event kind, reason, actor, and time while exposing current verification separately. | Test |
 | FR-096-AC-6 | Verification receipts cover and aggregate all declared required checks, preserve optional checks without changing the result, expose distinct stable checks for completeness, factual outcomes, policy, human decisions, subject identity, integrity, and trust, and apply exit classes 0/1/2 with invalid or unavailable required checks taking precedence over negative required results. | Test |
 | FR-096-AC-7 | Package-contract ownership and feature dependencies show no Rust dependency on Quoin, preserve portable verification vocabulary ownership, and retain existing release, attestation, and record-sink wire meanings. | Inspection |
-| FR-096-AC-8 | A satisfied check carries one of `package_integrity_verified`, `evidence_complete`, `facts_passed`, `subject_verified` or `trust_established`, and no other state carries one; receipt validation and decoding reject either contradiction with `verification_check_code_state_mismatch`, and every check the package verifier emits agrees. | Test |
+| FR-096-AC-8 | A satisfied check carries one of `package_integrity_verified`, `evidence_complete`, `facts_passed`, `subject_verified`, `trust_policy_loaded` or `trust_established`, and no other state carries one; receipt validation and decoding reject either contradiction with `verification_check_code_state_mismatch`, and every check the package verifier emits agrees. The verifier's `trust_policy` check carries `trust_policy_loaded`, and only a signature that satisfied the caller's policy is reported as `trust_established`. | Test |
 
 ## Dependencies
 

@@ -1867,7 +1867,7 @@ fn assemble_verification_checks(
         ),
         check(
             "trust_policy",
-            VerificationCheckCode::TrustEstablished,
+            VerificationCheckCode::TrustPolicyLoaded,
             CheckState::Satisfied,
             trust.trust_policy.clone(),
             Vec::new(),
@@ -2979,14 +2979,27 @@ mod tests {
                 }
                 "report_consistency" => VerificationCheckCode::EvidenceComplete,
                 "factual_outcomes" => VerificationCheckCode::FactsPassed,
-                "producer_attestations" | "trust_policy" | "package_signature" => {
+                "producer_attestations" | "package_signature" => {
                     VerificationCheckCode::TrustEstablished
                 }
+                "trust_policy" => VerificationCheckCode::TrustPolicyLoaded,
                 "human_decision" => VerificationCheckCode::DecisionInvalid,
                 "live_status" => VerificationCheckCode::VerificationUnavailable,
                 other => panic!("unexpected check {other}"),
             };
             assert_eq!(check.code, expected, "{}", check.check_id);
+        }
+        // Trust is established by a satisfied signature check and nothing else.
+        for check in &emitted {
+            if check.code == VerificationCheckCode::TrustEstablished {
+                assert!(
+                    matches!(
+                        check.check_id.as_str(),
+                        "producer_attestations" | "package_signature"
+                    ),
+                    "{check:?}"
+                );
+            }
         }
     }
 
