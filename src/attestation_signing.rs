@@ -674,6 +674,10 @@ pub struct AuthenticatedRunClaims {
     pub source_repository_digest: Option<String>,
     /// The run and attempt that produced the signature.
     pub run_invocation_uri: Option<String>,
+    /// The server's identifier of the source repository.
+    pub source_repository_identifier: Option<String>,
+    /// The server's identifier of the source repository's owner.
+    pub source_repository_owner_identifier: Option<String>,
 }
 
 /// Policy for the caller of a trusted reusable release workflow.
@@ -825,6 +829,10 @@ impl BundleVerifier for SigstoreBundleVerifier {
                 },
                 source_repository_digest: claims.source_repository_digest.clone(),
                 run_invocation_uri: claims.run_invocation_uri.clone(),
+                source_repository_identifier: claims.source_repository_identifier.clone(),
+                source_repository_owner_identifier: claims
+                    .source_repository_owner_identifier
+                    .clone(),
             }
         }))
     }

@@ -18,6 +18,7 @@ use ix_trace_rs::implements;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+pub mod release;
 pub mod request;
 
 use crate::{

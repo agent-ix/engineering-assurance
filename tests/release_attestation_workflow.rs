@@ -1008,12 +1008,14 @@ fn assert_package_job(workflow: &Value) {
         "package-manifest.sigstore.json",
         "verification-receipt.json",
         "release-context.json",
+        "release-context.sigstore.json",
+        "receipt_sha256",
         "package_id",
         "manifest_sha256",
         "archive_sha256",
     ] {
         assert!(
-            include_str!("../src/assurance_package_host.rs").contains(returned_asset),
+            include_str!("../src/assurance_package/release.rs").contains(returned_asset),
             "the caller receives {returned_asset}"
         );
     }
@@ -1273,9 +1275,10 @@ fn package_signing_workflow_invokes_rust_and_uploads_only_the_returned_assets() 
         "package-manifest.sigstore.json",
         "verification-receipt.json",
         "release-context.json",
+        "release-context.sigstore.json",
     ] {
         assert!(
-            include_str!("../src/assurance_package_host.rs").contains(asset),
+            include_str!("../src/assurance_package/release.rs").contains(asset),
             "Rust assembles {asset}"
         );
     }

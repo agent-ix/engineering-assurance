@@ -260,8 +260,12 @@ release run, so write any string, or null for the optional ones:
 | `signed_statements[].expectedSourceRevision` | The release commit |
 | `signed_statements[].expectedRunInvocationUri` | This release run and attempt |
 
-All other fields are used as written and must match the release. Two things
-follow:
+All other fields are used as written and must match the release, including each
+statement's `expectedSubject` and each subject's `name` and `version`. Expect to
+update the policy on the protected base branch for each release. A statement can
+only name a subject that is known when you commit the policy.
+
+Two more things follow:
 
 - the evidence set records the release commit as each subject's
   `sourceRevision`;
@@ -279,3 +283,6 @@ engineering-assurance assurance-package verify --request verify-request.json
 
 It exits 0 when every required check is satisfied, 1 for a negative or
 incomplete result, and 2 when verification is invalid or unavailable.
+
+To check the files a release published, see
+[Check a released assurance package](how-to-check-a-released-assurance-package.md).

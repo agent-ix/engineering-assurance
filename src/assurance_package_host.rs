@@ -16,17 +16,24 @@ use crate::{package_tree_host::inspect_package_tree, release_input_host::Artifac
 use engineering_assurance::{
     assurance_package::{
         MAX_PACKAGE_MANIFEST_BYTES, MAX_PACKAGE_MEMBER_BYTES, MAX_PACKAGE_SIGNATURE_BYTES,
-        PackageTreeStage,
+        MAX_PACKAGE_TOTAL_BYTES, PackageTreeStage,
+        release::{
+            ARCHIVE_ASSET, CONTEXT_ASSET, CONTEXT_SIGNATURE_ASSET, MANIFEST_ASSET,
+            MANIFEST_SIGNATURE_ASSET, RECEIPT_ASSET, RELEASE_CONTEXT_PROTOCOL,
+            RELEASE_VERIFY_RESULT_PROTOCOL, ReleaseContext, ReleaseVerifyResult,
+            decode_release_context,
+        },
         request::{
-            ExpectedSoftwareSubject, MAX_REQUEST_BYTES, PreparePayload, SignedStatement,
-            SignedSubjectKind, SignerPolicy, Transparency, VerifyPayload, VerifyRequest,
-            decode_prepare_request, decode_verify_request,
+            ExpectedRelease, ExpectedSoftwareSubject, MAX_REQUEST_BYTES, PreparePayload,
+            SignedStatement, SignedSubjectKind, SignerPolicy, Transparency, VerifyPayload,
+            VerifyRequest, decode_prepare_request, decode_release_verify_request,
+            decode_verify_request,
         },
     },
     attestation_signing::{
-        BundleVerifier, ExpectedSubject, SigstoreBundleVerifier, SigstoreSigner, StatementV1,
-        SubjectKind, SubjectV1, TransparencyRequirement, VerificationFailure,
-        WorkflowIdentityPolicy, verify_statement,
+        AuthenticatedRunClaims, BundleVerifier, ExpectedSubject, SigstoreBundleVerifier,
+        SigstoreSigner, StatementV1, SubjectKind, SubjectV1, TransparencyRequirement,
+        VerificationFailure, WorkflowIdentityPolicy, verify_statement,
     },
     record_sink::sink::Signer,
     release_assurance_contracts::{
@@ -47,6 +54,10 @@ const SEAL_REQUEST_PROTOCOL: &str = "engineering-assurance.assurance-package-req
 const RESULT_PROTOCOL: &str = "engineering-assurance.assurance-package-result/v1";
 const PACKAGE_PREDICATE: &str =
     "https://schemas.agent-ix.ai/attestation/release-assurance-package/v1";
+const CONTEXT_PREDICATE: &str =
+    "https://schemas.agent-ix.ai/attestation/release-assurance-context/v1";
+const RELEASE_SIGNER_REPOSITORY: &str = "agent-ix/engineering-assurance";
+const RELEASE_SIGNER_WORKFLOW: &str = ".github/workflows/release-attestation.yml";
 const MAX_TRUST_ROOT_BYTES: u64 = 8_388_608;
 const MAX_EVIDENCE_SET_BYTES: u64 = 8_388_608;
 const MAX_REPORT_BYTES: u64 = 33_554_432;
@@ -122,6 +133,8 @@ pub(crate) enum AssurancePackageError {
     ExpectedIdentity,
     #[error("assurance-package trust root or signer policy is invalid")]
     TrustPolicy,
+    #[error("assurance-package statement could not be signed")]
+    Signing,
     #[error("assurance-package result could not be encoded")]
     Encoding,
     #[error("selected installed Quoin renderer could not be verified or run")]
@@ -135,6 +148,7 @@ impl AssurancePackageError {
             Self::Package => "assurance_package_invalid",
             Self::ExpectedIdentity => "assurance_package_expected_identity_mismatch",
             Self::TrustPolicy => "assurance_package_trust_policy_invalid",
+            Self::Signing => "assurance_package_signing_unavailable",
             Self::Encoding => "assurance_package_result_encoding_failed",
             Self::Renderer => "assurance_package_renderer_failed",
         }
@@ -181,6 +195,20 @@ pub(crate) fn execute(
             })
             .map_err(|_| AssurancePackageError::Encoding)?;
             Ok((line, exit_code))
+        }
+        "verify-release" => {
+            let request =
+                decode_release_verify_request(bytes).map_err(|_| AssurancePackageError::Request)?;
+            require_absolute_root(&request.release_dir)?;
+            let verifier = bundle_verifier(&request.trusted_root_path)?;
+            let result = verify_release_assets(
+                &request.release_dir,
+                &request.signer,
+                &request.expected,
+                &verifier,
+            )?;
+            let line = serde_json::to_vec(&result).map_err(|_| AssurancePackageError::Encoding)?;
+            Ok((line, 0))
         }
         _ => Err(AssurancePackageError::Request),
     }
@@ -235,25 +263,10 @@ pub(crate) struct ReleaseHandoffRequest<'a> {
     pub(crate) output_dir: &'a Path,
 }
 
-#[derive(Serialize)]
-#[serde(deny_unknown_fields)]
-struct ReleasePackageBinding<'a> {
-    protocol: &'static str,
-    repository: &'a str,
-    tag: &'a str,
-    commit: &'a str,
-    run_id: &'a str,
-    run_attempt: &'a str,
-    package_id: String,
-    manifest_sha256: String,
-    archive_sha256: String,
-    policy_sha256: String,
-}
-
 /// Seal, verify, and assemble an optional release package in the protected
 /// workflow. The policy file is the protected-base request copied by the
 /// caller's verification job; package identity is derived from workflow inputs.
-#[implements("FR-070-AC-19")]
+#[implements("FR-070-AC-19", "FR-099-AC-13", "FR-099-AC-16")]
 pub(crate) fn seal_release_handoff(
     input: &ReleaseHandoffRequest<'_>,
 ) -> Result<String, AssurancePackageError> {
@@ -294,8 +307,8 @@ pub(crate) fn seal_release_handoff(
     let mut verify = decode_verify_request(&policy_bytes)
         .map_err(|_| AssurancePackageError::TrustPolicy)?
         .verify;
-    if verify.signer.repository != "agent-ix/engineering-assurance"
-        || verify.signer.workflow_path != ".github/workflows/release-attestation.yml"
+    if verify.signer.repository != RELEASE_SIGNER_REPOSITORY
+        || verify.signer.workflow_path != RELEASE_SIGNER_WORKFLOW
         || !valid_tooling_tag(tooling_tag)
         || !verify
             .signer
@@ -375,6 +388,13 @@ pub(crate) fn seal_release_handoff(
         statement.expected_source_revision = Some(release_commit.to_owned());
         statement.expected_run_invocation_uri = Some(invocation_uri.clone());
     }
+    // The release check accepts only a certificate at the tag of the tooling
+    // that is writing the context.
+    let context_signer = SignerPolicy {
+        references: vec![format!("refs/tags/{tooling_tag}")],
+        ..verify.signer.clone()
+    };
+    let context_verifier = bundle_verifier(&verify.trusted_root_path)?;
     let verify_request = VerifyRequest::new(package_root.to_path_buf(), verify);
     let verify_bytes =
         serde_json::to_vec(&verify_request).map_err(|_| AssurancePackageError::Encoding)?;
@@ -393,18 +413,27 @@ pub(crate) fn seal_release_handoff(
         package_root,
         output_dir,
         &result.receipt,
-        ReleasePackageBinding {
-            protocol: "engineering-assurance.release-package-binding/v1",
-            repository: release_repository,
-            tag: release_tag,
-            commit: release_commit,
-            run_id,
-            run_attempt,
+        ReleaseContext {
+            protocol: RELEASE_CONTEXT_PROTOCOL.to_owned(),
+            repository: release_repository.to_owned(),
+            tag: release_tag.to_owned(),
+            commit: release_commit.to_owned(),
+            run_id: run_id.to_owned(),
+            run_attempt: run_attempt.to_owned(),
+            tooling_tag: tooling_tag.to_owned(),
             package_id: result.receipt.package_id.clone(),
             manifest_sha256: result.receipt.manifest_digest.as_str().to_owned(),
+            // Filled from the assets as they are written.
+            manifest_signature_sha256: String::new(),
+            receipt_sha256: String::new(),
             archive_sha256: String::new(),
-            policy_sha256: digest_file(policy_path, MAX_REQUEST_BYTES)
-                .map_err(|_| AssurancePackageError::TrustPolicy)?,
+            policy_sha256: expected_policy_sha256.to_owned(),
+        },
+        &ContextSealing {
+            signer: &SigstoreSigner::new(),
+            verifier: &context_verifier,
+            signer_policy: &context_signer,
+            server_url: github_server_url,
         },
     )
 }
@@ -498,8 +527,8 @@ pub(crate) fn preflight_release_handoff(
         .map_err(|_| AssurancePackageError::TrustPolicy)?
         .verify;
     let expected_reference = format!("refs/tags/{tooling_tag}");
-    if verify.signer.repository != "agent-ix/engineering-assurance"
-        || verify.signer.workflow_path != ".github/workflows/release-attestation.yml"
+    if verify.signer.repository != RELEASE_SIGNER_REPOSITORY
+        || verify.signer.workflow_path != RELEASE_SIGNER_WORKFLOW
         || !verify
             .signer
             .references
@@ -685,21 +714,47 @@ fn validate_release_inventory(
     Ok(())
 }
 
-#[implements("FR-070-AC-19")]
+/// What signs the release context and then checks the assembled assets.
+struct ContextSealing<'a> {
+    signer: &'a dyn Signer,
+    verifier: &'a dyn BundleVerifier,
+    /// Protected signer policy narrowed to the tooling tag's reference.
+    signer_policy: &'a SignerPolicy,
+    server_url: &'a str,
+}
+
+#[implements("FR-070-AC-19", "FR-099-AC-16")]
 fn assemble_release_package(
     package_root: &Path,
     output_dir: &Path,
     receipt: &VerificationReceipt,
-    mut binding: ReleasePackageBinding<'_>,
+    context: ReleaseContext,
+    sealing: &ContextSealing<'_>,
 ) -> Result<String, AssurancePackageError> {
-    use flate2::{Compression, write::GzEncoder};
-    use tar::{Builder, Header};
-
     if output_dir.exists() || !output_dir.is_absolute() {
         return Err(AssurancePackageError::Package);
     }
     fs::create_dir_all(output_dir).map_err(|_| AssurancePackageError::Package)?;
-    let archive_path = output_dir.join("release-assurance-package.tar.gz");
+    let written = write_release_assets(package_root, output_dir, receipt, context, sealing);
+    if written.is_err() {
+        // A partial or unchecked asset set must not be left to be uploaded.
+        fs::remove_dir_all(output_dir).map_err(|_| AssurancePackageError::Package)?;
+    }
+    written.map(|()| "sealed-assurance-package".to_owned())
+}
+
+#[implements("FR-099-AC-13", "FR-099-AC-16")]
+fn write_release_assets(
+    package_root: &Path,
+    output_dir: &Path,
+    receipt: &VerificationReceipt,
+    mut context: ReleaseContext,
+    sealing: &ContextSealing<'_>,
+) -> Result<(), AssurancePackageError> {
+    use flate2::{Compression, write::GzEncoder};
+    use tar::{Builder, Header};
+
+    let archive_path = output_dir.join(ARCHIVE_ASSET);
     let archive_file =
         fs::File::create(&archive_path).map_err(|_| AssurancePackageError::Package)?;
     let encoder = GzEncoder::new(archive_file, Compression::default());
@@ -729,29 +784,251 @@ fn assemble_release_package(
         .map_err(|_| AssurancePackageError::Package)?
         .finish()
         .map_err(|_| AssurancePackageError::Package)?;
-    binding.archive_sha256 =
+    context.archive_sha256 =
         digest_file(&archive_path, u64::MAX).map_err(|_| AssurancePackageError::Package)?;
     copy_package_member(
         package_root,
         "manifest.json",
-        &output_dir.join("manifest.json"),
+        &output_dir.join(MANIFEST_ASSET),
     )?;
+    let signature_path = output_dir.join(MANIFEST_SIGNATURE_ASSET);
     copy_package_member(
         package_root,
         "attestations/package-manifest.sigstore.json",
-        &output_dir.join("package-manifest.sigstore.json"),
+        &signature_path,
     )?;
+    context.manifest_signature_sha256 = digest_file(&signature_path, MAX_PACKAGE_SIGNATURE_BYTES)
+        .map_err(|_| AssurancePackageError::Package)?;
+    let receipt_bytes =
+        serde_json::to_vec_pretty(receipt).map_err(|_| AssurancePackageError::Encoding)?;
+    context.receipt_sha256 = digest_hex(&receipt_bytes);
+    write_new_file(&output_dir.join(RECEIPT_ASSET), &receipt_bytes)
+        .map_err(|_| AssurancePackageError::Package)?;
+    let context_bytes =
+        serde_json::to_vec_pretty(&context).map_err(|_| AssurancePackageError::Encoding)?;
+    write_new_file(&output_dir.join(CONTEXT_ASSET), &context_bytes)
+        .map_err(|_| AssurancePackageError::Package)?;
+    let signature = sealing
+        .signer
+        .sign_statement_without_public_log(&context_statement_bytes(&digest_hex(&context_bytes))?)
+        .map_err(|_| AssurancePackageError::Signing)?;
     write_new_file(
-        &output_dir.join("verification-receipt.json"),
-        &serde_json::to_vec_pretty(receipt).map_err(|_| AssurancePackageError::Encoding)?,
+        &output_dir.join(CONTEXT_SIGNATURE_ASSET),
+        signature.as_bytes(),
     )
     .map_err(|_| AssurancePackageError::Package)?;
-    write_new_file(
-        &output_dir.join("release-context.json"),
-        &serde_json::to_vec_pretty(&binding).map_err(|_| AssurancePackageError::Encoding)?,
+    let expected = ExpectedRelease {
+        repository: context.repository,
+        tag: context.tag,
+        commit: context.commit,
+        server_url: sealing.server_url.to_owned(),
+        run_id: Some(context.run_id),
+        run_attempt: Some(context.run_attempt),
+        repository_id: None,
+        policy_sha256: Some(context.policy_sha256),
+    };
+    verify_release_assets(
+        output_dir,
+        sealing.signer_policy,
+        &expected,
+        sealing.verifier,
+    )?;
+    Ok(())
+}
+
+#[implements("FR-099-AC-13", "FR-099-AC-14")]
+fn context_statement_bytes(context_sha256: &str) -> Result<Vec<u8>, AssurancePackageError> {
+    StatementV1 {
+        type_: engineering_assurance::attestation_signing::STATEMENT_V1_TYPE.to_owned(),
+        subject: vec![SubjectV1 {
+            name: CONTEXT_ASSET.to_owned(),
+            digest: BTreeMap::from([("sha256".to_owned(), context_sha256.to_owned())]),
+        }],
+        predicate_type: CONTEXT_PREDICATE.to_owned(),
+        predicate: BTreeMap::from([(
+            "protocol".to_owned(),
+            Value::String("engineering-assurance.release-context-predicate/v1".to_owned()),
+        )]),
+    }
+    .canonical_bytes()
+    .map_err(|_| AssurancePackageError::Package)
+}
+
+#[implements("FR-099-AC-14")]
+fn bundle_verifier(
+    trusted_root_path: &Path,
+) -> Result<SigstoreBundleVerifier, AssurancePackageError> {
+    let bytes = read_bounded(trusted_root_path, MAX_TRUST_ROOT_BYTES)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| AssurancePackageError::TrustPolicy)?;
+    let trusted_root = sigstore_verify::trust_root::TrustedRoot::from_json(text)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?;
+    SigstoreBundleVerifier::new(&trusted_root).map_err(|_| AssurancePackageError::TrustPolicy)
+}
+
+/// Check the published assets of one release against what the consumer
+/// expects. Only the six named assets are read.
+#[implements("FR-099-AC-14", "FR-099-AC-15")]
+fn verify_release_assets(
+    release_dir: &Path,
+    signer: &SignerPolicy,
+    expected: &ExpectedRelease,
+    verifier: &dyn BundleVerifier,
+) -> Result<ReleaseVerifyResult, AssurancePackageError> {
+    let asset = |name: &str, limit: u64| {
+        read_bounded(&release_dir.join(name), limit).map_err(|_| AssurancePackageError::Package)
+    };
+    let signature = |name: &str| {
+        String::from_utf8(asset(name, MAX_PACKAGE_SIGNATURE_BYTES)?)
+            .map_err(|_| AssurancePackageError::Package)
+    };
+    let context_bytes = asset(CONTEXT_ASSET, MAX_REQUEST_BYTES)?;
+    let context =
+        decode_release_context(&context_bytes).map_err(|_| AssurancePackageError::Package)?;
+    require_expected_release(&context, expected)?;
+
+    let reference = format!("refs/tags/{}", context.tooling_tag);
+    if signer.repository != RELEASE_SIGNER_REPOSITORY
+        || signer.workflow_path != RELEASE_SIGNER_WORKFLOW
+        || !valid_tooling_tag(&context.tooling_tag)
+        || !signer.references.contains(&reference)
+    {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    let policy = workflow_policy(&SignerPolicy {
+        references: vec![reference],
+        ..signer.clone()
+    })?;
+    let invocation_uri = release_invocation_uri(
+        &expected.server_url,
+        &expected.repository,
+        &context.run_id,
+        &context.run_attempt,
+    )?;
+    let authenticate = |statement: &[u8], bundle: &str| {
+        let claims = verifier
+            .verify_with_run_claims(statement, bundle, &policy)
+            .map_err(|_| AssurancePackageError::TrustPolicy)?
+            .ok_or(AssurancePackageError::TrustPolicy)?;
+        require_release_claims(claims, expected, &invocation_uri)
+    };
+    let claimed = authenticate(
+        &context_statement_bytes(&digest_hex(&context_bytes))?,
+        &signature(CONTEXT_SIGNATURE_ASSET)?,
+    )?;
+
+    let receipt_bytes = asset(RECEIPT_ASSET, MAX_REPORT_BYTES)?;
+    if digest_hex(&receipt_bytes) != context.receipt_sha256 {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    let receipt =
+        decode_verification_receipt(&receipt_bytes).map_err(|_| AssurancePackageError::Package)?;
+    let manifest_bytes = asset(MANIFEST_ASSET, MAX_PACKAGE_MANIFEST_BYTES)?;
+    let manifest_signature = signature(MANIFEST_SIGNATURE_ASSET)?;
+    if digest_hex(&manifest_bytes) != context.manifest_sha256
+        || digest_hex(manifest_signature.as_bytes()) != context.manifest_signature_sha256
+    {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    let manifest =
+        decode_package_manifest(&manifest_bytes).map_err(|_| AssurancePackageError::Package)?;
+    if receipt.current != VerificationOutcome::Satisfied
+        || receipt.package_id != context.package_id
+        || receipt.manifest_digest.as_str() != context.manifest_sha256
+        || manifest.package_id != context.package_id
+    {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    let manifest_statement = package_statement(&manifest, &context.manifest_sha256)
+        .canonical_bytes()
+        .map_err(|_| AssurancePackageError::Package)?;
+    authenticate(&manifest_statement, &manifest_signature)?;
+    let archive_sha256 = digest_file(
+        &release_dir.join(ARCHIVE_ASSET),
+        MAX_PACKAGE_TOTAL_BYTES.saturating_mul(2),
     )
     .map_err(|_| AssurancePackageError::Package)?;
-    Ok("sealed-assurance-package".to_owned())
+    if archive_sha256 != context.archive_sha256 {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    Ok(ReleaseVerifyResult {
+        protocol: RELEASE_VERIFY_RESULT_PROTOCOL.to_owned(),
+        context,
+        run_invocation_uri: invocation_uri,
+        build_config_uri: claimed.build_config_uri,
+        repository_id: claimed.repository_id,
+        repository_owner_id: claimed.repository_owner_id,
+    })
+}
+
+/// The context names the release the consumer asked about.
+#[implements("FR-099-AC-14", "FR-099-AC-15")]
+fn require_expected_release(
+    context: &ReleaseContext,
+    expected: &ExpectedRelease,
+) -> Result<(), AssurancePackageError> {
+    let pinned = |pin: &Option<String>, value: &str| pin.as_ref().is_none_or(|pin| pin == value);
+    if context.repository == expected.repository
+        && context.tag == expected.tag
+        && context.commit == expected.commit
+        && pinned(&expected.run_id, &context.run_id)
+        && pinned(&expected.run_attempt, &context.run_attempt)
+        && pinned(&expected.policy_sha256, &context.policy_sha256)
+    {
+        Ok(())
+    } else {
+        Err(AssurancePackageError::ExpectedIdentity)
+    }
+}
+
+/// Certificate claims handed back to the consumer.
+struct ReleaseClaims {
+    build_config_uri: String,
+    repository_id: Option<String>,
+    repository_owner_id: Option<String>,
+}
+
+/// The certificate was issued to a push of the expected tag in the expected
+/// repository. The signer identity alone does not say that: any repository
+/// can call the release workflow.
+#[implements("FR-099-AC-14", "FR-099-AC-15")]
+fn require_release_claims(
+    claims: AuthenticatedRunClaims,
+    expected: &ExpectedRelease,
+    invocation_uri: &str,
+) -> Result<ReleaseClaims, AssurancePackageError> {
+    let repository_uri = format!(
+        "{}/{}",
+        expected.server_url.trim_end_matches('/'),
+        expected.repository
+    );
+    let source_ref = format!("refs/tags/{}", expected.tag);
+    let workflow = claims.workflow;
+    let build_config_uri = workflow
+        .build_config_uri
+        .filter(|uri| {
+            uri.strip_prefix(&format!("{repository_uri}/.github/workflows/"))
+                .and_then(|rest| rest.strip_suffix(&format!("@{source_ref}")))
+                .is_some_and(|file| !file.is_empty() && !file.contains(['/', '@']))
+        })
+        .ok_or(AssurancePackageError::TrustPolicy)?;
+    if workflow.source_repository_uri.as_deref() != Some(repository_uri.as_str())
+        || workflow.source_repository_ref.as_deref() != Some(source_ref.as_str())
+        || workflow.build_trigger.as_deref() != Some("push")
+        || claims.source_repository_digest.as_deref() != Some(expected.commit.as_str())
+        || claims.run_invocation_uri.as_deref() != Some(invocation_uri)
+        || expected
+            .repository_id
+            .as_ref()
+            .is_some_and(|pin| claims.source_repository_identifier.as_ref() != Some(pin))
+    {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    Ok(ReleaseClaims {
+        build_config_uri,
+        repository_id: claims.source_repository_identifier,
+        repository_owner_id: claims.source_repository_owner_identifier,
+    })
 }
 
 #[implements("FR-070-AC-19")]
@@ -1419,7 +1696,7 @@ fn seal_package_with_signer(
         .map_err(|_| AssurancePackageError::Package)?;
     let signature = signer
         .sign_statement_without_public_log(&statement_bytes)
-        .map_err(|_| AssurancePackageError::TrustPolicy)?;
+        .map_err(|_| AssurancePackageError::Signing)?;
 
     let manifest_path = create_output_path(root, &manifest.manifest_path)?;
     let signature_path = create_output_path(root, &manifest.detached_signature_path)?;
@@ -2488,69 +2765,531 @@ mod tests {
         assert!(validate_release_inventory(&manifest, &expected, &swapped).is_err());
     }
 
-    #[test]
-    #[trace("FR-070-AC-19")]
-    fn release_package_assembly_returns_the_five_publication_assets() {
-        let workspace = tempfile::tempdir().expect("temporary release package workspace");
-        let package = workspace.path().join("package");
-        let output = workspace.path().join("output");
+    /// Stands for the signer: the bundle is the statement it signed, so the
+    /// fixture verifier can tell whether a bundle covers the bytes in hand.
+    struct EchoSigner;
+
+    impl Signer for EchoSigner {
+        fn sign_for_public_log(
+            &self,
+            _proof: &PublicPathProof<'_>,
+        ) -> Result<String, SigningFailed> {
+            Err(SigningFailed)
+        }
+
+        fn sign_without_public_log(&self, _canonical: &[u8]) -> Result<String, SigningFailed> {
+            Err(SigningFailed)
+        }
+
+        fn sign_statement_without_public_log(
+            &self,
+            statement: &[u8],
+        ) -> Result<String, SigningFailed> {
+            String::from_utf8(statement.to_vec()).map_err(|_| SigningFailed)
+        }
+
+        fn signed_payload(&self, bundle: &str) -> Result<Vec<u8>, SigningFailed> {
+            Ok(bundle.as_bytes().to_vec())
+        }
+    }
+
+    /// Stands for an unavailable signing service.
+    struct RefusingSigner;
+
+    impl Signer for RefusingSigner {
+        fn sign_for_public_log(
+            &self,
+            _proof: &PublicPathProof<'_>,
+        ) -> Result<String, SigningFailed> {
+            Err(SigningFailed)
+        }
+
+        fn sign_without_public_log(&self, _canonical: &[u8]) -> Result<String, SigningFailed> {
+            Err(SigningFailed)
+        }
+
+        fn signed_payload(&self, _bundle: &str) -> Result<Vec<u8>, SigningFailed> {
+            Err(SigningFailed)
+        }
+    }
+
+    /// Accepts an [`EchoSigner`] bundle over exactly these bytes, from a
+    /// certificate at `signer_reference` with `claims`.
+    struct ClaimsVerifier {
+        signer_reference: String,
+        claims: Option<AuthenticatedRunClaims>,
+    }
+
+    impl BundleVerifier for ClaimsVerifier {
+        fn verify(
+            &self,
+            payload: &[u8],
+            bundle_json: &str,
+            policy: &WorkflowIdentityPolicy,
+        ) -> Result<(), VerificationFailure> {
+            if bundle_json.as_bytes() != payload {
+                return Err(VerificationFailure::InvalidSignature);
+            }
+            if policy.references != BTreeSet::from([self.signer_reference.clone()]) {
+                return Err(VerificationFailure::UntrustedSigner);
+            }
+            Ok(())
+        }
+
+        fn verify_with_run_claims(
+            &self,
+            payload: &[u8],
+            bundle_json: &str,
+            policy: &WorkflowIdentityPolicy,
+        ) -> Result<Option<AuthenticatedRunClaims>, VerificationFailure> {
+            self.verify(payload, bundle_json, policy)?;
+            Ok(self.claims.clone())
+        }
+    }
+
+    const RELEASE_ASSETS: [&str; 6] = [
+        ARCHIVE_ASSET,
+        MANIFEST_ASSET,
+        MANIFEST_SIGNATURE_ASSET,
+        RECEIPT_ASSET,
+        CONTEXT_ASSET,
+        CONTEXT_SIGNATURE_ASSET,
+    ];
+
+    fn server_url() -> String {
+        ["https", "://", "git.example.test"].concat()
+    }
+
+    fn release_expected(tag: &str, commit: &str) -> ExpectedRelease {
+        ExpectedRelease {
+            repository: "example/widget".to_owned(),
+            tag: tag.to_owned(),
+            commit: commit.to_owned(),
+            server_url: server_url(),
+            run_id: None,
+            run_attempt: None,
+            repository_id: None,
+            policy_sha256: None,
+        }
+    }
+
+    fn release_claims(tag: &str, commit: &str) -> AuthenticatedRunClaims {
+        let repository = format!("{}/example/widget", server_url());
+        let mut claims = AuthenticatedRunClaims::default();
+        claims.workflow.source_repository_uri = Some(repository.clone());
+        claims.workflow.source_repository_ref = Some(format!("refs/tags/{tag}"));
+        claims.workflow.build_config_uri = Some(format!(
+            "{repository}/.github/workflows/release.yml@refs/tags/{tag}"
+        ));
+        claims.workflow.build_trigger = Some("push".to_owned());
+        claims.source_repository_digest = Some(commit.to_owned());
+        claims.run_invocation_uri = Some(format!("{repository}/actions/runs/41/attempts/2"));
+        claims.source_repository_identifier = Some("1001".to_owned());
+        claims.source_repository_owner_identifier = Some("2002".to_owned());
+        claims
+    }
+
+    fn release_signer() -> SignerPolicy {
+        SignerPolicy {
+            repository: RELEASE_SIGNER_REPOSITORY.to_owned(),
+            workflow_path: RELEASE_SIGNER_WORKFLOW.to_owned(),
+            references: vec!["refs/tags/v9.0.0".to_owned()],
+            issuer: "fictional-issuer".to_owned(),
+            transparency: Transparency::TimestampOnly,
+        }
+    }
+
+    fn release_verifier(tag: &str, commit: &str) -> ClaimsVerifier {
+        ClaimsVerifier {
+            signer_reference: "refs/tags/v9.0.0".to_owned(),
+            claims: Some(release_claims(tag, commit)),
+        }
+    }
+
+    /// Assemble a fictional release under `root/output`.
+    fn assemble_fixture_release(
+        root: &Path,
+        tag: &str,
+        commit: &str,
+        signer: &dyn Signer,
+        verifier: &dyn BundleVerifier,
+    ) -> (PathBuf, Result<String, AssurancePackageError>) {
+        let package = root.join("package");
+        let output = root.join("output");
         fs::create_dir_all(package.join("attestations")).expect("package directories");
-        fs::write(package.join("manifest.json"), b"manifest").expect("manifest file");
+        let manifest: PackageManifest = serde_json::from_value(json!({
+            "protocol": "engineering-assurance.package-manifest/v1",
+            "version": 1,
+            "packageId": format!("widget-{tag}"),
+            "evidenceSetDigest": "b".repeat(64),
+            "members": [{
+                "path": "widget.tar.gz", "kind": "software_archive",
+                "byteLength": 6, "digest": digest_hex(tag.as_bytes())
+            }],
+            "manifestPath": "manifest.json",
+            "detachedSignaturePath": "attestations/package-manifest.sigstore.json",
+            "attempt": {
+                "protocol": "engineering-assurance.verification-attempt/v1", "version": 1,
+                "attemptId": "attempt-1", "packageId": format!("widget-{tag}"),
+                "kind": "initial", "predecessor": null, "reason": null,
+                "actor": "producer", "occurredAt": "2026-12-06T00:00:00Z",
+                "predecessorReceipt": null
+            }
+        }))
+        .expect("manifest fixture");
+        let manifest_bytes = serde_json_canonicalizer::to_vec(&manifest).expect("canonical");
+        let manifest_sha256 = digest_hex(&manifest_bytes);
+        let statement = package_statement(&manifest, &manifest_sha256)
+            .canonical_bytes()
+            .expect("manifest statement");
+        fs::write(package.join("manifest.json"), &manifest_bytes).expect("manifest");
         fs::write(
             package.join("attestations/package-manifest.sigstore.json"),
-            b"signature",
+            statement,
         )
         .expect("detached signature");
-        fs::write(package.join("report.md"), b"report").expect("package member");
-        let manifest_sha256 = digest_hex(b"manifest");
+        fs::write(package.join("widget.tar.gz"), tag).expect("package member");
         let receipt = VerificationReceipt {
             protocol: VERIFICATION_RECEIPT_PROTOCOL.to_owned(),
             version: 1,
-            package_id: "package-1".to_owned(),
-            manifest_digest: Sha256Digest::parse(manifest_sha256.clone()).expect("manifest digest"),
+            package_id: manifest.package_id.clone(),
+            manifest_digest: Sha256Digest::parse(manifest_sha256.clone()).expect("digest"),
             historical: None,
             current: VerificationOutcome::Satisfied,
-            checks: Vec::new(),
-            required_check_ids: Vec::new(),
+            checks: vec![check(
+                "package_inventory",
+                VerificationCheckCode::TrustEstablished,
+                CheckState::Satisfied,
+                "fictional check".to_owned(),
+                Vec::new(),
+            )],
+            required_check_ids: vec!["package_inventory".to_owned()],
             verified_at: "2026-12-06T00:00:00Z".to_owned(),
         };
-        let binding = ReleasePackageBinding {
-            protocol: "engineering-assurance.release-package-binding/v1",
-            repository: "example/repository",
-            tag: "v1.2.3",
-            commit: "0123456789abcdef0123456789abcdef01234567",
-            run_id: "41",
-            run_attempt: "2",
-            package_id: "package-1".to_owned(),
-            manifest_sha256: manifest_sha256.clone(),
+        let context = ReleaseContext {
+            protocol: RELEASE_CONTEXT_PROTOCOL.to_owned(),
+            repository: "example/widget".to_owned(),
+            tag: tag.to_owned(),
+            commit: commit.to_owned(),
+            run_id: "41".to_owned(),
+            run_attempt: "2".to_owned(),
+            tooling_tag: "v9.0.0".to_owned(),
+            package_id: manifest.package_id.clone(),
+            manifest_sha256,
+            manifest_signature_sha256: String::new(),
+            receipt_sha256: String::new(),
             archive_sha256: String::new(),
             policy_sha256: "b".repeat(64),
         };
-        assemble_release_package(&package, &output, &receipt, binding)
-            .expect("release package assembly succeeds");
-        for name in [
-            "release-assurance-package.tar.gz",
-            "manifest.json",
-            "package-manifest.sigstore.json",
-            "verification-receipt.json",
-            "release-context.json",
-        ] {
+        let result = assemble_release_package(
+            &package,
+            &output,
+            &receipt,
+            context,
+            &ContextSealing {
+                signer,
+                verifier,
+                signer_policy: &release_signer(),
+                server_url: &server_url(),
+            },
+        );
+        (output, result)
+    }
+
+    fn sealed_release(root: &Path, tag: &str, commit: &str) -> PathBuf {
+        let verifier = release_verifier(tag, commit);
+        let (output, result) = assemble_fixture_release(root, tag, commit, &EchoSigner, &verifier);
+        result.expect("release assembly succeeds");
+        output
+    }
+
+    fn check_release(
+        directory: &Path,
+        signer: &SignerPolicy,
+        expected: &ExpectedRelease,
+        verifier: &ClaimsVerifier,
+    ) -> Result<ReleaseVerifyResult, &'static str> {
+        verify_release_assets(directory, signer, expected, verifier).map_err(|error| error.code())
+    }
+
+    fn check_unchanged(directory: &Path) -> Result<ReleaseVerifyResult, &'static str> {
+        check_release(
+            directory,
+            &release_signer(),
+            &release_expected("v1.0.0", "commit-one"),
+            &release_verifier("v1.0.0", "commit-one"),
+        )
+    }
+
+    #[test]
+    #[trace("FR-070-AC-19", "FR-099-AC-13")]
+    fn release_assembly_signs_a_context_binding_every_asset() {
+        let workspace = tempfile::tempdir().expect("temporary release workspace");
+        let output = sealed_release(workspace.path(), "v1.0.0", "commit-one");
+        for name in RELEASE_ASSETS {
             assert!(output.join(name).is_file(), "missing returned asset {name}");
         }
-        assert_eq!(fs::read(output.join("manifest.json")).unwrap(), b"manifest");
+        let digest = |name: &str| digest_file(&output.join(name), u64::MAX).expect("digest");
+        let context_bytes = fs::read(output.join(CONTEXT_ASSET)).expect("context");
+        let context = decode_release_context(&context_bytes).expect("version 2 context");
+        assert_eq!(context.tooling_tag, "v9.0.0");
+        assert_eq!(context.receipt_sha256, digest(RECEIPT_ASSET));
+        assert_eq!(context.manifest_sha256, digest(MANIFEST_ASSET));
         assert_eq!(
-            fs::read(output.join("package-manifest.sigstore.json")).unwrap(),
-            b"signature"
+            context.manifest_signature_sha256,
+            digest(MANIFEST_SIGNATURE_ASSET)
         );
-        let context: Value =
-            serde_json::from_slice(&fs::read(output.join("release-context.json")).unwrap())
-                .unwrap();
-        assert_eq!(context["package_id"], "package-1");
-        assert_eq!(context["manifest_sha256"], manifest_sha256);
+        assert_eq!(context.archive_sha256, digest(ARCHIVE_ASSET));
+        let signed: Value = serde_json::from_slice(
+            &fs::read(output.join(CONTEXT_SIGNATURE_ASSET)).expect("context signature"),
+        )
+        .expect("fixture bundle is the statement");
+        assert_eq!(signed["subject"][0]["name"], CONTEXT_ASSET);
         assert_eq!(
-            context["archive_sha256"],
-            digest_file(&output.join("release-assurance-package.tar.gz"), u64::MAX).unwrap()
+            signed["subject"][0]["digest"]["sha256"],
+            digest_hex(&context_bytes)
         );
+        assert_eq!(signed["predicateType"], CONTEXT_PREDICATE);
+    }
+
+    #[test]
+    #[trace("FR-099-AC-14")]
+    fn release_check_ignores_other_files_and_refuses_any_changed_asset() {
+        let workspace = tempfile::tempdir().expect("temporary release workspace");
+        let output = sealed_release(&workspace.path().join("one"), "v1.0.0", "commit-one");
+        let other = sealed_release(&workspace.path().join("two"), "v2.0.0", "commit-two");
+        fs::write(output.join("widget-linux"), b"unrelated release binary").expect("extra file");
+        check_unchanged(&output).expect("unchanged assets are accepted");
+
+        for name in RELEASE_ASSETS {
+            let path = output.join(name);
+            let original = fs::read(&path).expect("asset");
+
+            let mut altered = original.clone();
+            altered.push(b' ');
+            fs::write(&path, altered).expect("altered asset");
+            assert!(check_unchanged(&output).is_err(), "altered {name}");
+
+            fs::copy(other.join(name), &path).expect("asset of another release");
+            assert!(check_unchanged(&output).is_err(), "swapped {name}");
+
+            fs::remove_file(&path).expect("remove asset");
+            assert_eq!(
+                check_unchanged(&output).err(),
+                Some("assurance_package_invalid"),
+                "missing {name}"
+            );
+
+            fs::create_dir(&path).expect("directory in the asset's place");
+            assert!(check_unchanged(&output).is_err(), "non-regular {name}");
+            fs::remove_dir(&path).expect("remove directory");
+
+            #[cfg(unix)]
+            {
+                let target = workspace.path().join("link-target");
+                fs::write(&target, &original).expect("link target");
+                std::os::unix::fs::symlink(&target, &path).expect("symlinked asset");
+                assert!(check_unchanged(&output).is_err(), "symlinked {name}");
+                fs::remove_file(&path).expect("remove link");
+            }
+
+            fs::write(&path, original).expect("restore asset");
+        }
+        check_unchanged(&output).expect("restored assets are accepted");
+
+        assert!(
+            check_unchanged(&other).is_err(),
+            "a whole genuine set of another release"
+        );
+    }
+
+    #[test]
+    #[trace("FR-099-AC-14")]
+    fn release_check_refuses_old_forms_other_signers_and_other_claims() {
+        let workspace = tempfile::tempdir().expect("temporary release workspace");
+        let output = sealed_release(workspace.path(), "v1.0.0", "commit-one");
+        let expected = release_expected("v1.0.0", "commit-one");
+        let refused = |signer: &SignerPolicy, verifier: &ClaimsVerifier| {
+            check_release(&output, signer, &expected, verifier).err()
+        };
+        let trusted = release_verifier("v1.0.0", "commit-one");
+
+        let mut other_signer = release_signer();
+        other_signer.references = vec!["refs/tags/v8.0.0".to_owned()];
+        assert!(refused(&other_signer, &trusted).is_some(), "tag not listed");
+        let mut other_repository = release_signer();
+        other_repository.repository = "example/other".to_owned();
+        assert!(refused(&other_repository, &trusted).is_some());
+        let mut other_workflow = release_signer();
+        other_workflow.workflow_path = ".github/workflows/other.yml".to_owned();
+        assert!(refused(&other_workflow, &trusted).is_some());
+        let mut two_references = release_signer();
+        two_references
+            .references
+            .push("refs/tags/v8.0.0".to_owned());
+        assert_eq!(
+            refused(
+                &two_references,
+                &ClaimsVerifier {
+                    signer_reference: "refs/tags/v8.0.0".to_owned(),
+                    claims: trusted.claims.clone(),
+                }
+            ),
+            Some("assurance_package_trust_policy_invalid"),
+            "a listed certificate tag that is not the context's tooling tag"
+        );
+
+        type Change = fn(&mut AuthenticatedRunClaims);
+        let changes: [(&str, Change); 8] = [
+            ("repository", |claims| {
+                claims.workflow.source_repository_uri = Some("elsewhere".to_owned());
+            }),
+            ("source ref", |claims| {
+                claims.workflow.source_repository_ref = Some("refs/heads/main".to_owned());
+            }),
+            ("trigger", |claims| {
+                claims.workflow.build_trigger = Some("workflow_dispatch".to_owned());
+            }),
+            ("build config ref", |claims| {
+                claims.workflow.build_config_uri = claims
+                    .workflow
+                    .build_config_uri
+                    .as_ref()
+                    .map(|uri| uri.replace("refs/tags/v1.0.0", "refs/heads/main"));
+            }),
+            ("build config repository", |claims| {
+                claims.workflow.build_config_uri =
+                    Some("elsewhere/.github/workflows/release.yml@refs/tags/v1.0.0".to_owned());
+            }),
+            ("commit", |claims| {
+                claims.source_repository_digest = Some("commit-two".to_owned());
+            }),
+            ("run", |claims| {
+                claims.run_invocation_uri = Some("another run".to_owned());
+            }),
+            ("absent run", |claims| claims.run_invocation_uri = None),
+        ];
+        for (name, change) in changes {
+            let mut verifier = release_verifier("v1.0.0", "commit-one");
+            change(verifier.claims.as_mut().expect("claims"));
+            assert_eq!(
+                refused(&release_signer(), &verifier),
+                Some("assurance_package_trust_policy_invalid"),
+                "{name}"
+            );
+        }
+        let no_claims = ClaimsVerifier {
+            claims: None,
+            ..release_verifier("v1.0.0", "commit-one")
+        };
+        assert!(refused(&release_signer(), &no_claims).is_some());
+
+        let context = fs::read_to_string(output.join(CONTEXT_ASSET)).expect("context");
+        let version_one = context.replace(
+            RELEASE_CONTEXT_PROTOCOL,
+            "engineering-assurance.release-package-binding/v1",
+        );
+        fs::write(output.join(CONTEXT_ASSET), &version_one).expect("version 1 context");
+        fs::write(
+            output.join(CONTEXT_SIGNATURE_ASSET),
+            context_statement_bytes(&digest_hex(version_one.as_bytes())).expect("statement"),
+        )
+        .expect("signature over the version 1 context");
+        assert_eq!(
+            refused(&release_signer(), &trusted),
+            Some("assurance_package_invalid"),
+            "signed version 1 context"
+        );
+        fs::write(output.join(CONTEXT_ASSET), context).expect("restore context");
+        fs::write(output.join(CONTEXT_SIGNATURE_ASSET), b"").expect("empty signature");
+        assert_eq!(
+            refused(&release_signer(), &trusted),
+            Some("assurance_package_trust_policy_invalid"),
+            "unsigned context"
+        );
+    }
+
+    #[test]
+    #[trace("FR-099-AC-15")]
+    fn release_check_enforces_expectations_and_pins_and_returns_certificate_claims() {
+        let workspace = tempfile::tempdir().expect("temporary release workspace");
+        let output = sealed_release(workspace.path(), "v1.0.0", "commit-one");
+        let verifier = release_verifier("v1.0.0", "commit-one");
+        let pinned = ExpectedRelease {
+            run_id: Some("41".to_owned()),
+            run_attempt: Some("2".to_owned()),
+            repository_id: Some("1001".to_owned()),
+            policy_sha256: Some("b".repeat(64)),
+            ..release_expected("v1.0.0", "commit-one")
+        };
+
+        let result = check_release(&output, &release_signer(), &pinned, &verifier)
+            .expect("matching pins are accepted");
+        let claims = release_claims("v1.0.0", "commit-one");
+        assert_eq!(Some(result.run_invocation_uri), claims.run_invocation_uri);
+        assert_eq!(
+            Some(result.build_config_uri),
+            claims.workflow.build_config_uri
+        );
+        assert_eq!(result.repository_id.as_deref(), Some("1001"));
+        assert_eq!(result.repository_owner_id.as_deref(), Some("2002"));
+
+        type Change = fn(&mut ExpectedRelease);
+        let changes: [(&str, Change); 7] = [
+            ("repository", |e| e.repository = "example/other".to_owned()),
+            ("tag", |e| e.tag = "v2.0.0".to_owned()),
+            ("commit", |e| e.commit = "commit-two".to_owned()),
+            ("run id", |e| e.run_id = Some("40".to_owned())),
+            ("run attempt", |e| e.run_attempt = Some("1".to_owned())),
+            ("repository id", |e| e.repository_id = Some("9".to_owned())),
+            ("policy", |e| e.policy_sha256 = Some("c".repeat(64))),
+        ];
+        for (name, change) in changes {
+            let mut expected = pinned.clone();
+            change(&mut expected);
+            assert!(
+                check_release(&output, &release_signer(), &expected, &verifier).is_err(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-099-AC-16")]
+    fn release_assembly_leaves_no_output_when_signing_or_its_own_check_fails() {
+        let signing = tempfile::tempdir().expect("temporary release workspace");
+        let verifier = release_verifier("v1.0.0", "commit-one");
+        let (output, result) = assemble_fixture_release(
+            signing.path(),
+            "v1.0.0",
+            "commit-one",
+            &RefusingSigner,
+            &verifier,
+        );
+        assert_eq!(
+            result.expect_err("signing fails").code(),
+            "assurance_package_signing_unavailable"
+        );
+        assert!(!output.exists());
+
+        // The certificate does not carry the tooling tag the context names.
+        let checking = tempfile::tempdir().expect("temporary release workspace");
+        let mismatched = ClaimsVerifier {
+            signer_reference: "refs/tags/v8.0.0".to_owned(),
+            ..release_verifier("v1.0.0", "commit-one")
+        };
+        let (output, result) = assemble_fixture_release(
+            checking.path(),
+            "v1.0.0",
+            "commit-one",
+            &EchoSigner,
+            &mismatched,
+        );
+        assert_eq!(
+            result.expect_err("own check fails").code(),
+            "assurance_package_trust_policy_invalid"
+        );
+        assert!(!output.exists());
     }
 
     #[test]
@@ -3059,7 +3798,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-099-AC-4")]
+    #[trace("FR-099-AC-4", "FR-099-AC-16")]
     fn seal_signs_canonical_manifest_and_refuses_replacement() {
         let directory = tempfile::tempdir().expect("temporary package root");
         let content = b"exact released bytes";
@@ -3091,6 +3830,12 @@ mod tests {
             }
         }))
         .expect("fixture manifest");
+        assert_eq!(
+            seal_package_with_signer(directory.path(), &manifest, &RefusingSigner)
+                .err()
+                .map(|error| error.code()),
+            Some("assurance_package_signing_unavailable")
+        );
         let signer = FixtureSigner {
             payload: Mutex::new(Vec::new()),
         };

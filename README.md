@@ -24,6 +24,7 @@ see [the regulated assurance path](docs/regulated-assurance-path.md).
 - [Check pull request reviews against a role policy](docs/how-to-check-reviews-against-a-role-policy.md)
 - [Release](docs/how-to-release.md)
 - [Prepare a release assurance package](docs/how-to-prepare-a-release-assurance-package.md)
+- [Check a released assurance package](docs/how-to-check-a-released-assurance-package.md)
 
 ## Setup
 

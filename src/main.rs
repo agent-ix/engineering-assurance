@@ -282,6 +282,7 @@ fn assurance_package_command() -> Command {
         .subcommand(assurance_package_operation("prepare"))
         .subcommand(assurance_package_operation("seal"))
         .subcommand(assurance_package_operation("verify"))
+        .subcommand(assurance_package_operation("verify-release"))
         .subcommand(
             Command::new("release-seal")
                 .about("Seal, verify, and assemble the protected release package handoff")
@@ -1358,7 +1359,7 @@ fn run_assurance_package(arguments: &ArgMatches) -> ExitCode {
         return emit_error(
             ASSURANCE_PACKAGE_CAPABILITY,
             "assurance_package_request_unreadable",
-            "assurance-package requires prepare, seal, or verify",
+            "assurance-package requires an operation",
         );
     };
     if operation == "release-preflight" {

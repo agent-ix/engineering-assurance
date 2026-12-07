@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:agent-ix:engineering-assurance:assurance-package-release-verify-request:v1",
+  "title": "Engineering Assurance assurance-package release-verify request v1",
+  "description": "The request read by assurance-package verify-release. This schema states shape, protocol and version; the command also checks signatures, certificate claims and asset bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "version", "operation", "release_dir", "trusted_root_path", "signer", "expected"],
+  "properties": {
+    "protocol": {"const": "engineering-assurance.assurance-package-release-verify-request/v1"},
+    "version": {"const": 1},
+    "operation": {"const": "verify_release"},
+    "release_dir": {"type": "string"},
+    "trusted_root_path": {"type": "string"},
+    "signer": {"$ref": "#/definitions/signer"},
+    "expected": {"$ref": "#/definitions/expected"}
+  },
+  "definitions": {
+    "signer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "workflow_path", "references", "issuer", "transparency"],
+      "properties": {
+        "repository": {"type": "string"},
+        "workflow_path": {"type": "string"},
+        "references": {"type": "array", "items": {"type": "string"}},
+        "issuer": {"type": "string"},
+        "transparency": {"enum": ["public_log", "timestamp_only"]}
+      }
+    },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "commit", "server_url"],
+      "properties": {
+        "repository": {"type": "string"},
+        "tag": {"type": "string"},
+        "commit": {"type": "string"},
+        "server_url": {"type": "string"},
+        "run_id": {"type": ["string", "null"]},
+        "run_attempt": {"type": ["string", "null"]},
+        "repository_id": {"type": ["string", "null"]},
+        "policy_sha256": {"type": ["string", "null"]}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["run_id"], "properties": {"run_id": {"type": "string"}}},
+          "then": {"required": ["run_attempt"], "properties": {"run_attempt": {"type": "string"}}}
+        },
+        {
+          "if": {"required": ["run_attempt"], "properties": {"run_attempt": {"type": "string"}}},
+          "then": {"required": ["run_id"], "properties": {"run_id": {"type": "string"}}}
+        }
+      ]
+    }
+  }
+}

@@ -11,9 +11,10 @@ use std::{
 
 use engineering_assurance::{
     assurance_package::request::{
-        ExpectedSoftwareSubject, MemberDeclaration, PreparePayload, PrepareRequest, RequestError,
-        SignedStatement, SignedSubjectKind, SignerPolicy, Transparency, VerifyPayload,
-        VerifyRequest, decode_prepare_request, decode_verify_request,
+        ExpectedRelease, ExpectedSoftwareSubject, MemberDeclaration, PreparePayload,
+        PrepareRequest, ReleaseVerifyRequest, RequestError, SignedStatement, SignedSubjectKind,
+        SignerPolicy, Transparency, VerifyPayload, VerifyRequest, decode_prepare_request,
+        decode_release_verify_request, decode_verify_request,
     },
     release_assurance_contracts::{
         AttemptKind, ContentReference, EVIDENCE_SET_PROTOCOL, EvidenceSetManifest,
@@ -459,4 +460,99 @@ fn documented_request_examples_are_valid_requests() {
         "engineering-assurance.assurance-package-verify-request/v1",
     ))
     .expect("documented verify policy");
+}
+
+fn release_verify_request(root: &Path) -> ReleaseVerifyRequest {
+    ReleaseVerifyRequest::new(
+        root.join("assets"),
+        root.join("trusted-root.json"),
+        signer(
+            "agent-ix/engineering-assurance",
+            ".github/workflows/release-attestation.yml",
+        ),
+        ExpectedRelease {
+            repository: "example/widget".to_owned(),
+            tag: "v1.2.3".to_owned(),
+            commit: "a".repeat(40),
+            server_url: "https://git.example.test".to_owned(),
+            run_id: Some("41".to_owned()),
+            run_attempt: Some("1".to_owned()),
+            repository_id: Some("1001".to_owned()),
+            policy_sha256: Some("b".repeat(64)),
+        },
+    )
+}
+
+#[test]
+#[trace("FR-099-AC-15")]
+fn release_verify_request_type_decoder_and_schema_agree() {
+    let request = release_verify_request(Path::new("/fictional"));
+    let encoded = serde_json::to_vec(&request).expect("encode");
+    let value: Value = serde_json::from_slice(&encoded).expect("JSON");
+    let schema = validator("assurance-package-release-verify-request-v1.schema.json");
+
+    assert_eq!(decode_release_verify_request(&encoded), Ok(request.clone()));
+    assert!(schema.is_valid(&value));
+    for (name, changed) in refused_variants(&value) {
+        let bytes = serde_json::to_vec(&changed).expect("encode variant");
+        assert!(
+            decode_release_verify_request(&bytes).is_err(),
+            "decoder: {name}"
+        );
+        assert!(!schema.is_valid(&changed), "schema: {name}");
+    }
+    for unpaired in ["run_id", "run_attempt"] {
+        let mut changed = value.clone();
+        changed["expected"][unpaired] = Value::Null;
+        let bytes = serde_json::to_vec(&changed).expect("encode variant");
+        assert_eq!(
+            decode_release_verify_request(&bytes),
+            Err(RequestError::Malformed),
+            "without {unpaired}"
+        );
+        assert!(!schema.is_valid(&changed), "schema without {unpaired}");
+    }
+    let mut unpinned = request;
+    unpinned.expected.run_id = None;
+    unpinned.expected.run_attempt = None;
+    unpinned.expected.repository_id = None;
+    unpinned.expected.policy_sha256 = None;
+    let bytes = serde_json::to_vec(&unpinned).expect("encode");
+    assert_eq!(decode_release_verify_request(&bytes), Ok(unpinned.clone()));
+    assert!(schema.is_valid(&serde_json::to_value(&unpinned).expect("encode")));
+}
+
+#[test]
+#[trace("FR-099-AC-15")]
+fn command_reads_a_release_verify_request_built_from_the_public_type() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    fs::write(root.join("trusted-root.json"), b"{}").expect("trust root");
+    let request = release_verify_request(&root);
+    let path = root.join("verify-release.json");
+    fs::write(&path, serde_json::to_vec(&request).expect("encode")).expect("request");
+
+    // Reaching the trust root means the request itself was accepted.
+    assert_eq!(
+        error_code(&run("verify-release", &path)),
+        "assurance_package_trust_policy_invalid"
+    );
+
+    let mut unpaired = request;
+    unpaired.expected.run_attempt = None;
+    fs::write(&path, serde_json::to_vec(&unpaired).expect("encode")).expect("request");
+    assert_eq!(
+        error_code(&run("verify-release", &path)),
+        "assurance_package_request_invalid"
+    );
+}
+
+#[test]
+#[trace("FR-099-AC-17")]
+fn documented_release_check_example_is_a_valid_request() {
+    let document = include_str!("../docs/how-to-check-a-released-assurance-package.md");
+    let (_, rest) = document.split_once("```json\n").expect("example block");
+    let (example, _) = rest.split_once("\n```").expect("closed code block");
+
+    decode_release_verify_request(example.as_bytes()).expect("documented request");
 }

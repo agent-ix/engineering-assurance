@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! The prepare and verify requests read by `assurance-package` (FR-099).
+//! The requests a producer or consumer writes for `assurance-package` (FR-099).
 //!
 //! A release producer writes a [`PrepareRequest`]. A repository writes a
 //! [`VerifyRequest`] to state what it expects of a sealed package, including as
@@ -13,6 +13,7 @@
 //! envelope, [`VerifyPayload`] and [`SignerPolicy`] use `snake_case`.
 //! [`PreparePayload`], [`MemberDeclaration`], [`SignedStatement`],
 //! [`ExpectedSoftwareSubject`] and [`VerificationAttempt`] use `camelCase`.
+//! A [`ReleaseVerifyRequest`] is `snake_case` throughout.
 
 use std::path::PathBuf;
 
@@ -28,7 +29,10 @@ pub const PREPARE_REQUEST_PROTOCOL: &str =
 /// Verify-request protocol discriminator.
 pub const VERIFY_REQUEST_PROTOCOL: &str =
     "engineering-assurance.assurance-package-verify-request/v1";
-/// Schema version of both requests.
+/// Release-verify-request protocol discriminator.
+pub const RELEASE_VERIFY_REQUEST_PROTOCOL: &str =
+    "engineering-assurance.assurance-package-release-verify-request/v1";
+/// Schema version of every request.
 pub const REQUEST_VERSION: u32 = 1;
 /// Maximum encoded size of one request.
 pub const MAX_REQUEST_BYTES: u64 = 1_048_576;
@@ -124,6 +128,82 @@ impl VerifyRequest {
             verify,
         }
     }
+}
+
+/// The `operation` value of a [`ReleaseVerifyRequest`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseVerifyOperation {
+    /// Check the published assets of one release.
+    VerifyRelease,
+}
+
+/// Request read by `assurance-package verify-release`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseVerifyRequest {
+    /// Must equal [`RELEASE_VERIFY_REQUEST_PROTOCOL`].
+    pub protocol: String,
+    /// Must equal [`REQUEST_VERSION`].
+    pub version: u32,
+    /// Always `verify_release`.
+    pub operation: ReleaseVerifyOperation,
+    /// Absolute directory holding the downloaded release assets.
+    pub release_dir: PathBuf,
+    /// Sigstore trusted-root file.
+    pub trusted_root_path: PathBuf,
+    /// Identity that must have signed the manifest and the release context.
+    pub signer: SignerPolicy,
+    /// What the consumer independently expects of the release.
+    pub expected: ExpectedRelease,
+}
+
+impl ReleaseVerifyRequest {
+    /// A request carrying the current protocol and version.
+    #[must_use]
+    #[implements("FR-099-AC-15")]
+    pub fn new(
+        release_dir: PathBuf,
+        trusted_root_path: PathBuf,
+        signer: SignerPolicy,
+        expected: ExpectedRelease,
+    ) -> Self {
+        Self {
+            protocol: RELEASE_VERIFY_REQUEST_PROTOCOL.to_owned(),
+            version: REQUEST_VERSION,
+            operation: ReleaseVerifyOperation::VerifyRelease,
+            release_dir,
+            trusted_root_path,
+            signer,
+            expected,
+        }
+    }
+}
+
+/// The release a consumer means to check, from a source other than the assets.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpectedRelease {
+    /// Releasing repository as `owner/name`.
+    pub repository: String,
+    /// Release tag.
+    pub tag: String,
+    /// Commit the tag releases.
+    pub commit: String,
+    /// HTTPS origin of the server that ran the release.
+    pub server_url: String,
+    /// Pin on the release workflow run, together with `run_attempt`.
+    #[serde(default)]
+    pub run_id: Option<String>,
+    /// Pin on the run attempt, together with `run_id`.
+    #[serde(default)]
+    pub run_attempt: Option<String>,
+    /// Pin on the server's numeric repository identifier.
+    #[serde(default)]
+    pub repository_id: Option<String>,
+    /// Pin on the SHA-256 of the protected verify policy.
+    #[serde(default)]
+    pub policy_sha256: Option<String>,
 }
 
 /// The `prepare` object of a [`PrepareRequest`].
@@ -290,6 +370,26 @@ pub fn decode_prepare_request(bytes: &[u8]) -> Result<PrepareRequest, RequestErr
 pub fn decode_verify_request(bytes: &[u8]) -> Result<VerifyRequest, RequestError> {
     let request: VerifyRequest = decode(bytes)?;
     require_version(&request.protocol, VERIFY_REQUEST_PROTOCOL, request.version)?;
+    Ok(request)
+}
+
+/// Decodes a release-verify request of the declared protocol and version.
+///
+/// # Errors
+///
+/// Returns the [`RequestError`] that names why the bytes were refused. A run
+/// id without a run attempt, or the reverse, is [`RequestError::Malformed`].
+#[implements("FR-099-AC-15")]
+pub fn decode_release_verify_request(bytes: &[u8]) -> Result<ReleaseVerifyRequest, RequestError> {
+    let request: ReleaseVerifyRequest = decode(bytes)?;
+    require_version(
+        &request.protocol,
+        RELEASE_VERIFY_REQUEST_PROTOCOL,
+        request.version,
+    )?;
+    if request.expected.run_id.is_some() != request.expected.run_attempt.is_some() {
+        return Err(RequestError::Malformed);
+    }
     Ok(request)
 }
 

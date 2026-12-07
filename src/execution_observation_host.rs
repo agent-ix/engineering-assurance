@@ -391,6 +391,7 @@ mod tests {
             },
             source_repository_digest: Some("a".repeat(40)),
             run_invocation_uri: Some(url(&format!("{REPOSITORY}/actions/runs/41/attempts/2"))),
+            ..AuthenticatedRunClaims::default()
         }
     }
 
