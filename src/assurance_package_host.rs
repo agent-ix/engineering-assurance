@@ -25,9 +25,9 @@ use engineering_assurance::{
         },
         request::{
             ExpectedRelease, ExpectedSoftwareSubject, MAX_REQUEST_BYTES, PreparePayload,
-            SignedStatement, SignedSubjectKind, SignerPolicy, Transparency, VerifyPayload,
-            VerifyRequest, decode_prepare_request, decode_release_verify_request,
-            decode_verify_request,
+            SignedStatement, SignedSubjectKind, SignerPolicy, StatementSubject, Transparency,
+            VerifyPayload, VerifyRequest, VerifyStatement, decode_prepare_request,
+            decode_release_verify_request, decode_verify_request,
         },
     },
     attestation_signing::{
@@ -266,7 +266,7 @@ pub(crate) struct ReleaseHandoffRequest<'a> {
 /// Seal, verify, and assemble an optional release package in the protected
 /// workflow. The policy file is the protected-base request copied by the
 /// caller's verification job; package identity is derived from workflow inputs.
-#[implements("FR-070-AC-19", "FR-099-AC-13", "FR-099-AC-16")]
+#[implements("FR-070-AC-19", "FR-099-AC-13", "FR-099-AC-16", "FR-099-AC-21")]
 pub(crate) fn seal_release_handoff(
     input: &ReleaseHandoffRequest<'_>,
 ) -> Result<String, AssurancePackageError> {
@@ -314,6 +314,8 @@ pub(crate) fn seal_release_handoff(
             .any(|reference| reference == &format!("refs/tags/{tooling_tag}"))
         || verify.expected_subjects.is_empty()
         || verify.signed_statements.is_empty()
+        || resolve_statement_subjects(&verify.signed_statements, &verify.expected_subjects)
+            .is_none()
     {
         return Err(AssurancePackageError::TrustPolicy);
     }
@@ -353,38 +355,13 @@ pub(crate) fn seal_release_handoff(
         .as_str()
         .clone_into(&mut verify.expected_evidence_set_sha256);
     verify.trusted_root_path = trusted_root_path;
-    for expected in &mut verify.expected_subjects {
-        let archive = prepared
-            .manifest
-            .members
-            .iter()
-            .find(|member| {
-                member.kind == PackageMemberKind::SoftwareArchive
-                    && Path::new(&member.path)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        == Some(expected.artifact_name.as_str())
-            })
-            .ok_or(AssurancePackageError::ExpectedIdentity)?;
-        let release_subject = subjects
-            .iter()
-            .find(|subject| {
-                Path::new(&subject.name)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    == Some(expected.artifact_name.as_str())
-            })
-            .ok_or(AssurancePackageError::ExpectedIdentity)?;
-        expected.source_revision = Some(release_commit.to_owned());
-        expected.digest.clone_from(&release_subject.digest.sha256);
-        if archive.digest.as_str() != expected.digest {
-            return Err(AssurancePackageError::ExpectedIdentity);
-        }
-    }
-    for statement in &mut verify.signed_statements {
-        statement.expected_source_revision = Some(release_commit.to_owned());
-        statement.expected_run_invocation_uri = Some(invocation_uri.clone());
-    }
+    fill_release_values(
+        &mut verify,
+        &prepared.manifest,
+        &subjects,
+        release_commit,
+        &invocation_uri,
+    )?;
     // The release check accepts only a certificate at the tag of the tooling
     // that is writing the context.
     let context_signer = SignerPolicy {
@@ -435,6 +412,52 @@ pub(crate) fn seal_release_handoff(
     )
 }
 
+/// Replace the policy's per-release values. Each software subject's digest comes
+/// from the subjects the verify job computed from the release artifact bytes,
+/// so a statement bound to that subject cannot take its digest from the
+/// producer handoff.
+#[implements("FR-070-AC-19", "FR-099-AC-20")]
+fn fill_release_values(
+    verify: &mut VerifyPayload,
+    manifest: &PackageManifest,
+    subjects: &[ArtifactSubject],
+    release_commit: &str,
+    invocation_uri: &str,
+) -> Result<(), AssurancePackageError> {
+    for expected in &mut verify.expected_subjects {
+        let archive = manifest
+            .members
+            .iter()
+            .find(|member| {
+                member.kind == PackageMemberKind::SoftwareArchive
+                    && Path::new(&member.path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        == Some(expected.artifact_name.as_str())
+            })
+            .ok_or(AssurancePackageError::ExpectedIdentity)?;
+        let release_subject = subjects
+            .iter()
+            .find(|subject| {
+                Path::new(&subject.name)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    == Some(expected.artifact_name.as_str())
+            })
+            .ok_or(AssurancePackageError::ExpectedIdentity)?;
+        expected.source_revision = Some(release_commit.to_owned());
+        expected.digest.clone_from(&release_subject.digest.sha256);
+        if archive.digest.as_str() != expected.digest {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+    }
+    for statement in &mut verify.signed_statements {
+        statement.expected_source_revision = Some(release_commit.to_owned());
+        statement.expected_run_invocation_uri = Some(invocation_uri.to_owned());
+    }
+    Ok(())
+}
+
 #[implements("FR-070-AC-19")]
 fn release_invocation_uri(
     server_url: &str,
@@ -472,7 +495,7 @@ fn release_invocation_uri(
 
 /// Validate an optional producer handoff against policy and trust data read
 /// from the protected-base checkout, then copy those protected inputs forward.
-#[implements("FR-070-AC-19")]
+#[implements("FR-070-AC-19", "FR-099-AC-21")]
 pub(crate) fn preflight_release_handoff(
     artifact_name: &str,
     handoff_dir: &Path,
@@ -540,6 +563,8 @@ pub(crate) fn preflight_release_handoff(
                 .count()
         || verify.expected_subjects.is_empty()
         || verify.signed_statements.is_empty()
+        || resolve_statement_subjects(&verify.signed_statements, &verify.expected_subjects)
+            .is_none()
     {
         return Err(AssurancePackageError::TrustPolicy);
     }
@@ -1245,10 +1270,15 @@ fn verify_prepare_statement_population(
             })
         })
         .collect::<Result<Vec<_>, AssurancePackageError>>()?;
+    let statements: Vec<_> = request
+        .signed_statements
+        .iter()
+        .map(ProducerStatement::from)
+        .collect();
     let producer_check = verify_producer_statements(
         root,
         &signed_members,
-        &request.signed_statements,
+        &statements,
         &request.required_statement_ids,
         verifier,
     )?;
@@ -1508,7 +1538,7 @@ fn classify_producer_statements(
             } else {
                 VerificationCheckCode::PackageIntegrityFailure
             },
-            "One or more original producer statements failed signature or subject verification."
+            "One or more original producer statements failed signature, predicate-type, subject or run-claim verification."
                 .to_owned(),
         )
     } else if flags.untrusted {
@@ -1543,11 +1573,124 @@ fn classify_producer_statements(
     }
 }
 
+/// One producer statement with the subjects it must name already resolved.
+struct ProducerStatement<'a> {
+    id: &'a str,
+    payload_path: &'a str,
+    bundle_path: &'a str,
+    /// Required `predicateType`; a prepare request does not declare one.
+    predicate_type: Option<&'a str>,
+    subject_kind: SignedSubjectKind,
+    /// The first digest the statement must name.
+    subject: &'a str,
+    /// Every further digest it must also name.
+    other_subjects: Vec<&'a str>,
+    expected_source_revision: Option<&'a str>,
+    expected_run_invocation_uri: Option<&'a str>,
+    signer: &'a SignerPolicy,
+}
+
+impl<'a> From<&'a SignedStatement> for ProducerStatement<'a> {
+    fn from(statement: &'a SignedStatement) -> Self {
+        Self {
+            id: &statement.id,
+            payload_path: &statement.payload_path,
+            bundle_path: &statement.bundle_path,
+            predicate_type: None,
+            subject_kind: statement.subject_kind,
+            subject: &statement.expected_subject,
+            other_subjects: Vec::new(),
+            expected_source_revision: statement.expected_source_revision.as_deref(),
+            expected_run_invocation_uri: statement.expected_run_invocation_uri.as_deref(),
+            signer: &statement.signer,
+        }
+    }
+}
+
+/// Turn each verify statement's subject form into the digests it must name.
+/// `None` when a predicate type or fixed value is empty, a binding list is empty
+/// or repeats an id, or a bound id does not select exactly one software subject
+/// with an artifact name of its own.
+#[implements("FR-099-AC-20", "FR-099-AC-21")]
+fn resolve_statement_subjects<'a>(
+    statements: &'a [VerifyStatement],
+    expected: &'a [ExpectedSoftwareSubject],
+) -> Option<Vec<ProducerStatement<'a>>> {
+    let only = |matches: &dyn Fn(&ExpectedSoftwareSubject) -> bool| {
+        let mut found = expected.iter().filter(|subject| matches(subject));
+        found.next().filter(|_| found.next().is_none())
+    };
+    statements
+        .iter()
+        .map(|statement| {
+            let (subject_kind, digests) = match &statement.subject {
+                StatementSubject::Fixed(fixed) if fixed.value.trim().is_empty() => return None,
+                StatementSubject::Fixed(fixed) => (fixed.kind, vec![fixed.value.as_str()]),
+                StatementSubject::SoftwareSubjects(ids) => {
+                    if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+                        return None;
+                    }
+                    let digests = ids
+                        .iter()
+                        .map(|id| {
+                            let subject = only(&|subject| subject.subject_id == *id)?;
+                            only(&|other| other.artifact_name == subject.artifact_name)?;
+                            Some(subject.digest.as_str())
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    (SignedSubjectKind::Sha256, digests)
+                }
+            };
+            if statement.predicate_type.trim().is_empty() {
+                return None;
+            }
+            let (first, others) = digests.split_first()?;
+            Some(ProducerStatement {
+                id: &statement.id,
+                payload_path: &statement.payload_path,
+                bundle_path: &statement.bundle_path,
+                predicate_type: Some(&statement.predicate_type),
+                subject_kind,
+                subject: first,
+                other_subjects: others.to_vec(),
+                expected_source_revision: statement.expected_source_revision.as_deref(),
+                expected_run_invocation_uri: statement.expected_run_invocation_uri.as_deref(),
+                signer: &statement.signer,
+            })
+        })
+        .collect()
+}
+
+/// The statement names the declared predicate type and every further subject.
+/// Call only after the signature over these bytes and the first subject verify.
+#[implements("FR-099-AC-20")]
+fn statement_covers(payload: &[u8], expected: &ProducerStatement<'_>) -> bool {
+    let Ok(statement) = serde_json::from_slice::<StatementV1>(payload) else {
+        return false;
+    };
+    let digest_name = match expected.subject_kind {
+        SignedSubjectKind::Commit => "gitCommit",
+        SignedSubjectKind::Tree => "gitTree",
+        SignedSubjectKind::Sha256 => "sha256",
+    };
+    expected
+        .predicate_type
+        .is_none_or(|predicate| statement.predicate_type == predicate)
+        && expected.other_subjects.iter().all(|wanted| {
+            statement.subject.iter().any(|candidate| {
+                candidate
+                    .digest
+                    .get(digest_name)
+                    .is_some_and(|actual| actual == wanted)
+            })
+        })
+}
+
 #[implements("FR-099-AC-2", "FR-099-AC-5")]
 fn verify_producer_statements(
     root: &Path,
     members: &[PackageMember],
-    statements: &[SignedStatement],
+    statements: &[ProducerStatement<'_>],
     required_ids: &[String],
     verifier: &dyn BundleVerifier,
 ) -> Result<ProducerAttestationCheck, AssurancePackageError> {
@@ -1571,10 +1714,10 @@ fn verify_producer_statements(
     let mut checked_paths = Vec::new();
     for statement in statements {
         if statement.id.trim().is_empty()
-            || !ids.insert(statement.id.as_str())
-            || !paths.insert(statement.payload_path.as_str())
-            || !paths.insert(statement.bundle_path.as_str())
-            || statement.expected_subject.trim().is_empty()
+            || !ids.insert(statement.id)
+            || !paths.insert(statement.payload_path)
+            || !paths.insert(statement.bundle_path)
+            || statement.subject.trim().is_empty()
         {
             return Err(AssurancePackageError::Request);
         }
@@ -1583,8 +1726,8 @@ fn verify_producer_statements(
         flags.invalid |= statement_flags.invalid;
         flags.wrong_subject |= statement_flags.wrong_subject;
         flags.unavailable |= statement_flags.unavailable;
-        checked_paths.push(statement.payload_path.clone());
-        checked_paths.push(statement.bundle_path.clone());
+        checked_paths.push(statement.payload_path.to_owned());
+        checked_paths.push(statement.bundle_path.to_owned());
     }
     let required_set: BTreeSet<_> = required_ids.iter().map(String::as_str).collect();
     let population_complete = required_set.len() == required_ids.len() && required_set == ids;
@@ -1602,12 +1745,12 @@ fn verify_producer_statements(
 fn verify_one_producer_statement(
     root: &Path,
     members: &[PackageMember],
-    statement: &SignedStatement,
+    statement: &ProducerStatement<'_>,
     verifier: &dyn BundleVerifier,
 ) -> Result<ProducerVerificationFlags, AssurancePackageError> {
-    for path in [&statement.payload_path, &statement.bundle_path] {
+    for path in [statement.payload_path, statement.bundle_path] {
         if !members.iter().any(|member| {
-            member.path == *path
+            member.path == path
                 && matches!(
                     member.kind,
                     PackageMemberKind::Attestation
@@ -1618,14 +1761,14 @@ fn verify_one_producer_statement(
             return Err(AssurancePackageError::Package);
         }
     }
-    let payload_path = safe_package_path(root, &statement.payload_path)?;
-    let bundle_path = safe_package_path(root, &statement.bundle_path)?;
+    let payload_path = safe_package_path(root, statement.payload_path)?;
+    let bundle_path = safe_package_path(root, statement.bundle_path)?;
     let payload = read_bounded(&payload_path, MAX_REPORT_BYTES)
         .map_err(|_| AssurancePackageError::Package)?;
     let bundle = read_bounded(&bundle_path, MAX_PACKAGE_SIGNATURE_BYTES)
         .map_err(|_| AssurancePackageError::Package)?;
     let bundle = std::str::from_utf8(&bundle).map_err(|_| AssurancePackageError::Package)?;
-    let policy = workflow_policy(&statement.signer)?;
+    let policy = workflow_policy(statement.signer)?;
     let kind = match statement.subject_kind {
         SignedSubjectKind::Commit => SubjectKind::Commit,
         SignedSubjectKind::Tree => SubjectKind::Tree,
@@ -1638,29 +1781,25 @@ fn verify_one_producer_statement(
         &policy,
         ExpectedSubject {
             kind,
-            value: &statement.expected_subject,
+            value: statement.subject,
         },
     );
     let mut flags = ProducerVerificationFlags::default();
     match verification {
         Ok(_) => {
+            flags.wrong_subject = !statement_covers(&payload, statement);
             if statement.expected_source_revision.is_some()
                 || statement.expected_run_invocation_uri.is_some()
             {
                 match verifier.verify_with_run_claims(&payload, bundle, &policy) {
                     Ok(Some(claims)) => {
-                        if statement
-                            .expected_source_revision
-                            .as_deref()
+                        if statement.expected_source_revision.is_some_and(|expected| {
+                            claims.source_repository_digest.as_deref() != Some(expected)
+                        }) || statement
+                            .expected_run_invocation_uri
                             .is_some_and(|expected| {
-                                claims.source_repository_digest.as_deref() != Some(expected)
+                                claims.run_invocation_uri.as_deref() != Some(expected)
                             })
-                            || statement
-                                .expected_run_invocation_uri
-                                .as_deref()
-                                .is_some_and(|expected| {
-                                    claims.run_invocation_uri.as_deref() != Some(expected)
-                                })
                         {
                             flags.wrong_subject = true;
                         }
@@ -1784,13 +1923,27 @@ fn seal_package_with_signer(
     })
 }
 
-#[implements("FR-099-AC-5", "FR-099-AC-6")]
+#[implements("FR-099-AC-5", "FR-099-AC-6", "FR-099-AC-21", "FR-099-AC-22")]
 fn verify_package(
     root: &Path,
     request: &VerifyPayload,
 ) -> Result<(VerificationReceipt, u8), AssurancePackageError> {
+    // A binding is only as good as its run pins: without them an older
+    // attestation of the same bytes would pass.
+    if request.signed_statements.iter().any(|statement| {
+        matches!(statement.subject, StatementSubject::SoftwareSubjects(_))
+            && (statement.expected_source_revision.is_none()
+                || statement.expected_run_invocation_uri.is_none())
+    }) {
+        return Err(AssurancePackageError::Request);
+    }
+    let statements =
+        resolve_statement_subjects(&request.signed_statements, &request.expected_subjects)
+            .ok_or(AssurancePackageError::Request)?;
+    // This also matches each caller-supplied software subject, whose digest a
+    // bound statement takes, to the evidence set and the archive bytes.
     let data = load_verification_data(root, request)?;
-    let trust = verify_package_trust(root, request, &data.manifest)?;
+    let trust = verify_package_trust(root, request, &statements, &data.manifest)?;
     let checks = assemble_verification_checks(&data, &trust, &request.evidence_set_path);
     let required_check_ids = vec![
         "package_inventory".to_owned(),
@@ -1976,6 +2129,7 @@ fn package_signature_check(
 fn verify_package_trust(
     root: &Path,
     request: &VerifyPayload,
+    statements: &[ProducerStatement<'_>],
     manifest: &PackageManifest,
 ) -> Result<PackageTrustChecks, AssurancePackageError> {
     let trust_root_bytes = read_bounded(&request.trusted_root_path, MAX_TRUST_ROOT_BYTES)
@@ -1990,7 +2144,7 @@ fn verify_package_trust(
     let producer_attestations = verify_producer_statements(
         root,
         &manifest.members,
-        &request.signed_statements,
+        statements,
         &request.required_statement_ids,
         &verifier,
     )?;
@@ -3528,7 +3682,7 @@ mod tests {
         let root = tempfile::tempdir().expect("temporary package root");
         let valid = serde_json::to_vec(&json!({
             "protocol": VERIFY_REQUEST_PROTOCOL,
-            "version": 1,
+            "version": 2,
             "operation": "verify",
             "package_root": root.path(),
             "verify": {
@@ -4048,7 +4202,7 @@ mod tests {
         let checked = verify_producer_statements(
             directory.path(),
             &members,
-            std::slice::from_ref(&request),
+            &[ProducerStatement::from(&request)],
             &["release-provenance".to_owned()],
             &AcceptingVerifier,
         )
@@ -4058,7 +4212,7 @@ mod tests {
         let omitted = verify_producer_statements(
             directory.path(),
             &members,
-            std::slice::from_ref(&request),
+            &[ProducerStatement::from(&request)],
             &["release-provenance".to_owned(), "test-result".to_owned()],
             &AcceptingVerifier,
         )
@@ -4072,11 +4226,391 @@ mod tests {
         let mismatch = verify_producer_statements(
             directory.path(),
             &members,
-            std::slice::from_ref(&wrong_subject),
+            &[ProducerStatement::from(&wrong_subject)],
             &["release-provenance".to_owned()],
             &AcceptingVerifier,
         )
         .expect("subject mismatch result");
         assert_eq!(mismatch.state, CheckState::Invalid);
+    }
+
+    /// Accepts every signature and reports the run its certificate claims.
+    struct ClaimingVerifier {
+        revision: String,
+        invocation_uri: String,
+    }
+
+    impl BundleVerifier for ClaimingVerifier {
+        fn verify(
+            &self,
+            _payload: &[u8],
+            _bundle_json: &str,
+            _policy: &WorkflowIdentityPolicy,
+        ) -> Result<(), VerificationFailure> {
+            Ok(())
+        }
+
+        fn verify_with_run_claims(
+            &self,
+            _payload: &[u8],
+            _bundle_json: &str,
+            _policy: &WorkflowIdentityPolicy,
+        ) -> Result<Option<AuthenticatedRunClaims>, VerificationFailure> {
+            Ok(Some(AuthenticatedRunClaims {
+                source_repository_digest: Some(self.revision.clone()),
+                run_invocation_uri: Some(self.invocation_uri.clone()),
+                ..AuthenticatedRunClaims::default()
+            }))
+        }
+    }
+
+    const PROVENANCE: &str = "https://slsa.dev/provenance/v1";
+    const RUN_URI: &str = "https://git.example.test/example/widget/actions/runs/41/attempts/2";
+
+    fn software_subject(id: &str, artifact_name: &str) -> ExpectedSoftwareSubject {
+        ExpectedSoftwareSubject {
+            subject_id: id.to_owned(),
+            name: "widget".to_owned(),
+            version: "1.2.3".to_owned(),
+            source_revision: None,
+            artifact_name: artifact_name.to_owned(),
+            digest: String::new(),
+        }
+    }
+
+    fn bound_statement(ids: &[&str]) -> VerifyStatement {
+        VerifyStatement {
+            id: "build".to_owned(),
+            payload_path: "statement.json".to_owned(),
+            bundle_path: "bundle.json".to_owned(),
+            predicate_type: PROVENANCE.to_owned(),
+            subject: StatementSubject::SoftwareSubjects(
+                ids.iter().map(|id| (*id).to_owned()).collect(),
+            ),
+            expected_source_revision: None,
+            expected_run_invocation_uri: None,
+            signer: SignerPolicy {
+                repository: "example/widget".to_owned(),
+                workflow_path: ".github/workflows/build.yml".to_owned(),
+                references: vec!["refs/tags/v1.2.3".to_owned()],
+                issuer: "https://token.actions.githubusercontent.com".to_owned(),
+                transparency: Transparency::PublicLog,
+            },
+        }
+    }
+
+    /// A policy as committed: it names the subjects and holds no digest.
+    fn bound_policy() -> VerifyPayload {
+        VerifyPayload {
+            expected_package_id: String::new(),
+            expected_manifest_sha256: String::new(),
+            expected_evidence_set_sha256: String::new(),
+            evidence_set_path: "evidence/set.json".to_owned(),
+            trusted_root_path: PathBuf::from("trusted-root.json"),
+            signer: SignerPolicy {
+                repository: RELEASE_SIGNER_REPOSITORY.to_owned(),
+                workflow_path: RELEASE_SIGNER_WORKFLOW.to_owned(),
+                references: vec!["refs/tags/v1.2.3".to_owned()],
+                issuer: "https://token.actions.githubusercontent.com".to_owned(),
+                transparency: Transparency::TimestampOnly,
+            },
+            expected_subjects: vec![
+                software_subject("linux", "widget-linux.tar.gz"),
+                software_subject("macos", "widget-macos.tar.gz"),
+            ],
+            signed_statements: vec![bound_statement(&["linux", "macos"])],
+            required_statement_ids: vec!["build".to_owned()],
+        }
+    }
+
+    fn handoff_manifest(archives: &[(&str, &str)]) -> PackageManifest {
+        serde_json::from_value(json!({
+            "protocol": "engineering-assurance.package-manifest/v1", "version": 1,
+            "packageId": "widget-1", "evidenceSetDigest": "b".repeat(64),
+            "members": archives.iter().map(|(path, digest)| json!({
+                "path": path, "kind": "software_archive", "byteLength": 1, "digest": digest
+            })).collect::<Vec<_>>(),
+            "manifestPath": "manifest.json",
+            "detachedSignaturePath": "attestations/package-manifest.sigstore.json",
+            "attempt": {
+                "protocol": "engineering-assurance.verification-attempt/v1", "version": 1,
+                "attemptId": "attempt-1", "packageId": "widget-1", "kind": "initial",
+                "predecessor": null, "reason": null, "actor": "producer",
+                "occurredAt": "2026-12-06T00:00:00Z", "predecessorReceipt": null
+            }
+        }))
+        .expect("manifest")
+    }
+
+    /// Check one producer statement naming `digests` against resolved statements.
+    fn check_statement(
+        statements: &[ProducerStatement<'_>],
+        predicate_type: &str,
+        digests: &[&str],
+        verifier: &dyn BundleVerifier,
+    ) -> CheckState {
+        let directory = tempfile::tempdir().expect("package root");
+        let payload = serde_json::to_vec(&json!({
+            "_type": engineering_assurance::attestation_signing::STATEMENT_V1_TYPE,
+            "subject": digests.iter().map(|digest| json!({
+                "name": "unrelated-name", "digest": {"sha256": digest}
+            })).collect::<Vec<_>>(),
+            "predicateType": predicate_type,
+            "predicate": {}
+        }))
+        .expect("statement JSON");
+        fs::write(directory.path().join("statement.json"), &payload).expect("statement");
+        fs::write(directory.path().join("bundle.json"), b"bundle").expect("bundle");
+        let member = |path: &str, kind, bytes: &[u8]| PackageMember {
+            path: path.to_owned(),
+            kind,
+            byte_length: bytes.len() as u64,
+            digest: Sha256Digest::parse(digest_hex(bytes)).expect("digest"),
+        };
+        let members = [
+            member("statement.json", PackageMemberKind::Attestation, &payload),
+            member("bundle.json", PackageMemberKind::OriginalBundle, b"bundle"),
+        ];
+        verify_producer_statements(
+            directory.path(),
+            &members,
+            statements,
+            &["build".to_owned()],
+            verifier,
+        )
+        .expect("statement check")
+        .state
+    }
+
+    #[test]
+    #[trace("FR-099-AC-20")]
+    fn a_binding_written_before_the_build_takes_the_computed_release_digests() {
+        let mut policy = bound_policy();
+
+        // The artifacts come into being after the policy: their bytes carry a
+        // value that did not exist when it was written.
+        let release = tempfile::tempdir().expect("release artifacts");
+        let built = format!("{:?}", std::time::SystemTime::now());
+        for name in [
+            "widget-linux.tar.gz",
+            "widget-macos.tar.gz",
+            "checksums.txt",
+        ] {
+            fs::write(release.path().join(name), format!("{name} {built}")).expect("artifact");
+        }
+        let listing = tempfile::tempdir().expect("subject list");
+        let listing = listing.path().join("subjects.json");
+        crate::release_input_host::artifact_subjects(
+            &serde_json::to_vec(&json!({
+                "protocol": "engineering-assurance.artifact-subjects-request/v1",
+                "directory": release.path(), "output_path": listing
+            }))
+            .expect("request"),
+        )
+        .expect("computed subjects");
+        let subjects: Vec<ArtifactSubject> = read_typed(&listing).expect("subjects");
+        let digest =
+            |name: &str| digest_hex(&fs::read(release.path().join(name)).expect("artifact bytes"));
+        let (linux, macos, extra) = (
+            digest("widget-linux.tar.gz"),
+            digest("widget-macos.tar.gz"),
+            digest("checksums.txt"),
+        );
+
+        // A producer handoff that declares another digest is refused.
+        let declared = "d".repeat(64);
+        assert!(
+            fill_release_values(
+                &mut policy.clone(),
+                &handoff_manifest(&[
+                    ("widget-linux.tar.gz", &declared),
+                    ("widget-macos.tar.gz", &macos),
+                ]),
+                &subjects,
+                "c0ffee",
+                RUN_URI,
+            )
+            .is_err()
+        );
+
+        fill_release_values(
+            &mut policy,
+            &handoff_manifest(&[
+                ("widget-linux.tar.gz", &linux),
+                ("widget-macos.tar.gz", &macos),
+            ]),
+            &subjects,
+            "c0ffee",
+            RUN_URI,
+        )
+        .expect("release values");
+        let statements =
+            resolve_statement_subjects(&policy.signed_statements, &policy.expected_subjects)
+                .expect("resolved bindings");
+        let signed_by = |revision: &str, invocation_uri: &str| ClaimingVerifier {
+            revision: revision.to_owned(),
+            invocation_uri: invocation_uri.to_owned(),
+        };
+        let this_run = signed_by("c0ffee", RUN_URI);
+        let check = |predicate: &str, digests: &[&str], verifier: &ClaimingVerifier| {
+            check_statement(&statements, predicate, digests, verifier)
+        };
+
+        assert_eq!(
+            check(PROVENANCE, &[&extra, &macos, &linux], &this_run),
+            CheckState::Satisfied
+        );
+        for missing_one in [[&linux, &extra], [&macos, &extra]] {
+            assert_eq!(
+                check(PROVENANCE, &missing_one.map(String::as_str), &this_run),
+                CheckState::Invalid
+            );
+        }
+        assert_eq!(
+            check("https://cyclonedx.org/bom", &[&linux, &macos], &this_run),
+            CheckState::Invalid
+        );
+        let earlier_attempt = RUN_URI.replace("attempts/2", "attempts/1");
+        for other in [
+            signed_by("c0ffee", &earlier_attempt),
+            signed_by("decade", RUN_URI),
+        ] {
+            assert_eq!(
+                check(PROVENANCE, &[&linux, &macos], &other),
+                CheckState::Invalid
+            );
+        }
+    }
+
+    /// Policies whose statement subjects cannot be resolved.
+    fn unresolvable_policies() -> Vec<(&'static str, VerifyPayload)> {
+        let with = |change: &dyn Fn(&mut VerifyPayload)| {
+            let mut policy = bound_policy();
+            change(&mut policy);
+            policy
+        };
+        let fixed = |value: &str| {
+            StatementSubject::Fixed(
+                engineering_assurance::assurance_package::request::FixedSubject {
+                    kind: SignedSubjectKind::Sha256,
+                    value: value.to_owned(),
+                },
+            )
+        };
+        vec![
+            (
+                "empty predicate type",
+                with(&|policy| policy.signed_statements[0].predicate_type = " ".to_owned()),
+            ),
+            (
+                "empty fixed value",
+                with(&|policy| policy.signed_statements[0].subject = fixed("")),
+            ),
+            (
+                "empty list",
+                with(&|policy| policy.signed_statements = vec![bound_statement(&[])]),
+            ),
+            (
+                "repeated id",
+                with(&|policy| {
+                    policy.signed_statements = vec![bound_statement(&["linux", "linux"])];
+                }),
+            ),
+            (
+                "missing subject",
+                with(&|policy| policy.signed_statements = vec![bound_statement(&["windows"])]),
+            ),
+            (
+                "subject id used twice",
+                with(&|policy| policy.expected_subjects[1].subject_id = "linux".to_owned()),
+            ),
+            (
+                "artifact name used twice",
+                with(&|policy| {
+                    policy.expected_subjects[1].artifact_name = "widget-linux.tar.gz".to_owned();
+                }),
+            ),
+        ]
+    }
+
+    #[test]
+    #[trace("FR-099-AC-21")]
+    fn release_seal_and_verify_refuse_an_unresolvable_binding_before_anything_is_signed() {
+        let valid = bound_policy();
+        assert!(
+            resolve_statement_subjects(&valid.signed_statements, &valid.expected_subjects)
+                .is_some()
+        );
+        for (name, policy) in unresolvable_policies() {
+            assert!(
+                resolve_statement_subjects(&policy.signed_statements, &policy.expected_subjects)
+                    .is_none(),
+                "{name}"
+            );
+            let workspace = tempfile::tempdir().expect("workspace");
+            let root = workspace.path();
+            let package = root.join("package");
+            fs::create_dir_all(&package).expect("package");
+            let manifest = handoff_manifest(&[("widget-linux.tar.gz", &"a".repeat(64))]);
+            let prepared = root.join("prepare-result.json");
+            fs::write(
+                &prepared,
+                serde_json::to_vec(&PrepareResultLine {
+                    protocol: RESULT_PROTOCOL.to_owned(),
+                    package_id: manifest.package_id.clone(),
+                    evidence_set_sha256: "b".repeat(64),
+                    manifest,
+                })
+                .expect("encode"),
+            )
+            .expect("prepare result");
+            let policy_path = root.join("policy.json");
+            let policy_bytes =
+                serde_json::to_vec(&VerifyRequest::new(package.clone(), policy.clone()))
+                    .expect("encode");
+            fs::write(&policy_path, &policy_bytes).expect("policy");
+
+            let refused = seal_release_handoff(&ReleaseHandoffRequest {
+                package_root: &package,
+                prepare_result_path: &prepared,
+                policy_path: &policy_path,
+                trusted_root_path: &root.join("trusted-root.json"),
+                release_subjects_path: &root.join("subjects.json"),
+                release_repository: "example/widget",
+                github_server_url: "https://git.example.test",
+                release_tag: "v1.2.3",
+                tooling_tag: "v1.2.3",
+                release_commit: "c0ffee",
+                run_id: "41",
+                run_attempt: "1",
+                expected_policy_sha256: &digest_hex(&policy_bytes),
+                output_dir: &root.join("out"),
+            })
+            .expect_err(name);
+
+            assert_eq!(
+                refused.code(),
+                "assurance_package_trust_policy_invalid",
+                "{name}"
+            );
+            assert_eq!(
+                fs::read_dir(&package).expect("package").count(),
+                0,
+                "{name}"
+            );
+
+            // The same binding is a bad request to `verify`, once its run pins
+            // are present.
+            let mut pinned = policy;
+            for statement in &mut pinned.signed_statements {
+                statement.expected_source_revision = Some("c0ffee".to_owned());
+                statement.expected_run_invocation_uri = Some(RUN_URI.to_owned());
+            }
+            assert_eq!(
+                verify_package(&package, &pinned).expect_err(name).code(),
+                "assurance_package_request_invalid",
+                "{name}"
+            );
+        }
     }
 }
