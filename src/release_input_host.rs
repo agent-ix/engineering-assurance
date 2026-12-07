@@ -143,7 +143,7 @@ struct SignatureRequest {
 
 pub(crate) fn blob_signature(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputError> {
     let verifier = receipt_host::sigstore_verifier(TransparencyRequirement::PublicLog)
-        .ok_or(ReleaseInputError::Signature)?;
+        .map_err(|_| ReleaseInputError::Signature)?;
     blob_signature_with(bytes, &verifier)
 }
 

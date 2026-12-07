@@ -19,8 +19,9 @@ use std::{
 use engineering_assurance::{
     approval_verify::RECORD_ID_TRAILER,
     attestation_signing::{
-        BundleVerifier, SigstoreBundleVerifier, SourceWorkflowPolicy, TransparencyRequirement,
-        WorkflowIdentityDocument, WorkflowIdentityPolicy,
+        AuthenticatedWorkflowClaims, BundleVerifier, SigstoreBundleVerifier, SourceWorkflowPolicy,
+        TransparencyRequirement, VerificationFailure, WorkflowIdentityDocument,
+        WorkflowIdentityPolicy,
     },
     record_sink::{
         config::{SinkConfig, Visibility, resolve_sink_for_repository},
@@ -41,8 +42,10 @@ use engineering_assurance::{
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sigstore_verify::trust_root::TrustedRoot;
 use thiserror::Error;
 
+use crate::github_trust_root_host::{TrustRootError, fetched_github_root, verifier_from};
 use crate::receipt_host::{
     GitError, GitHubVisibility, gh_api_json, git_command, git_object_digest, git_output,
     git_show_base_file, git_with_input, is_full_object_id, run_host_tool, valid_branch,
@@ -101,6 +104,9 @@ pub(crate) enum TagReceiptHostError {
     /// A result could not be encoded.
     #[error("the result could not be encoded")]
     Encoding,
+    /// A trusted root could not be obtained.
+    #[error(transparent)]
+    TrustRoot(TrustRootError),
 }
 
 impl TagReceiptHostError {
@@ -118,6 +124,7 @@ impl TagReceiptHostError {
             Self::LeakCheckRefused => "tag_receipt_leak_check_refused",
             Self::Git => "tag_receipt_git_failed",
             Self::Encoding => "tag_receipt_result_encoding_failed",
+            Self::TrustRoot(error) => error.code(),
         }
     }
 }
@@ -723,51 +730,112 @@ pub(crate) trait VerifierSource {
     /// # Errors
     ///
     /// [`TagReceiptHostError::Git`] is not used; a trust root that cannot be
-    /// read is [`TagReceiptHostError::SigningUnavailable`].
+    /// read is [`TagReceiptHostError::TrustRoot`].
     fn attempts(&self) -> Result<Vec<Attempt<'_>>, TagReceiptHostError>;
+
+    /// The trusted root that an attempt needed and could not obtain.
+    fn trust_root_failure(&self) -> Option<TrustRootError> {
+        None
+    }
+}
+
+/// The GitHub-instance verifier, its root obtained at the first line that needs
+/// it. A verifier can only answer that a signature is invalid, so a root that
+/// could not be obtained is also kept for the caller to report (FR-101).
+struct DeferredGitHubVerifier {
+    root: fn() -> Result<TrustedRoot, TrustRootError>,
+    built: OnceLock<Result<SigstoreBundleVerifier, TrustRootError>>,
+}
+
+impl DeferredGitHubVerifier {
+    #[implements("FR-101-AC-5")]
+    fn verifier(&self) -> Result<&SigstoreBundleVerifier, VerificationFailure> {
+        self.built
+            .get_or_init(|| verifier_from(TransparencyRequirement::TimestampOnly, &self.root))
+            .as_ref()
+            .map_err(|_| VerificationFailure::InvalidSignature)
+    }
+}
+
+impl BundleVerifier for DeferredGitHubVerifier {
+    fn verify(
+        &self,
+        payload: &[u8],
+        bundle_json: &str,
+        policy: &WorkflowIdentityPolicy,
+    ) -> Result<(), VerificationFailure> {
+        self.verifier()?.verify(payload, bundle_json, policy)
+    }
+
+    fn verify_with_claims(
+        &self,
+        payload: &[u8],
+        bundle_json: &str,
+        policy: &WorkflowIdentityPolicy,
+    ) -> Result<Option<AuthenticatedWorkflowClaims>, VerificationFailure> {
+        self.verifier()?
+            .verify_with_claims(payload, bundle_json, policy)
+    }
 }
 
 /// The production verifiers: the public-good root with log inclusion required,
 /// then the platform's private-instance root with timestamp-only evidence. A
 /// receipt carries no word on which signed it, and the identity policy pins
 /// the repository either way.
-#[derive(Default)]
 pub(crate) struct ProductionVerifiers {
-    cell: OnceLock<Option<(SigstoreBundleVerifier, SigstoreBundleVerifier)>>,
+    public: OnceLock<Result<SigstoreBundleVerifier, TrustRootError>>,
+    github: DeferredGitHubVerifier,
 }
 
-fn production_verifier(root: &str) -> Option<SigstoreBundleVerifier> {
-    let root = sigstore_verify::trust_root::TrustedRoot::from_json(root).ok()?;
-    SigstoreBundleVerifier::new(&root).ok()
+impl Default for ProductionVerifiers {
+    fn default() -> Self {
+        Self::with_github_root(fetched_github_root)
+    }
+}
+
+impl ProductionVerifiers {
+    pub(crate) fn with_github_root(root: fn() -> Result<TrustedRoot, TrustRootError>) -> Self {
+        Self {
+            public: OnceLock::new(),
+            github: DeferredGitHubVerifier {
+                root,
+                built: OnceLock::new(),
+            },
+        }
+    }
 }
 
 impl VerifierSource for ProductionVerifiers {
     fn attempts(&self) -> Result<Vec<Attempt<'_>>, TagReceiptHostError> {
-        let pair = self.cell.get_or_init(|| {
-            Some((
-                production_verifier(sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT)?,
-                production_verifier(sigstore_verify::trust_root::SIGSTORE_GITHUB_TRUSTED_ROOT)?,
-            ))
-        });
-        let (public, github) = pair
+        let public = self
+            .public
+            .get_or_init(|| verifier_from(TransparencyRequirement::PublicLog, &self.github.root))
             .as_ref()
-            .ok_or(TagReceiptHostError::SigningUnavailable)?;
+            .map_err(|error| TagReceiptHostError::TrustRoot(error.clone()))?;
         Ok(vec![
             Attempt {
                 verifier: public,
                 transparency: TransparencyRequirement::PublicLog,
             },
             Attempt {
-                verifier: github,
+                verifier: &self.github,
                 transparency: TransparencyRequirement::TimestampOnly,
             },
         ])
+    }
+
+    fn trust_root_failure(&self) -> Option<TrustRootError> {
+        self.github
+            .built
+            .get()
+            .and_then(|built| built.as_ref().err().cloned())
     }
 }
 
 /// The listed tag receipt identities of a policy, paired with their verifiers.
 pub(crate) struct Trust<'a> {
     entries: Vec<(&'a dyn BundleVerifier, Signers)>,
+    source: &'a dyn VerifierSource,
 }
 
 /// The tag receipt identities of a policy with their caller policies.
@@ -788,7 +856,7 @@ impl<'a> Trust<'a> {
                 )
             })
             .collect();
-        Ok(Self { entries })
+        Ok(Self { entries, source })
     }
 
     fn sets(&self) -> Vec<SignerSet<'_>> {
@@ -804,6 +872,7 @@ impl<'a> Trust<'a> {
 
 /// Every line of every note under the tag receipt notes ref, each verified.
 /// An absent notes ref is an empty set.
+#[implements("FR-101-AC-4")]
 pub(crate) fn read_candidates(
     repository: &Path,
     trust: &Trust<'_>,
@@ -838,6 +907,10 @@ pub(crate) fn read_candidates(
         for line in note_lines(&content.stdout) {
             candidates.push(verify_line(line.as_ref(), commit, &sets));
         }
+    }
+    // A line refused for want of a root is not an invalid receipt.
+    if let Some(error) = trust.source.trust_root_failure() {
+        return Err(TagReceiptHostError::TrustRoot(error));
     }
     Ok(candidates)
 }

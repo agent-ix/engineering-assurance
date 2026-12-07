@@ -18,6 +18,7 @@ mod content_rights_host;
 mod evaluation_report_host;
 mod execution_observation_host;
 mod feature_risk_rating_host;
+mod github_trust_root_host;
 mod integration_evidence_host;
 mod manifest_host;
 mod onboard_report;
