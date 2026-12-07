@@ -12,6 +12,7 @@ mod approval_rekor;
 mod approval_tag_host;
 mod approval_trail_host;
 mod approval_verify_host;
+mod assurance_package_host;
 mod attestation_verify_host;
 mod content_rights_host;
 mod evaluation_report_host;
@@ -51,8 +52,9 @@ mod workflow_host;
 
 use std::{
     fmt::Write as _,
+    fs,
     io::{self, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -62,6 +64,7 @@ use engineering_assurance::onboarding;
 use engineering_assurance::package_lifecycle::PackageLifecycleResult;
 use engineering_assurance::workflow;
 use engineering_assurance::workflow_invariants;
+use ix_trace_rs::implements;
 use serde::Serialize;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -73,6 +76,7 @@ const APPROVAL_TRAIL_CAPABILITY: &str = "approval-trail";
 const ATTESTATION_VERIFY_CAPABILITY: &str = "attestation-verify";
 const AGENT_EVALS_PROVIDER_CAPABILITY: &str = "agent-evals-provider";
 const AGENT_EVALS_CAPABILITY: &str = "agent-evals";
+const ASSURANCE_PACKAGE_CAPABILITY: &str = "assurance-package";
 const CONTENT_RIGHTS_TREE_CAPABILITY: &str = "content-rights-tree";
 const EVALUATION_AGGREGATE_CAPABILITY: &str = "evaluation-aggregate";
 const INTEGRATION_EVIDENCE_CAPABILITY: &str = "integration-evidence";
@@ -124,6 +128,7 @@ fn command() -> Command {
         .subcommand_required(true)
         .subcommand(agent_evals_provider_command())
         .subcommand(agent_evals_command())
+        .subcommand(assurance_package_command())
         .subcommand(
             Command::new(CONTENT_RIGHTS_TREE_CAPABILITY)
                 .about("Inspect one complete Git-selected repository tree for content rights")
@@ -260,6 +265,21 @@ fn signature_verify_command() -> Command {
                 .help("Signature-verify request document, or - to read it from stdin")
                 .required(true),
         )
+}
+
+fn assurance_package_operation(operation: &'static str) -> Command {
+    Command::new(operation)
+        .about("Run one bounded assurance-package operation")
+        .arg(required_path_arg("request"))
+}
+
+fn assurance_package_command() -> Command {
+    Command::new(ASSURANCE_PACKAGE_CAPABILITY)
+        .about("Prepare, seal, or independently verify a frozen assurance package")
+        .subcommand_required(true)
+        .subcommand(assurance_package_operation("prepare"))
+        .subcommand(assurance_package_operation("seal"))
+        .subcommand(assurance_package_operation("verify"))
 }
 
 fn proof_checkpoint_verify_command() -> Command {
@@ -741,6 +761,7 @@ fn main() -> ExitCode {
     match matches.subcommand() {
         Some((AGENT_EVALS_CAPABILITY, arguments)) => run_agent_evals(arguments),
         Some((AGENT_EVALS_PROVIDER_CAPABILITY, arguments)) => run_agent_evals_provider(arguments),
+        Some((ASSURANCE_PACKAGE_CAPABILITY, arguments)) => run_assurance_package(arguments),
         Some((CONTENT_RIGHTS_TREE_CAPABILITY, arguments)) => run_content_rights_tree(arguments),
         Some((EVALUATION_AGGREGATE_CAPABILITY, arguments)) => run_evaluation_aggregate(arguments),
         Some((INTEGRATION_EVIDENCE_CAPABILITY, arguments)) => run_integration_evidence(arguments),
@@ -1287,6 +1308,83 @@ fn run_signature_verify(arguments: &ArgMatches) -> ExitCode {
             signature_verify_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
         },
     )
+}
+
+#[implements("FR-099-AC-1")]
+fn run_assurance_package(arguments: &ArgMatches) -> ExitCode {
+    let Some((operation, selected)) = arguments.subcommand() else {
+        return emit_error(
+            ASSURANCE_PACKAGE_CAPABILITY,
+            "assurance_package_request_unreadable",
+            "assurance-package requires prepare, seal, or verify",
+        );
+    };
+    let Some(request_path) = selected.get_one::<PathBuf>("request") else {
+        return emit_error(
+            ASSURANCE_PACKAGE_CAPABILITY,
+            "assurance_package_request_unreadable",
+            "assurance-package operation requires --request",
+        );
+    };
+    let bytes = if request_path == Path::new("-") {
+        match read_stdin(
+            ASSURANCE_PACKAGE_CAPABILITY,
+            "assurance_package_request_unreadable",
+        ) {
+            Ok(bytes) => bytes,
+            Err(exit_code) => return exit_code,
+        }
+    } else {
+        let metadata = match fs::symlink_metadata(request_path) {
+            Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => metadata,
+            _ => {
+                return emit_error(
+                    ASSURANCE_PACKAGE_CAPABILITY,
+                    "assurance_package_request_unreadable",
+                    "assurance-package request file is unavailable",
+                );
+            }
+        };
+        if metadata.len() > 1_048_576 {
+            return emit_error(
+                ASSURANCE_PACKAGE_CAPABILITY,
+                "assurance_package_request_unreadable",
+                "assurance-package request exceeds the input limit",
+            );
+        }
+        let Ok(file) = fs::File::open(request_path) else {
+            return emit_error(
+                ASSURANCE_PACKAGE_CAPABILITY,
+                "assurance_package_request_unreadable",
+                "assurance-package request file is unavailable",
+            );
+        };
+        let mut bytes = Vec::new();
+        if file.take(1_048_577).read_to_end(&mut bytes).is_err()
+            || u64::try_from(bytes.len()).ok() != Some(metadata.len())
+        {
+            return emit_error(
+                ASSURANCE_PACKAGE_CAPABILITY,
+                "assurance_package_request_unreadable",
+                "assurance-package request changed or could not be read",
+            );
+        }
+        bytes
+    };
+    match assurance_package_host::execute(&bytes, operation) {
+        Ok((line, exit_code)) => match ix_cli_kit::streams::write_primary_stdout(&line) {
+            Ok(()) => ExitCode::from(exit_code),
+            Err(error) => {
+                eprintln!("failed to write assurance-package output: {error}");
+                ExitCode::from(2)
+            }
+        },
+        Err(error) => emit_error(
+            ASSURANCE_PACKAGE_CAPABILITY,
+            error.code(),
+            &error.to_string(),
+        ),
+    }
 }
 
 fn run_proof_checkpoint_verify(arguments: &ArgMatches) -> ExitCode {

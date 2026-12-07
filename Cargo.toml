@@ -440,6 +440,10 @@ release-assurance-contracts = [
   "dep:time",
   "dep:thiserror",
 ]
+release-assurance-package = [
+  "package-membership",
+  "release-assurance-contracts",
+]
 producer-execution = [
   "dep:nix",
   "dep:rustix",
@@ -680,6 +684,7 @@ full = [
   "change-record",
   "release",
   "release-assurance-contracts",
+  "release-assurance-package",
   "release-history",
   "receipt",
   "receipt-record",
