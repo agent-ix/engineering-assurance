@@ -448,7 +448,7 @@ fn tc_278_commit_alias_and_id_return_one_identity_used_by_git_verifiers() {
     );
     assert!(alias_calls.lines().any(|call| {
         call.ends_with(&format!(
-            "log -1 --no-show-signature --format=%G?%x00%GF%x00%GS {id}"
+            "log -1 --no-show-signature --format=%G?%x00%GF%x00%GS%x00%GG {id}"
         ))
     }));
 
@@ -1455,7 +1455,7 @@ fn a_software_key_tag_is_signed_valid_with_no_evidenced_gesture() {
 }
 
 #[test]
-#[trace("FR-084-AC-2", "FR-084-AC-3", "FR-084-AC-4")]
+#[trace("FR-084-AC-2", "FR-084-AC-3", "FR-084-AC-4", "FR-097-AC-14")]
 fn the_evidenced_gesture_is_read_from_the_flags_of_the_signature_run() {
     let fixture = fixture();
     plain_commit(&fixture, "base");
@@ -1470,7 +1470,13 @@ fn the_evidenced_gesture_is_read_from_the_flags_of_the_signature_run() {
     ] {
         let path = security_key_path(&fixture, mode);
         let result = gesture_of(&fixture, "v1", "tag", Some(&path));
-        assert_eq!(result["status"], "signed_valid", "{mode}: {result}");
+        // A failed signature run reports no key, so nothing can be graded.
+        if mode == "fail" {
+            assert_eq!(result["status"], "unverifiable", "{result}");
+            assert_eq!(result["reason"], "key_type_unobserved");
+        } else {
+            assert_eq!(result["status"], "signed_valid", "{mode}: {result}");
+        }
         assert_eq!(result["gesture"], json!({"evidenced": expected}), "{mode}");
         fs::remove_dir_all(&path).expect("remove stand-in bin");
     }
@@ -1846,7 +1852,7 @@ fn enrollment_document(fixture: &Fixture, entries: &[(&str, &str)]) -> Value {
 }
 
 #[test]
-#[trace("FR-095-AC-1", "FR-095-AC-2")]
+#[trace("FR-095-AC-1", "FR-095-AC-2", "FR-097-AC-16")]
 fn enrollment_classes_follow_the_actual_key() {
     let fixture = fixture();
     let public_b = fs::read_to_string(fixture.public("b")).expect("b");
@@ -1871,6 +1877,15 @@ fn enrollment_classes_follow_the_actual_key() {
             ("b-tag", "tag", "b", "software"),
         ] {
             let result = status(&fixture, revision, kind);
+            // These classes enroll a companion, which a tag must also be
+            // signed by.
+            let companion = matches!(expected, "macos_se_biometric" | "windows_hello_tpm");
+            if kind == "tag" && companion {
+                assert_eq!(result["status"], "second_signature_missing", "{result}");
+                assert!(result.get("gesture").is_none(), "{result}");
+                assert!(result.get("authenticator").is_none(), "{result}");
+                continue;
+            }
             assert_eq!(result["status"], "signed_valid", "{result}");
             assert_eq!(result["gesture"], json!({"evidenced":"none"}));
             assert_eq!(result["authenticator"]["declared"], expected, "{result}");
@@ -1931,6 +1946,7 @@ fn enrollment_is_omitted_for_all_unaccepted_signature_states() {
 
 #[test]
 #[trace("FR-095-AC-3")]
+#[allow(clippy::too_many_lines, reason = "one table of refused documents")]
 fn enrollment_invalid_present_documents_refuse_before_verification() {
     let fixture = fixture();
     signed_commit(&fixture, "a", "signed");
@@ -2181,8 +2197,8 @@ fn enrollment_committed_pair_ignores_worktree_and_uses_one_revision() {
 }
 
 #[test]
-#[trace("FR-095-AC-5")]
-fn enrollment_tag_lookup_failures_preserve_valid_status_and_independent_gesture() {
+#[trace("FR-095-AC-5", "FR-097-AC-14")]
+fn enrollment_tag_lookup_failures_leave_the_tag_ungraded_and_keep_the_gesture() {
     let fixture = fixture();
     plain_commit(&fixture, "base");
     signed_tag(&fixture, "a", "v1");
@@ -2236,7 +2252,13 @@ esac
         fs::write(bin.join("record"), stdout).expect("record");
         fs::write(bin.join("exit"), if fail { "1\n" } else { "0\n" }).expect("exit");
         let result = verdict_with(&request(&fixture, "v1", "tag"), Some(&bin));
-        assert_eq!(result["status"], "signed_valid", "{result}");
+        if class_present {
+            assert_eq!(result["status"], "signed_valid", "{result}");
+        } else {
+            assert_eq!(result["status"], "unverifiable", "{result}");
+            assert_eq!(result["reason"], "key_type_unobserved");
+            assert!(result.get("signer").is_none(), "{result}");
+        }
         assert_eq!(result["gesture"], json!({"evidenced":expected_gesture}));
         assert_eq!(
             result.get("authenticator").is_some(),
@@ -2545,4 +2567,362 @@ fn a_broken_policy_refuses_before_any_verifier() {
     fs::write(policy_path(&fixture), good.to_string()).expect("policy");
     run_with(absolute().to_string().as_bytes(), Some(&bin));
     assert!(marker.exists());
+}
+
+/// Adds a fictional key of `algorithm` as `name`, listed for the signer.
+fn add_signer_key(fixture: &Fixture, name: &str, algorithm: &[&str]) {
+    let path = fixture.root().join(name);
+    let mut arguments = vec!["-q", "-t"];
+    arguments.extend(algorithm);
+    arguments.extend(["-N", "", "-C", name, "-f", path.to_str().expect("utf-8")]);
+    run_program("ssh-keygen", fixture.root(), &arguments, None);
+    let mut allowed = fs::read_to_string(fixture.allowed()).expect("allowed");
+    allowed.push_str("signer@example.invalid ");
+    allowed.push_str(&public_line(fixture, name));
+    set_allowed(fixture, &allowed);
+}
+
+fn write_policy(fixture: &Fixture, policy: &Value) {
+    fs::write(policy_path(fixture), policy.to_string()).expect("policy");
+}
+
+#[test]
+#[trace("FR-097-AC-1", "FR-097-CON-1")]
+fn an_ed25519_signature_is_graded_under_the_built_in_or_the_file_policy() {
+    let fixture = fixture();
+    let commit = signed_commit(&fixture, "a", "signed");
+    signed_tag(&fixture, "a", "v1");
+    let targets = [(commit.as_str(), "commit"), ("v1", "tag")];
+    for (revision, kind) in targets {
+        let result = status(&fixture, revision, kind);
+        assert_eq!(result["status"], "signed_valid", "{result}");
+        let grading = &result["grading"];
+        assert_eq!(grading["rule"], "built_in_default");
+        assert_eq!(grading["policy_source"], "built_in");
+        assert_eq!(grading["tier"], "classical_256");
+        assert_eq!(grading["evaluated_at"], result["generated_at"]);
+        assert_eq!(grading["signatures"][0]["key_type"], "ed25519");
+        assert_eq!(
+            grading["signatures"][0]["key_fingerprint"],
+            fixture.fingerprint("a")
+        );
+        assert!(grading.get("policy_sha256").is_none());
+    }
+    write_policy(
+        &fixture,
+        &policy_document(&["ed25519"], "classical_256", false),
+    );
+    let bytes = fs::read(policy_path(&fixture)).expect("policy");
+    for (revision, kind) in targets {
+        let grading = status(&fixture, revision, kind)["grading"].clone();
+        assert_eq!(grading["rule"], "configured_default");
+        assert_eq!(grading["policy_source"], "file");
+        assert_eq!(
+            grading["policy_sha256"],
+            format!(
+                "sha256:{}",
+                sigstore_verify::crypto::sha256(&bytes).to_hex()
+            )
+        );
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-3")]
+fn a_committed_policy_is_read_at_the_commit_the_source_resolved() {
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    signed_tag(&fixture, "a", "v1");
+    let trust = fixture.repo().join("trust");
+    fs::create_dir(&trust).expect("trust");
+    fs::copy(fixture.allowed(), trust.join("allowed")).expect("signers");
+    let sibling = trust.join("allowed.verifier-policy.json");
+    let pinned = policy_document(&["ed25519", "ecdsa384_sk"], "classical_384", false).to_string();
+    fs::write(&sibling, &pinned).expect("policy");
+    git(&fixture.repo(), None, &["add", "trust"]);
+    git(&fixture.repo(), None, &["commit", "-qm", "policy in force"]);
+    git(&fixture.repo(), None, &["tag", "pin"]);
+    let request = committed_request(&fixture, "v1", "tag", "pin:trust/allowed");
+    let before = verdict(&request);
+    assert_eq!(before["status"], "below_policy", "{before}");
+    // Neither the worktree file nor a later commit changes what `pin` holds.
+    let looser = policy_document(&["ed25519"], "classical_256", false).to_string();
+    fs::write(&sibling, looser).expect("policy");
+    git(&fixture.repo(), None, &["commit", "-qam", "looser"]);
+    let after = verdict(&request);
+    assert_eq!(after["status"], "below_policy", "{after}");
+    assert_eq!(
+        after["grading"]["policy_sha256"],
+        before["grading"]["policy_sha256"]
+    );
+    assert_eq!(
+        after["grading"]["policy_sha256"],
+        format!(
+            "sha256:{}",
+            sigstore_verify::crypto::sha256(pinned.as_bytes()).to_hex()
+        )
+    );
+}
+
+#[test]
+#[trace("FR-097-AC-5", "FR-097-AC-16")]
+fn a_key_enrolled_with_another_key_type_is_a_key_type_mismatch() {
+    let fixture = fixture();
+    let commit = signed_commit(&fixture, "a", "signed");
+    signed_tag(&fixture, "a", "v1");
+    let mut document = enrollment_document(&fixture, &[("a", "software")]);
+    fs::write(enrollment_path(&fixture), document.to_string()).expect("enrollment");
+    assert_eq!(status(&fixture, "v1", "tag")["status"], "signed_valid");
+    document["entries"][0]["key_type"] = json!("ecdsa");
+    fs::write(enrollment_path(&fixture), document.to_string()).expect("enrollment");
+    for (revision, kind) in [(commit.as_str(), "commit"), ("v1", "tag")] {
+        let result = status(&fixture, revision, kind);
+        assert_eq!(result["status"], "key_type_mismatch", "{result}");
+        assert_eq!(result["signer"]["principal"], "signer@example.invalid");
+        assert_eq!(result["grading"]["signatures"][0]["key_type"], "ed25519");
+        assert_eq!(
+            result["grading"]["signatures"][0]["enrolled_key_type"],
+            "ecdsa"
+        );
+        assert!(result.get("authenticator").is_none());
+        assert!(result.get("gesture").is_none());
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-7", "FR-097-AC-19", "FR-097-AC-16")]
+fn a_key_type_the_rule_does_not_accept_is_a_weak_algorithm() {
+    let fixture = fixture();
+    add_signer_key(&fixture, "rsa", &["rsa", "-b", "3072"]);
+    add_signer_key(&fixture, "ecdsa", &["ecdsa", "-b", "256"]);
+    let rsa_commit = signed_commit(&fixture, "rsa", "rsa signed");
+    signed_tag(&fixture, "rsa", "rsa-tag");
+    let ecdsa_commit = signed_commit(&fixture, "ecdsa", "ecdsa signed");
+    signed_tag(&fixture, "ecdsa", "ecdsa-tag");
+    let check = |revision: &str, kind: &str, key_type: &str| {
+        let result = status(&fixture, revision, kind);
+        assert_eq!(result["status"], "weak_algorithm", "{result}");
+        assert_eq!(result["grading"]["signatures"][0]["key_type"], key_type);
+        assert_eq!(result["grading"]["signatures"][0]["type_accepted"], false);
+    };
+    // With no policy file the built-in rule already refuses RSA.
+    check(&rsa_commit, "commit", "rsa");
+    check("rsa-tag", "tag", "rsa");
+    write_policy(
+        &fixture,
+        &policy_document(&["ed25519"], "classical_256", false),
+    );
+    check(&ecdsa_commit, "commit", "ecdsa");
+    check("ecdsa-tag", "tag", "ecdsa");
+}
+
+#[test]
+#[trace("FR-097-AC-9", "FR-097-AC-10", "FR-097-AC-11", "FR-097-CON-2")]
+fn a_cut_over_defers_only_the_post_quantum_requirement() {
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    // Two tags whose tagger lines claim instants on both sides of the cut-over.
+    signed_tag(&fixture, "a", "now");
+    for (name, epoch) in [("early", 978_307_200_u64), ("late", 7_258_118_400)] {
+        dated_tag(&fixture, "a", name, epoch);
+        let object = git(&fixture.repo(), None, &["cat-file", "tag", name]);
+        assert!(object.contains(&format!("> {epoch} +0000\n")), "{object}");
+    }
+    let rule = |accepted: &[&str], minimum: &str, cut_over: Option<&str>| {
+        let mut policy = policy_document(accepted, minimum, true);
+        if let Some(cut_over) = cut_over {
+            policy["cut_over"] = json!(cut_over);
+        }
+        policy
+    };
+    let accepted = ["ed25519", "mldsa44_ed25519"];
+    write_policy(
+        &fixture,
+        &rule(&accepted, "classical_256", Some("2999-01-01T00:00:00Z")),
+    );
+    for tag in ["early", "late"] {
+        let result = status(&fixture, tag, "tag");
+        assert_eq!(result["status"], "signed_valid", "{result}");
+        assert_eq!(result["grading"]["post_quantum_deferred"], true);
+        assert_eq!(
+            result["grading"]["status_after_cut_over"],
+            "post_quantum_missing"
+        );
+    }
+    for cut_over in [Some("2001-01-01T00:00:00Z"), None] {
+        write_policy(&fixture, &rule(&accepted, "classical_256", cut_over));
+        for tag in ["early", "late"] {
+            let result = status(&fixture, tag, "tag");
+            assert_eq!(result["status"], "post_quantum_missing", "{result}");
+            assert_eq!(result["grading"]["post_quantum_deferred"], false);
+        }
+    }
+    // Before the cut-over the other two checks still apply.
+    let future = Some("2999-01-01T00:00:00Z");
+    for (types, minimum, expected) in [
+        (
+            ["ecdsa", "mldsa44_ed25519"],
+            "classical_256",
+            "weak_algorithm",
+        ),
+        (accepted, "classical_384", "below_policy"),
+    ] {
+        write_policy(&fixture, &rule(&types, minimum, future));
+        let result = status(&fixture, "early", "tag");
+        assert_eq!(result["status"], expected, "{result}");
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-17")]
+fn the_requested_approval_kind_selects_the_kind_rule() {
+    let fixture = fixture();
+    let commit = signed_commit(&fixture, "a", "signed");
+    let mut policy = policy_document(&["ed25519"], "classical_256", false);
+    policy["kind_rules"] = json!([{
+        "kind": "risk_rating",
+        "rule": {
+            "accepted_key_types": ["ed25519", "ecdsa384_sk"],
+            "minimum_tier": "classical_384",
+            "require_post_quantum": false,
+        },
+    }]);
+    write_policy(&fixture, &policy);
+    let mut body = request(&fixture, &commit, "commit");
+    let plain = verdict(&body);
+    assert_eq!(plain["status"], "signed_valid", "{plain}");
+    assert!(plain["grading"].get("kind").is_none());
+    body["approval_kind"] = json!("risk_rating");
+    let rated = verdict(&body);
+    assert_eq!(rated["status"], "below_policy", "{rated}");
+    assert_eq!(rated["grading"]["kind"], "risk_rating");
+    assert_eq!(rated["grading"]["rule"], "risk_rating");
+    for unknown in [json!("deployment"), json!(""), json!(null), json!(1)] {
+        body["approval_kind"] = unknown.clone();
+        let output = run_with(body.to_string().as_bytes(), None);
+        assert_eq!(output.status.code(), Some(2), "{unknown}: {output:?}");
+        assert_eq!(error_code(&output), "signature_verify_request_invalid");
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-15")]
+fn a_verdict_that_is_not_a_mapped_valid_signature_is_not_graded() {
+    let fixture = fixture();
+    let unsigned = plain_commit(&fixture, "plain");
+    let good = signed_commit(&fixture, "a", "original message");
+    let bad = rewrite(&fixture, "commit", &good, |object| {
+        object.replace("original message", "tampered message")
+    });
+    let untrusted = signed_commit(&fixture, "b", "untrusted");
+    let mut policy = policy_document(&["ecdsa", "mldsa44_ed25519"], "classical_256", true);
+    for _ in 0..2 {
+        write_policy(&fixture, &policy);
+        for (revision, expected) in [
+            (unsigned.as_str(), "unsigned"),
+            (bad.as_str(), "signed_bad"),
+            (untrusted.as_str(), "signed_untrusted"),
+            ("no-such-revision", "unverifiable"),
+        ] {
+            let result = status(&fixture, revision, "commit");
+            assert_eq!(result["status"], expected, "{result}");
+            assert!(result.get("grading").is_none(), "{result}");
+        }
+        policy = policy_document(&["ed25519"], "classical_256", false);
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-20", "FR-098-AC-7")]
+fn a_second_signature_carrier_leaves_a_tag_undecided_and_not_a_commit() {
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    for (name, message) in [
+        ("last", "approve\n\nSecond-Signature: AAAA"),
+        ("lower", "approve\n\nsecond-signature: AAAA"),
+        ("early", "Second-Signature: AAAA\n\nbody"),
+        (
+            "twice",
+            "approve\n\nSECOND-SIGNATURE: A\nSecond-Signature: B",
+        ),
+    ] {
+        signed_tag_with(&fixture, "a", name, message);
+        let result = status(&fixture, name, "tag");
+        assert_eq!(result["status"], "unverifiable", "{name}: {result}");
+        assert_eq!(result["reason"], "second_signature_unsupported");
+        assert_eq!(result["grading"]["second_signature"], "unverifiable");
+        assert!(result.get("signer").is_none(), "{result}");
+        assert!(result.get("gesture").is_none(), "{result}");
+    }
+    let commit = signed_commit(&fixture, "a", "approve\n\nSecond-Signature: AAAA");
+    let result = status(&fixture, &commit, "commit");
+    assert_eq!(result["status"], "signed_valid", "{result}");
+    assert_eq!(result["grading"]["second_signature"], "absent");
+}
+
+/// A `PATH` whose `ssh-keygen` renames the key type of every success record
+/// to `name`, standing in for a hardware security key.
+fn renamed_record_path(fixture: &Fixture, name: &str) -> PathBuf {
+    let directory = path_with(fixture, &format!("record-{name}"), &["git"]);
+    let real = env::split_paths(&env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("ssh-keygen"))
+        .find(|candidate| candidate.is_file())
+        .expect("real ssh-keygen on PATH");
+    let script = format!(
+        "#!/bin/sh\nout=$('{}' \"$@\")\nrc=$?\nprintf '%s\\n' \"$out\" | /usr/bin/sed 's/ with ED25519 key / with {name} key /'\nexit \"$rc\"\n",
+        real.display()
+    );
+    fs::write(directory.join("ssh-keygen"), script).expect("stand-in");
+    fs::set_permissions(
+        directory.join("ssh-keygen"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .expect("mode");
+    directory
+}
+
+#[test]
+#[trace("FR-097-AC-1", "FR-097-AC-8", "FR-097-AC-14")]
+fn security_key_success_records_are_read_for_a_tag_and_a_commit() {
+    let fixture = fixture();
+    let commit = signed_commit(&fixture, "a", "signed");
+    signed_tag(&fixture, "a", "v1");
+    for (name, key_type, tier, expected) in [
+        ("ED25519-SK", "ed25519_sk", "classical_256", "signed_valid"),
+        (
+            "ECDSA384-SK",
+            "ecdsa384_sk",
+            "classical_384",
+            "signed_valid",
+        ),
+        ("ED25519-UNKNOWN", "", "", "unverifiable"),
+    ] {
+        let path = renamed_record_path(&fixture, name);
+        for (revision, kind) in [(commit.as_str(), "commit"), ("v1", "tag")] {
+            let result = verdict_with(&request(&fixture, revision, kind), Some(&path));
+            assert_eq!(result["status"], expected, "{name} {kind}: {result}");
+            if expected == "signed_valid" {
+                assert_eq!(result["grading"]["signatures"][0]["key_type"], key_type);
+                assert_eq!(result["grading"]["tier"], tier);
+            } else {
+                assert_eq!(result["reason"], "key_type_unobserved");
+            }
+        }
+    }
+}
+
+/// A tag signed by `key` whose tagger line claims `epoch`.
+fn dated_tag(fixture: &Fixture, key: &str, name: &str, epoch: u64) {
+    let status = Command::new("git")
+        .current_dir(fixture.repo())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_COMMITTER_DATE", format!("@{epoch} +0000"))
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(["-c", "gpg.format=ssh", "-c"])
+        .arg(format!("user.signingkey={}", fixture.public(key).display()))
+        .args(["tag", "-s", "-m", "dated", name])
+        .status()
+        .expect("git");
+    assert!(status.success());
 }

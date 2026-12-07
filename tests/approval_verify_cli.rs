@@ -346,6 +346,7 @@ fn tc_317_unrelated_trailers_keep_the_unchanged_signature_verdict() {
         "revision": "v-other",
         "kind": "tag",
         "allowed_signers": fixture.allowed().display().to_string(),
+        "approval_kind": "change_approval",
     });
     let output = run_command("signature-verify", body.to_string().as_bytes(), None);
     let mut plain: Value = serde_json::from_slice(&output.stdout).expect("json");
@@ -359,7 +360,10 @@ fn tc_317_unrelated_trailers_keep_the_unchanged_signature_verdict() {
     ] {
         plain.remove(member);
     }
-    assert_eq!(approval["signature"], Value::Object(plain.clone()));
+    assert_eq!(
+        without_instant(approval["signature"].clone()),
+        without_instant(Value::Object(plain.clone()))
+    );
 }
 
 #[test]
@@ -953,11 +957,12 @@ fn tc_334_an_approval_carries_person_meaning_and_utc_signing_time_together() {
         "revision": "v-east",
         "kind": "tag",
         "allowed_signers": fixture.allowed().display().to_string(),
+        "approval_kind": "change_approval",
     });
     let output = run_command("signature-verify", body.to_string().as_bytes(), None);
     let plain: Value = serde_json::from_slice(&output.stdout).expect("json");
     assert!(plain.get("signed_at").is_none(), "{plain}");
-    assert_eq!(east["signature"], {
+    let plain = {
         let mut plain = plain;
         let object = plain.as_object_mut().expect("object");
         for member in [
@@ -970,7 +975,11 @@ fn tc_334_an_approval_carries_person_meaning_and_utc_signing_time_together() {
             object.remove(member);
         }
         plain
-    });
+    };
+    assert_eq!(
+        without_instant(east["signature"].clone()),
+        without_instant(plain)
+    );
 }
 
 #[test]
@@ -1609,4 +1618,14 @@ fn a_broken_policy_refuses_before_any_verifier() {
         assert_eq!(error["code"], "approval_verify_allowed_signers_invalid");
         assert!(!marker.exists());
     });
+}
+
+/// A signature verdict without the evaluation instant, which is each run's own
+/// clock sample.
+fn without_instant(mut verdict: Value) -> Value {
+    let removed = verdict["grading"]
+        .as_object_mut()
+        .and_then(|grading| grading.remove("evaluated_at"));
+    assert!(removed.is_some(), "graded verdict: {verdict}");
+    verdict
 }

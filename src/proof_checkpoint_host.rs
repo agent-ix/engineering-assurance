@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{
     Mapping, Reason, Status as SignatureStatus, TargetKind, TrustedKeys, Verdict, classify_tag,
     trailer_values,
@@ -18,10 +19,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
     AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, GitsignInput, GitsignRequest,
-    LoadedGitsign, LoadedTag, RegistryFailure, capture_allowed_signers, load_gitsign, load_tag_ref,
-    validate_gitsign, verify_loaded_tag,
+    Grading, LoadedGitsign, LoadedTag, RegistryFailure, capture_allowed_signers, load_gitsign,
+    load_tag_ref, validate_gitsign, verify_loaded_tag,
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.proof-checkpoint-verify-request/v1";
@@ -106,6 +108,7 @@ impl ProofCheckpointError {
 /// Executes one closed request and returns its single JSON result line.
 #[implements("FR-080-AC-9")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
+    let producer = ProducerIdentity::sample().ok_or(ProofCheckpointError::Encoding)?;
     let value: Value =
         serde_json::from_slice(bytes).map_err(|_| ProofCheckpointError::Unreadable)?;
     let request: Request =
@@ -200,6 +203,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
         checkpoint,
         gitsign_input,
         &allowed_signers,
+        producer.generated_seconds(),
     )
 }
 
@@ -210,6 +214,7 @@ fn execute_checked_tag(
     checkpoint: Value,
     gitsign_input: Option<GitsignInput>,
     allowed_signers: &AllowedSignersSnapshot,
+    host_seconds: u64,
 ) -> Result<Vec<u8>, ProofCheckpointError> {
     let gitsign = match gitsign_input
         .map(|input| load_gitsign(&request.repository, input))
@@ -234,6 +239,11 @@ fn execute_checked_tag(
         allowed_signers,
         gitsign.as_ref(),
         loaded,
+        Grading {
+            kind: Some(ApprovalKind::ProofCheckpoint),
+            host_seconds,
+            log_time: None,
+        },
     );
     let signature =
         serde_json::to_value(&checked.verdict).map_err(|_| ProofCheckpointError::Encoding)?;

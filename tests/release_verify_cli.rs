@@ -484,6 +484,13 @@ fn without_generated_at(result: &Value) -> Value {
             .as_object_mut()
             .expect("approval object")
             .remove("generated_at");
+        // The grading instant is the same clock sample.
+        if let Some(grading) = approval["signature"]
+            .get_mut("grading")
+            .and_then(Value::as_object_mut)
+        {
+            grading.remove("evaluated_at");
+        }
     }
     result
 }
@@ -1317,7 +1324,7 @@ fn tc_426_a_non_utf8_path_is_not_mistaken_for_the_snapshot_path() {
 }
 
 #[test]
-#[trace("FR-047-AC-10", "FR-047-AC-17")]
+#[trace("FR-047-AC-10", "FR-047-AC-17", "FR-097-AC-4")]
 fn tc_408_the_approval_member_equals_the_approval_verify_output() {
     let fixture = fixture();
     let (_, release) = standard(&fixture);
@@ -1344,6 +1351,18 @@ fn tc_408_the_approval_member_equals_the_approval_verify_output() {
         .as_object_mut()
         .expect("embedded approval")
         .remove("generated_at");
+    // release-verify grades under the release kind, approval-verify under the
+    // change-approval kind, each at its own clock sample.
+    assert_eq!(embedded["signature"]["grading"]["kind"], "release");
+    assert_eq!(expected["signature"]["grading"]["kind"], "change_approval");
+    for side in [&mut embedded, &mut expected] {
+        let mut signature = without_instant(side["signature"].take());
+        signature["grading"]
+            .as_object_mut()
+            .expect("grading")
+            .remove("kind");
+        side["signature"] = signature;
+    }
     assert_eq!(embedded, expected);
 }
 
@@ -1964,4 +1983,14 @@ fn a_broken_policy_refuses_before_any_verifier() {
         assert_eq!(error["code"], "release_verify_allowed_signers_invalid");
         assert!(!marker.exists());
     });
+}
+
+/// A signature verdict without the evaluation instant, which is each run's own
+/// clock sample.
+fn without_instant(mut verdict: Value) -> Value {
+    let removed = verdict["grading"]
+        .as_object_mut()
+        .and_then(|grading| grading.remove("evaluated_at"));
+    assert!(removed.is_some(), "graded verdict: {verdict}");
+    verdict
 }

@@ -24,6 +24,7 @@ use engineering_assurance::approval_verify::{
     RECORD_ID_TRAILER, TrailerUnreadable, UnverifiableReason, is_record_value,
 };
 use engineering_assurance::attestation_signing::WorkflowIdentityDocument;
+use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{SignedAt, trailer_values};
 use engineering_assurance::tag_receipt::{
     Candidate, FindingStatus, InvalidReason, Judged, MissingTagReason, TagFinding,
@@ -36,9 +37,9 @@ use thiserror::Error;
 use crate::approval_verify_host::{Assessment, GitsignEcho, Trust, TrustReading, assess};
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
-    AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, GitsignRequest, ListedRef,
-    LoadedGitsign, RegistryFailure, capture_allowed_signers, git_version, list_tags, load_gitsign,
-    load_listed_tag, validate_gitsign, verify_loaded_tag,
+    AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, GitsignRequest, Grading,
+    ListedRef, LoadedGitsign, RegistryFailure, capture_allowed_signers, git_version, list_tags,
+    load_gitsign, load_listed_tag, validate_gitsign, verify_loaded_tag,
 };
 use crate::tag_receipt_host::{
     ProductionVerifiers, Trust as TagTrust, VerifierSource, current_tags, live_object_digests,
@@ -545,6 +546,11 @@ fn examine(parsed: &Parsed, listed: &ListedRef) -> Examined {
         &parsed.allowed_signers,
         parsed.gitsign.as_ref(),
         loaded,
+        Grading {
+            kind: Some(ApprovalKind::ChangeApproval),
+            host_seconds: parsed.producer.generated_seconds(),
+            log_time: None,
+        },
     );
     Examined::Entry(Box::new(Entry {
         tag: name.to_owned(),

@@ -20,6 +20,7 @@ use ix_signet::grading::{
     AlgorithmRule, StrengthInput, StrengthOutcome, VerifierPolicy as SharedPolicy,
 };
 use ix_signet::keys::{KeyRole, KeyType, Tier};
+use ix_signet::openssh::VerifyRecord;
 use ix_trace_rs::implements;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{MapAccess, Visitor};
@@ -363,6 +364,21 @@ pub struct SshRecord {
     pub key_type: KeyType,
     /// Canonical SHA256 fingerprint the record names.
     pub fingerprint: String,
+}
+
+impl SshRecord {
+    /// The key the one success record of a principal-bound verify run for the
+    /// `git` namespace names; `None` when `output` holds no such record or
+    /// more than one. The caller establishes that the run succeeded.
+    #[implements("FR-097-AC-14")]
+    #[must_use]
+    pub fn from_success_output(output: &[u8], principal: &str) -> Option<Self> {
+        let record = VerifyRecord::parse(output, principal, "git")?;
+        Some(Self {
+            key_type: *record.key_type().get(),
+            fingerprint: record.fingerprint().get().clone(),
+        })
+    }
 }
 
 /// The accepted commit or tag signature.

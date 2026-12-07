@@ -567,7 +567,23 @@ fn tc_355_each_entry_is_the_approval_verify_result_for_its_tag() {
             Some(result["generated_at"].clone()),
             "trail entry shares the invocation timestamp"
         );
-        assert!(verified_generated_at.is_some());
+        // Each command grades at its own clock sample. An untrusted signer is
+        // not graded.
+        let verified_generated_at = verified_generated_at.expect("generated_at");
+        if tag == "v-untrusted" {
+            assert!(listed["signature"].get("grading").is_none(), "{listed}");
+        } else {
+            assert_eq!(
+                listed["signature"]["grading"]["evaluated_at"],
+                result["generated_at"]
+            );
+            assert_eq!(
+                verified["signature"]["grading"]["evaluated_at"],
+                verified_generated_at
+            );
+            listed["signature"] = without_instant(listed["signature"].take());
+            verified["signature"] = without_instant(verified["signature"].take());
+        }
         assert_eq!(listed, verified, "{tag}");
         assert_eq!(claimed, Some(json!("2026-05-01T17:00:00Z")), "{tag}");
     }
@@ -1279,4 +1295,14 @@ fn a_broken_policy_refuses_before_any_verifier() {
         assert_eq!(error["code"], "approval_trail_allowed_signers_invalid");
         assert!(!marker.exists());
     });
+}
+
+/// A signature verdict without the evaluation instant, which is each run's own
+/// clock sample.
+fn without_instant(mut verdict: Value) -> Value {
+    let removed = verdict["grading"]
+        .as_object_mut()
+        .and_then(|grading| grading.remove("evaluated_at"));
+    assert!(removed.is_some(), "graded verdict: {verdict}");
+    verdict
 }

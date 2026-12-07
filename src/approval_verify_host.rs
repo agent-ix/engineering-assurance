@@ -16,6 +16,7 @@ use engineering_assurance::approval_verify::{
     RECORD_ID_TRAILER, TrustedAtMissing, TrustedAtSource, TrustedTime, UnverifiableReason, bind,
     decide, is_record_value,
 };
+use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{
     Reason, SignatureKind, SignedAt, Status, Verdict, is_plain_revision, trailer_values,
 };
@@ -26,7 +27,7 @@ use thiserror::Error;
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
     AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, CheckedTag, GitsignInput,
-    GitsignRequest, LoadedGitsign, RegistryFailure, capture_allowed_signers, check_tag,
+    GitsignRequest, Grading, LoadedGitsign, RegistryFailure, capture_allowed_signers, check_tag,
     git_version, load_gitsign, validate_gitsign,
 };
 
@@ -199,7 +200,11 @@ pub(crate) struct ResultLine<'a> {
 
 impl<'a> ResultLine<'a> {
     /// Verifies `tag` of `repository` against the record and the trust input.
-    #[implements("FR-041-AC-28")]
+    #[implements("FR-041-AC-28", "FR-097-AC-4")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each argument is one input a command fixes before verifying"
+    )]
     pub(crate) fn verify(
         repository: &Path,
         tag: &'a str,
@@ -208,8 +213,14 @@ impl<'a> ResultLine<'a> {
         echo: GitsignEcho<'a>,
         loaded: Option<&'a LoadedGitsign>,
         producer: ProducerIdentity,
+        kind: ApprovalKind,
     ) -> Self {
-        let checked = check_tag(repository, tag, reading.snapshot, loaded);
+        let grading = Grading {
+            kind: Some(kind),
+            host_seconds: producer.generated_seconds(),
+            log_time: None,
+        };
+        let checked = check_tag(repository, tag, reading.snapshot, loaded, grading);
         Self::from_checked(
             &checked,
             tag,
@@ -499,6 +510,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
             echo,
             loaded.as_ref(),
             producer.clone(),
+            ApprovalKind::ChangeApproval,
         ),
         // Git could not answer while the registry was read: no verifier starts.
         Registry::GitFailed(reason) => ResultLine::from_checked(

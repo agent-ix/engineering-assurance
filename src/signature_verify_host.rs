@@ -9,7 +9,7 @@
 //! `gitsign verify-tag` in the exit-status procedure the classifier drives.
 //!
 //! The adapter reads the allowed-signers file, then runs `git verify-commit`,
-//! `git log --format=%G?%x00%GF%x00%GS`, `git verify-tag`, `git
+//! `git log --format=%G?%x00%GF%x00%GS%x00%GG`, `git verify-tag`, `git
 //! interpret-trailers --parse` and, for a tag, `ssh-keygen -Y find-principals`
 //! (git accepted it) or `ssh-keygen -Y check-novalidate` (git rejected it),
 //! and, after a failed check, `ssh-keygen -l` on the trusted entries, through
@@ -27,10 +27,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use engineering_assurance::signature_grade::{MAX_POLICY_BYTES, PolicyDocument, VerifierPolicy};
+use engineering_assurance::signature_grade::{
+    ApprovalKind, EvaluationInstant, GradeInput, InstantSource, MAX_POLICY_BYTES, PolicyDocument,
+    Primary, SecondEvidence, SshRecord, VerifierPolicy, carrier_present, grade_signatures,
+};
 use engineering_assurance::signature_verify::{
     AuthenticatorDeclaration, AuthenticatorEnrollment, CommitObservation, EvidencedGesture,
-    GitGrade, GitsignIdentity, GitsignTrust, IDENTITY_REGISTRY_PROTOCOL, IdentityRegistry,
+    GitGrade, GitsignIdentity, GitsignTrust, IDENTITY_REGISTRY_PROTOCOL, IdentityRegistry, Mapping,
     PrincipalLookup, Probe, Reason, RegistryEntry, Run, SignatureFormat, SignatureKind, SignedAt,
     SplitTag, SshCheck, SshVerificationObservation, Status, TagObservation, TargetKind,
     TrustSourceAddress, TrustedKeys, Verdict, classify_commit, classify_gitsign, classify_tag,
@@ -83,6 +86,15 @@ struct Request {
     gitsign: Option<GitsignRequest>,
     identity_registry: Option<String>,
     trailer_keys: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "present_kind")]
+    approval_kind: Option<ApprovalKind>,
+}
+
+/// An `approval_kind` member that is present names a kind: `null` does not.
+fn present_kind<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ApprovalKind>, D::Error> {
+    ApprovalKind::deserialize(deserializer).map(Some)
 }
 
 /// The `gitsign` member of a request, as the request documents spell it. It
@@ -191,8 +203,6 @@ pub(crate) fn load_gitsign(
     let git = Git {
         repository,
         allowed_signers: PathBuf::from("/dev/null"),
-        trust: None,
-        gitsign: None,
     };
     let (commit, content) = git.read_trust_source(&input.address)?;
     let registry = parse_registry(&content).ok_or(RegistryFailure::Invalid)?;
@@ -303,6 +313,7 @@ impl SignatureVerifyError {
 /// Runs one request document and returns the result line.
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, SignatureVerifyError> {
     let producer = ProducerIdentity::sample().ok_or(SignatureVerifyError::ResultEncoding)?;
+    let host_seconds = producer.generated_seconds();
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| SignatureVerifyError::Unreadable)?;
     validate_trailer_keys(value.get("trailer_keys"))?;
@@ -348,16 +359,20 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, SignatureVerifyError> {
             return encode_line(&verdict, None, producer);
         }
     };
-    let git = Git {
-        repository: &request.repository,
-        allowed_signers: allowed_signers.path.clone(),
-        trust: Some(&allowed_signers),
-        gitsign: gitsign.as_ref(),
-    };
+    let verifier = Verifier::new(
+        &request.repository,
+        &allowed_signers,
+        gitsign.as_ref(),
+        Grading {
+            kind: request.approval_kind,
+            host_seconds,
+            log_time: None,
+        },
+    );
     let checked = match request.kind {
-        TargetKind::Commit => git.commit_checked(&request.revision),
+        TargetKind::Commit => verifier.commit_checked(&request.revision),
         TargetKind::Tag => {
-            let checked = git.tag_checked(&request.revision);
+            let checked = verifier.tag_checked(&request.revision);
             CheckedMessage {
                 verdict: checked.verdict,
                 trailers: checked.trailers,
@@ -485,8 +500,6 @@ pub(crate) fn capture_allowed_signers(
             let git = Git {
                 repository,
                 allowed_signers: PathBuf::from("/dev/null"),
-                trust: None,
-                gitsign: None,
             };
             let (commit, content) =
                 git.read_trust_source(address)
@@ -660,14 +673,9 @@ pub(crate) fn check_tag(
     revision: &str,
     allowed_signers: &AllowedSignersSnapshot,
     gitsign: Option<&LoadedGitsign>,
+    grading: Grading<'_>,
 ) -> CheckedTag {
-    Git {
-        repository,
-        allowed_signers: allowed_signers.path.clone(),
-        trust: Some(allowed_signers),
-        gitsign,
-    }
-    .tag_checked(revision)
+    Verifier::new(repository, allowed_signers, gitsign, grading).tag_checked(revision)
 }
 
 /// The allowed-signers bytes of one run, held as the private file the verifiers
@@ -777,8 +785,6 @@ pub(crate) fn list_tags(
     let git = Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
-        trust: None,
-        gitsign: None,
     };
     git.require_repository().ok()?;
     let count = format!("--count={}", limit + 1);
@@ -841,8 +847,6 @@ pub(crate) fn load_listed_tag(
     Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
-        trust: None,
-        gitsign: None,
     }
     .load_listed(name)
 }
@@ -858,8 +862,6 @@ pub(crate) fn load_tag_ref(
     Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
-        trust: None,
-        gitsign: None,
     }
     .load(&format!("refs/tags/{name}"))
 }
@@ -870,8 +872,6 @@ pub(crate) fn run_git(repository: &Path, arguments: &[&str]) -> Result<Completed
     Git {
         repository,
         allowed_signers: PathBuf::from("/dev/null"),
-        trust: None,
-        gitsign: None,
     }
     .run(arguments)
 }
@@ -883,21 +883,14 @@ pub(crate) fn verify_loaded_tag(
     allowed_signers: &AllowedSignersSnapshot,
     gitsign: Option<&LoadedGitsign>,
     loaded: LoadedTag,
+    grading: Grading<'_>,
 ) -> CheckedTag {
-    Git {
-        repository,
-        allowed_signers: allowed_signers.path.clone(),
-        trust: Some(allowed_signers),
-        gitsign,
-    }
-    .verify_loaded(loaded)
+    Verifier::new(repository, allowed_signers, gitsign, grading).verify_loaded(loaded)
 }
 
 struct Git<'a> {
     repository: &'a Path,
     allowed_signers: PathBuf,
-    gitsign: Option<&'a LoadedGitsign>,
-    trust: Option<&'a AllowedSignersSnapshot>,
 }
 
 /// Name of the verifier program for CMS signatures; never taken from input.
@@ -1015,7 +1008,130 @@ fn observed(result: &Result<CompletedProcess, ProcessError>) -> Run {
     }
 }
 
-impl Git<'_> {
+/// What a command fixes for grading before anything is verified (FR-097).
+#[derive(Clone, Copy)]
+pub(crate) struct Grading<'a> {
+    /// The approval kind the command names; `None` for a `signature-verify`
+    /// request without one.
+    pub(crate) kind: Option<ApprovalKind>,
+    /// The command's one host-clock sample, in Unix seconds.
+    pub(crate) host_seconds: u64,
+    /// The verified log time of a tag object, for a command that grades a
+    /// gitsign tag at it.
+    pub(crate) log_time: Option<LogTime<'a>>,
+}
+
+/// The verified log time of a tag object, in Unix seconds.
+pub(crate) type LogTime<'a> = &'a dyn Fn(&[u8]) -> Option<u64>;
+
+/// An annotated tag object as grading reads it.
+#[derive(Clone, Copy)]
+struct TagParts<'a> {
+    object: &'a [u8],
+    /// The message the signature covers, without the signature block.
+    message: &'a [u8],
+}
+
+/// A tag's classification and what its principal-bound verify run reported.
+struct TagReading {
+    verdict: Verdict,
+    record: Option<SshRecord>,
+    fingerprint: Option<String>,
+}
+
+/// Verifies and grades against the one snapshot a command captured. It cannot
+/// be built without one, so no signature is graded under a policy the command
+/// did not capture.
+struct Verifier<'a> {
+    git: Git<'a>,
+    snapshot: &'a AllowedSignersSnapshot,
+    gitsign: Option<&'a LoadedGitsign>,
+    grading: Grading<'a>,
+}
+
+impl<'a> Verifier<'a> {
+    fn new(
+        repository: &'a Path,
+        snapshot: &'a AllowedSignersSnapshot,
+        gitsign: Option<&'a LoadedGitsign>,
+        grading: Grading<'a>,
+    ) -> Self {
+        Self {
+            git: Git {
+                repository,
+                allowed_signers: snapshot.path.clone(),
+            },
+            snapshot,
+            gitsign,
+            grading,
+        }
+    }
+
+    /// Grades a `signed_valid` verdict with a mapped signer; every other
+    /// verdict is returned as it is.
+    #[implements("FR-097-AC-1", "FR-097-AC-15", "FR-097-AC-20", "FR-098-AC-7")]
+    fn graded(
+        &self,
+        verdict: Verdict,
+        record: Option<SshRecord>,
+        tag: Option<TagParts<'_>>,
+    ) -> Verdict {
+        if verdict.status != Status::SignedValid {
+            return verdict;
+        }
+        let Some(principal) = verdict
+            .signer
+            .as_ref()
+            .filter(|signer| signer.mapping == Mapping::Mapped)
+            .and_then(|signer| signer.principal.clone())
+        else {
+            return verdict;
+        };
+        let primary = if verdict.signature_kind == Some(SignatureKind::Gitsign) {
+            Primary::Gitsign
+        } else {
+            Primary::Ssh(record)
+        };
+        let log_seconds = (primary == Primary::Gitsign)
+            .then(|| self.grading.log_time.zip(tag))
+            .flatten()
+            .and_then(|(log_time, tag)| log_time(tag.object));
+        let instant = log_seconds.map_or(
+            EvaluationInstant {
+                seconds: self.grading.host_seconds,
+                source: InstantSource::HostClock,
+            },
+            |seconds| EvaluationInstant {
+                seconds,
+                source: InstantSource::TransparencyLog,
+            },
+        );
+        // This command runs no second-signature check, so a carrier it finds
+        // leaves the set undecided.
+        let second = if tag.is_some_and(|tag| carrier_present(TargetKind::Tag, tag.message)) {
+            SecondEvidence::Unchecked(Reason::SecondSignatureUnsupported)
+        } else {
+            SecondEvidence::Absent
+        };
+        let graded = grade_signatures(
+            &GradeInput {
+                target: verdict.kind,
+                principal: &principal,
+                primary,
+                second,
+                enrollment: self
+                    .snapshot
+                    .enrollment
+                    .as_ref()
+                    .map(|(enrollment, _)| enrollment),
+            },
+            &self.snapshot.policy,
+            self.grading.kind,
+            instant,
+        );
+        verdict.graded(graded)
+    }
+
     /// The commit the identity registry was read from, when one was named.
     fn registry_commit(&self) -> Option<String> {
         self.gitsign.map(|gitsign| gitsign.commit.clone())
@@ -1023,69 +1139,76 @@ impl Git<'_> {
 
     #[implements("FR-095-AC-1", "FR-095-AC-2")]
     fn commit_checked(&self, revision: &str) -> CheckedMessage {
-        let mut checked = self.commit_checked_unlabelled(revision);
-        checked.verdict.authenticator = self.trust.and_then(|trust| {
-            trust.authenticator(&checked.verdict, checked.verdict.key_fingerprint.as_deref())
-        });
+        let (checked, record) = self.commit_checked_unlabelled(revision);
+        let mut verdict = self.graded(checked.verdict, record, None);
+        verdict.authenticator = self
+            .snapshot
+            .authenticator(&verdict, verdict.key_fingerprint.as_deref());
         CheckedMessage {
-            verdict: checked
-                .verdict
-                .with_identity_registry_commit(self.registry_commit()),
+            verdict: verdict.with_identity_registry_commit(self.registry_commit()),
             trailers: checked.trailers,
         }
     }
 
-    fn commit_checked_unlabelled(&self, revision: &str) -> CheckedMessage {
+    fn commit_checked_unlabelled(&self, revision: &str) -> (CheckedMessage, Option<SshRecord>) {
         let kind = TargetKind::Commit;
-        if let Err(reason) = self.require_repository() {
-            return CheckedMessage {
-                verdict: Verdict::unverifiable(kind, reason),
-                trailers: None,
-            };
-        }
-        let id = match self.resolve(&format!("{revision}^{{commit}}")) {
-            Ok(id) => id,
-            Err(reason) => {
-                return CheckedMessage {
-                    verdict: Verdict::unverifiable(kind, reason),
+        let unread = |verdict: Verdict| {
+            (
+                CheckedMessage {
+                    verdict,
                     trailers: None,
-                };
-            }
+                },
+                None,
+            )
         };
-        let object = match self.successful(&["cat-file", "commit", &id]) {
+        if let Err(reason) = self.git.require_repository() {
+            return unread(Verdict::unverifiable(kind, reason));
+        }
+        let id = match self.git.resolve(&format!("{revision}^{{commit}}")) {
+            Ok(id) => id,
+            Err(reason) => return unread(Verdict::unverifiable(kind, reason)),
+        };
+        let object = match self.git.successful(&["cat-file", "commit", &id]) {
             Ok(object) => object,
             Err(reason) => {
-                return CheckedMessage {
-                    verdict: Verdict::unverifiable(kind, reason).with_verified_commit_id(Some(id)),
-                    trailers: None,
-                };
+                return unread(
+                    Verdict::unverifiable(kind, reason).with_verified_commit_id(Some(id)),
+                );
             }
         };
-        let trailers = self.parsed_trailers(object_message(&object));
+        let trailers = self.git.parsed_trailers(object_message(&object));
         let meaning = trailers.as_deref().map(signed_off_meaning);
         let format = commit_signature_format(&object);
-        let verdict = self
-            .commit_verdict(&id, format)
-            .unwrap_or_else(|reason| {
+        let (verdict, record) = self.commit_verdict(&id, format).unwrap_or_else(|reason| {
+            (
                 Verdict::unverifiable(kind, reason)
-                    .with_signature_kind(format.and_then(SignatureFormat::signature_kind))
-            })
+                    .with_signature_kind(format.and_then(SignatureFormat::signature_kind)),
+                None,
+            )
+        });
+        let verdict = verdict
             .with_meaning(meaning)
             .with_verified_commit_id(Some(id));
-        CheckedMessage { verdict, trailers }
+        (CheckedMessage { verdict, trailers }, record)
     }
 
-    fn commit_verdict(&self, id: &str, format: Option<SignatureFormat>) -> Result<Verdict, Reason> {
-        let git = match format {
+    fn commit_verdict(
+        &self,
+        id: &str,
+        format: Option<SignatureFormat>,
+    ) -> Result<(Verdict, Option<SshRecord>), Reason> {
+        let (git, record) = match format {
             Some(SignatureFormat::Cms) => {
-                return self.gitsign_verdict(TargetKind::Commit, id);
+                return Ok((self.gitsign_verdict(TargetKind::Commit, id)?, None));
             }
-            Some(SignatureFormat::Other) => None,
-            Some(SignatureFormat::Ssh) | None => Some(self.grade(id)?),
+            Some(SignatureFormat::Other) => (None, None),
+            Some(SignatureFormat::Ssh) | None => {
+                let (git, record) = self.git.git_grade(id)?;
+                (Some(git), record)
+            }
         };
-        Ok(classify_commit(&CommitObservation { format, git }, || {
-            self.trusted_keys()
-        }))
+        let verdict = classify_commit(&CommitObservation { format, git }, || self.trusted_keys());
+        Ok((verdict, record))
     }
 
     /// Delegates a CMS-signed object to `gitsign`; `target` is the commit id or
@@ -1097,20 +1220,20 @@ impl Git<'_> {
             return Ok(classify_gitsign(kind, None, false, |_| Run::Unobserved));
         };
         let identity = loaded.trust.identity();
-        let sets_key = self.repository_sets_gitsign_key()?;
+        let sets_key = self.git.repository_sets_gitsign_key()?;
         if sets_key {
             return Ok(classify_gitsign(kind, Some(&loaded.trust), true, |_| {
                 Run::Unobserved
             }));
         }
         let tag_snapshot = if kind == TargetKind::Tag {
-            Some(self.snapshot_tag_repository(target)?)
+            Some(self.git.snapshot_tag_repository(target)?)
         } else {
             None
         };
         let run_repository = tag_snapshot
             .as_ref()
-            .map_or(self.repository, |snapshot| snapshot.directory.path());
+            .map_or(self.git.repository, |snapshot| snapshot.directory.path());
         let run_target = if tag_snapshot.is_some() {
             SNAPSHOT_TAG
         } else {
@@ -1129,7 +1252,7 @@ impl Git<'_> {
                 {
                     return Run::SnapshotChanged;
                 }
-                let run = Self::gitsign_run(identity, kind, run_target, run_repository, probe);
+                let run = Git::gitsign_run(identity, kind, run_target, run_repository, probe);
                 if tag_snapshot
                     .as_ref()
                     .is_some_and(|snapshot| !snapshot.binds_object())
@@ -1142,6 +1265,110 @@ impl Git<'_> {
         ))
     }
 
+    fn tag_checked(&self, revision: &str) -> CheckedTag {
+        let kind = TargetKind::Tag;
+        let without_message = |verdict: Verdict| CheckedTag {
+            verdict: verdict.with_identity_registry_commit(self.registry_commit()),
+            trailers: None,
+            tagger_signed_at: None,
+            tag_object_id: None,
+            tag_object: None,
+        };
+        match self.git.load(revision) {
+            Ok(Some(loaded)) => self.verify_loaded(loaded),
+            Ok(None) => without_message(classify_tag(&TagObservation::Lightweight, || {
+                self.trusted_keys()
+            })),
+            Err(reason) => without_message(Verdict::unverifiable(kind, reason)),
+        }
+    }
+
+    /// Verifies a loaded tag exactly as `tag_checked` does.
+    fn verify_loaded(&self, loaded: LoadedTag) -> CheckedTag {
+        let kind = TargetKind::Tag;
+        let LoadedTag {
+            id,
+            object,
+            trailers,
+        } = loaded;
+        let split = split_tag_object(&object);
+        let payload = split.as_ref().map_or(object.as_slice(), |s| s.payload);
+        let meaning = trailers.as_deref().map(signed_off_meaning);
+        let format = split.as_ref().map(|s| s.format);
+        let reading = self
+            .tag_verdict(&id, split.as_ref())
+            .unwrap_or_else(|reason| TagReading {
+                verdict: Verdict::unverifiable(kind, reason)
+                    .with_signature_kind(format.and_then(SignatureFormat::signature_kind)),
+                record: None,
+                fingerprint: None,
+            });
+        let parts = TagParts {
+            object: &object,
+            message: object_message(payload),
+        };
+        let mut verdict = self.graded(
+            reading.verdict.with_meaning(meaning),
+            reading.record,
+            Some(parts),
+        );
+        verdict.authenticator = self
+            .snapshot
+            .authenticator(&verdict, reading.fingerprint.as_deref());
+        CheckedTag {
+            verdict: verdict.with_identity_registry_commit(self.registry_commit()),
+            trailers,
+            tagger_signed_at: tagger_signed_at(payload),
+            tag_object_id: Some(id),
+            tag_object: Some(object),
+        }
+    }
+
+    #[implements(
+        "FR-084-AC-2",
+        "FR-084-AC-4",
+        "FR-095-AC-1",
+        "FR-095-AC-2",
+        "FR-095-AC-5",
+        "FR-095-AC-6"
+    )]
+    fn tag_verdict(&self, id: &str, split: Option<&SplitTag<'_>>) -> Result<TagReading, Reason> {
+        let unobserved = |verdict| TagReading {
+            verdict,
+            record: None,
+            fingerprint: None,
+        };
+        if split.is_some_and(|split| split.format == SignatureFormat::Cms) {
+            return self.gitsign_verdict(TargetKind::Tag, id).map(unobserved);
+        }
+        let observation = match split {
+            Some(split) => self.git.annotated_tag(id, split)?,
+            None => TagObservation::NoSignature,
+        };
+        let verdict = classify_tag(&observation, || self.trusted_keys());
+        // FR-084: only an accepted SSH tag signature can evidence a gesture.
+        let principal = verdict.signer.as_ref().and_then(|s| s.principal.as_deref());
+        Ok(match (verdict.status, split, principal) {
+            (Status::SignedValid, Some(split), Some(principal)) => {
+                let (observation, record) = self.git.ssh_verification_observation(split, principal);
+                TagReading {
+                    verdict: verdict.with_gesture(observation.gesture),
+                    record,
+                    fingerprint: observation.fingerprint,
+                }
+            }
+            _ => unobserved(verdict),
+        })
+    }
+
+    /// Whether the selected `ssh-keygen` reads the entries of the run's trusted
+    /// bytes.
+    fn trusted_keys(&self) -> TrustedKeys {
+        self.snapshot.trusted_keys(list_key)
+    }
+}
+
+impl Git<'_> {
     /// Whether the configuration `gitsign` will see sets any `gitsign.*` key,
     /// asked as gitsign asks it, `git config --get-regexp .*` with no setting
     /// added, in `gitsign`'s own environment, and read as gitsign reads it.
@@ -1341,18 +1568,22 @@ impl Git<'_> {
         Ok(Some(content))
     }
 
-    fn grade(&self, id: &str) -> Result<GitGrade, Reason> {
+    /// What git reports for a commit, and the key its success record names:
+    /// the one record of `%GG` for the principal `%GS`, when git accepted the
+    /// signature and the record's fingerprint is `%GF`.
+    #[implements("FR-097-AC-14")]
+    fn git_grade(&self, id: &str) -> Result<(GitGrade, Option<SshRecord>), Reason> {
         let verify_accepted = self.run(&["verify-commit", id])?.status.success();
         let log = self.successful(&[
             "log",
             "-1",
             "--no-show-signature",
-            "--format=%G?%x00%GF%x00%GS",
+            "--format=%G?%x00%GF%x00%GS%x00%GG",
             id,
         ])?;
         let text = String::from_utf8(log).map_err(|_| Reason::UnrecognizedOutput)?;
-        let mut fields = text.trim_end_matches('\n').split('\0');
-        let (Some(grade), Some(fingerprint), Some(principal), None) =
+        let mut fields = text.trim_end_matches('\n').splitn(4, '\0');
+        let (Some(grade), Some(fingerprint), Some(principal), Some(output)) =
             (fields.next(), fields.next(), fields.next(), fields.next())
         else {
             return Err(Reason::UnrecognizedOutput);
@@ -1361,30 +1592,17 @@ impl Git<'_> {
         let (Some(grade), None) = (codes.next(), codes.next()) else {
             return Err(Reason::UnrecognizedOutput);
         };
-        Ok(GitGrade {
+        let record = (grade == 'G' && verify_accepted)
+            .then(|| SshRecord::from_success_output(output.as_bytes(), principal))
+            .flatten()
+            .filter(|record| record.fingerprint == fingerprint);
+        let git = GitGrade {
             verify_accepted,
             grade,
             fingerprint: (!fingerprint.is_empty()).then(|| fingerprint.to_owned()),
             principal: (!principal.is_empty()).then(|| principal.to_owned()),
-        })
-    }
-
-    fn tag_checked(&self, revision: &str) -> CheckedTag {
-        let kind = TargetKind::Tag;
-        let without_message = |verdict: Verdict| CheckedTag {
-            verdict: verdict.with_identity_registry_commit(self.registry_commit()),
-            trailers: None,
-            tagger_signed_at: None,
-            tag_object_id: None,
-            tag_object: None,
         };
-        match self.load(revision) {
-            Ok(Some(loaded)) => self.verify_loaded(loaded),
-            Ok(None) => without_message(classify_tag(&TagObservation::Lightweight, || {
-                self.trusted_keys()
-            })),
-            Err(reason) => without_message(Verdict::unverifiable(kind, reason)),
-        }
+        Ok((git, record))
     }
 
     /// Resolves the tag `revision` and reads its object and trailer block;
@@ -1415,35 +1633,6 @@ impl Git<'_> {
         }
     }
 
-    /// Verifies a loaded tag exactly as `tag_checked` does.
-    fn verify_loaded(&self, loaded: LoadedTag) -> CheckedTag {
-        let kind = TargetKind::Tag;
-        let LoadedTag {
-            id,
-            object,
-            trailers,
-        } = loaded;
-        let split = split_tag_object(&object);
-        let payload = split.as_ref().map_or(object.as_slice(), |s| s.payload);
-        let meaning = trailers.as_deref().map(signed_off_meaning);
-        let format = split.as_ref().map(|s| s.format);
-        let verdict = self
-            .tag_verdict(&id, split.as_ref())
-            .unwrap_or_else(|reason| {
-                Verdict::unverifiable(kind, reason)
-                    .with_signature_kind(format.and_then(SignatureFormat::signature_kind))
-            })
-            .with_meaning(meaning)
-            .with_identity_registry_commit(self.registry_commit());
-        CheckedTag {
-            verdict,
-            trailers,
-            tagger_signed_at: tagger_signed_at(payload),
-            tag_object_id: Some(id),
-            tag_object: Some(object),
-        }
-    }
-
     /// The id and object of an annotated tag; `None` for a lightweight tag.
     fn load_tag(
         &self,
@@ -1466,49 +1655,16 @@ impl Git<'_> {
         }
     }
 
-    #[implements(
-        "FR-084-AC-2",
-        "FR-084-AC-4",
-        "FR-095-AC-1",
-        "FR-095-AC-2",
-        "FR-095-AC-5",
-        "FR-095-AC-6"
-    )]
-    fn tag_verdict(&self, id: &str, split: Option<&SplitTag<'_>>) -> Result<Verdict, Reason> {
-        if split.is_some_and(|split| split.format == SignatureFormat::Cms) {
-            return self.gitsign_verdict(TargetKind::Tag, id);
-        }
-        let observation = match split {
-            Some(split) => self.annotated_tag(id, split)?,
-            None => TagObservation::NoSignature,
-        };
-        let verdict = classify_tag(&observation, || self.trusted_keys());
-        // FR-084: only an accepted SSH tag signature can evidence a gesture.
-        let principal = verdict.signer.as_ref().and_then(|s| s.principal.as_deref());
-        Ok(match (verdict.status, split, principal) {
-            (Status::SignedValid, Some(split), Some(principal)) => {
-                let observation = self.ssh_verification_observation(split, principal);
-                let authenticator = self.trust.and_then(|trust| {
-                    trust.authenticator(&verdict, observation.fingerprint.as_deref())
-                });
-                let mut verdict = verdict.with_gesture(observation.gesture);
-                verdict.authenticator = authenticator;
-                verdict
-            }
-            _ => verdict,
-        })
-    }
-
     /// Observes flags on stderr independently of a successful-verification
     /// record on stdout. The tag's signature block is passed as extracted and
     /// never parsed; a run that fails or cannot start evidences nothing.
-    #[implements("FR-084-AC-2", "FR-084-AC-4", "FR-095-AC-5")]
+    #[implements("FR-084-AC-2", "FR-084-AC-4", "FR-095-AC-5", "FR-097-AC-14")]
     fn ssh_verification_observation(
         &self,
         split: &SplitTag<'_>,
         principal: &str,
-    ) -> SshVerificationObservation {
-        let run = || -> Option<SshVerificationObservation> {
+    ) -> (SshVerificationObservation, Option<SshRecord>) {
+        let run = || -> Option<(SshVerificationObservation, Option<SshRecord>)> {
             let directory = tempfile::tempdir().ok()?;
             let signature_path = directory.path().join("signature");
             let payload_path = directory.path().join("payload");
@@ -1540,17 +1696,22 @@ impl Git<'_> {
             )
             .ok()?;
             output.status.success().then(|| {
-                SshVerificationObservation::from_successful_output(
+                let observation = SshVerificationObservation::from_successful_output(
                     &output.stdout,
                     &output.stderr,
                     principal,
-                )
+                );
+                let record = SshRecord::from_success_output(&output.stdout, principal);
+                (observation, record)
             })
         };
-        run().unwrap_or(SshVerificationObservation {
-            gesture: EvidencedGesture::None,
-            fingerprint: None,
-        })
+        run().unwrap_or((
+            SshVerificationObservation {
+                gesture: EvidencedGesture::None,
+                fingerprint: None,
+            },
+            None,
+        ))
     }
 
     /// Whether `revision` names a ref under `refs/tags/`.
@@ -1591,14 +1752,6 @@ impl Git<'_> {
             verify_accepted,
             check,
             principal,
-        })
-    }
-
-    /// Whether the selected `ssh-keygen` reads the entries of the run's trusted
-    /// bytes. A run with no captured bytes has nothing to read them from.
-    fn trusted_keys(&self) -> TrustedKeys {
-        self.trust.map_or(TrustedKeys::ReadUnobserved, |trust| {
-            trust.trusted_keys(list_key)
         })
     }
 

@@ -13,6 +13,9 @@ pub(crate) struct ProducerIdentity {
     ea_source_revision: Option<&'static str>,
     generated_at: String,
     generated_at_source: &'static str,
+    /// The sample as Unix seconds, for the evaluation instant of FR-097.
+    #[serde(skip)]
+    generated_seconds: u64,
 }
 
 impl ProducerIdentity {
@@ -28,6 +31,12 @@ impl ProducerIdentity {
             ea_source_revision: option_env!("EA_SOURCE_REVISION").filter(|value| !value.is_empty()),
             generated_at,
             generated_at_source: "host_clock",
+            generated_seconds: u64::try_from(now.unix_timestamp()).ok()?,
         })
+    }
+
+    /// The one clock sample, in Unix seconds.
+    pub(crate) const fn generated_seconds(&self) -> u64 {
+        self.generated_seconds
     }
 }

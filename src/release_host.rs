@@ -19,6 +19,7 @@ use engineering_assurance::approval_verify::{Approval, ApprovalStatus, SigningTi
 use engineering_assurance::release::{
     Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
 };
+use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::is_plain_revision;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -516,6 +517,7 @@ fn verify(
         echo,
         gitsign,
         producer.clone(),
+        ApprovalKind::Release,
     );
     let status = approval.assessment().status();
     let approved = approval.assessment().approval().cloned();
