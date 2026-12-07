@@ -51,6 +51,7 @@ A valid package signature SHALL NOT imply human approval.
 - Verification SHALL require each verify-request statement to carry its declared predicate type and, for `fixed`, the given digest, or, for `softwareSubjects`, the SHA-256 digest of every listed expected software subject. Subjects are compared by digest only, and a statement may carry other subjects.
 - `release-preflight`, `release-seal` before it signs, and `verify` SHALL refuse an empty predicate type, an empty fixed value, an empty or repeating `softwareSubjects` list, and a listed `subjectId` that matches no expected software subject, matches more than one, or whose `artifactName` another expected software subject also names. The release commands report `assurance_package_trust_policy_invalid` and `verify` reports `assurance_package_request_invalid`.
 - `verify` SHALL refuse a `softwareSubjects` statement that does not set both the expected source revision and the expected run invocation URI.
+- If a producer statement's signer policy is `timestamp_only` and its certificate claims a `public` source repository visibility at signing, then preparation and verification SHALL report that statement as untrusted. A certificate without the claim is not constrained by this rule, and neither are the package-manifest and release-context signatures.
 - `release-seal` SHALL take each bound digest from the expected software subject it has filled from the release artifact subjects computed by the workflow, never from the producer handoff alone.
 - Engineering Assurance SHALL publish one JSON schema for each of those two requests in `engineering_assurance/schemas`.
 - The command SHALL deserialize prepare requests, verify requests, and the release verify policy as those library types.
@@ -118,6 +119,7 @@ A valid package signature SHALL NOT imply human approval.
 | FR-099-AC-21 | `release-preflight`, `release-seal` before signing, and `verify` refuse an empty predicate type or fixed value, an empty or repeating binding list, and a missing or ambiguous bound subject, with the stated codes. | Test |
 | FR-099-AC-22 | `verify` refuses a `softwareSubjects` statement without both the expected source revision and the expected run invocation URI. | Test |
 | FR-099-AC-23 | The preparation and release-check guides describe both subject forms, what a binding does and does not prove, same-attempt signing, the version 2 move for callers, the trust root for public-log producer statements, and that `verify-release` does not repeat the statement checks. | Inspection |
+| FR-099-AC-24 | A `timestamp_only` producer statement whose certificate claims `public` visibility is untrusted; the same certificate under `public_log`, a `private`, `internal` or absent claim, and the manifest and context signatures are not refused by this rule. | Test |
 
 ## Dependencies
 
