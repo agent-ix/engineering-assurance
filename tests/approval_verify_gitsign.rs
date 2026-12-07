@@ -411,7 +411,8 @@ fn tc_1017_real_gitsign_verifies_and_binds_a_public_approval_tag() {
 }
 
 /// A published gitsign tag whose message carries a second signature by the
-/// registry principal's companion key.
+/// registry principal's companion key. The enrollment beside
+/// `FR_098_LIVE_ALLOWED_SIGNERS` must name that key the principal's companion.
 #[test]
 #[ignore = "needs real gitsign, Sigstore trust services and a public gitsign tag with a second signature named by FR_098_LIVE_*"]
 #[trace("FR-098-AC-6")]
