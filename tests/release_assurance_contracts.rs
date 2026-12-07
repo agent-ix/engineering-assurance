@@ -10,7 +10,8 @@ use engineering_assurance::release_assurance_contracts::{
     SOFTWARE_SUBJECT_PROTOCOL, Sha256Digest, SoftwareSubject, SubjectReference,
     VERIFICATION_ATTEMPT_PROTOCOL, VERIFICATION_RECEIPT_PROTOCOL, VerificationAttempt,
     VerificationCheck, VerificationCheckCode, VerificationOutcome, VerificationReceipt,
-    decode_contract, validate_decision_for_evidence_set, validate_evidence_set,
+    canonical_evidence_set_digest, decode_evidence_set, decode_human_decision,
+    decode_verification_receipt, validate_decision_for_evidence_set, validate_evidence_set,
     validate_package_manifest, validate_verification_attempt, validate_verification_receipt,
     verification_exit_code,
 };
@@ -80,7 +81,7 @@ fn initial_attempt(package_id: &str) -> VerificationAttempt {
         reason: None,
         actor: "release-owner".to_owned(),
         occurred_at: "2026-12-06T12:30:00Z".to_owned(),
-        predecessor_verification: None,
+        predecessor_receipt: None,
     }
 }
 
@@ -92,7 +93,8 @@ fn tc_001_closed_versioned_contracts_round_trip() {
         protocol: DECISION_PROTOCOL.to_owned(),
         version: 1,
         decision_id: "decision-001".to_owned(),
-        evidence_set_digest: digest(),
+        evidence_set_digest: canonical_evidence_set_digest(&set)
+            .expect("fixture evidence-set digest is valid"),
         subjects: set.subjects.clone(),
         kind: DecisionKind::SupplierReleaseAuthorization,
         outcome: DecisionOutcome::Accept,
@@ -110,7 +112,8 @@ fn tc_001_closed_versioned_contracts_round_trip() {
         protocol: PACKAGE_MANIFEST_PROTOCOL.to_owned(),
         version: 1,
         package_id: "pkg-001".to_owned(),
-        evidence_set_digest: digest(),
+        evidence_set_digest: canonical_evidence_set_digest(&set)
+            .expect("fixture evidence-set digest is valid"),
         members: vec![PackageMember {
             path: "index.html".to_owned(),
             kind: PackageMemberKind::HtmlReport,
@@ -200,20 +203,20 @@ fn tc_002_unknown_owned_fields_versions_and_bad_digests_are_rejected() {
     let mut value = serde_json::to_value(evidence_set()).expect("fixture serializes");
     value["unowned"] = serde_json::json!(true);
     assert_eq!(
-        decode_contract::<EvidenceSetManifest>(
-            &serde_json::to_vec(&value).expect("unknown field fixture serializes")
-        )
-        .expect_err("unknown owned fields are rejected")
-        .code,
+        decode_evidence_set(&serde_json::to_vec(&value).expect("unknown field fixture serializes"))
+            .expect_err("unknown owned fields are rejected")
+            .code,
         ContractErrorCode::DeserializationInvalid
     );
 
     let mut unknown_version = evidence_set();
     unknown_version.version = 2;
     assert_eq!(
-        validate_evidence_set(&unknown_version)
-            .expect_err("unknown version is rejected")
-            .code,
+        decode_evidence_set(
+            &serde_json::to_vec(&unknown_version).expect("unsupported version serializes")
+        )
+        .expect_err("unknown version is rejected by the public decoder")
+        .code,
         ContractErrorCode::VersionUnsupported
     );
 
@@ -233,7 +236,7 @@ fn tc_002_unknown_owned_fields_versions_and_bad_digests_are_rejected() {
     let malformed_digest =
         serde_json::to_vec(&malformed_digest).expect("digest fixture serializes");
     assert_eq!(
-        decode_contract::<EvidenceSetManifest>(&malformed_digest)
+        decode_evidence_set(&malformed_digest)
             .expect_err("malformed digest is rejected")
             .code,
         ContractErrorCode::DigestInvalid
@@ -285,7 +288,8 @@ fn tc_003_duplicate_joins_and_stale_decisions_are_rejected() {
         protocol: DECISION_PROTOCOL.to_owned(),
         version: 1,
         decision_id: "decision-001".to_owned(),
-        evidence_set_digest: digest(),
+        evidence_set_digest: canonical_evidence_set_digest(&set)
+            .expect("fixture evidence-set digest is valid"),
         subjects: set.subjects.clone(),
         kind: DecisionKind::Review,
         outcome: DecisionOutcome::Accept,
@@ -299,11 +303,20 @@ fn tc_003_duplicate_joins_and_stale_decisions_are_rejected() {
         },
         decided_at: "2026-12-06T13:00:00Z".to_owned(),
     };
-    let changed_evidence_set_digest =
-        Sha256Digest::parse("f".repeat(64)).expect("second fixture digest is valid");
+    let decision_bytes = serde_json::to_vec(&decision).expect("decision serializes");
+    assert!(decode_human_decision(&decision_bytes, &set).is_ok());
+    assert!(validate_decision_for_evidence_set(&decision, &set).is_ok());
+    let mut changed_set = set.clone();
+    changed_set.scope = "different exact scope".to_owned();
     assert_eq!(
-        validate_decision_for_evidence_set(&decision, &changed_evidence_set_digest, &set)
+        validate_decision_for_evidence_set(&decision, &changed_set)
             .expect_err("decision for an earlier set is stale")
+            .code,
+        ContractErrorCode::DecisionEvidenceSetMismatch
+    );
+    assert_eq!(
+        decode_human_decision(&decision_bytes, &changed_set)
+            .expect_err("public decoder rejects a stale decision")
             .code,
         ContractErrorCode::DecisionEvidenceSetMismatch
     );
@@ -371,18 +384,22 @@ fn tc_004_package_cycle_exclusions_paths_and_amendment_history_are_checked() {
     });
     assert_eq!(
         validate_package_manifest(&package)
-            .expect_err("amendment requires actor, reason and time")
+            .expect_err("amendment requires reason and predecessor receipt")
             .code,
         ContractErrorCode::PackageHistoryIncomplete
     );
     assert_eq!(
         validate_verification_attempt(&package.attempt)
-            .expect_err("amendment history requires a reason and predecessor outcome")
+            .expect_err("amendment history requires a reason and predecessor receipt")
             .code,
         ContractErrorCode::PackageHistoryIncomplete
     );
     package.attempt.reason = Some("Corrected omitted attempt history".to_owned());
-    package.attempt.predecessor_verification = Some(VerificationOutcome::NegativeOrIncomplete);
+    package.attempt.predecessor_receipt = Some(ContentReference {
+        id: "receipt-prior".to_owned(),
+        path: "previous/verification-receipt.json".to_owned(),
+        digest: digest(),
+    });
     assert!(validate_package_manifest(&package).is_ok());
 
     for kind in [
@@ -395,7 +412,7 @@ fn tc_004_package_cycle_exclusions_paths_and_amendment_history_are_checked() {
             kind,
             predecessor: package.attempt.predecessor.clone(),
             reason: Some("Lifecycle change retained".to_owned()),
-            predecessor_verification: Some(VerificationOutcome::NegativeOrIncomplete),
+            predecessor_receipt: package.attempt.predecessor_receipt.clone(),
             ..initial_attempt("pkg-002")
         };
         assert!(validate_verification_attempt(&attempt).is_ok());
@@ -414,6 +431,34 @@ fn tc_005_verification_outcomes_keep_exit_classes_distinct() {
         verification_exit_code(VerificationOutcome::InvalidOrUnavailable),
         2
     );
+
+    let with_optional_unavailable_check = VerificationReceipt {
+        protocol: VERIFICATION_RECEIPT_PROTOCOL.to_owned(),
+        version: 1,
+        package_id: "pkg-001".to_owned(),
+        manifest_digest: digest(),
+        historical: None,
+        current: VerificationOutcome::Satisfied,
+        checks: vec![
+            VerificationCheck {
+                check_id: "required-integrity".to_owned(),
+                code: VerificationCheckCode::PackageIntegrityVerified,
+                state: CheckState::Satisfied,
+                message: "Required integrity check passed".to_owned(),
+                paths: vec![],
+            },
+            VerificationCheck {
+                check_id: "optional-live-check".to_owned(),
+                code: VerificationCheckCode::VerificationUnavailable,
+                state: CheckState::Unavailable,
+                message: "Optional live check was not repeated".to_owned(),
+                paths: vec![],
+            },
+        ],
+        required_check_ids: vec!["required-integrity".to_owned()],
+        verified_at: "2026-12-06T14:00:00Z".to_owned(),
+    };
+    assert!(validate_verification_receipt(&with_optional_unavailable_check).is_ok());
 
     let mut inconsistent = VerificationReceipt {
         protocol: VERIFICATION_RECEIPT_PROTOCOL.to_owned(),
@@ -436,6 +481,14 @@ fn tc_005_verification_outcomes_keep_exit_classes_distinct() {
         validate_verification_receipt(&inconsistent)
             .expect_err("positive summary cannot hide a failed check")
             .code,
+        ContractErrorCode::ReceiptOutcomeMismatch
+    );
+    assert_eq!(
+        decode_verification_receipt(
+            &serde_json::to_vec(&inconsistent).expect("inconsistent receipt serializes")
+        )
+        .expect_err("public decoder runs semantic receipt validation")
+        .code,
         ContractErrorCode::ReceiptOutcomeMismatch
     );
 

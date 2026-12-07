@@ -435,6 +435,8 @@ release-assurance-contracts = [
   "dep:ix-trace-rs",
   "dep:serde",
   "dep:serde_json",
+  "dep:serde_json_canonicalizer",
+  "dep:sha2",
   "dep:time",
   "dep:thiserror",
 ]
@@ -725,6 +727,7 @@ rustix = { version = "1.1", features = ["fs", "process"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 serde_json_canonicalizer = { version = "0.3", optional = true }
+sha2 = { version = "0.10", optional = true }
 sigstore-sign = { version = "0.16", default-features = false, features = ["aws-lc-rs", "rustls", "tuf"], optional = true }
 sigstore-types = { version = "0.16", default-features = false, optional = true }
 sigstore-verify = { version = "0.16", default-features = false, features = ["aws-lc-rs", "rustls"], optional = true }

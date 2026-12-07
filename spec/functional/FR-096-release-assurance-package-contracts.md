@@ -49,7 +49,8 @@ statements.
 Each verification attempt and each correction, invalidation, withdrawal, or
 supersession SHALL have a distinct identity. A history record SHALL retain its
 predecessor, event kind, reason, actor, time, and historical verification
-result; the current verification result SHALL remain separately reportable.
+result by an exact reference to the retained predecessor receipt; the current
+verification result SHALL remain separately reportable.
 The record preserves historical verification results and separately reports
 current verification results. Verification outcomes distinguish satisfied,
 completed negative or incomplete, and invalid, integrity-failed, unsupported,
@@ -114,13 +115,17 @@ and publishes through the common sink in [FR-054](./FR-054-record-sink-interface
   incomplete assurance, and exit 2 for invalid, integrity-failed, unsupported,
   or unavailable required verification.
 - A correction, withdrawal, or superseding package SHALL append a linked
-  verification-attempt record and SHALL preserve the predecessor and its
-  historical verification.
+  verification-attempt record.
+- Each verification-attempt record SHALL preserve its predecessor and the
+  predecessor's exact retained receipt reference.
 - A verification receipt SHALL cover every check declared required by its
-  verification request. Invalid, integrity-failed, unsupported, or unavailable
-  required checks SHALL produce exit class 2 even when other checks are
-  negative; otherwise a negative or incomplete result SHALL produce exit class
-  1, and exit class 0 SHALL require every required check to be satisfied.
+  verification request.
+- A verification receipt SHALL aggregate only required checks.
+- A verification receipt SHALL retain optional check results in its output.
+- A verification receipt SHALL NOT let optional checks change the process result.
+- When a required check is invalid, integrity-failed, unsupported, or unavailable, the receipt SHALL return exit class 2 even when other required checks are negative.
+- When no required check is invalid or unavailable but one is negative or incomplete, the receipt SHALL return exit class 1.
+- When every required check is satisfied, the receipt SHALL return exit class 0.
 
 ## Acceptance Criteria
 
@@ -130,8 +135,8 @@ and publishes through the common sink in [FR-054](./FR-054-record-sink-interface
 | FR-096-AC-2 | Unknown owned fields, unknown required versions, malformed digests, duplicate identities, conflicting subjects, and mixed evidence-set revisions are rejected with stable typed error codes. | Test |
 | FR-096-AC-3 | A decision for an earlier evidence-set digest cannot satisfy a later evidence set; machine assertions cannot deserialize or project as review, supplier authorization, or customer acceptance. | Test |
 | FR-096-AC-4 | The package manifest names its own path and one detached-signature path outside its member inventory; either path appearing as a member is rejected, so canonical manifest bytes have no digest cycle. | Test |
-| FR-096-AC-5 | Each attempt, correction, invalidation, withdrawal, or supersession has a distinct linked history identity retaining predecessor, event kind, reason, actor, time, and historical verification while exposing current verification separately. | Test |
-| FR-096-AC-6 | Verification receipts cover all declared required checks, expose distinct stable checks for completeness, factual outcomes, policy, human decisions, subject identity, integrity, and trust, and apply exit classes 0/1/2 with invalid or unavailable checks taking precedence over negative results. | Test |
+| FR-096-AC-5 | Each attempt, correction, invalidation, withdrawal, or supersession has a distinct linked history identity retaining predecessor receipt reference, event kind, reason, actor, and time while exposing current verification separately. | Test |
+| FR-096-AC-6 | Verification receipts cover and aggregate all declared required checks, preserve optional checks without changing the result, expose distinct stable checks for completeness, factual outcomes, policy, human decisions, subject identity, integrity, and trust, and apply exit classes 0/1/2 with invalid or unavailable required checks taking precedence over negative required results. | Test |
 | FR-096-AC-7 | Package-contract ownership and feature dependencies show no Rust dependency on Quoin, preserve portable verification vocabulary ownership, and retain existing release, attestation, and record-sink wire meanings. | Inspection |
 
 ## Dependencies

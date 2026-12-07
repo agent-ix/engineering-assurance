@@ -53,7 +53,7 @@
 //! | `private-git-store` | `producer_execution::private_git_store` | `producer-execution`, `record-sink`, `attestation-verify` | |
 //! | `record-sink` | `record_sink`, `release_attestation_record` | | `serde`, `serde_json`, `serde_json_canonicalizer`, `thiserror` |
 //! | `release` | `release` | `approval-verify` | `serde` |
-//! | `release-assurance-contracts` | `release_assurance_contracts` | | `ix-trace-rs`, `serde`, `serde_json`, `time`, `thiserror` |
+//! | `release-assurance-contracts` | `release_assurance_contracts` | | `ix-trace-rs`, `serde`, `serde_json`, `serde_json_canonicalizer`, `sha2`, `time`, `thiserror` |
 //! | `release-history` | `release_history` | | |
 //! | `receipt` | `receipt`, `tag_receipt` | `attestation-verify`, `change-record` | `serde`, `serde_json`, `serde_json_canonicalizer`, `time`, `thiserror` |
 //! | `scope-footprint` | `scope_footprint` | `content-rights` | `serde`, `thiserror` |

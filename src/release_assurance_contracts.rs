@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -285,8 +286,8 @@ pub struct VerificationAttempt {
     pub actor: String,
     /// Event time in RFC 3339 form.
     pub occurred_at: String,
-    /// Verification result retained from the predecessor, when applicable.
-    pub predecessor_verification: Option<VerificationOutcome>,
+    /// Exact retained predecessor receipt, when this is a later event.
+    pub predecessor_receipt: Option<ContentReference>,
 }
 
 /// Verification-attempt history protocol discriminator.
@@ -447,6 +448,9 @@ pub enum ContractErrorCode {
     /// A JSON contract is malformed or contains an unknown field.
     #[error("contract_deserialization_invalid")]
     DeserializationInvalid,
+    /// Canonical JSON encoding failed.
+    #[error("contract_canonicalization_invalid")]
+    CanonicalizationInvalid,
     /// Evidence references a different digest than the frozen software subject.
     #[error("evidence_subject_digest_mismatch")]
     SubjectDigestMismatch,
@@ -478,13 +482,60 @@ impl ContractError {
     }
 }
 
-/// Deserializes a closed contract through stable typed error codes.
+/// Deserializes and validates a frozen evidence set.
+#[implements("FR-096-AC-1", "FR-096-AC-2")]
+pub fn decode_evidence_set(bytes: &[u8]) -> Result<EvidenceSetManifest, ContractError> {
+    deserialize_contract(bytes).and_then(|manifest| {
+        validate_evidence_set(&manifest)?;
+        Ok(manifest)
+    })
+}
+
+/// Deserializes and validates a decision against the exact supplied evidence set.
+#[implements("FR-096-AC-3")]
+pub fn decode_human_decision(
+    bytes: &[u8],
+    evidence_set: &EvidenceSetManifest,
+) -> Result<HumanDecision, ContractError> {
+    deserialize_contract(bytes).and_then(|decision| {
+        validate_decision_for_evidence_set(&decision, evidence_set)?;
+        Ok(decision)
+    })
+}
+
+/// Deserializes and validates a final package manifest and its attempt link.
+#[implements("FR-096-AC-4", "FR-096-AC-5")]
+pub fn decode_package_manifest(bytes: &[u8]) -> Result<PackageManifest, ContractError> {
+    deserialize_contract(bytes).and_then(|manifest| {
+        validate_package_manifest(&manifest)?;
+        Ok(manifest)
+    })
+}
+
+/// Deserializes and validates a verification attempt history entry.
+#[implements("FR-096-AC-1", "FR-096-AC-5")]
+pub fn decode_verification_attempt(bytes: &[u8]) -> Result<VerificationAttempt, ContractError> {
+    deserialize_contract(bytes).and_then(|attempt| {
+        validate_verification_attempt(&attempt)?;
+        Ok(attempt)
+    })
+}
+
+/// Deserializes and validates a verification receipt and its required checks.
+#[implements("FR-096-AC-6")]
+pub fn decode_verification_receipt(bytes: &[u8]) -> Result<VerificationReceipt, ContractError> {
+    deserialize_contract(bytes).and_then(|receipt| {
+        validate_verification_receipt(&receipt)?;
+        Ok(receipt)
+    })
+}
+
+/// Deserializes one closed contract through stable typed error codes.
 ///
-/// Callers use this at JSON boundaries instead of exposing serde's error text.
-/// Malformed digest values retain the dedicated `DigestInvalid` code; other
-/// decoding failures, including unknown fields, map to
-/// `DeserializationInvalid`.
-pub fn decode_contract<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ContractError> {
+/// Contract-specific public decoders perform semantic validation after this
+/// wire conversion. Malformed digest values retain `DigestInvalid`; other
+/// malformed JSON or unknown fields map to `DeserializationInvalid`.
+fn deserialize_contract<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ContractError> {
     let value: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|_| ContractError::new(ContractErrorCode::DeserializationInvalid))?;
     validate_digest_values(&value)?;
@@ -516,6 +567,17 @@ fn validate_digest_values(value: &serde_json::Value) -> Result<(), ContractError
         _ => {}
     }
     Ok(())
+}
+
+/// Returns the digest of the RFC 8785 canonical frozen evidence-set bytes.
+#[implements("FR-096-AC-3")]
+pub fn canonical_evidence_set_digest(
+    manifest: &EvidenceSetManifest,
+) -> Result<Sha256Digest, ContractError> {
+    validate_evidence_set(manifest)?;
+    let bytes = serde_json_canonicalizer::to_vec(manifest)
+        .map_err(|_| ContractError::new(ContractErrorCode::CanonicalizationInvalid))?;
+    Sha256Digest::parse(format!("{:x}", Sha256::digest(bytes)))
 }
 
 /// Validates protocol, identity uniqueness, and evidence-to-subject/producer joins.
@@ -588,7 +650,6 @@ pub fn validate_evidence_set(manifest: &EvidenceSetManifest) -> Result<(), Contr
 #[implements("FR-096-AC-3")]
 pub fn validate_decision_for_evidence_set(
     decision: &HumanDecision,
-    evidence_set_digest: &Sha256Digest,
     evidence_set: &EvidenceSetManifest,
 ) -> Result<(), ContractError> {
     if decision.protocol != DECISION_PROTOCOL || decision.version != 1 {
@@ -604,7 +665,8 @@ pub fn validate_decision_for_evidence_set(
     if OffsetDateTime::parse(&decision.decided_at, &Rfc3339).is_err() {
         return Err(ContractError::new(ContractErrorCode::TimestampInvalid));
     }
-    if &decision.evidence_set_digest != evidence_set_digest
+    let evidence_set_digest = canonical_evidence_set_digest(evidence_set)?;
+    if decision.evidence_set_digest != evidence_set_digest
         || decision.subjects != evidence_set.subjects
     {
         return Err(ContractError::new(
@@ -662,13 +724,18 @@ pub fn validate_verification_attempt(attempt: &VerificationAttempt) -> Result<()
         attempt.kind,
         &attempt.predecessor,
         &attempt.reason,
-        attempt.predecessor_verification,
+        &attempt.predecessor_receipt,
     ) {
         (AttemptKind::Initial, None, None, None) => Ok(()),
         (AttemptKind::Initial, _, _, _) => Err(ContractError::new(
             ContractErrorCode::PackageHistoryIncomplete,
         )),
-        (_, Some(previous), Some(reason), Some(_)) if !empty(&previous.id) && !empty(reason) => {
+        (_, Some(previous), Some(reason), Some(receipt))
+            if !empty(&previous.id)
+                && !empty(reason)
+                && !empty(&receipt.id)
+                && !empty(&receipt.path) =>
+        {
             Ok(())
         }
         _ => Err(ContractError::new(
@@ -700,26 +767,39 @@ pub fn validate_verification_receipt(receipt: &VerificationReceipt) -> Result<()
         return Err(ContractError::new(ContractErrorCode::TimestampInvalid));
     }
 
-    let mut check_ids = BTreeSet::new();
-    let mut has_negative = false;
-    let mut has_invalid = false;
+    let mut check_states = BTreeMap::new();
     for check in &receipt.checks {
         if empty(&check.check_id) || empty(&check.message) {
             return Err(ContractError::new(ContractErrorCode::FieldEmpty));
         }
-        if !check_ids.insert(check.check_id.as_str()) {
+        if check_states
+            .insert(check.check_id.as_str(), check.state)
+            .is_some()
+        {
             return Err(ContractError::new(ContractErrorCode::IdentityDuplicate));
         }
-        has_negative |= matches!(check.state, CheckState::Failed | CheckState::Incomplete);
-        has_invalid |= matches!(check.state, CheckState::Invalid | CheckState::Unavailable);
     }
     unique_non_empty(&receipt.required_check_ids)?;
-    if receipt.required_check_ids.is_empty()
-        || !receipt
-            .required_check_ids
-            .iter()
-            .all(|required| check_ids.contains(required.as_str()))
-    {
+    if receipt.required_check_ids.is_empty() {
+        return Err(ContractError::new(ContractErrorCode::FieldEmpty));
+    }
+    let required_states = receipt
+        .required_check_ids
+        .iter()
+        .map(|required| {
+            check_states
+                .get(required.as_str())
+                .copied()
+                .ok_or_else(|| ContractError::new(ContractErrorCode::ReferenceUnresolved))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let has_negative = required_states
+        .iter()
+        .any(|state| matches!(state, CheckState::Failed | CheckState::Incomplete));
+    let has_invalid = required_states
+        .iter()
+        .any(|state| matches!(state, CheckState::Invalid | CheckState::Unavailable));
+    if required_states.is_empty() {
         return Err(ContractError::new(ContractErrorCode::ReferenceUnresolved));
     }
     let consistent = match (has_negative, has_invalid, receipt.current) {
