@@ -6,9 +6,10 @@ object: value_object
 ---
 # GradedSignature
 
-What grading observed for one signature of a set. Observed members come from
-the verifying program's output; enrolled members come from the receiver's
-enrollment, never from the signed object.
+One signature of a graded set as EA reports it. EA fills the key type and
+fingerprint from the success record the verifying run printed, and the
+enrolled role and key type from the captured enrollment. Nothing in it is read
+from the tag or commit itself.
 
 ## Properties
 

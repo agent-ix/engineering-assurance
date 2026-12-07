@@ -11,17 +11,21 @@ relationships:
 ---
 # VerifierPolicy
 
-The receiver's algorithm policy for SSH and gitsign signatures, read from the
-file `<allowed-signers-path>.verifier-policy.json` beside the caller's
-allowed-signers source and captured in the same trust snapshot. It is a closed
-JSON document of at most 64 KiB; an unknown or duplicate member, a wrong
-protocol or a broken rule refuses before any signature verification. When the
-file is genuinely absent, the built-in policy applies.
+The file in which a repository states how strong the signatures EA accepts
+must be: `<allowed-signers-path>.verifier-policy.json`, next to the
+allowed-signers source the caller names, and captured with it in one trust
+snapshot. EA reads it as closed JSON. The size bound is the shared policy bound
+of the signature dependency (65536 bytes). An unknown or duplicate member, a
+wrong protocol or a rule the checks refuse stops the command before any
+signature verification. A file that is genuinely absent means the built-in
+policy.
 
-A rule has the three members of the shared algorithm rule: `accepted_key_types`
-(OpenSSH key types by their wire names), `minimum_tier` and
-`require_post_quantum`. The tier of each key type is the shared tier table; this
-document never restates or changes it.
+Absence is not an error, so whoever can change the trust source can remove
+the policy, or the enrollment, and every later run grades under the built-in
+policy. That is the same person who can already add a signing key to the
+allowed-signers file, so it grants no new power. A receiver therefore points
+the trust source at a revision it has reviewed, never at the branch whose
+approval it is checking.
 
 ## Properties
 
@@ -38,19 +42,16 @@ document never restates or changes it.
 - `default_rule`: the rule for a signature graded with no kind, or with a kind
   that has no kind rule
 - `kind_rules`: at most one per approval kind
-- `cut_over`: a UTC instant `YYYY-MM-DDTHH:MM:SSZ`, year 1970 to 9999. Before it,
-  no rule's `require_post_quantum` is applied; every other part of every rule
-  applies at once. Present only when some rule sets `require_post_quantum`
-- Every rule: `accepted_key_types` is non-empty, holds no type twice and holds
-  neither a rejected-tier type (`rsa`, `dsa`) nor `mldsa87_p384`, which no
-  released OpenSSH verifies and which is therefore never admitted;
-  `minimum_tier` is `classical_256` or `classical_384`; at least one accepted
-  type has a tier at or above the minimum; `require_post_quantum` true needs
-  `mldsa44_ed25519` in the accepted list
-- Built-in policy: protocol as above; default rule accepting `ecdsa`,
-  `ed25519`, `ecdsa_sk`, `ed25519_sk`, `ecdsa384_sk` and `mldsa44_ed25519`,
-  minimum tier `classical_256`, `require_post_quantum` false; no kind rules; no
-  cut-over
+- `cut_over`: a UTC instant `YYYY-MM-DDTHH:MM:SSZ`, year 1970 to 9999, which EA
+  converts to Unix seconds for the shared cut-over step. It may only postpone
+  `require_post_quantum`; every other part of every rule applies at once.
+  Present only when some rule sets `require_post_quantum`
+- Every rule obeys the AlgorithmRule field rules
+- Built-in policy: the shared built-in default rule of the signature
+  dependency, used unchanged (all key types except `rsa` and `dsa`, minimum tier
+  `classical_256`, post-quantum not required); no kind rules;
+  no cut-over. Its `mldsa87_p384` entry never matters, because EA observes no
+  signature of that type
 
 ## Invariants
 

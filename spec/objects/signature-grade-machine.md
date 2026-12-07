@@ -38,15 +38,21 @@ always `classical_256`.
 
 ## Limits
 
+- The `apply_rule` step is the shared strength judgment of the signature
+  dependency, called on the validated rule after the shared cut-over step has
+  been given the policy's cut-over and the evaluation instant, both converted
+  to Unix seconds. This machine names its outcomes; it does not restate how
+  they are reached. An SSH signature enters the judgment with its observed
+  key type; a gitsign primary enters with the fixed tier `classical_256`, to
+  which the accepted list does not apply.
 - The evaluation instant only decides whether `require_post_quantum` applies.
   Accepted lists and minimum tiers apply whatever the instant.
 - A log time used as the evaluation instant of a gitsign approval is signed by
   a P-256 key. Anyone able to break P-256 can make a log entry with an earlier
   time, so the deferral that time gives does not hold after such a break.
-- With a deferred requirement, the status the same set would get with the
-  requirement applied is reached by running `apply_rule` again with
-  `PostQuantumRequiredNow` taken from the rule alone, and is reported beside
-  the verdict; it never replaces it.
+- With a deferred requirement, the shared judgment also returns the outcome
+  the same set would get with the requirement applied. It is reported beside
+  the verdict and never replaces it.
 
 ## Properties
 
@@ -62,10 +68,9 @@ always `classical_256`.
 | role_mismatch | Boolean | 1..1 | |
 | companion_enrolled | Boolean | 1..1 | |
 | target_is_tag | Boolean | 1..1 | |
-| weak_type_present | Boolean | 1..1 | |
-| below_minimum | Boolean | 1..1 | |
-| post_quantum_required_now | Boolean | 1..1 | |
-| post_quantum_present | Boolean | 1..1 | |
+| judged_weak_algorithm | Boolean | 1..1 | |
+| judged_below_policy | Boolean | 1..1 | |
+| judged_post_quantum_missing | Boolean | 1..1 | |
 
 ## Field Rules
 
@@ -75,25 +80,26 @@ always `classical_256`.
   whose trailer key is `Second-Signature`, compared ASCII case-insensitively;
   always false for a commit
 - `carrier_well_formed`: the FR-098 format rules hold for the carrier
-- `second_unchecked`: the second check, or the reading of trusted entries after
-  it failed, could not complete or found an unread entry
+- `second_unchecked`: the second check could not complete, exited 0 without
+  exactly one usable success record (reason `unrecognized_output`), or failed
+  and the reading of trusted entries after it could not complete or found an
+  unread entry
 - `second_valid`: the selected `ssh-keygen` accepted the second signature for
   the signer's principal and yielded one success record naming a recognized key
   type
 - `second_same_key`: the second signature's fingerprint equals the primary's
 - `type_mismatch`: some valid signature has an enrollment entry whose key type
   differs from the observed key type
-- `role_mismatch`: the primary's enrollment entry has role `companion`, or the
-  second signature's entry has role `primary`
+- `role_mismatch`: an enrollment entry of a valid signature names another
+  principal than the mapped one; or the primary's entry has role `companion`;
+  or the second signature's entry has role `primary`; or the principal has an
+  enrolled companion and the second signature's fingerprint is not that
+  companion's
 - `companion_enrolled`: the enrollment has a `companion` entry for the signer's
   principal
-- `weak_type_present`: some valid SSH signature's observed key type is not in
-  the accepted list of the rule in force
-- `below_minimum`: the highest tier among the valid signatures is below the
-  rule's minimum tier
-- `post_quantum_required_now`: the rule sets `require_post_quantum` and the
-  policy has no cut-over or the evaluation instant is at or after it
-- `post_quantum_present`: some valid signature has tier `post_quantum_dual`
+- `judged_weak_algorithm`, `judged_below_policy`, `judged_post_quantum_missing`:
+  the outcome the shared strength judgment returned for the valid signatures;
+  at most one is true, and none when the rule is met
 
 ## Invariants
 
@@ -178,25 +184,25 @@ not (self.companion_enrolled and self.target_is_tag and not self.carrier_present
 ### WeakType
 
 ```quire
-self.weak_type_present
+self.judged_weak_algorithm
 ```
 
 ### BelowMinimum
 
 ```quire
-not self.weak_type_present and self.below_minimum
+not self.judged_weak_algorithm and self.judged_below_policy
 ```
 
 ### PostQuantumMissing
 
 ```quire
-not self.weak_type_present and not self.below_minimum and self.post_quantum_required_now and not self.post_quantum_present
+not self.judged_weak_algorithm and not self.judged_below_policy and self.judged_post_quantum_missing
 ```
 
 ### RuleMet
 
 ```quire
-not self.weak_type_present and not self.below_minimum and (not self.post_quantum_required_now or self.post_quantum_present)
+not self.judged_weak_algorithm and not self.judged_below_policy and not self.judged_post_quantum_missing
 ```
 
 ## Operations
@@ -221,14 +227,14 @@ not self.weak_type_present and not self.below_minimum and (not self.post_quantum
 | enrollment_matched | Every enrolled signature matches its entry's key type and role |
 | set_complete | No enrolled companion is missing from a tag |
 | unverifiable_key_type_unobserved | No single success record named the SSH primary's key type |
-| unverifiable_second_signature | The second check or the reading after it could not complete, or found an unread entry; the reason is the verdict machine's |
+| unverifiable_second_signature | The second check could not complete or gave no usable record, or the reading after a failed check could not complete or found an unread entry; the reason is the run's or the verdict machine's |
 | second_signature_bad | The second signature is malformed, rejected with every trusted entry read, or made by the primary's key |
 | key_type_mismatch | An enrolled key signed with another key type than its entry records |
-| role_mismatch | A key signed in a role other than the one its entry records |
+| role_mismatch | A key signed for another principal or in another role than its entry records, or a second signature is not by the enrolled companion |
 | second_signature_missing | The principal has an enrolled companion and the tag carries no second signature |
-| weak_algorithm | A valid SSH signature's key type is outside the accepted list |
-| below_policy | The set's tier is below the minimum tier |
-| post_quantum_missing | Post-quantum is required now and no valid signature has that tier |
+| weak_algorithm | The shared judgment found a valid SSH signature whose key type the rule does not accept |
+| below_policy | The shared judgment found the set's tier below the rule's minimum |
+| post_quantum_missing | The shared judgment found post-quantum required at the instant and missing from the set |
 | signed_valid | Every check passed |
 
 ## Transitions

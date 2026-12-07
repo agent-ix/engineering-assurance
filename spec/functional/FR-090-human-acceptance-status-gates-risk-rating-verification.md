@@ -27,6 +27,9 @@ SHALL return `not_accepted` with reason `status_not_accepted`.
 The command SHALL verify the record commit with approval kind `risk_rating`.
 When the signature verdict is a status FR-097 adds, the command SHALL return
 `not_accepted` with that status as its reason.
+When the allowed-signers file, its enrollment or its verifier policy is refused
+under FR-095 or FR-097, the command SHALL write the machine error
+`rating_acceptance_allowed_signers_invalid` and exit 2.
 
 When the decision owner accepts a rating, the command SHALL emit a
 supplier-scope FeatureRiskRating that the archetype admits. When the draft is

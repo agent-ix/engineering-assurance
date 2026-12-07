@@ -18,14 +18,15 @@ relationships:
 
 ## Context
 
-Engineering Assurance accepted any signature that git, `ssh-keygen` or gitsign
-accepted, whatever its algorithm. Approvals are long-lived evidence, and the
-common signing keys use 256-bit curves. A practical break of such a curve would
-allow forged and back-dated approvals. No security key makes a post-quantum SSH
-signature today, while OpenSSH 10.4 and later make and verify software
-`mldsa44_ed25519` signatures. gitsign signs with a P-256 key that EA cannot
-change, and the transparency-log time EA verifies for it is signed with P-256
-too.
+Until this decision EA reported `signed_valid` for any signature that git,
+`ssh-keygen` or gitsign accepted, and its approval, release, checkpoint and
+rating commands passed on that verdict. EA had no way for a repository to say
+that some key types are not good enough for an approval, or that approvals
+must carry a post-quantum signature. EA's users sign with security keys whose
+algorithms are 256-bit curves, and EA's gitsign path relies on P-256 for both
+the signature and the log time. OpenSSH 10.4 and later can sign and verify with
+`mldsa44_ed25519` software keys, which EA can run through `ssh-keygen` like any
+other key type.
 
 ## Decision
 
@@ -34,77 +35,90 @@ too.
    allowed-signers bytes and the enrollment as one snapshot. The caller already
    chooses and reviews that trust source, so no request gains a policy member,
    and the signed object can never select or change it. A genuinely absent file
-   means the built-in policy. A broken file refuses with the existing
-   allowed-signers error before any verifier runs; no new error code is added.
-2. **Approval kinds belong to the command.** `change_approval`, `release`,
+   means the built-in policy. A broken file refuses with each command's
+   allowed-signers-invalid error before any verifier runs; proof checkpoints
+   and rating acceptance gain that code.
+2. **Deleting the policy is a trust-source change.** Whoever can change the
+   trust source can delete the policy or the enrollment, and runs then grade
+   under the built-in policy. That person can already add a key, so EA adds no
+   mechanism to require a policy. It says that callers name a reviewed
+   revision, never the change under review.
+3. **Approval kinds belong to the command.** `change_approval`, `release`,
    `proof_checkpoint` and `risk_rating` are fixed by the command that grades.
    Only `signature-verify` takes an optional `approval_kind`, so that
    `rating-acceptance`, which calls it, is graded under its own rule.
-3. **One rule shape, shared.** A policy rule is the shared algorithm rule of the
-   signature dependency: accepted key types, minimum tier, require
-   post-quantum. Key-type names and tiers come from the same place. EA's policy
-   document differs only in what it owns: its kinds and a cut-over written as a
-   UTC instant, like EA's other time members.
-4. **Admitted key types.** `mldsa87_p384` is refused in a policy, because no
-   released OpenSSH verifies it. `ecdsa384_sk` may be listed, but no released
-   OpenSSH makes one, so a `classical_384` minimum is met today only through an
-   `mldsa44_ed25519` signature.
-5. **New statuses replace `signed_valid`.** A graded failure is a value of the
+4. **Shared judgment, EA's own identity steps.** EA does not define tiers, rule
+   checks, the cut-over step or the strength judgment. It takes them from the
+   default-features-off baseline of its signature dependency, together with the
+   policy size bound, and passes the cut-over and instant as Unix seconds. EA
+   owns its file format, the kinds, the refusal of `mldsa87_p384`, and the steps
+   before the judgment: key-type observation, the second signature and the
+   enrollment comparison.
+5. **What EA admits.** EA refuses `mldsa87_p384` in a policy file because no
+   OpenSSH it can run verifies that type. It allows `ecdsa384_sk` in a list, but
+   it observes no such signature from any OpenSSH release, so a repository that
+   sets a `classical_384` minimum gets it from an `mldsa44_ed25519` signature.
+   The built-in policy is the shared default rule, used unchanged.
+6. **New statuses replace `signed_valid`.** A graded failure is a value of the
    existing signature `status`, not a side member. Every consumer that accepts
    only `signed_valid` therefore refuses a weak signature without change, and a
    consumer that meets an unknown status refuses. Only `signed_valid` with a
    mapped signer is graded; every other verdict is already refusing.
-6. **Key type from the verifier's own record.** The observed key type is read
+7. **Key type from the verifier's own record.** The observed key type is read
    from the one success record the verifying run prints: the tag run of FR-095,
-   and git's `%GG` text for a commit. Without exactly one record the result is
-   `unverifiable` with reason `key_type_unobserved`, because a type that cannot
-   be seen cannot be graded.
-7. **Enrollment checks only what it records.** A signature whose key has an
-   enrollment entry must match the entry's key type and role. A key without an
-   entry is graded on its observed type alone. Declared classes stay
-   declarations and grade nothing.
-8. **No grandfathering; one time input.** The grading function takes the
-   evaluation instant as an explicit input and reads no clock. SSH signatures
+   git's `%GG` text for a commit, and the second-signature run. Without exactly
+   one record a primary is `unverifiable` with reason `key_type_unobserved`, and
+   a second signature is `unverifiable` with reason `unrecognized_output`.
+8. **Enrollment pins what it records.** A signature whose key has an entry must
+   match the entry's key type, its role and its principal. When a principal has
+   an enrolled companion, only that key can make its second signature. A key
+   without an entry is graded on its observed type alone. Declared classes
+   grade nothing.
+9. **One time input, compared each run.** The grading function receives the
+   evaluation instant as an argument and never consults a clock. SSH signatures
    are graded at the host clock of the run. A gitsign approval is graded at its
-   verified transparency-log time, so an approval anchored before a cut-over
+   verified transparency-log time, so an approval logged before a cut-over
    keeps not needing post-quantum. That time is P-256 evidence and does not
    survive a P-256 break; EA stores no log checkpoint to corroborate it. A
-   receiver that needs protection against such a break requires post-quantum
+   repository that needs protection against such a break requires post-quantum
    with no cut-over.
-9. **A cut-over only delays post-quantum.** Accepted lists and minimum tiers
-   apply at once. A cut-over can only postpone `require_post_quantum`, and a
-   cut-over without such a rule refuses.
-10. **gitsign is `classical_256`.** Its per-signature key is P-256 whatever its
-    certificate chain uses. The accepted key-type list names SSH types only and
-    does not apply to a gitsign signature; a minimum tier or a post-quantum
-    rule does, and a gitsign approval meets a post-quantum rule only with the
-    second signature.
-11. **The second signature lives in the tag message.** It is the final message
-    line `Second-Signature: <base64>`, made over the tag payload without the
-    tagger line and without that line, in its own namespace, before git signs
-    the tag. The tag signature, hardware or gitsign, therefore covers it, and
-    the tagged object, tag name and trailers are bound by both signatures. The
-    tagger line is left out because the signer cannot fix git's tagger line
-    before git writes it. Commits carry no second signature.
-12. **Who the second signer is.** The second signature is verified against the
+10. **A cut-over only postpones post-quantum.** Accepted lists and minimum tiers
+    apply at once, and a cut-over without a post-quantum rule refuses.
+11. **gitsign is `classical_256`.** Its per-signature key is P-256 whatever its
+    certificate chain uses. It enters the judgment as a fixed tier, so the
+    accepted key-type list does not apply to it; a minimum tier or a
+    post-quantum rule does, and a gitsign approval meets a post-quantum rule
+    only with the second signature.
+12. **The second signature lives in the tag message.** It is the final message
+    line `Second-Signature: <base64>`, made in its own namespace over the tag
+    payload without that line, before git signs the tag. The payload includes
+    the tagger line: `approval-tag` and `release` fix the committer identity
+    and date in git's environment before signing both, so the date reported as
+    `signed_at` and the trail order are bound by the second signature too. The
+    tag signature, by an SSH key or gitsign, covers the carrier. Commits carry
+    no second signature.
+13. **Who the second signer is.** The second signature is verified against the
     caller's allowed-signers bytes for the principal mapped from the tag
     signature. An enrolled companion makes the second signature mandatory on
     every annotated tag of that principal. A gitsign approver needs only an
-    allowed-signers line for the companion key; enrolling it also needs a
-    primary entry for that principal, as the enrollment rules require.
-13. **Enrollment version 2 only.** EA reads version 2 and refuses version 1. EA
+    allowed-signers line for the second key; enrolling it, which also pins it,
+    needs a primary entry for that principal, as enrollment version 2 requires.
+14. **Enrollment version 2 only.** EA reads version 2 and refuses version 1. EA
     writes no enrollment; the repository's maintainers write it beside the
     allowed-signers file, from the approvers' public enrollments, after
     confirming each fingerprint separately.
 
 ## Consequences
 
-Raising a receiver's policy downgrades its existing approvals at once. Hosts
-whose OpenSSH cannot verify `mldsa44_ed25519` report a dual-signed tag as
-`unverifiable`, never as approved or bad. A dual-signed approval is about
-5.4 KB larger and costs the signer a passphrase entry. A rule that requires
-post-quantum with a cut-over keeps gitsign approvals made before it only as
-long as P-256 holds.
+When a repository tightens its policy, the next run of every EA command
+reports the new status for tags and commits that passed before, because EA
+grades each run afresh. A repository with no policy file whose approvers sign
+with RSA or DSA keys sees those approvals become `weak_algorithm`. Hosts whose
+OpenSSH cannot verify `mldsa44_ed25519` report a dual-signed tag as
+`unverifiable`, never as approved or bad. A dual-signed tag is several kilobytes
+larger, and its signer enters the second key's passphrase. Under a cut-over,
+gitsign approvals logged before it keep passing only for as long as P-256
+holds.
 
 ## Revisit triggers
 

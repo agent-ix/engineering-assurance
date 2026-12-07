@@ -13,6 +13,8 @@ relationships:
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-041"
     type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-098"
+    type: "references"
 ---
 
 # FR-042: Create a signed annotated tag that approves a change-assurance record
@@ -65,7 +67,7 @@ or checking a record digest, recognising a stale or wrong digest, deciding who m
   members `protocol`, `repository` (absolute directory path), `tag` (a bare tag
   name that does not start with `refs/`), `revision` (optional, default
   `HEAD`; the commit the tag points to), `record` (absolute path of the record
-  file), `record_id`, `record_digest` and `meaning`, and the optional `gesture` of FR-085. Unknown members are rejected.
+  file), `record_id`, `record_digest` and `meaning`, and the optional `gesture` of FR-085 and `second_signature_key` of FR-098. Unknown members are rejected.
 - `tag` and `revision` follow the revision bounds of FR-036 (non-empty, at most
   256 bytes, not option-like, no whitespace or control character). `record_id` and `record_digest`
   follow the bounds of FR-041, `record_digest` is further `sha256:` followed by 64
@@ -94,7 +96,7 @@ or checking a record digest, recognising a stale or wrong digest, deciding who m
   `approval_tag_tag_invalid`, `approval_tag_tag_exists`,
   `approval_tag_revision_unresolved`, `approval_tag_signing_unconfigured`,
   `approval_tag_create_failed`, `approval_tag_local_io_failed`, `approval_tag_git_unavailable`,
-  `approval_tag_git_failed` and `approval_tag_result_encoding_failed`.
+  `approval_tag_git_failed`, `approval_tag_second_signature_failed` (FR-098) and `approval_tag_result_encoding_failed`.
 
 ## Behavior
 

@@ -43,20 +43,20 @@ relationships:
 
 A signature that git, `ssh-keygen` or `gitsign` accepts can still be too weak
 for what it approves. Engineering Assurance SHALL grade every signature that
-FR-036 or FR-040 classifies `signed_valid` with a mapped signer against a
-verifier policy the receiver keeps beside its allowed-signers file, and SHALL
-report a distinct status, never `signed_valid`, when the signature set does not
-meet the rule in force. The grade comes from the key types observed in the
-signatures, compared with the receiver's enrollment and policy. Nothing in the
+FR-036 or FR-040 classifies `signed_valid` with a mapped signer, using the
+policy file that sits beside the caller's allowed-signers file. When the
+signatures fall short of the rule that applies, EA SHALL report a named status
+in place of `signed_valid`. EA bases that status on the key type each
+verifying run reports, checked against the enrollment and the policy file. Nothing in the
 signed object chooses the policy, the rule or the instant it is judged at.
 
-Grading has no grandfathering. A signature is graded whenever it is verified,
-under the policy in force for that run. An approval accepted last year is
-graded again under a stricter policy today and can fail. The one time input is
+EA keeps no record of earlier grades. Each run grades the signatures it
+verifies under the policy it captured for that run, so the same tag can pass
+one run and fail a later one whose policy is stricter. The one time input is
 the evaluation instant, which decides only whether a post-quantum requirement
 with a cut-over applies yet.
 
-SSH signatures carry no trusted time, so their evaluation instant is the
+An SSH signature gives EA no time it can trust, so EA grades it at the
 verifying host's clock. A gitsign approval's evaluation instant is the
 transparency-log time that FR-041 verifies for it. That time is P-256 evidence:
 the log key that signs it, the certificate transparency key and the
@@ -67,6 +67,13 @@ Assurance stores no log checkpoint and has no other evidence of when an entry
 was made. A receiver that wants approvals to survive a P-256 break requires
 post-quantum with no cut-over, which a gitsign approval meets only with the
 second signature of FR-098.
+
+The policy and the enrollment are optional files beside the allowed-signers
+source. Whoever can change that trust source can delete them, and later runs
+then grade under the built-in policy with no enrolled companions. That person
+can already add a signing key, so this is no new power. A caller therefore
+names a trust revision it has reviewed, as FR-037 already asks for the
+allowed-signers file, and never the branch or change it is verifying.
 
 The per-signature key of a gitsign signature is P-256 whatever its certificate
 chain uses, so every gitsign signature has tier `classical_256`. These
@@ -120,10 +127,14 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
 - The command SHALL apply the built-in policy only when the policy file or
   blob is genuinely absent.
 - The command SHALL refuse a policy that is present but unreadable, not a
-  regular file or blob, larger than 64 KiB, malformed or in breach of a
-  VerifierPolicy rule, with the command's existing
-  `<capability>_allowed_signers_invalid` machine error, before starting any
-  verifier.
+  regular file or blob, over the shared policy size bound, malformed or in
+  breach of a VerifierPolicy rule, before starting any verifier, with the
+  machine error `signature_verify_allowed_signers_invalid`,
+  `approval_verify_allowed_signers_invalid`,
+  `approval_trail_allowed_signers_invalid`,
+  `release_verify_allowed_signers_invalid`,
+  `proof_checkpoint_verify_allowed_signers_invalid` or
+  `rating_acceptance_allowed_signers_invalid` for its command.
 - The command SHALL choose the rule in force as the kind rule for the approval
   kind when the policy has one, and the default rule otherwise.
 - The command SHALL grade by the [grade machine](../objects/signature-grade-machine.md)
@@ -140,16 +151,22 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
 - The command SHALL take a gitsign signature's tier as `classical_256`.
 - The command SHALL NOT raise a gitsign signature's tier for its certificate
   authority, its log or any other input.
-- The command SHALL compare a signature's observed key type and role with the
-  enrollment entry for its fingerprint, and SHALL NOT compare a declared class.
+- The command SHALL compare a signature's observed key type, role and mapped
+  principal with the enrollment entry for its fingerprint.
+- The command SHALL NOT compare a declared class.
+- The command SHALL validate each rule with the shared rule checks of its
+  signature dependency and then refuse `mldsa87_p384` itself.
+- The command SHALL convert the policy's cut-over and the evaluation instant to
+  Unix seconds and pass them to the shared cut-over step of the validated rule
+  in force.
+- The command SHALL decide `weak_algorithm`, `below_policy`,
+  `post_quantum_missing` and the set tier only through the shared strength
+  judgment, giving each valid SSH signature as its observed key type and a
+  gitsign signature as the fixed tier `classical_256`.
 - The command SHALL use one grading function for every command.
 - The grading function SHALL take the observations, the rule, the cut-over and
   the evaluation instant as explicit inputs.
 - The grading function SHALL NOT read a clock.
-- The command SHALL apply the accepted list and the minimum tier whatever the
-  evaluation instant.
-- The command SHALL apply `require_post_quantum` only when the policy has no
-  cut-over or the evaluation instant is at or after it.
 - When a requirement was deferred, the command SHALL report
   `post_quantum_deferred` true and `status_after_cut_over`.
 - The command SHALL NOT read a tagger date, commit date, `generated_at` of an
@@ -224,7 +241,7 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 | --- | --- | --- | --- |
 | FR-097-CON-1 | A verdict SHALL NOT be `signed_valid` unless the grade machine reached `signed_valid` under the rule in force. | Safety | Test |
 | FR-097-CON-2 | Setting a cut-over SHALL NOT give a status that accepts a set the same policy without `require_post_quantum` refuses. | Safety | Test |
-| FR-097-CON-3 | Engineering Assurance code SHALL take the tier table, the KeyType names and the rule type from the shared signature dependency without restating them. | Architecture | Inspection |
+| FR-097-CON-3 | Engineering Assurance code SHALL take from the default-features-off baseline of its signature dependency, without restating them: the KeyType names, the tier table, the validated rule type with its checks, the cut-over step on a validated rule, the strength judgment (weak type, below minimum, post-quantum missing and set tier, with a fixed-tier input for gitsign) and the policy size bound. Only the `mldsa87_p384` refusal, the kinds, the file format and the grade machine's identity steps are EA's own. | Architecture | Inspection |
 | FR-097-CON-4 | Grading SHALL add no signature, key or certificate parser and no cryptography; key types come only from the verifying program's success record. | Architecture | Inspection |
 
 ## Acceptance Criteria
@@ -232,23 +249,24 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-097-AC-1 | With no policy file, an SSH tag signed by an `ed25519` key and a commit signed by an `ed25519_sk` key each yield `signed_valid` with `grading.rule` `built_in_default`, `policy_source` `built_in` and `tier` `classical_256`; a valid policy file gives `policy_source` `file` and `policy_sha256` equal to an independent SHA-256 of its bytes. | Test |
-| FR-097-AC-2 | A policy file that has an unknown or duplicate member, a wrong protocol, an empty or repeated accepted list, `rsa`, `dsa` or `mldsa87_p384` in a list, minimum tier `post_quantum_dual`, no accepted type at or above the minimum, `require_post_quantum` without `mldsa44_ed25519`, two kind rules for one kind, an unknown kind, a malformed cut-over, a cut-over with no post-quantum rule, more than 64 KiB, or that is a directory or committed symlink, yields the command's `allowed_signers_invalid` error and starts no verifier. | Test |
+| FR-097-AC-2 | A policy file that has an unknown or duplicate member, a wrong protocol, an empty or repeated accepted list, `rsa`, `dsa` or `mldsa87_p384` in a list, minimum tier `post_quantum_dual`, no accepted type at or above the minimum, `require_post_quantum` without `mldsa44_ed25519`, two kind rules for one kind, an unknown kind, a malformed cut-over, a cut-over with no post-quantum rule, more than 65536 bytes, or that is a directory or committed symlink, yields the command's `allowed_signers_invalid` error named in the Behavior, for each of the six commands, and starts no verifier. | Test |
 | FR-097-AC-3 | A `<rev>:<path>` source reads the policy blob at the commit it resolved once; editing the worktree file or moving the branch afterwards changes neither the grade nor `policy_sha256`. | Test |
-| FR-097-AC-4 | With a policy whose `release` kind rule requires post-quantum and whose default rule does not, one `ed25519_sk`-signed tag yields `approved` from `approval-verify` with `grading.rule` `configured_default` and `post_quantum_missing` from `release-verify`'s approval with `grading.rule` `release`; a kind rule replaces the default rule whole. | Test |
+| FR-097-AC-4 | With a policy whose `release` kind rule requires post-quantum and whose default rule does not, one `ed25519_sk`-signed tag yields `approved` from `approval-verify` with `grading.rule` `configured_default` and `post_quantum_missing` from `release-verify`'s approval with `grading.rule` `release`; the `release` result takes nothing from the default rule. | Test |
 | FR-097-AC-5 | A tag signed by a key whose enrollment entry records the observed key type yields `signed_valid`; the same key enrolled with another key type yields `key_type_mismatch`, never `signed_untrusted` or `signed_bad`. | Test |
-| FR-097-AC-6 | A tag signed by a key enrolled as `companion` yields `role_mismatch`; a second signature made by the principal's `primary` key yields `role_mismatch`. | Test |
+| FR-097-AC-6 | A tag signed by a key enrolled as `companion` yields `role_mismatch`; a second signature made by the principal's `primary` key yields `role_mismatch`. A key whose entry names another principal than the mapped one yields `role_mismatch`, and so does a second signature by a key the allowed-signers file lists for the principal when the principal's enrolled companion is a different key. | Test |
 | FR-097-AC-7 | An `ecdsa` signature under a rule whose accepted list omits `ecdsa` yields `weak_algorithm`, not `signed_untrusted` or `signed_bad`, and `type_accepted` false. | Test |
 | FR-097-AC-8 | Under minimum tier `classical_384`, an `ed25519_sk` tag alone yields `below_policy`, and the same tag with a valid `mldsa44_ed25519` second signature yields `signed_valid` with `tier` `post_quantum_dual`. | Test |
-| FR-097-AC-9 | Under a rule requiring post-quantum with a cut-over, a set with no post-quantum signature graded at an instant before the cut-over yields `signed_valid` with `post_quantum_deferred` true and `status_after_cut_over` `post_quantum_missing`; at the cut-over and after it yields `post_quantum_missing`; with no cut-over it yields `post_quantum_missing`. | Test |
+| FR-097-AC-9 | With `require_post_quantum` true in the rule that applies and a cut-over in the policy, a set with no post-quantum signature graded at an instant before the cut-over yields `signed_valid` with `post_quantum_deferred` true and `status_after_cut_over` `post_quantum_missing`; at the cut-over and after it yields `post_quantum_missing`; with no cut-over it yields `post_quantum_missing`. | Test |
 | FR-097-AC-10 | Before the cut-over, a key type outside the accepted list still yields `weak_algorithm` and a set below the minimum tier still yields `below_policy`: a cut-over defers only the post-quantum requirement. | Test |
-| FR-097-AC-11 | The grading function, given the same observations, rule, cut-over and instant, returns the same status every time and reads no clock; an SSH tag whose tagger date is before the cut-over and a tag whose date is after it get the same status at one evaluation instant. | Test |
+| FR-097-AC-11 | The grading function, given the same observations, rule, cut-over and instant, returns the same status on every call and never consults a clock; an SSH tag whose tagger date is before the cut-over and a tag whose date is after it get the same status at one evaluation instant. | Test |
 | FR-097-AC-12 | A gitsign tag yields `tier` `classical_256` and no `key_type`; under minimum tier `classical_384` it yields `below_policy`; an accepted list that omits every type does not make it `weak_algorithm`. | Test |
 | FR-097-AC-13 | Against a genuine gitsign tag with a verified log entry and a policy whose cut-over is after its `integratedTime`, `approval-verify` yields `approved` with `evaluated_at` equal to `trusted_at`, `evaluated_at_source` `transparency_log` and `post_quantum_deferred` true; with the cut-over before that time it yields `post_quantum_missing`; a tag whose entry does not verify is graded at the host clock. A missing live tag or service is recorded as not executed. | Test (live, ignored by default) |
 | FR-097-AC-14 | An SSH primary whose verification yields no success record, or two, yields `unverifiable` with reason `key_type_unobserved` and never `signed_valid`. | Test |
 | FR-097-AC-15 | `signed_untrusted`, `signed_bad`, `unsigned`, `unverifiable` and a `signed_valid` gitsign verdict with signer `unmapped` carry no `grading` member and keep their status under every policy. | Test |
 | FR-097-AC-16 | For each SignatureGrade value, `signature-verify`, `approval-verify`, `approval-trail`, `release-verify`, `proof-checkpoint-verify` and `rating-acceptance` give the result its Consumers row states, and none approves, releases, verifies or accepts. | Test |
 | FR-097-AC-17 | A `signature-verify` request with `approval_kind` `risk_rating` is graded under that kind rule; an unknown `approval_kind` yields `signature_verify_request_invalid`; `rating-acceptance` sends `risk_rating`. | Test |
-| FR-097-AC-18 | The signature verification how-to states that Rekor time is P-256 evidence that does not survive a P-256 break, that gitsign approvals grade `classical_256`, and how a cut-over defers only the post-quantum requirement. | Inspection |
+| FR-097-AC-18 | The signature verification how-to states that Rekor time is P-256 evidence that does not survive a P-256 break, that gitsign approvals grade `classical_256`, how a cut-over defers only the post-quantum requirement, and that whoever can change the trust source can delete the policy and enrollment, so the trust source must be a reviewed revision and never the change under review. | Inspection |
+| FR-097-AC-19 | With no policy file, a tag and a commit signed by a fictional `rsa` key that the allowed-signers file names yield `weak_algorithm`, so an approval that passed before grading existed no longer passes. | Test |
 
 ## Dependencies
 

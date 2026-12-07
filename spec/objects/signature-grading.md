@@ -13,8 +13,9 @@ relationships:
 ---
 # SignatureGrading
 
-The `grading` member of a signature verdict: which policy and rule graded the
-signature, at which instant, and what each signature of the set showed. It is
+The `grading` member EA adds to a signature verdict, so a reader can see the
+policy file, the rule and the instant behind the status, and each signature
+that was weighed. It is
 present on every verdict that grading reached, which is `signed_valid`, every
 SignatureGrade value and an `unverifiable` verdict whose reason grading set. It
 is absent from every other verdict. Embedded signature verdicts carry it
@@ -49,8 +50,8 @@ unchanged.
   cut-over. It is not a signing time
 - `evaluated_at_source`: `host_clock`, or `transparency_log` when an approval
   result used the verified log time of a gitsign tag
-- `post_quantum_deferred`: true exactly when the applied rule sets
-  `require_post_quantum` and `evaluated_at` is before the cut-over
+- `post_quantum_deferred`: true exactly when the shared cut-over step postponed
+  the rule's post-quantum requirement because `evaluated_at` came first
 - `status_after_cut_over`: present exactly when `post_quantum_deferred` is true;
   the status the same signatures would get with the requirement applied
 - `tier`: the highest tier among the valid signatures of the set; absent only

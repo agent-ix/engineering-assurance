@@ -11,8 +11,9 @@ relationships:
 ---
 # KindRule
 
-One algorithm rule that replaces the default rule, whole, for one approval
-kind. Nothing of the default rule is merged into it.
+The rule EA uses for one approval kind instead of the policy's default rule.
+EA grades that kind with this rule alone and takes no member from the default
+rule.
 
 ## Properties
 

@@ -23,19 +23,21 @@ relationships:
 
 ## Description
 
-No security key makes a post-quantum SSH signature today. An approval that must
-survive a broken 256-bit curve therefore needs a second signature from a
-software `mldsa44_ed25519` key beside the signature that shows the person was
-present. Engineering Assurance SHALL carry that second signature in the message
-of the annotated tag, so the tag's own signature, made last by the hardware key
-or by gitsign, covers it. A forger then needs both a classical break, or the
-hardware key, and the passphrase-protected software key.
+Engineering Assurance SHALL accept a second OpenSSH signature on an annotated
+tag, carried as the last line of the tag message. Git signs the tag after that
+line is written, so the tag signature, whether an SSH key or gitsign made it,
+covers the second signature too. EA uses this to let a tag reach the
+`post_quantum_dual` tier of FR-097 while its tag signature stays on the
+signer's usual key: the second signature is the one made with an
+`mldsa44_ed25519` key. Removing or replacing the second signature changes the
+bytes the tag signature covers.
 
-The second signature is an OpenSSH signature over the tag's payload without its
-tagger line and without the carrier line. It binds the tagged object id, the
-object type, the tag name and every other line of the message, including the
-record, checkpoint or release trailers. It does not cover the tagger date,
-which remains the signer's own claim covered by the tag signature alone.
+The second signature is made over the tag payload without the carrier line. It
+therefore binds the tagged object id, the object type, the tag name, the whole
+tagger line (name, email, date and zone) and every other line of the message,
+including the record, checkpoint or release trailers. The tagger date that
+approval and release results report as `signed_at`, and that the trail orders
+by, is thus covered by both signatures.
 
 Commits carry no second signature. A commit's set is its own signature, so a
 commit meets a post-quantum rule only when it is itself signed by an
@@ -52,10 +54,10 @@ passphrase.
   length a multiple of 4, 4 to 16384 characters, no white space.
 - The namespace: `engineering-assurance-second-signature`.
 - The second-signed payload: the tag payload of FR-036 (the tag object with its
-  signature block removed) with the header line that begins `tagger ` removed
-  when present, and with the carrier line removed. For an approval tag created
-  by `approval-tag` the payload is therefore `object <id>`, `type <type>`,
-  `tag <name>`, an empty line and the message without the carrier.
+  signature block removed) with the carrier line removed. For a tag created by
+  `approval-tag` or `release` the payload is therefore `object <id>`,
+  `type <type>`, `tag <name>`, the `tagger` line, an empty line and the message
+  without the carrier.
 - For signing: the optional `approval-tag` request member `second_signature_key`
   and the `release` option `--second-signature-key`, each an absolute path to a
   key file that `ssh-keygen -Y sign -f` accepts.
@@ -108,8 +110,12 @@ passphrase.
 - The command SHALL NOT parse the signature bytes, decode the value or check
   its content beyond the format rules above.
 - `approval-tag` with `second_signature_key`, and `release` with
-  `--second-signature-key`, SHALL compose the message, build the second-signed
-  payload from the target object id, its object type, the tag name and that
+  `--second-signature-key`, SHALL fix the tagger line before signing: they read
+  the tagger name and email from git's committer identity, sample the time once,
+  and run `git tag -s` with `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and
+  `GIT_COMMITTER_DATE` set to exactly those values.
+- They SHALL compose the message, build the second-signed payload from the
+  target object id, its object type, the tag name, that tagger line and that
   message, sign it with `ssh-keygen -Y sign -n engineering-assurance-second-signature -f <key>`,
   append the carrier line, and then create the tag with `git tag -s` and the
   message stored verbatim, so the tag signature is made last.
@@ -133,7 +139,7 @@ passphrase.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-098-AC-1 | With OpenSSH 10.4 or later, a tag created by `approval-tag` with a fictional software `ed25519` tag key and an `mldsa44_ed25519` `second_signature_key` holds the carrier as its final line, and `approval-verify` yields `approved` with a `second` signature of key type `mldsa44_ed25519` and `grading.second_signature` `verified`. Without such OpenSSH the test is recorded as not run. | Test |
-| FR-098-AC-2 | Changing any byte of the second-signed payload after signing (the tag name, the object id, a trailer value or the subject) and re-signing only the tag yields `second_signature_bad`; changing only the tagger date and re-signing the tag keeps the second signature valid. | Test |
+| FR-098-AC-2 | Changing any byte of the second-signed payload after signing (the tag name, the object id, a trailer value or the subject) and re-signing only the tag yields `second_signature_bad`; changing only the tagger name, email or date and re-signing the tag also yields `second_signature_bad`, so a re-signed tag cannot move `signed_at` or the trail order without the companion key. | Test |
 | FR-098-AC-3 | A carrier that is not the final line, is repeated, differs in key case from `Second-Signature: `, has white space, bad padding or a non-base64 character, or exceeds 16384 characters yields `second_signature_bad` and starts no `ssh-keygen` for it. | Test |
 | FR-098-AC-4 | A second signature by a key the allowed-signers file does not list for the principal yields `second_signature_bad` with an `ssh-keygen` that reads every entry, and `unverifiable` with reason `unsupported_key_type` with one that cannot read the companion's entry. | Test |
 | FR-098-AC-5 | A second signature made by the tag signature's own key yields `second_signature_bad`. | Test |
@@ -141,6 +147,8 @@ passphrase.
 | FR-098-AC-7 | A commit whose message holds a `Second-Signature` line is graded on its own signature alone and reports `grading.second_signature` `absent`. | Test |
 | FR-098-AC-8 | When the second signature cannot be made, or the written tag's second signature does not verify, `approval-tag` deletes only the tag it wrote and fails with `approval_tag_second_signature_failed`; `release` does the same with `release_second_signature_failed`. | Test |
 | FR-098-AC-9 | Static inspection shows that the carrier is checked only against its format, rewrapped and passed to `ssh-keygen`, with no signature decoding (CON-2). | Inspection |
+| FR-098-AC-10 | A second-signature run that exits 0 but prints no success record, or two, yields `unverifiable` with reason `unrecognized_output`, never `second_signature_bad` or `signed_valid`. | Test |
+| FR-098-AC-11 | A tag created by `approval-tag` with `second_signature_key` has a tagger line equal byte for byte to the one in the payload its second signature covers. | Test |
 
 ## Dependencies
 
