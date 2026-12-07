@@ -36,8 +36,11 @@ printf 'alice@example.test %s\n' "$(cat "$HOME/.ssh/release.pub")" \
   > build/allowed_signers
 ```
 
-This example builds the list from a local key file. A verifier should take the
-keys from its own trusted `allowed_signers` list, never one the signer supplies.
+This example builds the list from a local key file. A verifier takes the keys
+from a list it trusts: a `<revision>:<path>` whose revision it has reviewed, or
+a file it holds outside the repository being verified. Never name the branch or
+change you are verifying, because its author could then change who is trusted
+and how strong a signature must be.
 
 ## Verify a commit
 
@@ -85,6 +88,68 @@ jq '.kind = "tag" | .revision = "v1.0.0"
   | engineering-assurance signature-verify --request -
 ```
 
+## Set how strong a signature must be
+
+Every `signed_valid` signature by a mapped signer is graded by its key type.
+With no policy file, every key type except `rsa` and `dsa` passes. To ask for
+more, put `<allowed-signers-path>.verifier-policy.json` beside the signers file,
+in the same commit for a `<revision>:<path>` source:
+
+```json
+{
+  "protocol": "engineering-assurance.verifier-policy/v1",
+  "default_rule": {
+    "accepted_key_types": ["ed25519", "ed25519_sk", "ecdsa384_sk", "mldsa44_ed25519"],
+    "minimum_tier": "classical_256",
+    "require_post_quantum": false
+  },
+  "kind_rules": [
+    {
+      "kind": "release",
+      "rule": {
+        "accepted_key_types": ["ed25519_sk", "ecdsa384_sk", "mldsa44_ed25519"],
+        "minimum_tier": "classical_256",
+        "require_post_quantum": true
+      }
+    }
+  ],
+  "cut_over": "2030-01-01T00:00:00Z"
+}
+```
+
+- `accepted_key_types` takes `ed25519`, `ed25519_sk`, `ecdsa`, `ecdsa_sk`,
+  `ecdsa384_sk` and `mldsa44_ed25519`.
+- `minimum_tier` is `classical_256` or `classical_384`. An `ecdsa384_sk` key is
+  `classical_384`, `mldsa44_ed25519` is above it and the other accepted types
+  are `classical_256`.
+- A kind rule replaces the default rule for one use: `change_approval`
+  (`approval-verify` and `approval-trail`), `release` (`release-verify`),
+  `proof_checkpoint` (`proof-checkpoint-verify`) or `risk_rating`
+  (`rating-acceptance`). A `signature-verify` request may name one in
+  `approval_kind`.
+- `cut_over` postpones `require_post_quantum`, and nothing else, until that UTC
+  instant. A key type outside the list and a tier below the minimum are refused
+  before and after it. While the requirement is postponed, the result says what
+  it will be in `grading.status_after_cut_over`.
+
+A policy file that is present and breaks a rule, is a symlink or is a directory
+stops the command with its `allowed_signers_invalid` error.
+
+Anyone who can change the trust source can delete the policy file and the
+enrollment file, and later runs then grade with neither. Keep the trust source
+at a revision you have reviewed, never at the change under review.
+
+### What a cut-over rests on
+
+An SSH signature carries no time that can be trusted, so it is graded at the
+clock of the verifying host. `approval-verify` grades a gitsign tag at the
+transparency-log (Rekor) time it verifies for it. Every gitsign signature grades
+`classical_256`, and the Rekor time is P-256 evidence: the log key, the
+certificate transparency key and the signing key are all ECDSA P-256. It does
+not survive a P-256 break, because whoever breaks P-256 can make an entry with
+an earlier time. If approvals must survive that, set `require_post_quantum` with
+no `cut_over`.
+
 ## Read the verdict
 
 The command exits 0 for every verdict, so check `status`:
@@ -96,6 +161,20 @@ The command exits 0 for every verdict, so check `status`:
 | `signed_bad` | The signature does not match the content. |
 | `unsigned` | The object has no signature. |
 | `unverifiable` | The check could not be completed; `reason` says why. |
+| `key_type_mismatch` | The key is of another type than its enrollment records. |
+| `role_mismatch` | The key is enrolled for another person or role. |
+| `second_signature_missing` | The signer has an enrolled second key and the tag has no second signature. |
+| `second_signature_bad` | The second signature is malformed, rejected or made by the first key. |
+| `weak_algorithm` | The rule does not accept the key type. |
+| `below_policy` | The key is below the rule's minimum tier. |
+| `post_quantum_missing` | The rule requires a post-quantum signature and there is none. |
+
+Only `signed_valid` is acceptable. A graded verdict names the signer, and its
+`grading` member shows the rule, the policy digest, the instant and the key type
+that decided it. Two `unverifiable` reasons come from grading:
+`key_type_unobserved`, when the verifying program reported no single key for the
+signature, and `second_signature_unsupported`, for a tag whose message holds a
+`Second-Signature:` line, which this command does not check.
 
 `unverifiable` never means the signature is good. Treat it as at least as
 blocking as `signed_bad`.

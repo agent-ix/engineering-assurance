@@ -105,3 +105,7 @@ The command exits 0 when every rating is `accepted`, and 1 otherwise. A rating
 is accepted only when its status is `accepted` and the commit that last changed
 it is signed by `rated_by` with the trailer. Editing the file later needs a new
 signed commit; until then the reason is `not_committed`.
+
+The commit is also graded under the verifier policy's rule for `risk_rating`. A
+key that falls short gives the grade, such as `weak_algorithm`, as the reason; see
+[how strong a signature must be](how-to-verify-a-signature.md#set-how-strong-a-signature-must-be).
