@@ -184,6 +184,21 @@ fn a_github_instance_bundle_passes_the_signature_checks_under_timestamp_only() {
     });
     assert_eq!(check(&signed, &forged_time), invalid);
 
+    // The excuse follows the certificate's issuer, not the root: one file that
+    // also holds an instance with certificate-transparency logs changes nothing.
+    let mut merged = root(SIGSTORE_PRODUCTION_TRUSTED_ROOT);
+    merged
+        .certificate_authorities
+        .extend(trusted_root.certificate_authorities.clone());
+    merged
+        .timestamp_authorities
+        .extend(trusted_root.timestamp_authorities.clone());
+    assert!(!merged.ctlogs.is_empty());
+    assert_eq!(
+        self::verifier(&merged).verify(&signed, &bundle, &timestamp_only),
+        Err(VerificationFailure::UntrustedSigner)
+    );
+
     // Another instance's root does not vouch for this certificate.
     let other = self::verifier(&root(SIGSTORE_PRODUCTION_TRUSTED_ROOT));
     assert_eq!(other.verify(&signed, &bundle, &timestamp_only), invalid);
@@ -305,31 +320,39 @@ fn a_logged_workflow_bundle_verifies_and_keeps_every_refusal_under_both_requirem
     }
 }
 
-/// With no certificate-transparency log to check the certificate's SCT against,
-/// `public_log` refuses the bundle although its log entry is good, and
-/// `timestamp_only` accepts it with signer and subject still checked.
+/// Only GitHub's instance is excused the signed certificate timestamp. With no
+/// certificate-transparency log to check it against, a certificate of another
+/// instance is refused under both requirements, and so under `timestamp_only`
+/// it is never accepted with neither a log entry nor a checked timestamp.
 #[test]
 #[trace("FR-064-AC-32", "FR-064-AC-33")]
-fn only_public_log_requires_the_certificate_transparency_timestamp() {
+fn another_instances_certificate_needs_its_timestamp_under_both_requirements() {
     let workflow = Workflow::load();
     let mut trusted_root = root(SIGSTORE_PRODUCTION_TRUSTED_ROOT);
     trusted_root.ctlogs.clear();
-    let verifier = verifier(&trusted_root);
-    let timestamp_only = Workflow::policy(TransparencyRequirement::TimestampOnly);
+    let public_good = verifier(&trusted_root);
+    for transparency in BOTH {
+        assert_eq!(
+            workflow.check(
+                &public_good,
+                &Workflow::policy(transparency),
+                &workflow.subject
+            ),
+            Err(VerificationFailure::InvalidSignature)
+        );
+    }
 
+    let bundle = dependency_file("bundles/conda-attestation-rekor2.sigstore.json");
+    let unlogged = edited(&bundle, |bundle| {
+        bundle["verificationMaterial"]["tlogEntries"] = Value::Array(Vec::new());
+    });
+    let mut trusted_root = root(SIGSTORE_STAGING_TRUSTED_ROOT);
+    trusted_root.ctlogs.clear();
     assert_eq!(
-        workflow.check(&verifier, &timestamp_only, &workflow.subject),
-        Ok(VerificationStatus::Verified)
-    );
-    assert_eq!(
-        workflow.check(&verifier, &timestamp_only, &"0".repeat(64)),
-        Err(VerificationFailure::WrongSubject)
-    );
-    assert_eq!(
-        workflow.check(
-            &verifier,
-            &Workflow::policy(TransparencyRequirement::PublicLog),
-            &workflow.subject
+        verifier(&trusted_root).verify(
+            &payload(&bundle),
+            &unlogged,
+            &Workflow::policy(TransparencyRequirement::TimestampOnly)
         ),
         Err(VerificationFailure::InvalidSignature)
     );

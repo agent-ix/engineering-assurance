@@ -31,6 +31,10 @@ use std::{
 #[cfg(feature = "full")]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
+use cms::cert::x509::{
+    Certificate,
+    der::{Decode as _, oid::ObjectIdentifier},
+};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -154,7 +158,8 @@ pub enum TransparencyRequirement {
     PublicLog,
     /// Accept timestamp-only bundles from a Sigstore instance that operates
     /// no transparency log, such as GitHub's private-repository instance. Its
-    /// certificates carry no signed certificate timestamp, so none is required.
+    /// certificates carry no signed certificate timestamp, so none is required
+    /// of them. A certificate of any other instance still needs one.
     TimestampOnly,
 }
 
@@ -861,12 +866,18 @@ impl SigstoreBundleVerifier {
         // valid signature by an unlisted workflow.
         let cryptographic_policy = match policy.transparency {
             TransparencyRequirement::PublicLog => VerificationPolicy::any_identity(),
-            // GitHub's instance runs neither a transparency log nor a
-            // certificate-transparency log. The certificate chain, the signed
-            // time and the signature are still verified.
-            TransparencyRequirement::TimestampOnly => VerificationPolicy::any_identity()
-                .skip_tlog_unsafe()
-                .skip_sct(),
+            TransparencyRequirement::TimestampOnly => {
+                let timestamp_only = VerificationPolicy::any_identity().skip_tlog_unsafe();
+                // GitHub's instance runs no certificate-transparency log. Every
+                // other certificate keeps its timestamp requirement. The chain,
+                // signed time and signature are verified for both, and the chain
+                // check binds the issuer name read here.
+                if issued_by_github_instance(&bundle) {
+                    timestamp_only.skip_sct()
+                } else {
+                    timestamp_only
+                }
+            }
         };
         let result = self
             .verifier
@@ -884,6 +895,31 @@ impl SigstoreBundleVerifier {
         }
         Ok(result)
     }
+}
+
+/// Whether the issuer name of the bundle's signing certificate is that of
+/// GitHub's Sigstore instance. This only reads the name: it is evidence once
+/// the delegated verifier has checked the chain.
+#[implements("FR-064-AC-32")]
+fn issued_by_github_instance(bundle: &sigstore_types::Bundle) -> bool {
+    /// The X.520 organization attribute.
+    const ORGANIZATION: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.10");
+    let Some(certificate) = bundle
+        .signing_certificate()
+        .and_then(|encoded| Certificate::from_der(encoded.as_bytes()).ok())
+    else {
+        return false;
+    };
+    let mut organizations = certificate
+        .tbs_certificate
+        .issuer
+        .0
+        .iter()
+        .flat_map(|name| name.0.iter())
+        .filter(|attribute| attribute.oid == ORGANIZATION)
+        .peekable();
+    organizations.peek().is_some()
+        && organizations.all(|attribute| attribute.value.value() == b"GitHub, Inc.")
 }
 
 /// What the delegated verifier binds the bundle's signature to.
