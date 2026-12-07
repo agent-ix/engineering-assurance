@@ -131,7 +131,9 @@ change receipt of FR-074, and the release attestation (FR-066, FR-067), which th
 - The tag receipt workflow SHALL fail with `tag_receipt_leak_check_refused` and write no receipt when the leak check refuses.
 - The tag receipt workflow SHALL fail with `tag_receipt_signing_unavailable` and write no receipt when the signer is unavailable.
 - The tag receipt workflow SHALL NOT use the public log for a private repository.
-- The tag receipt workflow SHALL verify the triggering tag's plugin manifest versions in a `contents: read` job without a signing identity before signing; that job SHALL check out the tag only as data, and the signing job SHALL NOT check out tag-controlled source.
+- The tag receipt workflow SHALL verify the triggering tag's plugin manifest versions in a `contents: read` job without a signing identity before signing.
+- The tag manifest validation job SHALL check out the triggering tag only as data.
+- The tag receipt signing job SHALL NOT check out tag-controlled source.
 - The tag receipt workflow SHALL fail with `tag_receipt_policy_invalid` when the `tag_receipts` member breaks its closed schema.
 - The tag receipt workflow SHALL fail with `tag_receipt_ref_name_invalid` when the tag name is not valid UTF-8.
 - The tag receipt verifier SHALL return `untrusted_signer` unless the signer matches a `receipt_writer` entry with `source_ref_prefix` and the certificate source ref equals the statement `ref`.

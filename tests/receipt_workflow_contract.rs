@@ -1181,6 +1181,45 @@ fn assert_record_job_is_isolated_for_tags(jobs: &Value) {
         }),
         "the identity-bearing tag receipt record job does not check out tag-controlled source"
     );
+    assert!(
+        record_steps.iter().all(|step| {
+            step["run"]
+                .as_str()
+                .is_none_or(|run| !runs_git_checkout_or_show(run))
+        }),
+        "the identity-bearing tag receipt record job does not run git checkout or git show"
+    );
+}
+
+fn runs_git_checkout_or_show(script: &str) -> bool {
+    let tokens: Vec<_> = script.split_whitespace().collect();
+    let mut index = 0;
+
+    while index < tokens.len() {
+        if tokens[index] != "git" {
+            index += 1;
+            continue;
+        }
+
+        let mut command = index + 1;
+        while tokens
+            .get(command)
+            .is_some_and(|token| token.starts_with('-'))
+        {
+            let option = tokens[command];
+            command += 1;
+            if matches!(option, "-C" | "-c" | "--git-dir" | "--work-tree") {
+                command += 1;
+            }
+        }
+
+        if matches!(tokens.get(command), Some(&"checkout") | Some(&"show")) {
+            return true;
+        }
+        index = command.saturating_add(1);
+    }
+
+    false
 }
 
 #[trace("FR-081-AC-1")]
