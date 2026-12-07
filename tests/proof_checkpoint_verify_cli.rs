@@ -845,3 +845,17 @@ fn a_graded_checkpoint_tag_is_never_verified() {
     assert_eq!(output["status"], "below_policy", "{output}");
     assert!(output["signer"].is_null(), "{output}");
 }
+
+#[test]
+#[trace("FR-097-AC-16", "FR-098-AC-3")]
+fn a_checkpoint_tag_with_a_bad_second_signature_is_never_verified() {
+    let fixture = fixture();
+    let message = format!(
+        "{}\nSecond-Signature: AA AA\n",
+        checkpoint_message(&[]).trim_end()
+    );
+    let object_id = signed_tag(&fixture, "proof", &message);
+    let output = result(run_request(&request(&fixture, "proof", &object_id)));
+    assert_eq!(output["status"], "second_signature_bad", "{output}");
+    assert!(output["signer"].is_null(), "{output}");
+}

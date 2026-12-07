@@ -1439,3 +1439,15 @@ fn a_graded_approval_is_listed_and_approves_nothing() {
     assert!(listed.get("approver").is_none(), "{listed}");
     assert_eq!(result["complete"], complete_before);
 }
+
+#[test]
+#[trace("FR-097-AC-16", "FR-098-AC-3")]
+fn a_tag_with_a_bad_second_signature_is_listed_and_approves_nothing() {
+    let fixture = fixture();
+    let message = format!("{}\nSecond-Signature: AA AA", good("approved"));
+    signed_tag(&fixture, "a", "v1", &message, "2026-05-01T09:00:00-0800");
+    let result = trail(&fixture);
+    let listed = entry(&result, "v1");
+    assert_eq!(listed["status"], "second_signature_bad", "{listed}");
+    assert!(listed.get("approver").is_none(), "{listed}");
+}

@@ -1651,3 +1651,17 @@ fn a_grade_is_the_approval_status_and_carries_no_approval_members() {
         assert!(result.get(member).is_none(), "{member}: {result}");
     }
 }
+
+#[test]
+#[trace("FR-097-AC-16", "FR-098-AC-3")]
+fn a_bad_second_signature_is_the_approval_status() {
+    let fixture = fixture();
+    let message = format!("{}\nSecond-Signature: AA AA", good_message());
+    signed_tag(&fixture, "a", "v1", &message);
+    let result = status(&fixture, "v1");
+    assert_eq!(result["status"], "second_signature_bad", "{result}");
+    assert_eq!(result["signature"]["status"], "second_signature_bad");
+    for member in ["approver", "meaning", "signature_kind", "signed_at"] {
+        assert!(result.get(member).is_none(), "{member}: {result}");
+    }
+}

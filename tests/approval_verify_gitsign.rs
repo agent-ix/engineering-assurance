@@ -410,6 +410,67 @@ fn tc_1017_real_gitsign_verifies_and_binds_a_public_approval_tag() {
     assert_live_changed_tag(&fixture, &live, &original_id);
 }
 
+/// A published gitsign tag whose message carries a second signature by the
+/// registry principal's companion key.
+#[test]
+#[ignore = "needs real gitsign, Sigstore trust services and a public gitsign tag with a second signature named by FR_098_LIVE_*"]
+#[trace("FR-098-AC-6")]
+fn a_real_gitsign_tag_with_a_composite_second_signature_is_post_quantum_dual() {
+    let variable = |name: &str| {
+        std::env::var(format!("FR_098_LIVE_{name}")).unwrap_or_else(|_| {
+            panic!("UNAVAILABLE: set FR_098_LIVE_{name}; no live pass recorded")
+        })
+    };
+    let (identity, issuer) = (variable("IDENTITY"), variable("ISSUER"));
+    let tag = variable("TAG");
+    let live = tempfile::tempdir().expect("live checkout");
+    let repository = live.path().join("repository");
+    let clone = Command::new("git")
+        .args([
+            "clone",
+            "--no-hardlinks",
+            "--no-checkout",
+            &variable("REPOSITORY"),
+        ])
+        .arg(&repository)
+        .output()
+        .expect("git clone");
+    assert!(clone.status.success(), "UNAVAILABLE: {clone:?}");
+    commit_registry(
+        &repository,
+        "registry",
+        &registry_json(&[(&identity, &issuer, &variable("PRINCIPAL"))]),
+    );
+    let fixture = fixture();
+    let mut body = request(&fixture, &tag, true);
+    body["repository"] = json!(repository.display().to_string());
+    body["record_id"] = json!(variable("RECORD_ID"));
+    body["record_digest"] = json!(variable("RECORD_DIGEST"));
+    body["allowed_signers"] = json!(variable("ALLOWED_SIGNERS"));
+    body["gitsign"]["certificate_identity"] = json!(identity);
+    body["gitsign"]["certificate_oidc_issuer"] = json!(issuer);
+    let path = std::env::var_os("PATH").expect("PATH");
+    let accepted = result_on(&fixture, &body, Path::new(&path));
+    assert_eq!(accepted["status"], "approved", "{accepted}");
+    let grading = &accepted["signature"]["grading"];
+    assert_eq!(grading["tier"], "post_quantum_dual", "{accepted}");
+    assert_eq!(grading["second_signature"], "verified", "{accepted}");
+    assert_eq!(grading["signatures"][1]["key_type"], "mldsa44_ed25519");
+
+    // A carrier line added after gitsign signed the tag.
+    let tag_ref = format!("refs/tags/{tag}");
+    let object = git(&repository, &["cat-file", "tag", &tag_ref]);
+    let at = object
+        .find("-----BEGIN SIGNED MESSAGE-----")
+        .expect("gitsign block");
+    let (payload, signature) = object.split_at(at);
+    let added = format!("{payload}Second-Signature: AAAA\n{signature}");
+    let added_id = git_store_tag(&repository, &added);
+    git(&repository, &["update-ref", &tag_ref, &added_id]);
+    let changed = result_on(&fixture, &body, Path::new(&path));
+    assert_ne!(changed["status"], "approved", "{changed}");
+}
+
 struct LiveApproval {
     repository: PathBuf,
     tag: String,
