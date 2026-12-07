@@ -1483,3 +1483,92 @@ fn an_ssh_approval_has_a_claimed_time_and_no_trusted_time_however_backdated() {
         }
     }
 }
+
+const QUINN: &str = "quinn@example.test";
+const COMPOSITE_KEY_TYPE: &str = "mldsa44-ed25519";
+
+/// Generates a throwaway composite key at `path` with the `ssh-keygen` that
+/// `PATH` selects, the one the command under test runs. `false` only when that
+/// tool refuses the key type by name; any other failure fails the test.
+fn generate_composite_key(path: &Path) -> bool {
+    let output = Command::new("ssh-keygen")
+        .args(["-q", "-t", COMPOSITE_KEY_TYPE, "-N", "", "-C", "q", "-f"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ssh-keygen must start");
+    if output.status.success() {
+        return true;
+    }
+    let refusal = format!("unknown key type {COMPOSITE_KEY_TYPE}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .any(|line| line == refusal),
+        "ssh-keygen: {output:?}"
+    );
+    false
+}
+
+#[test]
+#[trace("FR-041-AC-1", "FR-095-AC-1")]
+fn a_tag_signed_by_a_composite_post_quantum_key_is_approved() {
+    let fixture = fixture();
+    if !generate_composite_key(&fixture.root().join("q")) {
+        // Written to the handle, not `eprintln!`, so libtest shows it on a pass.
+        writeln!(
+            std::io::stderr(),
+            "UNAVAILABLE: the ssh-keygen on PATH does not support {COMPOSITE_KEY_TYPE}; \
+             put OpenSSH 10.4 or later first on PATH. Nothing was verified."
+        )
+        .expect("stderr");
+        return;
+    }
+    let public = fs::read_to_string(fixture.public("q")).expect("key");
+    let mut allowed = fs::read_to_string(fixture.allowed()).expect("allowed");
+    allowed.push_str(QUINN);
+    allowed.push(' ');
+    allowed.push_str(&public);
+    fs::write(fixture.allowed(), &allowed).expect("allowed signers");
+    let listing = run_program(
+        "ssh-keygen",
+        fixture.root(),
+        &["-l", "-E", "sha256", "-f", "q.pub"],
+        None,
+    );
+    let listing = String::from_utf8(listing).expect("utf-8");
+    let fingerprint = listing.split_whitespace().nth(1).expect("fingerprint");
+    let enrollment = json!({
+        "protocol": "engineering-assurance.authenticator-enrollment/v1",
+        "allowed_signers_sha256": sha256_of(allowed.as_bytes()),
+        "entries": [{"key_fingerprint": fingerprint, "authenticator_class": "software"}],
+    });
+    fs::write(
+        fixture.root().join("allowed_signers.enrollment.json"),
+        enrollment.to_string(),
+    )
+    .expect("enrollment");
+    signed_tag(&fixture, "q", "v-composite", &good_message());
+
+    let approved = status(&fixture, "v-composite");
+    assert_eq!(approved["status"], "approved", "{approved}");
+    assert_eq!(approved["approver"], QUINN);
+    assert_eq!(approved["meaning"], json!(["reviewed"]));
+    assert_eq!(approved["signature_kind"], "ssh");
+    assert_eq!(approved["tag"], "v-composite");
+    assert_eq!(approved["signature"]["status"], "signed_valid");
+    assert_eq!(
+        approved["signature"]["gesture"],
+        json!({"evidenced": "none"})
+    );
+    // The fingerprint is read from the verifier's record, which names the
+    // composite key type; without it the declaration would be absent.
+    assert_eq!(
+        approved["signature"]["authenticator"]["key_fingerprint"], fingerprint,
+        "{approved}"
+    );
+    assert_eq!(
+        approved["signature"]["authenticator"]["declared"],
+        "software"
+    );
+}
