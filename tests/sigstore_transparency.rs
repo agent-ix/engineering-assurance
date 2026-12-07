@@ -4,10 +4,11 @@
 //! What the production bundle verifier asks of each transparency requirement,
 //! checked with real Sigstore material.
 //!
-//! No signature material is committed here. The bundles are read, at test time,
-//! from the test data published inside the Apache-2.0 `sigstore-verify` crate of
-//! the sigstore-rust project that this build resolves, and the trusted roots are
-//! the ones that dependency ships.
+//! No signature material is committed here. The published bundles are read at
+//! test time from the test data published inside the Apache-2.0
+//! `sigstore-verify` crate of the sigstore-rust project that this build
+//! resolves, and the published trusted roots are the ones that dependency ships.
+//! Where a case needs an authority's key, the test makes throwaway material.
 
 use std::{collections::BTreeSet, fs, path::PathBuf, process::Command, sync::OnceLock};
 
@@ -17,7 +18,7 @@ use engineering_assurance::attestation_signing::{
     VerificationFailure, VerificationStatus, WorkflowIdentityPolicy, verify_statement,
 };
 use ix_trace_rs::trace;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sigstore_verify::trust_root::{
     SIGSTORE_GITHUB_TRUSTED_ROOT, SIGSTORE_PRODUCTION_TRUSTED_ROOT, SIGSTORE_STAGING_TRUSTED_ROOT,
     TrustedRoot,
@@ -384,4 +385,309 @@ fn only_public_log_requires_a_log_entry() {
         verifier.verify(&signed, &unlogged, &timestamp_only),
         Err(VerificationFailure::UntrustedSigner)
     );
+}
+
+/// The extensions of the throwaway certificates.
+const EXTENSIONS: &str = "\
+[authority]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+[intermediate]
+basicConstraints=critical,CA:TRUE,pathlen:0
+keyUsage=critical,keyCertSign,cRLSign
+extendedKeyUsage=codeSigning
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid
+[signer]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=codeSigning
+subjectAltName=critical,URI:https://github.com/fictional/repository/.github/workflows/release.yml@refs/heads/main
+authorityKeyIdentifier=keyid
+1.3.6.1.4.1.57264.1.1=ASN1:UTF8String:https://token.actions.githubusercontent.com
+1.3.6.1.4.1.57264.1.8=ASN1:UTF8String:https://token.actions.githubusercontent.com
+[timestamper]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=critical,timeStamping
+authorityKeyIdentifier=keyid
+[tsa]
+default_tsa=clock
+[clock]
+serial=serial
+signer_digest=sha256
+default_policy=1.2.3.4.1
+digests=sha256
+";
+
+const DSSE_TYPE: &str = "application/vnd.in-toto+json";
+
+/// Fictional signing material, made for one test run with the OpenSSL `openssl`
+/// command: a `GitHub, Inc.` authority, another authority and a timestamp
+/// authority in one root; a bundle signed under the first; and a bundle signed
+/// under an intermediate that bears the `GitHub, Inc.` name but that the other
+/// authority issued.
+struct Authorities {
+    directory: tempfile::TempDir,
+    trusted_root: TrustedRoot,
+    genuine: String,
+    forged: String,
+}
+
+impl Authorities {
+    fn openssl(directory: &tempfile::TempDir, arguments: &str, last: &[&str]) {
+        let output = Command::new("openssl")
+            .args(arguments.split_whitespace())
+            .args(last)
+            .current_dir(directory.path())
+            .output()
+            .expect("openssl runs");
+        assert!(
+            output.status.success(),
+            "openssl {arguments}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A key and a certificate: self-signed, or signed by `issuer`.
+    fn certificate(
+        directory: &tempfile::TempDir,
+        name: &str,
+        subject: &str,
+        issuer: Option<&str>,
+        extensions: &str,
+    ) {
+        Self::openssl(
+            directory,
+            &format!(
+                "genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
+                 -pkeyopt ec_param_enc:named_curve -out {name}.key"
+            ),
+            &[],
+        );
+        Self::openssl(
+            directory,
+            &format!("req -new -config extensions -key {name}.key -out {name}.csr -subj"),
+            &[subject],
+        );
+        let signed_by = issuer.map_or_else(
+            || format!("-signkey {name}.key"),
+            |issuer| format!("-CA {issuer}.pem -CAkey {issuer}.key -CAcreateserial"),
+        );
+        Self::openssl(
+            directory,
+            &format!(
+                "x509 -req -in {name}.csr {signed_by} -days 30 -sha256 \
+                 -extfile extensions -extensions {extensions} -out {name}.pem"
+            ),
+            &[],
+        );
+        Self::openssl(
+            directory,
+            &format!("x509 -in {name}.pem -outform der -out {name}.der"),
+            &[],
+        );
+    }
+
+    fn encoded(directory: &tempfile::TempDir, file: &str) -> String {
+        STANDARD.encode(fs::read(directory.path().join(file)).expect("openssl wrote the file"))
+    }
+
+    /// A bundle without a log entry: `signer`'s signature over the statement,
+    /// timed by the timestamp authority, with `chain` as its certificates.
+    fn bundle(directory: &tempfile::TempDir, signer: &str, chain: &[&str]) -> String {
+        Self::openssl(
+            directory,
+            &format!("dgst -sha256 -sign {signer}.key -out {signer}.sig signed"),
+            &[],
+        );
+        Self::openssl(
+            directory,
+            &format!("ts -query -data {signer}.sig -sha256 -cert -out {signer}.tsq"),
+            &[],
+        );
+        Self::openssl(
+            directory,
+            &format!(
+                "ts -reply -config extensions -queryfile {signer}.tsq -signer timestamper.pem \
+                 -inkey timestamper.key -out {signer}.tsr"
+            ),
+            &[],
+        );
+        let certificates: Vec<Value> = chain
+            .iter()
+            .map(|name| json!({ "rawBytes": Self::encoded(directory, &format!("{name}.der")) }))
+            .collect();
+        // A single certificate takes the current bundle form; a chain is only
+        // allowed by the earlier one.
+        let (media_type, member, value) = match certificates.as_slice() {
+            [leaf] => (
+                "application/vnd.dev.sigstore.bundle.v0.3+json",
+                "certificate",
+                leaf.clone(),
+            ),
+            _ => (
+                "application/vnd.dev.sigstore.bundle+json;version=0.2",
+                "x509CertificateChain",
+                json!({ "certificates": certificates }),
+            ),
+        };
+        let statement = fs::read(directory.path().join("statement")).expect("statement");
+        let time = Self::encoded(directory, &format!("{signer}.tsr"));
+        let mut bundle = json!({
+            "mediaType": media_type,
+            "verificationMaterial": {
+                "tlogEntries": [],
+                "timestampVerificationData": {
+                    "rfc3161Timestamps": [{ "signedTimestamp": time }]
+                }
+            },
+            "dsseEnvelope": {
+                "payload": STANDARD.encode(statement),
+                "payloadType": DSSE_TYPE,
+                "signatures": [{ "sig": Self::encoded(directory, &format!("{signer}.sig")) }]
+            }
+        });
+        bundle["verificationMaterial"][member] = value;
+        bundle.to_string()
+    }
+
+    fn new() -> Self {
+        let version = Command::new("openssl")
+            .arg("version")
+            .output()
+            .expect("openssl runs");
+        assert!(
+            version.stdout.starts_with(b"OpenSSL "),
+            "this test needs OpenSSL on PATH: others sign timestamps with SHA-1"
+        );
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let write = |name: &str, content: &[u8]| {
+            fs::write(directory.path().join(name), content).expect("temporary file");
+        };
+        write(
+            "extensions",
+            format!("[req]\ndistinguished_name=dn\n[dn]\n{EXTENSIONS}").as_bytes(),
+        );
+        write("serial", b"01\n");
+        let statement = json!({
+            "_type": "https://in-toto.io/Statement/v1",
+            "subject": [{ "name": "artifact", "digest": { "sha256": "0".repeat(64) } }],
+            "predicateType": "example/predicate/v1",
+            "predicate": {}
+        })
+        .to_string();
+        write("statement", statement.as_bytes());
+        // The DSSE pre-authentication encoding, which is what gets signed.
+        let signed = format!(
+            "DSSEv1 {} {DSSE_TYPE} {} {statement}",
+            DSSE_TYPE.len(),
+            statement.len()
+        );
+        write("signed", signed.as_bytes());
+
+        let github = "/O=GitHub, Inc./CN=Fictional Authority";
+        let other = "/O=Example/CN=Fictional Other Authority";
+        let clock = "/O=GitHub, Inc./CN=Fictional Clock";
+        for (name, subject, issuer, extensions) in [
+            ("github", github, None, "authority"),
+            ("other", other, None, "authority"),
+            ("clockroot", clock, None, "authority"),
+            (
+                "timestamper",
+                "/O=Example/CN=Fictional Timestamper",
+                Some("clockroot"),
+                "timestamper",
+            ),
+            ("forged", github, Some("other"), "intermediate"),
+            ("genuineleaf", "/CN=genuine", Some("github"), "signer"),
+            ("forgedleaf", "/CN=forged", Some("forged"), "signer"),
+        ] {
+            Self::certificate(&directory, name, subject, issuer, extensions);
+        }
+
+        let authority = |organization: &str, names: &[&str]| {
+            let certificates: Vec<Value> = names
+                .iter()
+                .map(
+                    |name| json!({ "rawBytes": Self::encoded(&directory, &format!("{name}.der")) }),
+                )
+                .collect();
+            json!({
+                "subject": { "organization": organization },
+                "uri": "fictional",
+                "certChain": { "certificates": certificates },
+                "validFor": { "start": "2020-01-01T00:00:00Z" }
+            })
+        };
+        let trusted_root = root(
+            &json!({
+                "mediaType": "application/vnd.dev.sigstore.trustedroot+json;version=0.1",
+                "tlogs": [],
+                "ctlogs": [],
+                "certificateAuthorities": [
+                    authority("GitHub, Inc.", &["github"]),
+                    authority("Example", &["other"])
+                ],
+                "timestampAuthorities": [
+                    authority("GitHub, Inc.", &["timestamper", "clockroot"])
+                ]
+            })
+            .to_string(),
+        );
+        let genuine = Self::bundle(&directory, "genuineleaf", &["genuineleaf"]);
+        let forged = Self::bundle(&directory, "forgedleaf", &["forgedleaf", "forged"]);
+        Self {
+            directory,
+            trusted_root,
+            genuine,
+            forged,
+        }
+    }
+}
+
+/// The excuse belongs to the authority that ends the certificate's path. A key
+/// of another authority in the root can issue an intermediate that bears the
+/// `GitHub, Inc.` name, and the bundle can carry it.
+#[test]
+#[trace("FR-064-AC-32", "FR-064-AC-33")]
+fn only_a_path_to_a_github_instance_authority_waives_the_certificate_timestamp() {
+    let Authorities {
+        directory,
+        trusted_root,
+        genuine,
+        forged,
+    } = Authorities::new();
+    let check = |trusted_root: &TrustedRoot, bundle: &str, transparency| {
+        verifier(trusted_root).verify(
+            &payload(bundle),
+            bundle,
+            &policy(
+                "fictional/repository",
+                ".github/workflows/release.yml",
+                "refs/heads/main",
+                transparency,
+            ),
+        )
+    };
+    let invalid = Err(VerificationFailure::InvalidSignature);
+    let timestamp_only = TransparencyRequirement::TimestampOnly;
+
+    assert_eq!(check(&trusted_root, &genuine, timestamp_only), Ok(()));
+    assert_eq!(check(&trusted_root, &forged, timestamp_only), invalid);
+    for bundle in [&genuine, &forged] {
+        let public_log = TransparencyRequirement::PublicLog;
+        assert_eq!(check(&trusted_root, bundle, public_log), invalid);
+    }
+
+    // The same certificate and path, once the root no longer names its
+    // authority, or its timestamp authority, as GitHub's.
+    let mut unnamed = trusted_root.clone();
+    unnamed.certificate_authorities[0].subject.organization = Some("Example".to_owned());
+    assert_eq!(check(&unnamed, &genuine, timestamp_only), invalid);
+    let mut unnamed_time = trusted_root.clone();
+    unnamed_time.timestamp_authorities[0].subject.organization = None;
+    assert_eq!(check(&unnamed_time, &genuine, timestamp_only), invalid);
+    drop(directory);
 }

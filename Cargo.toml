@@ -628,7 +628,6 @@ workflow-invariants = [
 ]
 # Shared in-toto Statement v1 handling and Sigstore DSSE verification.
 attestation-verify = [
-  "dep:cms",
   "dep:ix-trace-rs",
   "dep:serde",
   "dep:serde_json",

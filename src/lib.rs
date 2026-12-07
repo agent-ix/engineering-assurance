@@ -60,8 +60,8 @@
 //! | `scope-footprint` | `scope_footprint` | `content-rights` | `serde`, `thiserror` |
 //! | `semantics` | `semantics` | `claim-strength`, `exact-numbers` | `serde`, `serde_json`, `thiserror` |
 //! | `signature-verify` | `second_signature`, `signature_grade`, `signature_verify` | | `serde`, `ix-trace-rs`, `ix-signet` (shared OpenSSH observation and enrollment types) |
-//! | `attestation-signing` | `attestation_signing`; with `approval-gate`, `approval_statement` | `attestation-verify`, `record-sink` | `cms`, `serde`, `serde_json`, `serde_json_canonicalizer`, `sigstore-types`, `sigstore-verify`, `thiserror`, `time` |
-//! | `attestation-verify` | `attestation_signing`, `attestation_verify`; with `approval-gate`, `approval_statement` | | `cms`, `serde`, `serde_json`, `serde_json_canonicalizer`, `sigstore-types`, `sigstore-verify`, `thiserror` |
+//! | `attestation-signing` | `attestation_signing`; with `approval-gate`, `approval_statement` | `attestation-verify`, `record-sink` | `serde`, `serde_json`, `serde_json_canonicalizer`, `sigstore-types`, `sigstore-verify`, `thiserror`, `time` |
+//! | `attestation-verify` | `attestation_signing`, `attestation_verify`; with `approval-gate`, `approval_statement` | | `serde`, `serde_json`, `serde_json_canonicalizer`, `sigstore-types`, `sigstore-verify`, `thiserror` |
 //! | `source-audit` | `source_audit` | | `serde`, `syn`, `thiserror` |
 //! | `structured-yaml` | `structured_yaml` | | `serde_json`, `yaml_serde` |
 //! | `workflow` | `workflow` | | `serde`, `serde_json`, `thiserror` |
