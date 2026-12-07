@@ -398,6 +398,56 @@ fn registered_download_urls_require_the_exact_path_version_and_digest() {
 }
 
 #[test]
+#[trace("FR-091-AC-4")]
+fn openssh_release_material_is_allowed_only_at_the_pinned_attestation_workflow() {
+    let urls = [
+        [
+            "https:",
+            "//cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz",
+        ]
+        .concat(),
+        [
+            "https:",
+            "//cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz.asc",
+        ]
+        .concat(),
+        [
+            "https:",
+            "//cdn.openbsd.org/pub/OpenBSD/OpenSSH/RELEASE_KEY.asc",
+        ]
+        .concat(),
+    ];
+    for url in &urls {
+        assert!(
+            findings(
+                ".github/workflows/release-attestation.yml",
+                url.as_bytes(),
+                &[]
+            )
+            .is_empty(),
+            "the exact OpenSSH release material is allowed in its workflow: {url}"
+        );
+        assert!(
+            findings("tests/unlisted-installer.sh", url.as_bytes(), &[])
+                .iter()
+                .any(|finding| finding.category == ContentRightsCategory::UnapprovedExternalUrl),
+            "OpenSSH release material is denied at other paths: {url}"
+        );
+    }
+    let changed_version = urls[0].replace("10.6p2", "10.6p3");
+    assert!(
+        findings(
+            ".github/workflows/release-attestation.yml",
+            changed_version.as_bytes(),
+            &[]
+        )
+        .iter()
+        .any(|finding| finding.category == ContentRightsCategory::UnapprovedExternalUrl),
+        "a different OpenSSH release is not approved"
+    );
+}
+
+#[test]
 #[trace("FR-091-AC-3")]
 fn syft_installer_reads_the_registry_and_checks_the_archive_before_installing() {
     let version_read = SYFT_INSTALLER.find("entry version");
