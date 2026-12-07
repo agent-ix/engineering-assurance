@@ -111,9 +111,14 @@ passphrase.
   its content beyond the format rules above.
 - `approval-tag` with `second_signature_key`, and `release` with
   `--second-signature-key`, SHALL fix the tagger line before signing: they read
-  the tagger name and email from git's committer identity, sample the time once,
-  and run `git tag -s` with `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and
-  `GIT_COMMITTER_DATE` set to exactly those values.
+  the committer name and email from git's configuration, sample the time once
+  as Unix seconds, and set `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and
+  `GIT_COMMITTER_DATE` (as `@<epoch> +0000`) in one environment used for every
+  later git run of the command.
+- They SHALL take the tagger line of the second-signed payload as `tagger `
+  followed by the output of `git var GIT_COMMITTER_IDENT` run in that
+  environment, without its line end, so the payload holds the identity exactly
+  as git formats it for the tag.
 - They SHALL compose the message, build the second-signed payload from the
   target object id, its object type, the tag name, that tagger line and that
   message, sign it with `ssh-keygen -Y sign -n engineering-assurance-second-signature -f <key>`,

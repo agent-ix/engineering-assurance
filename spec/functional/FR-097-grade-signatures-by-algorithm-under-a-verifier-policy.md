@@ -71,9 +71,13 @@ second signature of FR-098.
 The policy and the enrollment are optional files beside the allowed-signers
 source. Whoever can change that trust source can delete them, and later runs
 then grade under the built-in policy with no enrolled companions. That person
-can already add a signing key, so this is no new power. A caller therefore
-names a trust revision it has reviewed, as FR-037 already asks for the
-allowed-signers file, and never the branch or change it is verifying.
+can already add a signing key, so this is no new power.
+
+Rule: a caller of any command that grades SHALL give, as its allowed-signers
+source, a `<rev>:<path>` whose revision it has reviewed, or a file it holds
+outside the repository being verified. It SHALL NOT give a revision of the
+branch or change it is verifying, because the author of that change could then
+remove the policy and the enrollment it is graded under.
 
 The per-signature key of a gitsign signature is P-256 whatever its certificate
 chain uses, so every gitsign signature has tier `classical_256`. These

@@ -24,6 +24,8 @@ from the tag or commit itself.
 | type_accepted | Boolean | 0..1 | |
 | enrolled_role | String | 0..1 | |
 | enrolled_key_type | String | 0..1 | |
+| enrolled_principal | String | 0..1 | |
+| enrolled_companion_fingerprint | String | 0..1 | |
 
 ## Field Rules
 
@@ -42,3 +44,10 @@ from the tag or commit itself.
 - `enrolled_role` and `enrolled_key_type`: the role and key type of the
   enrollment entry for `key_fingerprint`; absent when there is no enrollment or
   no entry for that fingerprint
+- `enrolled_principal`: the principal of the enrollment entry for
+  `key_fingerprint`; present with `enrolled_role`. A value other than the
+  mapped principal gives `role_mismatch`
+- `enrolled_companion_fingerprint`: on the `second` signature only, the
+  fingerprint of the companion the enrollment records for the mapped
+  principal; absent when it records none. A second signature whose
+  `key_fingerprint` differs from it gives `role_mismatch`
