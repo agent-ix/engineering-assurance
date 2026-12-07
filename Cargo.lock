@@ -1082,7 +1082,7 @@ dependencies = [
 [[package]]
 name = "ix-signet"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/signet?rev=88aee3929394a657f9ee084b326fbc1ff01ec801#88aee3929394a657f9ee084b326fbc1ff01ec801"
+source = "git+https://github.com/agent-ix/signet?rev=1f959dfd8592a811d7ebe0ef46abbd0cf579b8b8#1f959dfd8592a811d7ebe0ef46abbd0cf579b8b8"
 dependencies = [
  "ix-trace-rs",
  "serde",
