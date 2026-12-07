@@ -451,7 +451,7 @@ pub struct PublicationInventoryEntry {
 /// Configured custody responsibilities and explicit publication inventory.
 ///
 /// This declaration does not choose a universal retention period or claim that
-/// the configured destination supports package-sized objects.
+/// a destination retains, controls access to, retrieves, or restores objects.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PackageCustodyPlan {
@@ -464,9 +464,14 @@ pub struct PackageCustodyPlan {
     /// Caller-owned retention policy identifier; absent means no policy was
     /// supplied and establishes no duration.
     pub retention_policy_reference: Option<String>,
-    /// Configured destination identifier or URI; backend semantics are owned
-    /// by the selected archive provider.
+    /// Caller-owned access policy identifier; absent means no
+    /// caller-supplied access-policy reference was provided.
+    pub access_policy_reference: Option<String>,
+    /// Configured destination identifier or URI, interpreted by the publication
+    /// workflow. This field alone establishes no persistence behavior.
     pub archive_destination: String,
+    /// Role or team responsible for granting and reviewing access.
+    pub access_responsibility: String,
     /// Role or team responsible for retrieving retained objects.
     pub retrieval_responsibility: String,
     /// Role or team responsible for recovery and restore procedures.
@@ -853,12 +858,14 @@ pub fn validate_package_custody_plan(plan: &PackageCustodyPlan) -> Result<(), Co
     }
     if empty(&plan.record_owner)
         || empty(&plan.archive_destination)
+        || empty(&plan.access_responsibility)
         || empty(&plan.retrieval_responsibility)
         || empty(&plan.recovery_responsibility)
         || plan
             .retention_policy_reference
             .as_deref()
             .is_some_and(empty)
+        || plan.access_policy_reference.as_deref().is_some_and(empty)
     {
         return Err(ContractError::new(ContractErrorCode::FieldEmpty));
     }

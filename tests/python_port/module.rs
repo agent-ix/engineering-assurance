@@ -1410,7 +1410,7 @@ fn onboarding_checklist_reports_the_nested_evidence_refs_condition() {
 }
 
 #[test]
-#[trace("FR-017-AC-4")]
+#[trace("FR-017-AC-4", "FR-070-AC-19")]
 fn packages_are_private_and_have_no_release_configuration() {
     let repo = root();
     let npm: Value = serde_json::from_str(&read(&repo.join("package.json"))).unwrap();
@@ -1537,6 +1537,7 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
     };
     let verify = &workflow["jobs"]["verify"];
     let attest = &workflow["jobs"]["attest"];
+    let package = &workflow["jobs"]["package"];
     let verify_uploads = verify["steps"]
         .as_array()
         .into_iter()
@@ -1545,6 +1546,27 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
             step["uses"]
                 .as_str()
                 .is_some_and(|uses| uses.starts_with("actions/upload-artifact@"))
+        })
+        .collect::<Vec<_>>();
+    let package_uploads = package["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/upload-artifact@"))
+        })
+        .collect::<Vec<_>>();
+    let package_handoff_downloads = package["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/download-artifact@"))
+                && step["with"]["name"] == "${{ needs.verify.outputs.attestation_inputs_artifact }}"
         })
         .collect::<Vec<_>>();
     let attest_handoff_downloads = attest["steps"]
@@ -1559,6 +1581,7 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
         })
         .collect::<Vec<_>>();
     let verify_handoff_name = verify_uploads.first().map(|step| &step["with"]["name"]);
+    let package_handoff_name = package_uploads.first().map(|step| &step["with"]["name"]);
     let mut violations = BTreeSet::new();
     if verify_uploads.len() != 1
         || verify_handoff_name
@@ -1567,8 +1590,18 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
             ))
         || verify["outputs"]["attestation_inputs_artifact"]
             != "${{ steps.attestation-artifact-name.outputs.name }}"
-        || attest["needs"] != "verify"
+        || (attest["needs"] != "verify" && attest["needs"] != json!(["verify", "package"]))
         || attest_handoff_downloads.len() != 1
+    {
+        violations.insert("artifact_handoff");
+    }
+    if jobs.contains_key("package")
+        && (package_uploads.len() != 1
+            || package_handoff_name != Some(&json!("${{ steps.seal-package.outputs.name }}"))
+            || package["needs"] != "verify"
+            || package_handoff_downloads.len() != 1
+            || workflow["on"]["workflow_call"]["outputs"]["assurance_package_artifact"]["value"]
+                != "${{ jobs.package.outputs.assurance_package_artifact }}")
     {
         violations.insert("artifact_handoff");
     }
@@ -1578,18 +1611,23 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
             let Some(uses) = step["uses"].as_str() else {
                 continue;
             };
-            if uses.starts_with("actions/upload-artifact@") && job_name != "verify" {
+            if uses.starts_with("actions/upload-artifact@")
+                && job_name != "verify"
+                && job_name != "package"
+            {
                 violations.insert("artifact_handoff");
             }
             if uses.starts_with("actions/download-artifact@")
                 && job_name != "verify"
                 && job_name != "attest"
+                && job_name != "package"
             {
                 violations.insert("artifact_handoff");
             }
             if uses.starts_with("actions/download-artifact@")
                 && step["with"]["name"] == "${{ needs.verify.outputs.attestation_inputs_artifact }}"
                 && job_name != "attest"
+                && job_name != "package"
             {
                 violations.insert("artifact_handoff");
             }

@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use crate::release_input_host::ArtifactSubject;
 use engineering_assurance::{
     assurance_package::{
         MAX_PACKAGE_MANIFEST_BYTES, MAX_PACKAGE_MEMBER_BYTES, MAX_PACKAGE_SIGNATURE_BYTES,
@@ -61,7 +62,7 @@ const SAFE_RENDERER_ENVIRONMENT: [&str; 10] = [
     "HOMEDRIVE",
 ];
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     protocol: String,
@@ -72,7 +73,7 @@ struct Request {
     verify: Option<VerifyRequest>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Operation {
     Prepare,
@@ -80,7 +81,7 @@ enum Operation {
     Verify,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct PrepareRequest {
     evidence_set_path: String,
@@ -96,20 +97,20 @@ struct PrepareRequest {
     attempt: VerificationAttempt,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct MemberDeclaration {
     path: String,
     kind: PackageMemberKind,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SealRequest {
     manifest: PackageManifest,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct VerifyRequest {
     expected_package_id: String,
@@ -123,7 +124,7 @@ struct VerifyRequest {
     required_statement_ids: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct SignedStatementRequest {
     id: String,
@@ -138,7 +139,7 @@ struct SignedStatementRequest {
     signer: SignerPolicy,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SignedSubjectKind {
     Commit,
@@ -146,7 +147,7 @@ enum SignedSubjectKind {
     Sha256,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SignerPolicy {
     repository: String,
@@ -156,14 +157,14 @@ struct SignerPolicy {
     transparency: Transparency,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Transparency {
     PublicLog,
     TimestampOnly,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ExpectedSoftwareSubject {
     subject_id: String,
@@ -174,17 +175,17 @@ struct ExpectedSoftwareSubject {
     digest: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ResultLine {
-    protocol: &'static str,
+    protocol: String,
     receipt: VerificationReceipt,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct SealResultLine {
-    protocol: &'static str,
+    protocol: String,
     package_id: String,
     manifest_sha256: String,
     detached_signature_path: String,
@@ -266,7 +267,7 @@ pub(crate) fn execute(
             }
             let (receipt, exit_code) = verify_package(&request.package_root, &verification)?;
             let line = serde_json::to_vec(&ResultLine {
-                protocol: RESULT_PROTOCOL,
+                protocol: RESULT_PROTOCOL.to_owned(),
                 receipt,
             })
             .map_err(|_| AssurancePackageError::Encoding)?;
@@ -275,13 +276,619 @@ pub(crate) fn execute(
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct PrepareResultLine {
-    protocol: &'static str,
+    protocol: String,
     package_id: String,
     evidence_set_sha256: String,
     manifest: PackageManifest,
+}
+
+/// Files and workflow identities bound by the protected release-package job.
+pub(crate) struct ReleaseHandoffRequest<'a> {
+    /// Producer package tree from the immutable workflow artifact.
+    pub(crate) package_root: &'a Path,
+    /// Typed EA prepare-result output from the same handoff.
+    pub(crate) prepare_result_path: &'a Path,
+    /// Protected-base verify request copied by the preflight job.
+    pub(crate) policy_path: &'a Path,
+    /// Protected trust root copied by the preflight job.
+    pub(crate) trusted_root_path: &'a Path,
+    /// Inventory of every file in the release artifact.
+    pub(crate) release_subjects_path: &'a Path,
+    /// Repository derived from the GitHub workflow context.
+    pub(crate) release_repository: &'a str,
+    /// GitHub server URL derived from the protected workflow runner context.
+    pub(crate) github_server_url: &'a str,
+    /// Release tag checked against the triggering GitHub ref.
+    pub(crate) release_tag: &'a str,
+    /// EA tooling tag selected by the protected workflow caller.
+    pub(crate) tooling_tag: &'a str,
+    /// Release commit resolved by the protected verify job.
+    pub(crate) release_commit: &'a str,
+    /// GitHub workflow run id.
+    pub(crate) run_id: &'a str,
+    /// GitHub workflow run attempt.
+    pub(crate) run_attempt: &'a str,
+    /// Policy digest emitted by the protected-base preflight job.
+    pub(crate) expected_policy_sha256: &'a str,
+    /// Directory where publication assets are assembled.
+    pub(crate) output_dir: &'a Path,
+}
+
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReleasePackageBinding<'a> {
+    protocol: &'static str,
+    repository: &'a str,
+    tag: &'a str,
+    commit: &'a str,
+    run_id: &'a str,
+    run_attempt: &'a str,
+    package_id: String,
+    manifest_sha256: String,
+    archive_sha256: String,
+    policy_sha256: String,
+}
+
+/// Seal, verify, and assemble an optional release package in the protected
+/// workflow. The policy file is the protected-base request copied by the
+/// caller's verification job; package identity is derived from workflow inputs.
+#[implements("FR-070-AC-19")]
+pub(crate) fn seal_release_handoff(
+    input: &ReleaseHandoffRequest<'_>,
+) -> Result<String, AssurancePackageError> {
+    let ReleaseHandoffRequest {
+        package_root,
+        prepare_result_path,
+        policy_path,
+        trusted_root_path,
+        release_subjects_path,
+        release_repository,
+        github_server_url,
+        release_tag,
+        tooling_tag,
+        release_commit,
+        run_id,
+        run_attempt,
+        expected_policy_sha256,
+        output_dir,
+    } = *input;
+    // Validate the protected workflow run binding before package sealing can
+    // request a signature. A malformed invocation must never leave behind a
+    // signed package that the workflow will later refuse to publish.
+    let invocation_uri =
+        release_invocation_uri(github_server_url, release_repository, run_id, run_attempt)?;
+    let prepared: PrepareResultLine = read_typed_with_limit(
+        prepare_result_path,
+        MAX_PACKAGE_MANIFEST_BYTES.saturating_add(MAX_REQUEST_BYTES),
+    )?;
+    validate_prepared_handoff(&prepared)?;
+    let policy: Request = read_typed(policy_path)?;
+    if digest_file(policy_path, MAX_REQUEST_BYTES)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?
+        != expected_policy_sha256
+    {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    if policy.protocol != REQUEST_PROTOCOL || !matches!(policy.operation, Operation::Verify) {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    let mut verify = policy.verify.ok_or(AssurancePackageError::TrustPolicy)?;
+    if policy.seal.is_some() || policy.prepare.is_some() {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    if verify.signer.repository != "agent-ix/engineering-assurance"
+        || verify.signer.workflow_path != ".github/workflows/release-attestation.yml"
+        || !valid_tooling_tag(tooling_tag)
+        || !verify
+            .signer
+            .references
+            .iter()
+            .any(|reference| reference == &format!("refs/tags/{tooling_tag}"))
+        || verify.expected_subjects.is_empty()
+        || verify.signed_statements.is_empty()
+    {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    let trusted_root_path = canonical_regular_file(trusted_root_path)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?;
+    let subjects: Vec<ArtifactSubject> = read_typed(release_subjects_path)?;
+    validate_release_inventory(&prepared.manifest, &verify.expected_subjects, &subjects)?;
+
+    let seal = Request {
+        protocol: REQUEST_PROTOCOL.to_owned(),
+        operation: Operation::Seal,
+        package_root: package_root.to_path_buf(),
+        prepare: None,
+        seal: Some(SealRequest {
+            manifest: prepared.manifest.clone(),
+        }),
+        verify: None,
+    };
+    let seal_bytes = serde_json::to_vec(&seal).map_err(|_| AssurancePackageError::Encoding)?;
+    let (seal_output, seal_status) = execute(&seal_bytes, "seal")?;
+    if seal_status != 0 {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    let sealed: SealResultLine =
+        serde_json::from_slice(&seal_output).map_err(|_| AssurancePackageError::Encoding)?;
+    if sealed.protocol != RESULT_PROTOCOL
+        || sealed.package_id != prepared.package_id
+        || sealed.detached_signature_path != prepared.manifest.detached_signature_path
+    {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    verify.expected_package_id = prepared.package_id;
+    verify.expected_manifest_sha256 = sealed.manifest_sha256;
+    prepared
+        .manifest
+        .evidence_set_digest
+        .as_str()
+        .clone_into(&mut verify.expected_evidence_set_sha256);
+    verify.trusted_root_path = trusted_root_path;
+    for expected in &mut verify.expected_subjects {
+        let archive = prepared
+            .manifest
+            .members
+            .iter()
+            .find(|member| {
+                member.kind == PackageMemberKind::SoftwareArchive
+                    && Path::new(&member.path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        == Some(expected.artifact_name.as_str())
+            })
+            .ok_or(AssurancePackageError::ExpectedIdentity)?;
+        let release_subject = subjects
+            .iter()
+            .find(|subject| {
+                Path::new(&subject.name)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    == Some(expected.artifact_name.as_str())
+            })
+            .ok_or(AssurancePackageError::ExpectedIdentity)?;
+        expected.source_revision = Some(release_commit.to_owned());
+        expected.digest.clone_from(&release_subject.digest.sha256);
+        if archive.digest.as_str() != expected.digest {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+    }
+    for statement in &mut verify.signed_statements {
+        statement.expected_source_revision = Some(release_commit.to_owned());
+        statement.expected_run_invocation_uri = Some(invocation_uri.clone());
+    }
+    let verify_request = Request {
+        protocol: REQUEST_PROTOCOL.to_owned(),
+        operation: Operation::Verify,
+        package_root: package_root.to_path_buf(),
+        prepare: None,
+        seal: None,
+        verify: Some(verify),
+    };
+    let verify_bytes =
+        serde_json::to_vec(&verify_request).map_err(|_| AssurancePackageError::Encoding)?;
+    let (verify_output, verify_status) = execute(&verify_bytes, "verify")?;
+    if verify_status != 0 {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    let result: ResultLine =
+        serde_json::from_slice(&verify_output).map_err(|_| AssurancePackageError::Encoding)?;
+    if result.protocol != RESULT_PROTOCOL
+        || result.receipt.current != VerificationOutcome::Satisfied
+    {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    assemble_release_package(
+        package_root,
+        output_dir,
+        &result.receipt,
+        ReleasePackageBinding {
+            protocol: "engineering-assurance.release-package-binding/v1",
+            repository: release_repository,
+            tag: release_tag,
+            commit: release_commit,
+            run_id,
+            run_attempt,
+            package_id: result.receipt.package_id.clone(),
+            manifest_sha256: result.receipt.manifest_digest.as_str().to_owned(),
+            archive_sha256: String::new(),
+            policy_sha256: digest_file(policy_path, MAX_REQUEST_BYTES)
+                .map_err(|_| AssurancePackageError::TrustPolicy)?,
+        },
+    )
+}
+
+#[implements("FR-070-AC-19")]
+fn release_invocation_uri(
+    server_url: &str,
+    repository: &str,
+    run_id: &str,
+    run_attempt: &str,
+) -> Result<String, AssurancePackageError> {
+    let normalized_server_url = server_url.trim_end_matches('/');
+    let https_prefix = ["https", "://"].concat();
+    let authority = normalized_server_url
+        .strip_prefix(&https_prefix)
+        .ok_or(AssurancePackageError::ExpectedIdentity)?;
+    if authority.is_empty()
+        || authority.contains('/')
+        || authority.contains('@')
+        || authority.contains('?')
+        || authority.contains('#')
+        || authority.chars().any(char::is_whitespace)
+        || repository.is_empty()
+        || repository.contains('@')
+        || repository.contains('?')
+        || repository.contains('#')
+        || repository.chars().any(char::is_whitespace)
+        || run_id.is_empty()
+        || !run_id.bytes().all(|byte| byte.is_ascii_digit())
+        || run_attempt.is_empty()
+        || !run_attempt.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    Ok(format!(
+        "{normalized_server_url}/{repository}/actions/runs/{run_id}/attempts/{run_attempt}"
+    ))
+}
+
+/// Validate an optional producer handoff against policy and trust data read
+/// from the protected-base checkout, then copy those protected inputs forward.
+#[implements("FR-070-AC-19")]
+pub(crate) fn preflight_release_handoff(
+    artifact_name: &str,
+    handoff_dir: &Path,
+    protected_base: &Path,
+    policy_relative_path: &str,
+    tooling_tag: &str,
+    output_dir: &Path,
+) -> Result<Option<String>, AssurancePackageError> {
+    if artifact_name.is_empty() && policy_relative_path.is_empty() {
+        return Ok(None);
+    }
+    if artifact_name.is_empty() || policy_relative_path.is_empty() {
+        return Err(AssurancePackageError::Request);
+    }
+    if !safe_relative_path(policy_relative_path) || !valid_tooling_tag(tooling_tag) {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    let base = protected_base
+        .canonicalize()
+        .map_err(|_| AssurancePackageError::TrustPolicy)?;
+    let handoff = handoff_dir
+        .canonicalize()
+        .map_err(|_| AssurancePackageError::Package)?;
+    let entries = fs::read_dir(&handoff).map_err(|_| AssurancePackageError::Package)?;
+    let names: Result<BTreeSet<_>, _> = entries
+        .map(|entry| entry.map(|item| item.file_name()))
+        .collect();
+    if names.map_err(|_| AssurancePackageError::Package)?
+        != BTreeSet::from(["package".into(), "prepare-result.json".into()])
+    {
+        return Err(AssurancePackageError::Package);
+    }
+    let package_root = handoff.join("package");
+    let metadata =
+        fs::symlink_metadata(&package_root).map_err(|_| AssurancePackageError::Package)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(AssurancePackageError::Package);
+    }
+    let prepared_path = handoff.join("prepare-result.json");
+    let prepared: PrepareResultLine = read_typed_with_limit(
+        &prepared_path,
+        MAX_PACKAGE_MANIFEST_BYTES.saturating_add(MAX_REQUEST_BYTES),
+    )?;
+    validate_prepared_handoff(&prepared)?;
+    let protected_policy_path = protected_file(&base, policy_relative_path)?;
+    let policy_bytes = read_bounded(&protected_policy_path, MAX_REQUEST_BYTES)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?;
+    let policy: Request =
+        serde_json::from_slice(&policy_bytes).map_err(|_| AssurancePackageError::TrustPolicy)?;
+    let verify = policy
+        .verify
+        .as_ref()
+        .ok_or(AssurancePackageError::TrustPolicy)?;
+    let expected_reference = format!("refs/tags/{tooling_tag}");
+    if policy.protocol != REQUEST_PROTOCOL
+        || !matches!(policy.operation, Operation::Verify)
+        || policy.seal.is_some()
+        || policy.prepare.is_some()
+        || verify.signer.repository != "agent-ix/engineering-assurance"
+        || verify.signer.workflow_path != ".github/workflows/release-attestation.yml"
+        || !verify
+            .signer
+            .references
+            .iter()
+            .any(|reference| reference == &expected_reference)
+        || verify.expected_subjects.len()
+            != prepared
+                .manifest
+                .members
+                .iter()
+                .filter(|member| member.kind == PackageMemberKind::SoftwareArchive)
+                .count()
+        || verify.expected_subjects.is_empty()
+        || verify.signed_statements.is_empty()
+    {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    let trust_root = protected_file(
+        &base,
+        verify
+            .trusted_root_path
+            .to_str()
+            .ok_or(AssurancePackageError::TrustPolicy)?,
+    )?;
+    let trust_bytes = read_bounded(&trust_root, MAX_TRUST_ROOT_BYTES)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?;
+    fs::create_dir_all(output_dir).map_err(|_| AssurancePackageError::Package)?;
+    let policy_output = output_dir.join("assurance-package-verify-policy.json");
+    let trust_output = output_dir.join("assurance-package-trusted-root.json");
+    write_new_file(&policy_output, &policy_bytes).map_err(|_| AssurancePackageError::Package)?;
+    if write_new_file(&trust_output, &trust_bytes).is_err() {
+        let _ = fs::remove_file(&policy_output);
+        return Err(AssurancePackageError::Package);
+    }
+    let digest = digest_hex(&policy_bytes);
+    if let Some(output) = std::env::var_os("GITHUB_OUTPUT") {
+        use std::io::Write as _;
+        let result = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(output)
+            .and_then(|mut file| writeln!(file, "policy_sha256={digest}"));
+        if result.is_err() {
+            let _ = fs::remove_file(&policy_output);
+            let _ = fs::remove_file(&trust_output);
+            return Err(AssurancePackageError::Package);
+        }
+    }
+    Ok(Some(digest))
+}
+
+#[implements("FR-070-AC-19")]
+fn safe_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && Path::new(path)
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
+#[implements("FR-070-AC-19")]
+fn valid_tooling_tag(tag: &str) -> bool {
+    let Some(version) = tag.strip_prefix('v') else {
+        return false;
+    };
+    let components: Vec<_> = version.split('.').collect();
+    components.len() == 3
+        && components.iter().all(|component| {
+            !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+#[implements("FR-070-AC-19")]
+fn protected_file(base: &Path, relative: &str) -> Result<PathBuf, AssurancePackageError> {
+    if !safe_relative_path(relative) {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    let mut current = base.to_path_buf();
+    for component in Path::new(relative).components() {
+        current.push(component.as_os_str());
+        let metadata =
+            fs::symlink_metadata(&current).map_err(|_| AssurancePackageError::TrustPolicy)?;
+        if metadata.file_type().is_symlink() {
+            return Err(AssurancePackageError::TrustPolicy);
+        }
+    }
+    let canonical = current
+        .canonicalize()
+        .map_err(|_| AssurancePackageError::TrustPolicy)?;
+    if !canonical.starts_with(base)
+        || !fs::metadata(&canonical)
+            .map_err(|_| AssurancePackageError::TrustPolicy)?
+            .is_file()
+    {
+        return Err(AssurancePackageError::TrustPolicy);
+    }
+    Ok(canonical)
+}
+
+#[implements("FR-070-AC-19")]
+fn read_typed<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, AssurancePackageError> {
+    read_typed_with_limit(path, MAX_REQUEST_BYTES)
+}
+
+#[implements("FR-070-AC-19")]
+fn read_typed_with_limit<T: for<'de> Deserialize<'de>>(
+    path: &Path,
+    limit: u64,
+) -> Result<T, AssurancePackageError> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| AssurancePackageError::Request)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > limit {
+        return Err(AssurancePackageError::Request);
+    }
+    let bytes = read_bounded(path, limit).map_err(|_| AssurancePackageError::Request)?;
+    serde_json::from_slice(&bytes).map_err(|_| AssurancePackageError::Request)
+}
+
+#[implements("FR-070-AC-19")]
+fn validate_prepared_handoff(prepared: &PrepareResultLine) -> Result<(), AssurancePackageError> {
+    if prepared.protocol != RESULT_PROTOCOL
+        || prepared.package_id != prepared.manifest.package_id
+        || prepared.evidence_set_sha256 != prepared.manifest.evidence_set_digest.as_str()
+        || prepared.manifest.attempt.kind != AttemptKind::Initial
+        || !prepared
+            .manifest
+            .members
+            .iter()
+            .any(|member| member.kind == PackageMemberKind::SoftwareArchive)
+    {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    Ok(())
+}
+
+#[implements("FR-070-AC-19")]
+fn validate_release_inventory(
+    manifest: &PackageManifest,
+    expected: &[ExpectedSoftwareSubject],
+    release: &[ArtifactSubject],
+) -> Result<(), AssurancePackageError> {
+    let archives: Vec<_> = manifest
+        .members
+        .iter()
+        .filter(|member| member.kind == PackageMemberKind::SoftwareArchive)
+        .collect();
+    if archives.is_empty() || archives.len() != expected.len() {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    let mut names = BTreeSet::new();
+    let mut expected_names = BTreeSet::new();
+    for subject in expected {
+        if !expected_names.insert(subject.artifact_name.as_str()) {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+    }
+    for archive in archives {
+        let name = Path::new(&archive.path)
+            .file_name()
+            .and_then(|part| part.to_str())
+            .ok_or(AssurancePackageError::Package)?;
+        if !names.insert(name) {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+        if !expected_names.contains(name) {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+        let matching_release: Vec<_> = release
+            .iter()
+            .filter(|subject| {
+                Path::new(&subject.name)
+                    .file_name()
+                    .and_then(|part| part.to_str())
+                    == Some(name)
+            })
+            .collect();
+        if matching_release.len() != 1 {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+        let release_subject = matching_release[0];
+        if release_subject.digest.sha256 != archive.digest.as_str() {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+    }
+    Ok(())
+}
+
+#[implements("FR-070-AC-19")]
+fn assemble_release_package(
+    package_root: &Path,
+    output_dir: &Path,
+    receipt: &VerificationReceipt,
+    mut binding: ReleasePackageBinding<'_>,
+) -> Result<String, AssurancePackageError> {
+    use flate2::{Compression, write::GzEncoder};
+    use tar::{Builder, Header};
+
+    if output_dir.exists() || !output_dir.is_absolute() {
+        return Err(AssurancePackageError::Package);
+    }
+    fs::create_dir_all(output_dir).map_err(|_| AssurancePackageError::Package)?;
+    let archive_path = output_dir.join("release-assurance-package.tar.gz");
+    let archive_file =
+        fs::File::create(&archive_path).map_err(|_| AssurancePackageError::Package)?;
+    let encoder = GzEncoder::new(archive_file, Compression::default());
+    let mut archive = Builder::new(encoder);
+    let mut files = Vec::new();
+    collect_regular_files(package_root, package_root, &mut files)?;
+    files.sort();
+    for path in files {
+        let relative = path
+            .strip_prefix(package_root)
+            .map_err(|_| AssurancePackageError::Package)?;
+        let mut header = Header::new_gnu();
+        let metadata = fs::metadata(&path).map_err(|_| AssurancePackageError::Package)?;
+        header.set_size(metadata.len());
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive
+            .append_data(
+                &mut header,
+                relative,
+                fs::File::open(&path).map_err(|_| AssurancePackageError::Package)?,
+            )
+            .map_err(|_| AssurancePackageError::Package)?;
+    }
+    archive
+        .into_inner()
+        .map_err(|_| AssurancePackageError::Package)?
+        .finish()
+        .map_err(|_| AssurancePackageError::Package)?;
+    binding.archive_sha256 =
+        digest_file(&archive_path, u64::MAX).map_err(|_| AssurancePackageError::Package)?;
+    copy_package_member(
+        package_root,
+        "manifest.json",
+        &output_dir.join("manifest.json"),
+    )?;
+    copy_package_member(
+        package_root,
+        "attestations/package-manifest.sigstore.json",
+        &output_dir.join("package-manifest.sigstore.json"),
+    )?;
+    write_new_file(
+        &output_dir.join("verification-receipt.json"),
+        &serde_json::to_vec_pretty(receipt).map_err(|_| AssurancePackageError::Encoding)?,
+    )
+    .map_err(|_| AssurancePackageError::Package)?;
+    write_new_file(
+        &output_dir.join("release-context.json"),
+        &serde_json::to_vec_pretty(&binding).map_err(|_| AssurancePackageError::Encoding)?,
+    )
+    .map_err(|_| AssurancePackageError::Package)?;
+    Ok("sealed-assurance-package".to_owned())
+}
+
+#[implements("FR-070-AC-19")]
+fn collect_regular_files(
+    root: &Path,
+    current: &Path,
+    output: &mut Vec<PathBuf>,
+) -> Result<(), AssurancePackageError> {
+    for entry in fs::read_dir(current).map_err(|_| AssurancePackageError::Package)? {
+        let entry = entry.map_err(|_| AssurancePackageError::Package)?;
+        let kind = entry
+            .file_type()
+            .map_err(|_| AssurancePackageError::Package)?;
+        if kind.is_symlink() {
+            return Err(AssurancePackageError::Package);
+        }
+        if kind.is_dir() {
+            collect_regular_files(root, &entry.path(), output)?;
+        } else if kind.is_file() {
+            output.push(entry.path());
+        } else {
+            return Err(AssurancePackageError::Package);
+        }
+    }
+    let _ = root;
+    Ok(())
+}
+
+#[implements("FR-070-AC-19")]
+fn copy_package_member(
+    root: &Path,
+    relative: &str,
+    destination: &Path,
+) -> Result<(), AssurancePackageError> {
+    let source = safe_package_path(root, relative)?;
+    let bytes = read_bounded(&source, MAX_PACKAGE_MEMBER_BYTES)
+        .map_err(|_| AssurancePackageError::Package)?;
+    write_new_file(destination, &bytes).map_err(|_| AssurancePackageError::Package)
 }
 
 #[implements("FR-099-AC-2", "FR-099-AC-3")]
@@ -351,7 +958,7 @@ fn prepare_package(
         .map_err(|_| AssurancePackageError::Package)?;
     verify_report(root, &manifest, &evidence_set)?;
     Ok(PrepareResultLine {
-        protocol: RESULT_PROTOCOL,
+        protocol: RESULT_PROTOCOL.to_owned(),
         package_id: manifest.package_id.clone(),
         evidence_set_sha256: evidence_digest.as_str().to_owned(),
         manifest,
@@ -920,7 +1527,7 @@ fn seal_package_with_signer(
         return Err(AssurancePackageError::Package);
     }
     Ok(SealResultLine {
-        protocol: RESULT_PROTOCOL,
+        protocol: RESULT_PROTOCOL.to_owned(),
         package_id: manifest.package_id.clone(),
         manifest_sha256: inspection.manifest_sha256,
         detached_signature_path: manifest.detached_signature_path.clone(),
@@ -1814,6 +2421,206 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    #[trace("FR-070-AC-19")]
+    fn release_invocation_uri_accepts_public_and_enterprise_origins_and_rejects_other_urls() {
+        let github = ["https", "://", "github.com"].concat();
+        let enterprise = ["https", "://", "git.example.test/"].concat();
+        assert_eq!(
+            release_invocation_uri(&github, "agent-ix/engineering-assurance", "41", "2")
+                .expect("GitHub origin"),
+            format!("{github}/agent-ix/engineering-assurance/actions/runs/41/attempts/2")
+        );
+        assert_eq!(
+            release_invocation_uri(&enterprise, "org/assurance", "9", "1")
+                .expect("enterprise origin"),
+            format!(
+                "{}/org/assurance/actions/runs/9/attempts/1",
+                enterprise.trim_end_matches('/')
+            )
+        );
+
+        for invalid in [
+            ["http", "://", "github.com"].concat(),
+            ["https", "://"].concat(),
+            ["https", "://", "user@github.com"].concat(),
+            ["https", "://", "github.com/path"].concat(),
+            ["https", "://", "github.com?query"].concat(),
+            ["https", "://", "github.com#fragment"].concat(),
+        ] {
+            assert!(
+                release_invocation_uri(&invalid, "org/repo", "41", "2").is_err(),
+                "accepted malformed origin {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-070-AC-19")]
+    fn release_handoff_rejects_invalid_invocation_before_reading_or_sealing_package() {
+        let missing = std::env::temp_dir().join("ea-241-missing-release-handoff-input");
+        let invalid_server_url = ["http", "://", "github.com"].concat();
+        let request = ReleaseHandoffRequest {
+            package_root: &missing,
+            prepare_result_path: &missing,
+            policy_path: &missing,
+            trusted_root_path: &missing,
+            release_subjects_path: &missing,
+            release_repository: "agent-ix/quoin",
+            github_server_url: &invalid_server_url,
+            release_tag: "v1.0.0",
+            tooling_tag: "v0.15.0",
+            release_commit: "0123456789abcdef",
+            run_id: "41",
+            run_attempt: "1",
+            expected_policy_sha256: "sha256:00",
+            output_dir: &missing,
+        };
+
+        assert_eq!(
+            seal_release_handoff(&request)
+                .expect_err("an invalid runtime URL must fail before any package I/O")
+                .code(),
+            "assurance_package_expected_identity_mismatch"
+        );
+    }
+
+    #[test]
+    #[trace("FR-070-AC-19")]
+    fn release_inventory_binds_every_archive_and_allows_unrelated_release_assets() {
+        let digest = "a".repeat(64);
+        let manifest = PackageManifest {
+            protocol: engineering_assurance::release_assurance_contracts::PACKAGE_MANIFEST_PROTOCOL.to_owned(),
+            version: 1,
+            package_id: "package-1".to_owned(),
+            evidence_set_digest: Sha256Digest::parse("b".repeat(64)).expect("evidence digest"),
+            members: vec![PackageMember {
+                path: "archives/product.tar.gz".to_owned(),
+                kind: PackageMemberKind::SoftwareArchive,
+                byte_length: 1,
+                digest: Sha256Digest::parse(digest.clone()).expect("archive digest"),
+            }],
+            detached_signature_path: "attestations/package-manifest.sigstore.json".to_owned(),
+            manifest_path: "manifest.json".to_owned(),
+            attempt: VerificationAttempt {
+                protocol: engineering_assurance::release_assurance_contracts::VERIFICATION_ATTEMPT_PROTOCOL.to_owned(),
+                version: 1,
+                attempt_id: "attempt-1".to_owned(),
+                package_id: "package-1".to_owned(),
+                kind: AttemptKind::Initial,
+                predecessor: None,
+                reason: None,
+                actor: "producer".to_owned(),
+                occurred_at: "2026-12-06T00:00:00Z".to_owned(),
+                predecessor_receipt: None,
+            },
+        };
+        let prepared = PrepareResultLine {
+            protocol: RESULT_PROTOCOL.to_owned(),
+            package_id: manifest.package_id.clone(),
+            evidence_set_sha256: "c".repeat(64),
+            manifest: manifest.clone(),
+        };
+        assert_eq!(
+            validate_prepared_handoff(&prepared).unwrap_err().code(),
+            "assurance_package_expected_identity_mismatch"
+        );
+        let expected = vec![ExpectedSoftwareSubject {
+            subject_id: "release".to_owned(),
+            name: "Product".to_owned(),
+            version: "1".to_owned(),
+            source_revision: None,
+            artifact_name: "product.tar.gz".to_owned(),
+            digest: "0".repeat(64),
+        }];
+        let release = vec![
+            ArtifactSubject {
+                name: "product.tar.gz".to_owned(),
+                digest: crate::release_input_host::ArtifactSubjectDigest { sha256: digest },
+            },
+            ArtifactSubject {
+                name: "checksums.txt".to_owned(),
+                digest: crate::release_input_host::ArtifactSubjectDigest {
+                    sha256: "c".repeat(64),
+                },
+            },
+        ];
+        assert!(validate_release_inventory(&manifest, &expected, &release).is_ok());
+        assert!(validate_release_inventory(&manifest, &expected, &release[..1]).is_ok());
+        let swapped = vec![ArtifactSubject {
+            name: "product.tar.gz".to_owned(),
+            digest: crate::release_input_host::ArtifactSubjectDigest {
+                sha256: "d".repeat(64),
+            },
+        }];
+        assert!(validate_release_inventory(&manifest, &expected, &swapped).is_err());
+    }
+
+    #[test]
+    #[trace("FR-070-AC-19")]
+    fn release_package_assembly_returns_the_five_publication_assets() {
+        let workspace = tempfile::tempdir().expect("temporary release package workspace");
+        let package = workspace.path().join("package");
+        let output = workspace.path().join("output");
+        fs::create_dir_all(package.join("attestations")).expect("package directories");
+        fs::write(package.join("manifest.json"), b"manifest").expect("manifest file");
+        fs::write(
+            package.join("attestations/package-manifest.sigstore.json"),
+            b"signature",
+        )
+        .expect("detached signature");
+        fs::write(package.join("report.md"), b"report").expect("package member");
+        let manifest_sha256 = digest_hex(b"manifest");
+        let receipt = VerificationReceipt {
+            protocol: VERIFICATION_RECEIPT_PROTOCOL.to_owned(),
+            version: 1,
+            package_id: "package-1".to_owned(),
+            manifest_digest: Sha256Digest::parse(manifest_sha256.clone()).expect("manifest digest"),
+            historical: None,
+            current: VerificationOutcome::Satisfied,
+            checks: Vec::new(),
+            required_check_ids: Vec::new(),
+            verified_at: "2026-12-06T00:00:00Z".to_owned(),
+        };
+        let binding = ReleasePackageBinding {
+            protocol: "engineering-assurance.release-package-binding/v1",
+            repository: "example/repository",
+            tag: "v1.2.3",
+            commit: "0123456789abcdef0123456789abcdef01234567",
+            run_id: "41",
+            run_attempt: "2",
+            package_id: "package-1".to_owned(),
+            manifest_sha256: manifest_sha256.clone(),
+            archive_sha256: String::new(),
+            policy_sha256: "b".repeat(64),
+        };
+        assemble_release_package(&package, &output, &receipt, binding)
+            .expect("release package assembly succeeds");
+        for name in [
+            "release-assurance-package.tar.gz",
+            "manifest.json",
+            "package-manifest.sigstore.json",
+            "verification-receipt.json",
+            "release-context.json",
+        ] {
+            assert!(output.join(name).is_file(), "missing returned asset {name}");
+        }
+        assert_eq!(fs::read(output.join("manifest.json")).unwrap(), b"manifest");
+        assert_eq!(
+            fs::read(output.join("package-manifest.sigstore.json")).unwrap(),
+            b"signature"
+        );
+        let context: Value =
+            serde_json::from_slice(&fs::read(output.join("release-context.json")).unwrap())
+                .unwrap();
+        assert_eq!(context["package_id"], "package-1");
+        assert_eq!(context["manifest_sha256"], manifest_sha256);
+        assert_eq!(
+            context["archive_sha256"],
+            digest_file(&output.join("release-assurance-package.tar.gz"), u64::MAX).unwrap()
+        );
+    }
 
     #[test]
     #[trace("FR-099-AC-2")]
