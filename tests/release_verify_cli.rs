@@ -566,7 +566,14 @@ fn assert_workflow_rejects_release_verdict(result: &Value) {
         verify_index < upload_index,
         "verification precedes input upload"
     );
-    assert_eq!(workflow["jobs"]["attest"]["needs"], "verify");
+    // A failed `verify` stops both signing jobs: each depends on it and neither
+    // has a condition that would run it anyway.
+    let jobs = &workflow["jobs"];
+    assert_eq!(jobs["package"]["needs"], "verify");
+    assert_eq!(jobs["attest"]["needs"], json!(["verify", "package"]));
+    for job in ["package", "attest"] {
+        assert!(jobs[job].get("if").is_none(), "{job} runs unconditionally");
+    }
 
     let script = steps[verify_index]["run"]
         .as_str()
