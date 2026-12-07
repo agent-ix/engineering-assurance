@@ -17,6 +17,11 @@ use engineering_assurance::{
     assurance_package::{
         MAX_PACKAGE_MANIFEST_BYTES, MAX_PACKAGE_MEMBER_BYTES, MAX_PACKAGE_SIGNATURE_BYTES,
         PackageTreeStage,
+        request::{
+            ExpectedSoftwareSubject, MAX_REQUEST_BYTES, PreparePayload, SignedStatement,
+            SignedSubjectKind, SignerPolicy, Transparency, VerifyPayload, VerifyRequest,
+            decode_prepare_request, decode_verify_request,
+        },
     },
     attestation_signing::{
         BundleVerifier, ExpectedSubject, SigstoreBundleVerifier, SigstoreSigner, StatementV1,
@@ -38,11 +43,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-const REQUEST_PROTOCOL: &str = "engineering-assurance.assurance-package-request/v1";
+const SEAL_REQUEST_PROTOCOL: &str = "engineering-assurance.assurance-package-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.assurance-package-result/v1";
 const PACKAGE_PREDICATE: &str =
     "https://schemas.agent-ix.ai/attestation/release-assurance-package/v1";
-const MAX_REQUEST_BYTES: u64 = 1_048_576;
 const MAX_TRUST_ROOT_BYTES: u64 = 8_388_608;
 const MAX_EVIDENCE_SET_BYTES: u64 = 8_388_608;
 const MAX_REPORT_BYTES: u64 = 33_554_432;
@@ -62,117 +66,34 @@ const SAFE_RENDERER_ENVIRONMENT: [&str; 10] = [
     "HOMEDRIVE",
 ];
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    protocol: String,
-    operation: Operation,
-    package_root: PathBuf,
-    prepare: Option<PrepareRequest>,
-    seal: Option<SealRequest>,
-    verify: Option<VerifyRequest>,
-}
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Operation {
-    Prepare,
-    Seal,
-    Verify,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct PrepareRequest {
-    evidence_set_path: String,
-    report_request_path: PathBuf,
-    report_request_sha256: String,
-    renderer_executable: PathBuf,
-    renderer_sha256: String,
-    release_checkout: PathBuf,
-    trusted_root_path: PathBuf,
-    signed_statements: Vec<SignedStatementRequest>,
-    required_statement_ids: Vec<String>,
-    expected_members: Vec<MemberDeclaration>,
-    attempt: VerificationAttempt,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct MemberDeclaration {
-    path: String,
-    kind: PackageMemberKind,
-}
-
+/// The seal request. It is written by the sealing caller, not by a release
+/// producer, so unlike prepare and verify it is not a library contract.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SealRequest {
+    protocol: String,
+    operation: SealOperation,
+    package_root: PathBuf,
+    // `null` in the other operations' members is accepted and carries nothing.
+    #[serde(default, skip_serializing)]
+    #[expect(dead_code, reason = "accepted only so an explicit null is not refused")]
+    prepare: Option<()>,
+    seal: SealPayload,
+    #[serde(default, skip_serializing)]
+    #[expect(dead_code, reason = "accepted only so an explicit null is not refused")]
+    verify: Option<()>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SealOperation {
+    Seal,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SealPayload {
     manifest: PackageManifest,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct VerifyRequest {
-    expected_package_id: String,
-    expected_manifest_sha256: String,
-    expected_evidence_set_sha256: String,
-    evidence_set_path: String,
-    trusted_root_path: PathBuf,
-    signer: SignerPolicy,
-    expected_subjects: Vec<ExpectedSoftwareSubject>,
-    signed_statements: Vec<SignedStatementRequest>,
-    required_statement_ids: Vec<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct SignedStatementRequest {
-    id: String,
-    payload_path: String,
-    bundle_path: String,
-    subject_kind: SignedSubjectKind,
-    expected_subject: String,
-    #[serde(default)]
-    expected_source_revision: Option<String>,
-    #[serde(default)]
-    expected_run_invocation_uri: Option<String>,
-    signer: SignerPolicy,
-}
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum SignedSubjectKind {
-    Commit,
-    Tree,
-    Sha256,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct SignerPolicy {
-    repository: String,
-    workflow_path: String,
-    references: Vec<String>,
-    issuer: String,
-    transparency: Transparency,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Transparency {
-    PublicLog,
-    TimestampOnly,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ExpectedSoftwareSubject {
-    subject_id: String,
-    name: String,
-    version: String,
-    source_revision: Option<String>,
-    artifact_name: String,
-    digest: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -220,7 +141,8 @@ impl AssurancePackageError {
     }
 }
 
-/// Verify one sealed package against caller-selected identity and trust roots.
+/// Run the selected operation on its request bytes.
+#[implements("FR-099-AC-1", "FR-099-AC-9", "FR-099-AC-10")]
 pub(crate) fn execute(
     bytes: &[u8],
     expected_operation: &str,
@@ -228,44 +150,31 @@ pub(crate) fn execute(
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_REQUEST_BYTES {
         return Err(AssurancePackageError::Request);
     }
-    let request: Request =
-        serde_json::from_slice(bytes).map_err(|_| AssurancePackageError::Request)?;
-    if request.protocol != REQUEST_PROTOCOL || !request.package_root.is_absolute() {
-        return Err(AssurancePackageError::Request);
-    }
-    let operation = match request.operation {
-        Operation::Prepare => "prepare",
-        Operation::Seal => "seal",
-        Operation::Verify => "verify",
-    };
-    if operation != expected_operation {
-        return Err(AssurancePackageError::Request);
-    }
-    match request.operation {
-        Operation::Prepare => {
-            let prepare = request.prepare.ok_or(AssurancePackageError::Request)?;
-            if request.seal.is_some() || request.verify.is_some() {
-                return Err(AssurancePackageError::Request);
-            }
-            let result = prepare_package(&request.package_root, &prepare)?;
+    match expected_operation {
+        "prepare" => {
+            let request =
+                decode_prepare_request(bytes).map_err(|_| AssurancePackageError::Request)?;
+            require_absolute_root(&request.package_root)?;
+            let result = prepare_package(&request.package_root, &request.prepare)?;
             let line = serde_json::to_vec(&result).map_err(|_| AssurancePackageError::Encoding)?;
             Ok((line, 0))
         }
-        Operation::Seal => {
-            let seal = request.seal.ok_or(AssurancePackageError::Request)?;
-            if request.prepare.is_some() || request.verify.is_some() {
+        "seal" => {
+            let request: SealRequest =
+                serde_json::from_slice(bytes).map_err(|_| AssurancePackageError::Request)?;
+            if request.protocol != SEAL_REQUEST_PROTOCOL {
                 return Err(AssurancePackageError::Request);
             }
-            let result = seal_package(&request.package_root, &seal)?;
+            require_absolute_root(&request.package_root)?;
+            let result = seal_package(&request.package_root, &request.seal)?;
             let line = serde_json::to_vec(&result).map_err(|_| AssurancePackageError::Encoding)?;
             Ok((line, 0))
         }
-        Operation::Verify => {
-            let verification = request.verify.ok_or(AssurancePackageError::Request)?;
-            if request.prepare.is_some() || request.seal.is_some() {
-                return Err(AssurancePackageError::Request);
-            }
-            let (receipt, exit_code) = verify_package(&request.package_root, &verification)?;
+        "verify" => {
+            let request =
+                decode_verify_request(bytes).map_err(|_| AssurancePackageError::Request)?;
+            require_absolute_root(&request.package_root)?;
+            let (receipt, exit_code) = verify_package(&request.package_root, &request.verify)?;
             let line = serde_json::to_vec(&ResultLine {
                 protocol: RESULT_PROTOCOL.to_owned(),
                 receipt,
@@ -273,6 +182,15 @@ pub(crate) fn execute(
             .map_err(|_| AssurancePackageError::Encoding)?;
             Ok((line, exit_code))
         }
+        _ => Err(AssurancePackageError::Request),
+    }
+}
+
+fn require_absolute_root(root: &Path) -> Result<(), AssurancePackageError> {
+    if root.is_absolute() {
+        Ok(())
+    } else {
+        Err(AssurancePackageError::Request)
     }
 }
 
@@ -365,20 +283,17 @@ pub(crate) fn seal_release_handoff(
         MAX_PACKAGE_MANIFEST_BYTES.saturating_add(MAX_REQUEST_BYTES),
     )?;
     validate_prepared_handoff(&prepared)?;
-    let policy: Request = read_typed(policy_path)?;
+    let policy_bytes = read_bounded(policy_path, MAX_REQUEST_BYTES)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?;
     if digest_file(policy_path, MAX_REQUEST_BYTES)
         .map_err(|_| AssurancePackageError::TrustPolicy)?
         != expected_policy_sha256
     {
         return Err(AssurancePackageError::TrustPolicy);
     }
-    if policy.protocol != REQUEST_PROTOCOL || !matches!(policy.operation, Operation::Verify) {
-        return Err(AssurancePackageError::TrustPolicy);
-    }
-    let mut verify = policy.verify.ok_or(AssurancePackageError::TrustPolicy)?;
-    if policy.seal.is_some() || policy.prepare.is_some() {
-        return Err(AssurancePackageError::TrustPolicy);
-    }
+    let mut verify = decode_verify_request(&policy_bytes)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?
+        .verify;
     if verify.signer.repository != "agent-ix/engineering-assurance"
         || verify.signer.workflow_path != ".github/workflows/release-attestation.yml"
         || !valid_tooling_tag(tooling_tag)
@@ -397,14 +312,14 @@ pub(crate) fn seal_release_handoff(
     let subjects: Vec<ArtifactSubject> = read_typed(release_subjects_path)?;
     validate_release_inventory(&prepared.manifest, &verify.expected_subjects, &subjects)?;
 
-    let seal = Request {
-        protocol: REQUEST_PROTOCOL.to_owned(),
-        operation: Operation::Seal,
+    let seal = SealRequest {
+        protocol: SEAL_REQUEST_PROTOCOL.to_owned(),
+        operation: SealOperation::Seal,
         package_root: package_root.to_path_buf(),
         prepare: None,
-        seal: Some(SealRequest {
+        seal: SealPayload {
             manifest: prepared.manifest.clone(),
-        }),
+        },
         verify: None,
     };
     let seal_bytes = serde_json::to_vec(&seal).map_err(|_| AssurancePackageError::Encoding)?;
@@ -460,14 +375,7 @@ pub(crate) fn seal_release_handoff(
         statement.expected_source_revision = Some(release_commit.to_owned());
         statement.expected_run_invocation_uri = Some(invocation_uri.clone());
     }
-    let verify_request = Request {
-        protocol: REQUEST_PROTOCOL.to_owned(),
-        operation: Operation::Verify,
-        package_root: package_root.to_path_buf(),
-        prepare: None,
-        seal: None,
-        verify: Some(verify),
-    };
+    let verify_request = VerifyRequest::new(package_root.to_path_buf(), verify);
     let verify_bytes =
         serde_json::to_vec(&verify_request).map_err(|_| AssurancePackageError::Encoding)?;
     let (verify_output, verify_status) = execute(&verify_bytes, "verify")?;
@@ -586,18 +494,11 @@ pub(crate) fn preflight_release_handoff(
     let protected_policy_path = protected_file(&base, policy_relative_path)?;
     let policy_bytes = read_bounded(&protected_policy_path, MAX_REQUEST_BYTES)
         .map_err(|_| AssurancePackageError::TrustPolicy)?;
-    let policy: Request =
-        serde_json::from_slice(&policy_bytes).map_err(|_| AssurancePackageError::TrustPolicy)?;
-    let verify = policy
-        .verify
-        .as_ref()
-        .ok_or(AssurancePackageError::TrustPolicy)?;
+    let verify = decode_verify_request(&policy_bytes)
+        .map_err(|_| AssurancePackageError::TrustPolicy)?
+        .verify;
     let expected_reference = format!("refs/tags/{tooling_tag}");
-    if policy.protocol != REQUEST_PROTOCOL
-        || !matches!(policy.operation, Operation::Verify)
-        || policy.seal.is_some()
-        || policy.prepare.is_some()
-        || verify.signer.repository != "agent-ix/engineering-assurance"
+    if verify.signer.repository != "agent-ix/engineering-assurance"
         || verify.signer.workflow_path != ".github/workflows/release-attestation.yml"
         || !verify
             .signer
@@ -894,7 +795,7 @@ fn copy_package_member(
 #[implements("FR-099-AC-2", "FR-099-AC-3")]
 fn prepare_package(
     root: &Path,
-    request: &PrepareRequest,
+    request: &PreparePayload,
 ) -> Result<PrepareResultLine, AssurancePackageError> {
     validate_root(root)?;
     if !request.report_request_path.is_absolute()
@@ -968,7 +869,7 @@ fn prepare_package(
 #[implements("FR-099-AC-2")]
 fn verify_prepare_statement_population(
     root: &Path,
-    request: &PrepareRequest,
+    request: &PreparePayload,
     verifier: &dyn BundleVerifier,
 ) -> Result<(), AssurancePackageError> {
     let signed_paths: BTreeSet<_> = request
@@ -1020,7 +921,7 @@ fn verify_prepare_statement_population(
 #[implements("FR-099-AC-3")]
 fn collect_prepared_members(
     root: &Path,
-    request: &PrepareRequest,
+    request: &PreparePayload,
     evidence_set: &EvidenceSetManifest,
     required_report_members: &[(String, PackageMemberKind)],
 ) -> Result<Vec<PackageMember>, AssurancePackageError> {
@@ -1306,7 +1207,7 @@ fn classify_producer_statements(
 fn verify_producer_statements(
     root: &Path,
     members: &[PackageMember],
-    statements: &[SignedStatementRequest],
+    statements: &[SignedStatement],
     required_ids: &[String],
     verifier: &dyn BundleVerifier,
 ) -> Result<ProducerAttestationCheck, AssurancePackageError> {
@@ -1361,7 +1262,7 @@ fn verify_producer_statements(
 fn verify_one_producer_statement(
     root: &Path,
     members: &[PackageMember],
-    statement: &SignedStatementRequest,
+    statement: &SignedStatement,
     verifier: &dyn BundleVerifier,
 ) -> Result<ProducerVerificationFlags, AssurancePackageError> {
     for path in [&statement.payload_path, &statement.bundle_path] {
@@ -1488,7 +1389,7 @@ fn renderer_environment_names_to_remove(
 #[implements("FR-099-AC-4")]
 fn seal_package(
     root: &Path,
-    request: &SealRequest,
+    request: &SealPayload,
 ) -> Result<SealResultLine, AssurancePackageError> {
     let signer = SigstoreSigner::new();
     seal_package_with_signer(root, &request.manifest, &signer)
@@ -1546,7 +1447,7 @@ fn seal_package_with_signer(
 #[implements("FR-099-AC-5", "FR-099-AC-6")]
 fn verify_package(
     root: &Path,
-    request: &VerifyRequest,
+    request: &VerifyPayload,
 ) -> Result<(VerificationReceipt, u8), AssurancePackageError> {
     let data = load_verification_data(root, request)?;
     let trust = verify_package_trust(root, request, &data.manifest)?;
@@ -1599,7 +1500,7 @@ struct VerificationData {
 #[implements("FR-099-AC-5")]
 fn load_verification_data(
     root: &Path,
-    request: &VerifyRequest,
+    request: &VerifyPayload,
 ) -> Result<VerificationData, AssurancePackageError> {
     let manifest_path = root.join("manifest.json");
     let manifest_bytes = read_bounded(&manifest_path, MAX_PACKAGE_MANIFEST_BYTES)
@@ -1734,7 +1635,7 @@ fn package_signature_check(
 #[implements("FR-099-AC-5")]
 fn verify_package_trust(
     root: &Path,
-    request: &VerifyRequest,
+    request: &VerifyPayload,
     manifest: &PackageManifest,
 ) -> Result<PackageTrustChecks, AssurancePackageError> {
     let trust_root_bytes = read_bounded(&request.trusted_root_path, MAX_TRUST_ROOT_BYTES)
@@ -2444,6 +2345,7 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
+    use engineering_assurance::assurance_package::request::VERIFY_REQUEST_PROTOCOL;
     use engineering_assurance::record_sink::{
         leak::PublicPathProof,
         sink::{Signer, SigningFailed},
@@ -2771,7 +2673,8 @@ mod tests {
     fn operation_requests_are_closed_and_match_the_selected_command() {
         let root = tempfile::tempdir().expect("temporary package root");
         let valid = serde_json::to_vec(&json!({
-            "protocol": REQUEST_PROTOCOL,
+            "protocol": VERIFY_REQUEST_PROTOCOL,
+            "version": 1,
             "operation": "verify",
             "package_root": root.path(),
             "verify": {
@@ -2801,7 +2704,8 @@ mod tests {
         );
 
         let unknown = serde_json::to_vec(&json!({
-            "protocol": REQUEST_PROTOCOL,
+            "protocol": VERIFY_REQUEST_PROTOCOL,
+            "version": 1,
             "operation": "verify",
             "package_root": root.path(),
             "unexpected": true
@@ -3265,7 +3169,7 @@ mod tests {
                 digest: Sha256Digest::parse(digest_hex(b"fixture bundle")).expect("bundle digest"),
             },
         ];
-        let request = SignedStatementRequest {
+        let request = SignedStatement {
             id: "release-provenance".to_owned(),
             payload_path: "statement.json".to_owned(),
             bundle_path: "bundle.json".to_owned(),
@@ -3301,7 +3205,7 @@ mod tests {
         .expect("omission result");
         assert_eq!(omitted.state, CheckState::Incomplete);
 
-        let wrong_subject = SignedStatementRequest {
+        let wrong_subject = SignedStatement {
             expected_subject: "d".repeat(64),
             ..request
         };

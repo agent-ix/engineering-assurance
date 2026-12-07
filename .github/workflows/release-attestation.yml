@@ -33,7 +33,7 @@ on:
         type: string
         default: ""
       assurance_package_policy_path:
-        description: Protected-base path containing the expected assurance-package verify request.
+        description: Protected-base path containing the expected engineering-assurance.assurance-package-verify-request/v1 document.
         required: false
         type: string
         default: ""

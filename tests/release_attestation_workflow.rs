@@ -820,7 +820,7 @@ fn assert_workflow_inputs_and_permissions(workflow: &Value) {
                 "default": ""
             },
             "assurance_package_policy_path": {
-                "description": "Protected-base path containing the expected assurance-package verify request.",
+                "description": "Protected-base path containing the expected engineering-assurance.assurance-package-verify-request/v1 document.",
                 "required": false,
                 "type": "string",
                 "default": ""
@@ -1182,7 +1182,8 @@ fn write_preflight_fixture(handoff: &Path, protected: &Path) -> Value {
     fs::write(handoff.join("package/archive.tar.gz"), b"archive").expect("archive fixture");
     fs::write(protected.join("trust-root.json"), b"{}").expect("protected trust root");
     let policy = serde_json::json!({
-        "protocol": "engineering-assurance.assurance-package-request/v1",
+        "protocol": "engineering-assurance.assurance-package-verify-request/v1",
+        "version": 1,
         "operation": "verify",
         "package_root": "/protected/package",
         "verify": {
