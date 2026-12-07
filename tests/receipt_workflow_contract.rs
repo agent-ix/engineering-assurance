@@ -1006,6 +1006,7 @@ fn tag_receipt_workflow_has_the_declared_trigger_jobs_permissions_and_trigger_in
     let reusable = workflow("tag-receipt.yml");
     let jobs = &reusable["jobs"];
     assert_tag_receipt_build_job(jobs);
+    assert_tag_receipt_validation_job_is_unprivileged(jobs);
     assert_tag_receipt_runtime_jobs(jobs);
     assert_tag_receipt_trigger_inputs(&reusable);
 
@@ -1022,8 +1023,8 @@ fn tag_receipt_workflow_has_the_declared_trigger_jobs_permissions_and_trigger_in
 }
 
 fn assert_tag_receipt_build_job(jobs: &Value) {
-    assert_eq!(jobs.as_object().map(serde_json::Map::len), Some(3));
-    assert_eq!(jobs["record"]["needs"], "build");
+    assert_eq!(jobs.as_object().map(serde_json::Map::len), Some(4));
+    assert_eq!(jobs["record"]["needs"], json!(["build", "validate-tag"]));
     assert_eq!(jobs["notes"]["needs"], json!(["build", "record"]));
     let build_steps = jobs["build"]["steps"].as_array().expect("build steps");
     assert_actions_are_structural(build_steps);
@@ -1062,6 +1063,37 @@ fn assert_tag_receipt_build_job(jobs: &Value) {
             .is_some_and(|value| value.starts_with("actions/upload-artifact@"))
             && step["with"]["name"] == "tag-receipt-cli"
     }));
+}
+
+fn assert_tag_receipt_validation_job_is_unprivileged(jobs: &Value) {
+    let validation = &jobs["validate-tag"];
+    assert_permission(
+        validation,
+        &json!({"contents":"read"}),
+        "tag receipt manifest validation",
+    );
+    let steps = validation["steps"].as_array().expect("validation steps");
+    assert_actions_are_structural(steps);
+    let checkout = steps
+        .iter()
+        .find(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|value| value.starts_with("actions/checkout@"))
+        })
+        .expect("release-tag checkout as data");
+    assert_eq!(checkout["with"]["ref"], "${{ inputs.tag }}");
+    assert_eq!(checkout["with"]["persist-credentials"], false);
+    let manifest_check = steps
+        .iter()
+        .find(|step| {
+            step["run"]
+                .as_str()
+                .is_some_and(|run| run.contains("plugin_manifest_version_mismatch"))
+        })
+        .expect("manifest version check");
+    assert_eq!(manifest_check["working-directory"], "source");
+    assert_eq!(manifest_check["env"]["INPUT_TAG"], "${{ inputs.tag }}");
 }
 
 fn assert_tag_receipt_runtime_jobs(jobs: &Value) {
