@@ -56,6 +56,8 @@ A valid package signature SHALL NOT imply human approval.
 - `assurance-package verify-release` SHALL read a closed `engineering-assurance.assurance-package-release-verify-request/v1` request, version 1, naming the asset directory, a trusted root, a signer policy, and the expected repository, tag, commit, and server URL.
 - `verify-release` SHALL require the context and manifest signatures to satisfy the signer policy at `refs/tags/<tooling tag>` of the Engineering Assurance release workflow.
 - `verify-release` SHALL require both certificates to claim the expected repository, `refs/tags/<tag>` as source ref, the expected commit, a `push` trigger, a build configuration of that repository at that ref, and the run and attempt the context names.
+- Engineering Assurance SHALL publish one JSON schema for the release-verify request in `engineering_assurance/schemas`.
+- `release-seal` SHALL put into the package archive only the manifest the verification receipt names, its detached signature, and every manifest member with the length and digest the manifest records.
 - `verify-release` SHALL refuse a required file that is missing, a symlink, or not a regular file, and SHALL ignore other files in the directory.
 - `verify-release` SHALL accept `run_id` with `run_attempt`, `repository_id`, and `policy_sha256` as optional pins, and SHALL refuse one of `run_id` and `run_attempt` without the other.
 - `release-seal` SHALL run the `verify-release` check over its own output before it succeeds.
@@ -105,6 +107,7 @@ A valid package signature SHALL NOT imply human approval.
 | FR-099-AC-15 | The `verify-release` request is a published closed versioned type and schema; expected values and the optional run pair, repository id and policy digest pins are enforced, and the result returns the certificate's run invocation URI, build configuration URI and repository identifiers. | Test |
 | FR-099-AC-16 | `release-seal` checks its own output with the `verify-release` check, removes the output directory on any failure after creating it, and reports a signing failure as `assurance_package_signing_unavailable`. | Test |
 | FR-099-AC-17 | Documentation says which release files are authenticated, how a consumer checks them, and that archive members are checked by `verify` with the context's manifest digest. | Inspection |
+| FR-099-AC-18 | `release-seal` refuses, and leaves no output, when a member, the manifest or the set of files in the package differs from the manifest the verification receipt names. | Test |
 
 ## Dependencies
 

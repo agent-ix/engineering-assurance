@@ -298,10 +298,7 @@ pub(crate) fn seal_release_handoff(
     validate_prepared_handoff(&prepared)?;
     let policy_bytes = read_bounded(policy_path, MAX_REQUEST_BYTES)
         .map_err(|_| AssurancePackageError::TrustPolicy)?;
-    if digest_file(policy_path, MAX_REQUEST_BYTES)
-        .map_err(|_| AssurancePackageError::TrustPolicy)?
-        != expected_policy_sha256
-    {
+    if digest_hex(&policy_bytes) != expected_policy_sha256 {
         return Err(AssurancePackageError::TrustPolicy);
     }
     let mut verify = decode_verify_request(&policy_bytes)
@@ -751,54 +748,40 @@ fn write_release_assets(
     mut context: ReleaseContext,
     sealing: &ContextSealing<'_>,
 ) -> Result<(), AssurancePackageError> {
-    use flate2::{Compression, write::GzEncoder};
-    use tar::{Builder, Header};
-
-    let archive_path = output_dir.join(ARCHIVE_ASSET);
-    let archive_file =
-        fs::File::create(&archive_path).map_err(|_| AssurancePackageError::Package)?;
-    let encoder = GzEncoder::new(archive_file, Compression::default());
-    let mut archive = Builder::new(encoder);
-    let mut files = Vec::new();
-    collect_regular_files(package_root, package_root, &mut files)?;
-    files.sort();
-    for path in files {
-        let relative = path
-            .strip_prefix(package_root)
-            .map_err(|_| AssurancePackageError::Package)?;
-        let mut header = Header::new_gnu();
-        let metadata = fs::metadata(&path).map_err(|_| AssurancePackageError::Package)?;
-        header.set_size(metadata.len());
-        header.set_mode(0o644);
-        header.set_cksum();
-        archive
-            .append_data(
-                &mut header,
-                relative,
-                fs::File::open(&path).map_err(|_| AssurancePackageError::Package)?,
-            )
-            .map_err(|_| AssurancePackageError::Package)?;
+    // The package tree is read again here, after `verify`. Everything taken
+    // from it must be what the verified receipt covers.
+    let manifest_bytes = read_bounded(
+        &safe_package_path(package_root, "manifest.json")?,
+        MAX_PACKAGE_MANIFEST_BYTES,
+    )
+    .map_err(|_| AssurancePackageError::Package)?;
+    if digest_hex(&manifest_bytes) != receipt.manifest_digest.as_str() {
+        return Err(AssurancePackageError::ExpectedIdentity);
     }
-    archive
-        .into_inner()
-        .map_err(|_| AssurancePackageError::Package)?
-        .finish()
-        .map_err(|_| AssurancePackageError::Package)?;
+    let manifest =
+        decode_package_manifest(&manifest_bytes).map_err(|_| AssurancePackageError::Package)?;
+    let signature_bytes = read_bounded(
+        &safe_package_path(package_root, &manifest.detached_signature_path)?,
+        MAX_PACKAGE_SIGNATURE_BYTES,
+    )
+    .map_err(|_| AssurancePackageError::Package)?;
+    let archive_path = output_dir.join(ARCHIVE_ASSET);
+    write_package_archive(
+        package_root,
+        &archive_path,
+        &manifest,
+        &[
+            (manifest.manifest_path.as_str(), &manifest_bytes),
+            (manifest.detached_signature_path.as_str(), &signature_bytes),
+        ],
+    )?;
     context.archive_sha256 =
         digest_file(&archive_path, u64::MAX).map_err(|_| AssurancePackageError::Package)?;
-    copy_package_member(
-        package_root,
-        "manifest.json",
-        &output_dir.join(MANIFEST_ASSET),
-    )?;
-    let signature_path = output_dir.join(MANIFEST_SIGNATURE_ASSET);
-    copy_package_member(
-        package_root,
-        "attestations/package-manifest.sigstore.json",
-        &signature_path,
-    )?;
-    context.manifest_signature_sha256 = digest_file(&signature_path, MAX_PACKAGE_SIGNATURE_BYTES)
+    write_new_file(&output_dir.join(MANIFEST_ASSET), &manifest_bytes)
         .map_err(|_| AssurancePackageError::Package)?;
+    write_new_file(&output_dir.join(MANIFEST_SIGNATURE_ASSET), &signature_bytes)
+        .map_err(|_| AssurancePackageError::Package)?;
+    context.manifest_signature_sha256 = digest_hex(&signature_bytes);
     let receipt_bytes =
         serde_json::to_vec_pretty(receipt).map_err(|_| AssurancePackageError::Encoding)?;
     context.receipt_sha256 = digest_hex(&receipt_bytes);
@@ -1057,16 +1040,96 @@ fn collect_regular_files(
     Ok(())
 }
 
-#[implements("FR-070-AC-19")]
-fn copy_package_member(
-    root: &Path,
-    relative: &str,
-    destination: &Path,
+/// Hashes the bytes a reader hands on.
+struct HashingReader<R, H> {
+    inner: R,
+    hasher: H,
+}
+
+impl<R: Read, H: Digest> Read for HashingReader<R, H> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(buffer)?;
+        self.hasher.update(&buffer[..count]);
+        Ok(count)
+    }
+}
+
+/// Writes the package tree as a gzip tar. `held` entries are written from the
+/// bytes already in memory; every other file must be a manifest member and is
+/// checked against its length and digest as it is copied into the archive.
+#[implements("FR-070-AC-19", "FR-099-AC-18")]
+fn write_package_archive(
+    package_root: &Path,
+    archive_path: &Path,
+    manifest: &PackageManifest,
+    held: &[(&str, &[u8])],
 ) -> Result<(), AssurancePackageError> {
-    let source = safe_package_path(root, relative)?;
-    let bytes = read_bounded(&source, MAX_PACKAGE_MEMBER_BYTES)
+    use flate2::{Compression, write::GzEncoder};
+    use tar::{Builder, Header};
+
+    let archive_file =
+        fs::File::create(archive_path).map_err(|_| AssurancePackageError::Package)?;
+    let encoder = GzEncoder::new(archive_file, Compression::default());
+    let mut archive = Builder::new(encoder);
+    let mut members: BTreeMap<&Path, &PackageMember> = manifest
+        .members
+        .iter()
+        .map(|member| (Path::new(&member.path), member))
+        .collect();
+    let mut held: BTreeMap<&Path, &[u8]> = held
+        .iter()
+        .map(|(path, bytes)| (Path::new(*path), *bytes))
+        .collect();
+    let mut files = Vec::new();
+    collect_regular_files(package_root, package_root, &mut files)?;
+    files.sort();
+    for path in files {
+        let relative = path
+            .strip_prefix(package_root)
+            .map_err(|_| AssurancePackageError::Package)?;
+        let mut header = Header::new_gnu();
+        header.set_mode(0o644);
+        if let Some(bytes) = held.remove(relative) {
+            header.set_size(bytes.len() as u64);
+            header.set_cksum();
+            archive
+                .append_data(&mut header, relative, bytes)
+                .map_err(|_| AssurancePackageError::Package)?;
+            continue;
+        }
+        let member = members
+            .remove(relative)
+            .ok_or(AssurancePackageError::ExpectedIdentity)?;
+        let file = fs::File::open(&path).map_err(|_| AssurancePackageError::Package)?;
+        let length = file
+            .metadata()
+            .map_err(|_| AssurancePackageError::Package)?
+            .len();
+        if length != member.byte_length {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+        header.set_size(length);
+        header.set_cksum();
+        let mut reader = HashingReader {
+            inner: file.take(length),
+            hasher: Sha256::new(),
+        };
+        archive
+            .append_data(&mut header, relative, &mut reader)
+            .map_err(|_| AssurancePackageError::Package)?;
+        if hex(&reader.hasher.finalize()) != member.digest.as_str() {
+            return Err(AssurancePackageError::ExpectedIdentity);
+        }
+    }
+    if !members.is_empty() || !held.is_empty() {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    archive
+        .into_inner()
+        .map_err(|_| AssurancePackageError::Package)?
+        .finish()
         .map_err(|_| AssurancePackageError::Package)?;
-    write_new_file(destination, &bytes).map_err(|_| AssurancePackageError::Package)
+    Ok(())
 }
 
 #[implements("FR-099-AC-2", "FR-099-AC-3")]
@@ -2597,16 +2660,14 @@ fn digest_file(path: &Path, maximum: u64) -> Result<String, std::io::Error> {
     if total != metadata.len() {
         return Err(std::io::Error::other("file changed while reading"));
     }
-    let mut output = String::with_capacity(64);
-    for byte in hasher.finalize() {
-        use std::fmt::Write as _;
-        let _ = write!(output, "{byte:02x}");
-    }
-    Ok(output)
+    Ok(hex(&hasher.finalize()))
 }
 
 fn digest_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(digest: &[u8]) -> String {
     let mut output = String::with_capacity(64);
     for byte in digest {
         use std::fmt::Write as _;
@@ -2914,6 +2975,19 @@ mod tests {
         signer: &dyn Signer,
         verifier: &dyn BundleVerifier,
     ) -> (PathBuf, Result<String, AssurancePackageError>) {
+        assemble_changed_release(root, tag, commit, signer, verifier, &|_| {})
+    }
+
+    /// Assembles a release after `change` has altered the package that the
+    /// receipt was made for.
+    fn assemble_changed_release(
+        root: &Path,
+        tag: &str,
+        commit: &str,
+        signer: &dyn Signer,
+        verifier: &dyn BundleVerifier,
+        change: &dyn Fn(&Path),
+    ) -> (PathBuf, Result<String, AssurancePackageError>) {
         let package = root.join("package");
         let output = root.join("output");
         fs::create_dir_all(package.join("attestations")).expect("package directories");
@@ -2981,6 +3055,7 @@ mod tests {
             archive_sha256: String::new(),
             policy_sha256: "b".repeat(64),
         };
+        change(&package);
         let result = assemble_release_package(
             &package,
             &output,
@@ -3290,6 +3365,46 @@ mod tests {
             "assurance_package_trust_policy_invalid"
         );
         assert!(!output.exists());
+    }
+
+    #[test]
+    #[trace("FR-099-AC-18")]
+    fn release_assembly_refuses_a_package_changed_after_verification() {
+        let changes: [(&str, &dyn Fn(&Path)); 5] = [
+            ("member bytes", &|package| {
+                fs::write(package.join("widget.tar.gz"), "v6.6.6").expect("change");
+            }),
+            ("member length", &|package| {
+                fs::write(package.join("widget.tar.gz"), "v1.0.0 and more").expect("change");
+            }),
+            ("member removed", &|package| {
+                fs::remove_file(package.join("widget.tar.gz")).expect("remove");
+            }),
+            ("file added", &|package| {
+                fs::write(package.join("extra.txt"), "extra").expect("add");
+            }),
+            ("manifest", &|package| {
+                fs::write(package.join("manifest.json"), "{}").expect("change");
+            }),
+        ];
+        for (name, change) in changes {
+            let workspace = tempfile::tempdir().expect("temporary release workspace");
+            let verifier = release_verifier("v1.0.0", "commit-one");
+            let (output, result) = assemble_changed_release(
+                workspace.path(),
+                "v1.0.0",
+                "commit-one",
+                &EchoSigner,
+                &verifier,
+                change,
+            );
+            assert_eq!(
+                result.expect_err(name).code(),
+                "assurance_package_expected_identity_mismatch",
+                "{name}"
+            );
+            assert!(!output.exists(), "{name}");
+        }
     }
 
     #[test]

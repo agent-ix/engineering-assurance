@@ -33,6 +33,19 @@ gh release download v1.2.3 --repo example/widget --dir "$PWD/assets"
 Other files in the directory are ignored. Each of the six must be present as a
 regular file, not a symlink.
 
+## Get the trusted root
+
+The signatures come from GitHub's Sigstore instance. The GitHub CLI prints one
+trusted root per line; keep the GitHub one:
+
+```sh
+gh attestation trusted-root \
+  | jq -c 'select(.certificateAuthorities[0].uri == "fulcio.githubapp.com")' \
+  > trusted-root.json
+```
+
+Get it over a channel you trust, not from the release you are checking.
+
 ## Write the request
 
 Take the expected values from your own records, never from the downloaded files.
@@ -100,7 +113,8 @@ Otherwise it exits 2 with one of these codes:
 
 | Code | Meaning |
 | --- | --- |
-| `assurance_package_request_invalid` | The request is not readable as the request above. |
+| `assurance_package_request_unreadable` | `--request` is missing, or the file is not a regular file of at most 1 MiB. |
+| `assurance_package_request_invalid` | The file is not the request above. |
 | `assurance_package_invalid` | A file is missing, not regular, too large or malformed. |
 | `assurance_package_expected_identity_mismatch` | A digest or an expected value does not match. |
 | `assurance_package_trust_policy_invalid` | A signature, signer or certificate claim is not accepted. |
@@ -111,5 +125,5 @@ Otherwise it exits 2 with one of these codes:
 unpack it into an empty directory and run
 `engineering-assurance assurance-package verify` with a
 [verify request](how-to-prepare-a-release-assurance-package.md#verify-a-sealed-package-yourself)
-whose `expected_manifest_sha256` is the `manifest_sha256` that `verify-release`
-printed.
+whose `expected_manifest_sha256` is `context.manifest_sha256` from the line that
+`verify-release` printed.

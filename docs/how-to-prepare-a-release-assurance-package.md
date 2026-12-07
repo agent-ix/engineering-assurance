@@ -257,6 +257,11 @@ and `prepare-result.json` are at its root. Pass the artifact's name as
 `assurance_package_policy_path` names a verify request committed on the
 protected base branch. Set both inputs or neither.
 
+Call the reusable workflow at the same tag you pass as `ea_tooling_tag`:
+`release-attestation.yml@<ea_tooling_tag>`. The signing certificate names the ref
+the workflow was called at. With another ref, `release-seal` fails after it has
+signed.
+
 ```json
 {
   "protocol": "engineering-assurance.assurance-package-verify-request/v1",
