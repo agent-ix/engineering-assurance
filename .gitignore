@@ -14,5 +14,7 @@ node_modules/
 target/
 *-target/
 target-*/
+# Per-worktree Cargo cache used by sandboxed ix-build leases.
+.task-cargo/
 .worktrees/
 vendor/

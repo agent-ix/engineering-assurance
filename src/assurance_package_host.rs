@@ -355,6 +355,11 @@ pub(crate) fn seal_release_handoff(
         expected_policy_sha256,
         output_dir,
     } = *input;
+    // Validate the protected workflow run binding before package sealing can
+    // request a signature. A malformed invocation must never leave behind a
+    // signed package that the workflow will later refuse to publish.
+    let invocation_uri =
+        release_invocation_uri(github_server_url, release_repository, run_id, run_attempt)?;
     let prepared: PrepareResultLine = read_typed_with_limit(
         prepare_result_path,
         MAX_PACKAGE_MANIFEST_BYTES.saturating_add(MAX_REQUEST_BYTES),
@@ -451,8 +456,6 @@ pub(crate) fn seal_release_handoff(
             return Err(AssurancePackageError::ExpectedIdentity);
         }
     }
-    let invocation_uri =
-        release_invocation_uri(github_server_url, release_repository, run_id, run_attempt)?;
     for statement in &mut verify.signed_statements {
         statement.expected_source_revision = Some(release_commit.to_owned());
         statement.expected_run_invocation_uri = Some(invocation_uri.clone());
@@ -2451,6 +2454,36 @@ mod tests {
                 "accepted malformed origin {invalid:?}"
             );
         }
+    }
+
+    #[test]
+    #[trace("FR-070-AC-19")]
+    fn release_handoff_rejects_invalid_invocation_before_reading_or_sealing_package() {
+        let missing = std::env::temp_dir().join("ea-241-missing-release-handoff-input");
+        let invalid_server_url = ["http", "://", "github.com"].concat();
+        let request = ReleaseHandoffRequest {
+            package_root: &missing,
+            prepare_result_path: &missing,
+            policy_path: &missing,
+            trusted_root_path: &missing,
+            release_subjects_path: &missing,
+            release_repository: "agent-ix/quoin",
+            github_server_url: &invalid_server_url,
+            release_tag: "v1.0.0",
+            tooling_tag: "v0.15.0",
+            release_commit: "0123456789abcdef",
+            run_id: "41",
+            run_attempt: "1",
+            expected_policy_sha256: "sha256:00",
+            output_dir: &missing,
+        };
+
+        assert_eq!(
+            seal_release_handoff(&request)
+                .expect_err("an invalid runtime URL must fail before any package I/O")
+                .code(),
+            "assurance_package_expected_identity_mismatch"
+        );
     }
 
     #[test]

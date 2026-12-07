@@ -33,12 +33,14 @@ material SHALL remain referable independently of current policy evaluation.
 
 FR-100 defines closed custody and publication metadata only. The existing
 private record sink stores record forms and limits each file to 8 MiB; it does
-not provide package archive, retrieval, or restore operations. The release
-workflow publishes the sealed package archive as an asset on the matching
-GitHub Release. That release asset is the archive destination; the private
-record sink remains limited to record forms. Engineering Assurance SHALL NOT
-add a separate archive service or repository-local storage or cleanup wrapper
-for this publication path.
+not provide package archive, retrieval, or restore operations. The protected
+reusable workflow returns the sealed package archive, manifest, detached
+signature, verification receipt, and release-context binding as an artifact for
+the adopter's publication job. That adopter job attaches the returned files to
+the matching GitHub Release; its package archive asset is the archive
+destination. The private record sink remains limited to record forms.
+Engineering Assurance SHALL NOT add a separate archive service or
+repository-local storage or cleanup wrapper for this publication path.
 
 ## Behavior
 
@@ -61,6 +63,10 @@ for this publication path.
 - The contract SHALL not claim that archive persistence, access control,
   retrieval, or recovery succeeded; those outcomes require release-asset or
   provider evidence.
+- The protected reusable workflow SHALL return the sealed package assets as an
+  artifact for the adopter's publication job.
+- The adopter's publication job SHALL attach those same returned bytes to the
+  matching GitHub Release without rebuilding them.
 
 ## Acceptance Criteria
 
@@ -69,7 +75,7 @@ for this publication path.
 | FR-100-AC-1 | A closed versioned custody plan round-trips record owner, required access/retrieval/recovery responsibilities, optional retention and access policy references, archive destination, exact historical references, and publication inventory; absent policy references are accepted and recorded as absent. | Test |
 | FR-100-AC-2 | Validation rejects missing responsibilities, empty supplied policy references, duplicate or unsafe publication paths, incomplete historical references, unknown fields, and unsupported versions; empty publication inventory means no paths are authorized. | Test |
 | FR-100-AC-3 | A derivative requires an identity distinct from its source, a source digest reference, transformation, actor, valid time, and unique withheld-evidence identities; the contract preserves the source reference unchanged. | Test |
-| FR-100-AC-4 | Documentation identifies GitHub Release assets as the package archive destination, distinguishes that path from the private record sink's 8 MiB record limit, and makes no unsupported persistence, retrieval, or recovery claim. | Inspection |
+| FR-100-AC-4 | Documentation identifies the adopter's matching GitHub Release asset as the package archive destination, states that the protected reusable workflow returns the sealed files as an artifact for the adopter's publication job, distinguishes that path from the private record sink's 8 MiB record limit, and makes no unsupported persistence, retrieval, or recovery claim. | Inspection |
 
 ## Dependencies
 
