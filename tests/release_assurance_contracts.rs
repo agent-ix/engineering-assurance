@@ -728,6 +728,7 @@ fn receipt_validation_rejects_a_check_code_that_contradicts_its_state() {
         (Code::EvidenceComplete, "evidence_complete"),
         (Code::FactsPassed, "facts_passed"),
         (Code::SubjectVerified, "subject_verified"),
+        (Code::TrustPolicyLoaded, "trust_policy_loaded"),
         (Code::TrustEstablished, "trust_established"),
     ];
     let other = [
