@@ -484,7 +484,13 @@ pub(crate) enum CaptureFailure {
 /// same bytes before verification (FR-095). A file git should not be given is
 /// refused here: not regular, over 1 MiB, unreadable, or not UTF-8. Allowed-signers
 /// grammar remains git's and `ssh-keygen`'s to read.
-#[implements("FR-037-AC-25", "FR-095-AC-3", "FR-095-AC-4")]
+#[implements(
+    "FR-037-AC-25",
+    "FR-095-AC-3",
+    "FR-095-AC-4",
+    "FR-097-AC-2",
+    "FR-097-AC-3"
+)]
 pub(crate) fn capture_allowed_signers(
     repository: &Path,
     source: &AllowedSignersSource,
@@ -2326,12 +2332,12 @@ pub(crate) mod enrollment_tests {
                 policy.to_string(),
             )
             .expect("policy");
-            let snapshot = capture_allowed_signers(
+            let Ok(snapshot) = capture_allowed_signers(
                 directory.path(),
                 &AllowedSignersSource::File(allowed.clone()),
-            )
-            .ok()
-            .expect("snapshot");
+            ) else {
+                panic!("snapshot");
+            };
             let log = LogLookup::new(trusted_root, verify_without_sct);
             let log_time = |object: &[u8]| log.integrated_seconds(object);
             let verdict = Verifier::new(

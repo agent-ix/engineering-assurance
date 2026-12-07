@@ -17,6 +17,7 @@ use crate::signature_grade::SignatureGrade;
 use crate::signature_verify::{
     Mapping, Presence, Reason, SignatureKind, SignedAt, Status, Verdict,
 };
+use ix_trace_rs::implements;
 
 /// Trailer naming the record the tag approves.
 pub const RECORD_ID_TRAILER: &str = "Approved-Record-Id";
@@ -358,6 +359,7 @@ impl Decision {
 /// UTC instant the tag's tagger line claims, or `None` when it has none; it
 /// only fills the signing time of an `approved` result and never changes a
 /// status.
+#[implements("FR-097-AC-16")]
 #[must_use]
 pub fn decide(
     verdict: &Verdict,

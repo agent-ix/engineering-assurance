@@ -536,6 +536,10 @@ fn assert_workflow_rejects_release_verdict(result: &Value) {
         None,
         &["commit", "-q", "-m", "protected policy"],
     );
+    // The step fetches the protected commit into the source checkout.
+    let source = temp.path().join("source");
+    fs::create_dir(&source).expect("source directory");
+    git(&source, None, &["init", "-q"]);
 
     let runner_temp = temp.path().join("runner-temp");
     let tooling = runner_temp.join("ea-tooling");
@@ -1575,7 +1579,7 @@ fn tc_411_a_snapshot_that_is_not_json_does_not_change_the_verdict_or_the_members
 fn tc_412_the_result_is_complete_and_the_same_without_any_other_tool_on_the_path() {
     let fixture = fixture();
     standard(&fixture);
-    let mut with_path = verdict(&fixture, "v1");
+    let with_path = verdict(&fixture, "v1");
     // A path that holds only git and ssh-keygen: no Quoin or Quire executable.
     let bin = fixture.root().join("only-git");
     fs::create_dir(&bin).expect("bin");
@@ -1587,18 +1591,11 @@ fn tc_412_the_result_is_complete_and_the_same_without_any_other_tool_on_the_path
             .expect("tool on the machine");
         std::os::unix::fs::symlink(found, bin.join(tool)).expect("symlink");
     }
-    let mut restricted = result_on(&request(&fixture, "v1"), Some(&bin));
-    for result in [&mut with_path, &mut restricted] {
-        result
-            .as_object_mut()
-            .expect("release result")
-            .remove("generated_at");
-        result["approval"]
-            .as_object_mut()
-            .expect("approval result")
-            .remove("generated_at");
-    }
-    assert_eq!(restricted, with_path);
+    let restricted = result_on(&request(&fixture, "v1"), Some(&bin));
+    assert_eq!(
+        without_generated_at(&restricted),
+        without_generated_at(&with_path)
+    );
     for member in [
         "status",
         "approver",

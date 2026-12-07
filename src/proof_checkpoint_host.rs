@@ -106,7 +106,7 @@ impl ProofCheckpointError {
 }
 
 /// Executes one closed request and returns its single JSON result line.
-#[implements("FR-080-AC-9")]
+#[implements("FR-080-AC-9", "FR-097-AC-2")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
     let producer = ProducerIdentity::sample().ok_or(ProofCheckpointError::Encoding)?;
     let value: Value =
@@ -207,6 +207,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
     )
 }
 
+#[implements("FR-097-AC-16")]
 fn execute_checked_tag(
     request: &Request,
     loaded: LoadedTag,

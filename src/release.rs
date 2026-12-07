@@ -10,6 +10,7 @@
 //! lists every failed check. It holds no signature, certificate, trailer or
 //! hashing code, and it never opens the evidence snapshot.
 
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use crate::approval_verify::ApprovalStatus;
@@ -112,6 +113,7 @@ pub struct Facts {
 
 /// Every failed check, in a fixed order. The release is `released` exactly when
 /// the list is empty.
+#[implements("FR-097-AC-16")]
 #[must_use]
 pub fn reasons(facts: &Facts) -> Vec<Reason> {
     let mut found = Vec::new();

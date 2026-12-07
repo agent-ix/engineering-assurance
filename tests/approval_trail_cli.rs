@@ -1326,11 +1326,11 @@ fn cms_block_without_a_log_entry() -> String {
         .collect();
     let der_bytes = STANDARD.decode(armored).expect("fixture base64");
     let mut content = ContentInfo::from_der(&der_bytes).expect("content info");
-    let mut signed: SignedData = content.content.decode_as().expect("signed data");
-    let mut signer = signed.signer_infos.0.as_slice()[0].clone();
+    let mut data: SignedData = content.content.decode_as().expect("signed data");
+    let mut signer = data.signer_infos.0.as_slice()[0].clone();
     assert!(signer.unsigned_attrs.take().is_some(), "fixture entry");
-    signed.signer_infos = SignerInfos(SetOfVec::try_from(vec![signer]).expect("one signer"));
-    content.content = Any::encode_from(&signed).expect("signed data encodes");
+    data.signer_infos = SignerInfos(SetOfVec::try_from(vec![signer]).expect("one signer"));
+    content.content = Any::encode_from(&data).expect("signed data encodes");
     let encoded = STANDARD.encode(content.to_der().expect("content info encodes"));
     let lines: Vec<&str> = encoded
         .as_bytes()
