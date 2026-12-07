@@ -110,7 +110,7 @@ relationships:
 
 ## Rationale
 
-This is a supplier-side rating for IU-001. The named human assigned to review and accept it is Peter Krenesky. He accepted the record through the signed-commit workflow. No score or product-safety classification is assigned.
+This is a supplier-side rating for IU-001. The named human assigned to review and accept it is Peter Krenesky. For the features rated up to FR-092, Peter Krenesky accepted the record through the signed-commit workflow. Peter Krenesky, the decision owner, accepted the ratings for FR-093 to FR-098 directly on 2026-12-06; no signed commit records that acceptance yet. No score or product-safety classification is assigned.
 
 The listed features can affect whether engineering evidence is complete, correctly attributed, validated, private, or accepted by the stated policy. A failure could therefore make an engineering record appear verified, traceable, published, or approved when its supporting evidence does not justify that result. These ratings are human judgments, not outputs calculated from code, test, coverage, or performance data.
 
