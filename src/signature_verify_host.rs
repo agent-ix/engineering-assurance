@@ -27,9 +27,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use engineering_assurance::second_signature::{
+    Carrier, SECOND_SIGNATURE_NAMESPACE, armor, read_carrier,
+};
 use engineering_assurance::signature_grade::{
     ApprovalKind, EvaluationInstant, GradeInput, InstantSource, MAX_POLICY_BYTES, PolicyDocument,
-    Primary, SecondEvidence, SshRecord, VerifierPolicy, carrier_present, grade_signatures,
+    Primary, SecondEvidence, SshRecord, VerifierPolicy, grade_signatures,
 };
 use engineering_assurance::signature_verify::{
     AuthenticatorDeclaration, AuthenticatorEnrollment, CommitObservation, EvidencedGesture,
@@ -39,7 +42,7 @@ use engineering_assurance::signature_verify::{
     TrustSourceAddress, TrustedKeys, Verdict, classify_commit, classify_gitsign, classify_tag,
     commit_signature_format, config_sets_gitsign_key, is_plain_revision, is_ssh_sha256_fingerprint,
     object_message, read_trusted_keys, signed_off_meaning, split_tag_object, tagger_signed_at,
-    trailer_values,
+    trailer_values, unchecked_reason,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
@@ -684,6 +687,47 @@ pub(crate) fn check_tag(
     Verifier::new(repository, allowed_signers, gitsign, grading).tag_checked(revision)
 }
 
+/// Whether the second signature of the tag object just written verifies against
+/// `snapshot`, by a key other than the tag signature's. An SSH tag signature
+/// names the principal and its own key; a gitsign tag has neither here, so the
+/// principal is the second key's. Anything but exactly one principal fails.
+#[implements("FR-098-AC-8", "FR-098-AC-15")]
+pub(crate) fn written_second_verifies(
+    repository: &Path,
+    snapshot: &AllowedSignersSnapshot,
+    object: &[u8],
+) -> bool {
+    let git = Git {
+        repository,
+        allowed_signers: snapshot.path.clone(),
+    };
+    let check = || -> Option<bool> {
+        let split = split_tag_object(object)?;
+        let Carrier::WellFormed {
+            signed_payload,
+            value,
+        } = read_carrier(split.payload)
+        else {
+            return None;
+        };
+        let (principal, tag_key) = match split.format {
+            SignatureFormat::Ssh => {
+                let principal = git.only_principal(split.signature)?;
+                let (_, record) = git.ssh_verification_observation(&split, &principal);
+                (principal, Some(record?.fingerprint))
+            }
+            SignatureFormat::Cms => (git.only_principal(armor(value).as_bytes())?, None),
+            SignatureFormat::Other => return None,
+        };
+        let second = git.check_second(signed_payload, value, &principal, || {
+            snapshot.trusted_keys(list_key)
+        });
+        Some(matches!(second, SecondEvidence::Verified(record)
+            if Some(&record.fingerprint) != tag_key.as_ref()))
+    };
+    check() == Some(true)
+}
+
 /// The allowed-signers bytes of one run, held as the private file the verifiers
 /// are given, with the identity of what that file holds.
 pub(crate) struct AllowedSignersSnapshot {
@@ -1034,8 +1078,8 @@ pub(crate) type LogTime<'a> = &'a dyn Fn(&[u8]) -> Option<u64>;
 #[derive(Clone, Copy)]
 struct TagParts<'a> {
     object: &'a [u8],
-    /// The message the signature covers, without the signature block.
-    message: &'a [u8],
+    /// What the tag signature covers: the object without its signature block.
+    payload: &'a [u8],
 }
 
 /// A tag's classification and what its principal-bound verify run reported.
@@ -1075,7 +1119,7 @@ impl<'a> Verifier<'a> {
 
     /// Grades a `signed_valid` verdict with a mapped signer; every other
     /// verdict is returned as it is.
-    #[implements("FR-097-AC-1", "FR-097-AC-15", "FR-097-AC-20", "FR-098-AC-7")]
+    #[implements("FR-097-AC-1", "FR-097-AC-15", "FR-098-AC-7", "FR-098-CON-1")]
     fn graded(
         &self,
         verdict: Verdict,
@@ -1112,13 +1156,11 @@ impl<'a> Verifier<'a> {
                 source: InstantSource::TransparencyLog,
             },
         );
-        // This command runs no second-signature check, so a carrier it finds
-        // leaves the set undecided.
-        let second = if tag.is_some_and(|tag| carrier_present(TargetKind::Tag, tag.message)) {
-            SecondEvidence::Unchecked(Reason::SecondSignatureUnsupported)
-        } else {
-            SecondEvidence::Absent
-        };
+        // Only an annotated tag carries a second signature. It is checked over
+        // the payload of the object whose signature was just accepted.
+        let second = tag.map_or(SecondEvidence::Absent, |tag| {
+            self.second_evidence(&primary, tag.payload, &principal)
+        });
         let graded = grade_signatures(
             &GradeInput {
                 target: verdict.kind,
@@ -1136,6 +1178,31 @@ impl<'a> Verifier<'a> {
             instant,
         );
         verdict.graded(graded)
+    }
+
+    /// What the tag's carrier shows for `principal`. A malformed carrier
+    /// starts no program, and neither does one beside an SSH signature whose
+    /// key type was not observed, which grading leaves undecided.
+    #[implements("FR-098-AC-3")]
+    fn second_evidence(
+        &self,
+        primary: &Primary,
+        payload: &[u8],
+        principal: &str,
+    ) -> SecondEvidence {
+        match read_carrier(payload) {
+            Carrier::Absent => SecondEvidence::Absent,
+            Carrier::Malformed => SecondEvidence::Malformed,
+            Carrier::WellFormed { .. } if *primary == Primary::Ssh(None) => {
+                SecondEvidence::Unchecked(Reason::KeyTypeUnobserved)
+            }
+            Carrier::WellFormed {
+                signed_payload,
+                value,
+            } => self
+                .git
+                .check_second(signed_payload, value, principal, || self.trusted_keys()),
+        }
     }
 
     /// The commit the identity registry was read from, when one was named.
@@ -1311,7 +1378,7 @@ impl<'a> Verifier<'a> {
             });
         let parts = TagParts {
             object: &object,
-            message: object_message(payload),
+            payload,
         };
         let mut verdict = self.graded(
             reading.verdict.with_meaning(meaning),
@@ -1599,7 +1666,7 @@ impl Git<'_> {
             return Err(Reason::UnrecognizedOutput);
         };
         let record = (grade == 'G' && verify_accepted)
-            .then(|| SshRecord::from_success_output(output.as_bytes(), principal))
+            .then(|| SshRecord::from_success_output(output.as_bytes(), principal, "git"))
             .flatten()
             .filter(|record| record.fingerprint == fingerprint);
         let git = GitGrade {
@@ -1707,7 +1774,7 @@ impl Git<'_> {
                     &output.stderr,
                     principal,
                 );
-                let record = SshRecord::from_success_output(&output.stdout, principal);
+                let record = SshRecord::from_success_output(&output.stdout, principal, "git");
                 (observation, record)
             })
         };
@@ -1763,6 +1830,18 @@ impl Git<'_> {
 
     /// The first principal `ssh-keygen -Y find-principals` prints for `signature`.
     fn find_principal(&self, signature: &[u8]) -> Result<PrincipalLookup, Reason> {
+        match self.find_principals(signature)? {
+            Some(principals) => Ok(principals
+                .into_iter()
+                .next()
+                .map_or(PrincipalLookup::Rejected, PrincipalLookup::Found)),
+            None => Ok(PrincipalLookup::NotStarted),
+        }
+    }
+
+    /// Every principal `ssh-keygen -Y find-principals` prints for `signature`,
+    /// none when it refuses; `None` when it cannot start.
+    fn find_principals(&self, signature: &[u8]) -> Result<Option<Vec<String>>, Reason> {
         let directory = tempfile::tempdir().map_err(|_| Reason::UnrecognizedOutput)?;
         let signature_path = directory.path().join("signature");
         std::fs::write(&signature_path, signature).map_err(|_| Reason::UnrecognizedOutput)?;
@@ -1785,18 +1864,92 @@ impl Git<'_> {
             )
         });
         match result {
-            Ok(output) if output.status.success() => {
-                let first = std::str::from_utf8(&output.stdout)
-                    .ok()
-                    .and_then(|text| text.lines().next())
-                    .filter(|line| !line.is_empty());
-                Ok(first.map_or(PrincipalLookup::Rejected, |line| {
-                    PrincipalLookup::Found(line.to_owned())
-                }))
-            }
-            Ok(_) => Ok(PrincipalLookup::Rejected),
-            Err(ProcessError::Unavailable { .. }) => Ok(PrincipalLookup::NotStarted),
+            Ok(output) if output.status.success() => Ok(Some(
+                std::str::from_utf8(&output.stdout)
+                    .unwrap_or_default()
+                    .lines()
+                    .take_while(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            )),
+            Ok(_) => Ok(Some(Vec::new())),
+            Err(ProcessError::Unavailable { .. }) => Ok(None),
             Err(error) => Err(mechanics_reason(&error, Reason::UnrecognizedOutput)),
+        }
+    }
+
+    /// The one principal the trusted entries give the key of `signature`.
+    fn only_principal(&self, signature: &[u8]) -> Option<String> {
+        let mut principals = self.find_principals(signature).ok()??;
+        principals.sort();
+        principals.dedup();
+        match principals.as_slice() {
+            [_] => principals.pop(),
+            _ => None,
+        }
+    }
+
+    /// Verifies a second signature for `principal` over `signed_payload` with
+    /// `ssh-keygen -Y verify`, and takes its key from the one success record.
+    /// The carrier value is only rewrapped; nothing here reads inside it.
+    #[implements("FR-098-AC-2", "FR-098-AC-4", "FR-098-AC-10")]
+    fn check_second(
+        &self,
+        signed_payload: &[u8],
+        value: &str,
+        principal: &str,
+        trusted_keys: impl FnOnce() -> TrustedKeys,
+    ) -> SecondEvidence {
+        let run = || -> Result<CompletedProcess, Reason> {
+            let unprepared = |_| Reason::UnrecognizedOutput;
+            let directory = tempfile::tempdir().map_err(unprepared)?;
+            let signature_path = directory.path().join("signature");
+            let payload_path = directory.path().join("payload");
+            std::fs::write(&signature_path, armor(value)).map_err(unprepared)?;
+            std::fs::write(&payload_path, signed_payload).map_err(unprepared)?;
+            let stdin = File::open(&payload_path).map_err(unprepared)?;
+            let arguments = [
+                OsStr::new("-Y"),
+                OsStr::new("verify"),
+                OsStr::new("-f"),
+                self.allowed_signers.as_os_str(),
+                OsStr::new("-I"),
+                OsStr::new(principal),
+                OsStr::new("-n"),
+                OsStr::new(SECOND_SIGNATURE_NAMESPACE),
+                OsStr::new("-s"),
+                signature_path.as_os_str(),
+            ];
+            resolve_program("ssh-keygen")
+                .and_then(|(executable, path)| {
+                    process_host::run_configured_stdin(
+                        executable.as_os_str(),
+                        &arguments,
+                        Some(directory.path()),
+                        &[(OsStr::new("PATH"), path.as_os_str())],
+                        &[],
+                        stdin,
+                        limits(),
+                    )
+                })
+                .map_err(|error| mechanics_reason(&error, Reason::SshKeygenNotStarted))
+        };
+        match run() {
+            Ok(output) => match output.status.code() {
+                Some(0) => SshRecord::from_success_output(
+                    &output.stdout,
+                    principal,
+                    SECOND_SIGNATURE_NAMESPACE,
+                )
+                .map_or(
+                    SecondEvidence::Unchecked(Reason::UnrecognizedOutput),
+                    SecondEvidence::Verified,
+                ),
+                Some(_) => unchecked_reason(trusted_keys())
+                    .map_or(SecondEvidence::Rejected, SecondEvidence::Unchecked),
+                None => SecondEvidence::Unchecked(Reason::UnrecognizedOutput),
+            },
+            Err(reason) => SecondEvidence::Unchecked(reason),
         }
     }
 

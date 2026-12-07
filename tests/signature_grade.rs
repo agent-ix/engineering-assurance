@@ -6,7 +6,7 @@
 use engineering_assurance::signature_grade::{
     ApprovalKind, EvaluationInstant, GradeInput, GradeOutcome, Graded, InstantSource,
     PolicyDocument, PolicyRefusal, Primary, SecondEvidence, SignatureGrade, SshRecord,
-    VerifierPolicy, carrier_present, grade_signatures,
+    VerifierPolicy, grade_signatures,
 };
 use engineering_assurance::signature_verify::{
     AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollment,
@@ -493,7 +493,7 @@ fn a_gitsign_signature_is_classical_256_and_has_no_key_type() {
 fn an_unobserved_ssh_key_type_is_unverifiable() {
     for second in [
         SecondEvidence::Absent,
-        SecondEvidence::Unchecked(Reason::SecondSignatureUnsupported),
+        SecondEvidence::Unchecked(Reason::UnsupportedKeyType),
     ] {
         let mut input = tag(record(KeyType::Ed25519, 'a'));
         input.primary = Primary::Ssh(None);
@@ -514,47 +514,14 @@ fn an_unobserved_ssh_key_type_is_unverifiable() {
 }
 
 #[test]
-#[trace("FR-097-AC-20", "FR-098-AC-7")]
-fn any_second_signature_line_of_a_tag_message_is_a_carrier() {
-    for message in [
-        "Second-Signature: AAAA\n",
-        "second-signature: AAAA\n",
-        "SECOND-SIGNATURE:AAAA",
-        "Second-Signature : AAAA\n",
-        "  Second-Signature: AAAA\n",
-        "Second-Signature: AAAA\r\n",
-        "Second-Signature:\n",
-        "Second-Signature: AAAA\nSigned-off-meaning: reviewed\n",
-        "subject\n\nSecond-Signature: not base64!\n\nmore text\n",
-        "Second-Signature: AAAA\nSecond-Signature: BBBB\n",
-    ] {
-        assert!(
-            carrier_present(TargetKind::Tag, message.as_bytes()),
-            "{message:?}"
-        );
-        assert!(
-            !carrier_present(TargetKind::Commit, message.as_bytes()),
-            "{message:?}"
-        );
-    }
-    for message in [
-        "",
-        "Second-Signature AAAA\n",
-        "Second-Signatures: AAAA\n",
-        "A Second-Signature: AAAA\n",
-        "Signed-off-meaning: reviewed\n",
-    ] {
-        assert!(
-            !carrier_present(TargetKind::Tag, message.as_bytes()),
-            "{message:?}"
-        );
-    }
+#[trace("FR-098-AC-7")]
+fn an_undecided_second_signature_leaves_a_tag_unverifiable_and_a_commit_alone() {
     let mut input = tag(record(KeyType::Ed25519, 'a'));
-    input.second = SecondEvidence::Unchecked(Reason::SecondSignatureUnsupported);
+    input.second = SecondEvidence::Unchecked(Reason::UnsupportedKeyType);
     let graded = grade(&input, &VerifierPolicy::built_in());
     assert_eq!(
         graded.outcome,
-        GradeOutcome::Unverifiable(Reason::SecondSignatureUnsupported)
+        GradeOutcome::Unverifiable(Reason::UnsupportedKeyType)
     );
     assert_eq!(grading(&graded)["second_signature"], "unverifiable");
     // A commit is graded on its own signature alone.
@@ -562,6 +529,48 @@ fn any_second_signature_line_of_a_tag_message_is_a_carrier() {
     let graded = grade(&input, &VerifierPolicy::built_in());
     assert_eq!(graded.outcome, GradeOutcome::SignedValid);
     assert_eq!(grading(&graded)["second_signature"], "absent");
+}
+
+#[test]
+#[trace("FR-097-AC-21")]
+fn only_an_enrolled_companion_gives_post_quantum_credit_under_a_post_quantum_rule() {
+    let companion = enrollment(vec![
+        entry(SIGNER, KeyRole::Primary, KeyType::Ed25519, 'a'),
+        entry(SIGNER, KeyRole::Companion, KeyType::Mldsa44Ed25519, 'b'),
+    ]);
+    let primary_only = enrollment(vec![entry(SIGNER, KeyRole::Primary, KeyType::Ed25519, 'a')]);
+    let mut dual = tag(record(KeyType::Ed25519, 'a'));
+    dual.second = SecondEvidence::Verified(record(KeyType::Mldsa44Ed25519, 'b'));
+    let required = |minimum| policy(&document(rule(&EVERY, minimum, true)));
+    for enrolled in [None, Some(&primary_only)] {
+        let mut input = dual.clone();
+        input.enrollment = enrolled;
+        for (minimum, status) in [
+            ("classical_256", SignatureGrade::PostQuantumMissing),
+            ("classical_384", SignatureGrade::BelowPolicy),
+        ] {
+            let graded = grade(&input, &required(minimum));
+            assert_eq!(graded.outcome, refused(status), "{minimum}");
+            assert_eq!(grading(&graded)["tier"], "classical_256");
+            assert_eq!(grading(&graded)["second_signature"], "verified");
+        }
+        let mut deferred = document(rule(&EVERY, "classical_256", true));
+        deferred["cut_over"] = json!(CUT_OVER_TEXT);
+        let graded = grade_signatures(&input, &policy(&deferred), None, at(CUT_OVER - 1));
+        assert_eq!(graded.outcome, GradeOutcome::SignedValid);
+        assert_eq!(
+            grading(&graded)["status_after_cut_over"],
+            "post_quantum_missing"
+        );
+        let open = policy(&document(rule(&EVERY, "classical_384", false)));
+        assert_eq!(grade(&input, &open).outcome, GradeOutcome::SignedValid);
+    }
+    dual.enrollment = Some(&companion);
+    for minimum in ["classical_256", "classical_384"] {
+        let graded = grade(&dual, &required(minimum));
+        assert_eq!(graded.outcome, GradeOutcome::SignedValid, "{minimum}");
+        assert_eq!(grading(&graded)["tier"], "post_quantum_dual");
+    }
 }
 
 #[test]
@@ -816,7 +825,7 @@ fn a_graded_verdict_keeps_only_what_its_status_allows() {
     );
 
     let mut carrier = tag(record(KeyType::Ed25519, 'a'));
-    carrier.second = SecondEvidence::Unchecked(Reason::SecondSignatureUnsupported);
+    carrier.second = SecondEvidence::Unchecked(Reason::UnsupportedKeyType);
     let carrier = graded(&carrier);
     assert_eq!(carrier.status, Status::Unverifiable);
     assert!(carrier.signer.is_none() && carrier.gesture.is_none());
