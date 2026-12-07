@@ -462,6 +462,53 @@ fn documented_request_examples_are_valid_requests() {
     .expect("documented verify policy");
 }
 
+/// The two examples describe one package. This checks them against each other
+/// only; whether the renderer accepts the report request is not checked here.
+#[test]
+#[trace("FR-099-AC-12")]
+fn documented_report_request_names_members_of_the_documented_package() {
+    let examples = documented_examples();
+    let find = |protocol: &str| {
+        examples
+            .iter()
+            .find(|example| example["protocol"] == protocol)
+            .expect("documented example")
+    };
+    let prepare = find("engineering-assurance.assurance-package-prepare-request/v1");
+    let report = find("quoin.assurance-report-request/v1");
+    let text = |value: &Value| value.as_str().expect("string").to_owned();
+    let package = PathBuf::from(text(&prepare["package_root"]));
+    let request = PathBuf::from(text(&prepare["prepare"]["reportRequestPath"]));
+    let base = request.parent().expect("request directory");
+    let members: Vec<String> = prepare["prepare"]["expectedMembers"]
+        .as_array()
+        .expect("members")
+        .iter()
+        .map(|member| text(&member["path"]))
+        .collect();
+    let is_member = |path: PathBuf| {
+        let relative = path.strip_prefix(&package).expect("inside the package");
+        members.iter().any(|member| Path::new(member) == relative)
+    };
+
+    let input_root = base.join(text(&report["inputRoot"]));
+    let inputs = report["inputs"].as_array().expect("inputs");
+    assert!(!inputs.is_empty());
+    for input in inputs {
+        assert!(is_member(input_root.join(text(&input["path"]))));
+    }
+    let output = base.join(text(&report["outputDirectory"]));
+    for name in [
+        "index.html",
+        "assurance-report.json",
+        "assurance-report.md",
+        "workflow-summary.md",
+        "manifest.json",
+    ] {
+        assert!(is_member(output.join(name)), "{name}");
+    }
+}
+
 fn release_verify_request(root: &Path) -> ReleaseVerifyRequest {
     ReleaseVerifyRequest::new(
         root.join("assets"),

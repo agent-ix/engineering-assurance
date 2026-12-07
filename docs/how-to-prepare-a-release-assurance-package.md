@@ -71,6 +71,7 @@ engineering-assurance assurance-package prepare --request prepare-request.json
     "expectedMembers": [
       {"path": "widget-1.2.3.tar.gz", "kind": "software_archive"},
       {"path": "evidence/evidence-set.json", "kind": "evidence"},
+      {"path": "evidence/unit-tests.json", "kind": "evidence"},
       {"path": "attestations/build.json", "kind": "attestation"},
       {"path": "attestations/build.sigstore.json", "kind": "original_bundle"},
       {"path": "report/index.html", "kind": "html_report"},
@@ -132,8 +133,19 @@ The members must agree with the evidence set:
 ### Report request
 
 `prepare` runs `<rendererExecutable> dossier assurance-report --request
-<reportRequestPath>` in the package root, with release credentials removed from
-the environment. The request file is Quoin's:
+<reportRequestPath>` in the package root. Use a Quoin that has this command.
+Quoin 0.40.1 and earlier releases do not have it.
+
+`prepare` removes every environment variable except those for the home
+directory, locale and temporary directory. `PATH` is removed, so
+`rendererExecutable` is the native `quoin` binary and not a launcher script that
+looks up an interpreter.
+
+The request file is Quoin's contract: requirement FR-239,
+`spec/functional/FR-239-frozen-evidence-assurance-report.md` in the
+`agent-ix/quoin` repository.
+This one goes with the preparation payload above, saved as
+`/work/report-request.json`:
 
 ```json
 {
@@ -141,15 +153,76 @@ the environment. The request file is Quoin's:
   "schemaVersion": 1,
   "operation": "generate",
   "inputRoot": "handoff/package/evidence",
-  "outputDirectory": "handoff/package/report"
+  "outputDirectory": "handoff/package/report",
+  "evidenceSetId": "widget-1.2.3",
+  "scope": "Unit tests of widget 1.2.3",
+  "subjects": [
+    {
+      "subjectId": "widget",
+      "name": "widget",
+      "version": "1.2.3",
+      "artifactName": "widget-1.2.3.tar.gz",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "sourceRevision": "4444444444444444444444444444444444444444"
+    }
+  ],
+  "expectedPopulation": {
+    "declarationId": "widget-1.2.3-tests",
+    "items": [
+      {"itemId": "unit-tests-linux", "kind": "test_activity", "subjectId": "widget"}
+    ]
+  },
+  "inputs": [
+    {
+      "id": "unit-tests",
+      "role": "test_activity",
+      "path": "unit-tests.json",
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "format": "json",
+      "visibility": "public",
+      "subjectId": "widget",
+      "activityKind": "source_library",
+      "platform": "linux-x86_64",
+      "runIdentity": "unit-tests-1",
+      "relationships": [
+        {"relation": "satisfies_expected", "targetId": "unit-tests-linux"}
+      ]
+    }
+  ]
 }
 ```
 
-Relative paths start at the request file's directory. `inputRoot` and
-`outputDirectory` are inside the package. `outputDirectory` does not exist yet,
-its parent does, and it is not inside `inputRoot`. Keep the request file itself
-outside the package. Declare the five rendered files as members, with the kinds
-shown in the example.
+Here `unit-tests.json` is a Quoin run record:
+
+```json
+{
+  "schemaVersion": 1,
+  "suite": "SUITE-001",
+  "tool": "widget-runner 1.0.0",
+  "evidenceKind": "test",
+  "timestamp": "2026-01-02T03:00:00Z",
+  "entries": [{"symbol": "widget::starts", "outcome": "pass"}]
+}
+```
+
+`prepare` also requires the following:
+
+- relative `inputRoot` and `outputDirectory` start at the request file's
+  directory, and both are inside the package;
+- `outputDirectory` does not exist yet, its parent does, and it is not inside
+  `inputRoot`;
+- the request file is outside the package;
+- `evidenceSetId` and `subjects` equal those of the evidence set, with each
+  subject's `digest` written as `sha256`;
+- every file listed in `inputs` is a declared member;
+- the five rendered files are declared members, with the kinds shown in the
+  preparation payload.
+
+Sealing needs more than `prepare` does. `release-seal` and `verify` require that:
+
+- `expectedPopulation` declares at least one item, and a test activity satisfies
+  each item. Without it `prepare` succeeds and sealing refuses the package.
+- every outcome in every test activity is `pass`.
 
 ## Handoff directory
 
