@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::github_trust_root_host::{TrustRootError, VerifierFor};
 use crate::receipt_host;
 
 pub(crate) const REQUEST_PROTOCOL: &str = "engineering-assurance.release-roles-request/v1";
@@ -76,6 +77,8 @@ pub(crate) enum ReleaseRolesError {
     RoleUnstaffed(String),
     #[error("release role result cannot be encoded")]
     Encoding,
+    #[error(transparent)]
+    TrustRoot(TrustRootError),
 }
 
 impl ReleaseRolesError {
@@ -90,6 +93,7 @@ impl ReleaseRolesError {
             Self::RolesUnsatisfied(_) => "release_roles_unsatisfied",
             Self::RoleUnstaffed(_) => "approval_role_unstaffed",
             Self::Encoding => "release_roles_result_encoding_failed",
+            Self::TrustRoot(error) => error.code(),
         }
     }
 }
@@ -99,7 +103,7 @@ impl ReleaseRolesError {
 pub(crate) struct RoleSources<'a> {
     pub(crate) gh: &'a OsStr,
     pub(crate) resolver: &'a dyn GitDestinationResolver,
-    pub(crate) verifier_for: &'a dyn Fn(TransparencyRequirement) -> Option<Box<dyn BundleVerifier>>,
+    pub(crate) verifier_for: &'a VerifierFor<'a>,
 }
 
 /// What the role step found for a release.
@@ -152,7 +156,7 @@ pub(crate) fn evaluate(
     let protected = protected_policy(request, &base, &sink)?;
     let pull_request = merged_pull_request_for_commit(request, sources.gh)?;
     let verifier =
-        (sources.verifier_for)(protected.transparency).ok_or(ReleaseRolesError::Policy)?;
+        (sources.verifier_for)(protected.transparency).map_err(ReleaseRolesError::TrustRoot)?;
     let destination = protected
         .private_store_destination
         .as_deref()

@@ -30,8 +30,8 @@ signed subjects must be exactly that list, which binds the observation to their 
 
 The result protocol is `engineering-assurance.execution-observation-verify-result/v1`. Its `status` is `verified`
 or `refused`. A refusal carries one `reason`: `policy_unavailable`, `bundle_unreadable`, `bundle_invalid`,
-`predicate_unsupported`, `subject_mismatch`, `signature_invalid`, `untrusted_signer` or `run_claims_invalid`, and no
-other member. A request that is not the closed request is a command error.
+`predicate_unsupported`, `subject_mismatch`, `signature_invalid`, `untrusted_signer`, `run_claims_invalid` or
+`github_trust_root_unavailable` ([FR-101](./FR-101-github-instance-trusted-root.md)), and no other member. A request that is not the closed request is a command error.
 
 ## Behavior
 

@@ -37,6 +37,7 @@ use thiserror::Error;
 use crate::approval_verify_host::{
     Assessment, GitsignEcho, LogLookup, Trust, TrustReading, assess,
 };
+use crate::github_trust_root_host::TrustRootError;
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
     AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, GitsignRequest, Grading,
@@ -44,8 +45,8 @@ use crate::signature_verify_host::{
     load_gitsign, load_listed_tag, validate_gitsign, verify_loaded_tag,
 };
 use crate::tag_receipt_host::{
-    ProductionVerifiers, Trust as TagTrust, VerifierSource, current_tags, live_object_digests,
-    read_candidates,
+    ProductionVerifiers, TagReceiptHostError, Trust as TagTrust, VerifierSource, current_tags,
+    live_object_digests, read_candidates,
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.approval-trail-request/v1";
@@ -414,6 +415,9 @@ pub(crate) enum ApprovalTrailError {
     /// The result cannot be encoded.
     #[error("approval-trail result cannot be encoded")]
     ResultEncoding,
+    /// A trusted root could not be obtained.
+    #[error(transparent)]
+    TrustRoot(TrustRootError),
 }
 
 impl ApprovalTrailError {
@@ -427,6 +431,7 @@ impl ApprovalTrailError {
             Self::GitsignPrincipal => "approval_trail_gitsign_principal_refused",
             Self::IdentityRegistry => "approval_trail_identity_registry_invalid",
             Self::ResultEncoding => "approval_trail_result_encoding_failed",
+            Self::TrustRoot(error) => error.code(),
         }
     }
 }
@@ -610,9 +615,14 @@ fn tag_section(
         .as_ref()
         .ok_or(ApprovalTrailError::Invalid)?;
     let policy = context.policy.as_ref().ok_or(ApprovalTrailError::Invalid)?;
-    let trust = TagTrust::new(identities, source).map_err(|_| ApprovalTrailError::Repository)?;
-    let candidates =
-        read_candidates(&request.repository, &trust).map_err(|_| ApprovalTrailError::Repository)?;
+    let trust = TagTrust::new(identities, source).map_err(|error| match error {
+        TagReceiptHostError::TrustRoot(error) => ApprovalTrailError::TrustRoot(error),
+        _ => ApprovalTrailError::Repository,
+    })?;
+    let candidates = read_candidates(&request.repository, &trust).map_err(|error| match error {
+        TagReceiptHostError::TrustRoot(error) => ApprovalTrailError::TrustRoot(error),
+        _ => ApprovalTrailError::Repository,
+    })?;
     let tags = current_tags(&request.repository).map_err(|_| ApprovalTrailError::Repository)?;
     let digests = live_object_digests(&request.repository, &candidates, &tags)
         .map_err(|_| ApprovalTrailError::Repository)?;

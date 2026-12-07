@@ -31,6 +31,7 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 use super::*;
+use engineering_assurance::attestation_signing::TransparencyRequirement;
 
 pub(crate) const SOURCE_REPOSITORY: &str = "fictional/project";
 pub(crate) const SOURCE_WORKFLOW: &str = ".github/workflows/tag-receipt-push.yml";
@@ -1145,4 +1146,90 @@ fn an_invalid_tag_finding_has_commit_and_reason_but_no_ref_or_tag() {
     assert_eq!(line["reason"], "signature_invalid");
     assert!(line.get("ref").is_none());
     assert!(line.get("tag_object").is_none());
+}
+
+// ---------------------------------------------------------------------------
+// The GitHub-instance root (FR-101): obtained only for a line that needs it,
+// and its absence is never an invalid receipt.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static ROOT_CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[allow(clippy::unnecessary_wraps)] // the signature of a root source
+fn counted_root() -> Result<TrustedRoot, TrustRootError> {
+    ROOT_CALLS.with(|calls| calls.set(calls.get() + 1));
+    Ok(crate::github_trust_root_host::tests::fixture_root())
+}
+
+/// A public-good double that accepts, then the deferred GitHub verifier.
+struct AcceptingThenDeferred {
+    public: FakeVerifier,
+    github: DeferredGitHubVerifier,
+}
+
+impl VerifierSource for AcceptingThenDeferred {
+    fn attempts(&self) -> Result<Vec<Attempt<'_>>, TagReceiptHostError> {
+        Ok(vec![
+            Attempt {
+                verifier: &self.public,
+                transparency: TransparencyRequirement::PublicLog,
+            },
+            Attempt {
+                verifier: &self.github,
+                transparency: TransparencyRequirement::TimestampOnly,
+            },
+        ])
+    }
+}
+
+fn two_receipt_lines(root: &Path) -> PathBuf {
+    let repo = repository(root);
+    let commit = rev(&repo, "HEAD");
+    for name in ["approve-one", "approve-two"] {
+        let reference = format!("refs/tags/{name}");
+        write_receipt(&repo, &reference, &"a".repeat(40), &commit, &[], true);
+    }
+    repo
+}
+
+#[test]
+#[trace("FR-101-AC-5")]
+fn the_github_root_is_asked_for_once_and_only_when_the_first_instance_refuses() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let repo = two_receipt_lines(directory.path());
+    ROOT_CALLS.with(|calls| calls.set(0));
+
+    let accepting = AcceptingThenDeferred {
+        public: FakeVerifier::default(),
+        github: DeferredGitHubVerifier {
+            root: counted_root,
+            built: OnceLock::new(),
+        },
+    };
+    repository_findings(&repo, &identities(), &policy(&json!([])), &accepting).expect("findings");
+    assert_eq!(ROOT_CALLS.with(Cell::get), 0);
+
+    // The production root refuses both fixture lines, so each needs GitHub's.
+    let production = ProductionVerifiers::with_github_root(counted_root);
+    let judged = repository_findings(&repo, &identities(), &policy(&json!([])), &production)
+        .expect("findings");
+    assert_eq!(ROOT_CALLS.with(Cell::get), 1);
+    assert_eq!(judged.len(), 2);
+}
+
+#[test]
+#[trace("FR-101-AC-4")]
+fn an_unobtainable_github_root_is_not_an_invalid_receipt() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let repo = two_receipt_lines(directory.path());
+    let production = ProductionVerifiers::with_github_root(
+        crate::github_trust_root_host::tests::unreachable_source,
+    );
+    let error = repository_findings(&repo, &identities(), &policy(&json!([])), &production)
+        .map(|judged| judged.len())
+        .expect_err("no findings without the root");
+    assert_eq!(error.code(), "github_trust_root_unavailable");
+    assert!(error.to_string().contains("fixture outage"), "{error}");
 }

@@ -32,7 +32,9 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 use crate::{
-    attestation_verify_host, release_roles_host,
+    attestation_verify_host,
+    github_trust_root_host::TrustRootError,
+    release_roles_host,
     release_roles_host::RoleSources,
     release_summary_host,
     test_support::{fake_gh, run_in},
@@ -488,7 +490,7 @@ impl Release {
         RoleSources {
             gh: gh.as_os_str(),
             resolver: &self.resolver,
-            verifier_for: &|_| Some(Box::new(Signatures)),
+            verifier_for: &|_| Ok(Box::new(Signatures)),
         }
     }
 
@@ -835,4 +837,29 @@ fn a_retaining_sink_never_accepts_the_signed_tag_as_the_only_approval() {
     assert_eq!(release.verify_set(&request), Err("attestation_set_invalid"));
     let satisfied = release.attestation_set();
     assert!(release.verify_set(&satisfied).is_ok());
+}
+
+#[trace("FR-101-AC-4")]
+#[test]
+fn release_roles_name_an_unobtainable_trust_root() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    let gh = release.gh(Some(release.merged()));
+    let mut sources = release.sources(&gh);
+    sources.verifier_for = &|_| Err(TrustRootError::GitHub("fixture outage".to_owned()));
+    let outcome = release_roles_host::evaluate(
+        &release_roles_host::Request {
+            protocol: release_roles_host::REQUEST_PROTOCOL.to_owned(),
+            repository: release.repository(),
+            github_repository: REPOSITORY.to_owned(),
+            base_branch: "main".to_owned(),
+            tag: "v1".to_owned(),
+            commit: release.commit.clone(),
+        },
+        &sources,
+    );
+    assert_eq!(
+        outcome.map(|_| ()).map_err(|error| error.code()),
+        Err("github_trust_root_unavailable")
+    );
 }
