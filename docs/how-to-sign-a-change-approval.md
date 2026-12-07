@@ -124,6 +124,34 @@ prompt. The verification then reports `"gesture": {"declared": "agent_confirm"}`
 That is the signer's own statement: the signature cannot show that anyone was
 asked.
 
+## Add a second signature
+
+A second signature by a post-quantum key sits in the tag message, and your usual
+key still signs the tag. This needs OpenSSH 10.4 or later, here and wherever the
+tag is verified. Make the key, list it for yourself, and name it in the request
+together with the signers it is checked against:
+
+```sh
+ssh-keygen -t mldsa44-ed25519 -f "$HOME/.ssh/approval-companion"
+printf 'alice@example.test %s\n' "$(cat "$HOME/.ssh/approval-companion.pub")" \
+  >> build/allowed_signers
+jq --arg key "$HOME/.ssh/approval-companion" \
+  --arg signers "$PWD/build/allowed_signers" \
+  '.tag = "approval/CA-001/3"
+   | .second_signature_key = $key
+   | .allowed_signers = $signers' build/tag.json \
+  | engineering-assurance approval-tag --request -
+```
+
+`second_signature_key` is an absolute path, and `allowed_signers` is a file or a
+`<revision>:<path>`. The command verifies the second signature of the tag it
+wrote. When the signature cannot be made or does not verify, the command removes
+that tag and fails with `approval_tag_second_signature_failed`.
+
+Without a `gesture` in the request the key must sign with no prompt: give it no
+passphrase, or hold it in `ssh-agent`. With a `gesture`, run the command in a
+terminal and `ssh-keygen` can ask there or through your askpass program.
+
 ## Result
 
 You have a signed tag, a verdict in `build/approval.json` and the list of the

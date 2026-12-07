@@ -139,6 +139,28 @@ Anyone who can change the trust source can delete the policy file and the
 enrollment file, and later runs then grade with neither. Keep the trust source
 at a revision you have reviewed, never at the change under review.
 
+### Tags with a second signature
+
+An annotated tag can carry a second signature as the last line of its message,
+`Second-Signature: <base64>`. The tag signature covers that line, and the second
+signature covers everything else in the tag. A commit carries none.
+`approval-tag` and `release` [create one](how-to-sign-a-change-approval.md#add-a-second-signature).
+
+The command verifies it with `ssh-keygen` against the same allowed-signers
+source, for the person who signed the tag:
+
+- List the second key for that person. An entry with a `namespaces=` option must
+  include `engineering-assurance-second-signature`.
+- A second key of type `mldsa44_ed25519` raises the tier to
+  `post_quantum_dual`. It needs an `ssh-keygen` of OpenSSH 10.4 or later;
+  an older one gives `unverifiable`.
+- Under a rule that sets `require_post_quantum`, only the person's enrolled
+  `companion` key counts as post-quantum.
+- When the enrollment names a `companion` for the person, each of their tags
+  needs a second signature by that key.
+
+`grading.second_signature` is `absent`, `verified`, `bad` or `unverifiable`.
+
 ### What a cut-over rests on
 
 An SSH signature carries no time that can be trusted, so it is graded at the
@@ -171,10 +193,9 @@ The command exits 0 for every verdict, so check `status`:
 
 Only `signed_valid` is acceptable. A graded verdict names the signer, and its
 `grading` member shows the rule, the policy digest, the instant and the key type
-that decided it. Two `unverifiable` reasons come from grading:
+that decided it. One `unverifiable` reason comes from grading:
 `key_type_unobserved`, when the verifying program reported no single key for the
-signature, and `second_signature_unsupported`, for a tag whose message holds a
-`Second-Signature:` line, which this command does not check.
+signature.
 
 `unverifiable` never means the signature is good. Treat it as at least as
 blocking as `signed_bad`.
