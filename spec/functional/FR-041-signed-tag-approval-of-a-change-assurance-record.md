@@ -11,6 +11,10 @@ relationships:
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-040"
     type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-097"
+    type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-098"
+    type: "references"
 ---
 
 # FR-041: Verify a signed annotated tag as a named person's approval of an exact change-assurance record
@@ -118,7 +122,11 @@ carried by commits, merge commits or notes.
     not a signing or trusted time. They are additive and do not change the
     `engineering-assurance.approval-verify-result/v1` protocol value.
   - `status`, one of `approved`, `wrong_record`, `untrusted_signer`,
-    `meaning_missing`, `signed_bad`, `unsigned`, `unverifiable`;
+    `meaning_missing`, `signed_bad`, `unsigned`, `unverifiable`, or a status
+    FR-097 adds (`second_signature_bad`, `key_type_mismatch`, `role_mismatch`,
+    `second_signature_missing`, `weak_algorithm`, `below_policy`,
+    `post_quantum_missing`), graded under approval kind `change_approval`, or
+    `release` when `release-verify` runs the command;
   - `tag`, the tag name the command resolved; `tag_object_id`, the canonical
     full object id of the annotated tag object whose message was parsed and
     whose signature was verified, or `null` when the request did not resolve to
@@ -177,7 +185,8 @@ carried by commits, merge commits or notes.
 - `status` is decided in this order, the first rule that applies winning:
   1. the FR-036 verdict `unsigned` (including a lightweight tag with reason
      `lightweight_tag`) is `unsigned`; `signed_bad` is `signed_bad`;
-     `unverifiable` is `unverifiable`; `signed_untrusted` (a good signature by a
+     `unverifiable` is `unverifiable`; each status FR-097 adds is that same status;
+     `signed_untrusted` (a good signature by a
      key or identity the supplied trust inputs do not accept, so the signer is
      `unmapped`) is `untrusted_signer`; `signed_valid` whose signer is `unmapped`
      (a gitsign identity that no identity-registry entry names) is
@@ -279,8 +288,9 @@ carried by commits, merge commits or notes.
   unattested. A deleted or expired allowed-signers entry is judged against the
   mapping the request supplies, which an auditor holds fixed by supplying the
   `<rev>:<path>` of the mapping in force at signing.
-- The command SHALL take a trusted time only for an `approved` result whose
-  `signature_kind` is `gitsign`, and only from the Rekor log entry in the CMS
+- The command SHALL take a trusted time only for a gitsign tag whose signature
+  is `signed_valid` with a mapped signer, to grade it under FR-097, and SHALL
+  report it only on an `approved` result whose `signature_kind` is `gitsign`, and only from the Rekor log entry in the CMS
   signature block of the verified tag object, read from the object bytes it
   already holds. It SHALL accept the entry as a trusted time only when the
   `sigstore-verify` library's `Verifier::verify(artifact, bundle, policy)`

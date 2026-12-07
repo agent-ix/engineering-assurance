@@ -5,6 +5,8 @@ type: FR
 relationships:
   - target: "ix://agent-ix/engineering-assurance/FR-037"
     type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-097"
+    type: "references"
 ---
 
 # FR-090: Accept only human-accepted feature risk ratings
@@ -22,6 +24,9 @@ existing signer, principal, commit, and exact signed-meaning checks pass. A
 `proposed` rating SHALL return `not_accepted` with reason `status_proposed`,
 even when all signature checks pass. Any other missing or non-accepted status
 SHALL return `not_accepted` with reason `status_not_accepted`.
+The command SHALL verify the record commit with approval kind `risk_rating`.
+When the signature verdict is a status FR-097 adds, the command SHALL return
+`not_accepted` with that status as its reason.
 
 When the decision owner accepts a rating, the command SHALL emit a
 supplier-scope FeatureRiskRating that the archetype admits. When the draft is
