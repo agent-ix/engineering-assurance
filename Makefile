@@ -1,4 +1,4 @@
-.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration gitsign-integration fido-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
+.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration gitsign-integration fido-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
 
 EVAL_AGENT ?= codex
 EVAL_RUN ?= canary
@@ -36,6 +36,15 @@ gitsign-integration:
 fido-integration:
 	$(call real_tool_cargo_test,$(CURDIR)/target) --test fido_gesture_live \
 		-- --include-ignored --test-threads=1
+
+# Needs OpenSSH 10.4 or later first on PATH (mldsa44-ed25519), and later on PATH
+# an ssh-keygen without that key type.
+composite-key-integration:
+	$(call real_tool_cargo_test,$(CURDIR)/target) --no-fail-fast \
+		--test signature_verify_cli --test approval_verify_cli \
+		-- --include-ignored --test-threads=4 \
+		a_tool_without_the_key_type_reports_unverifiable_and_a_capable_one_decides \
+		a_tag_signed_by_a_composite_post_quantum_key_is_approved
 
 lint: rust-format rust-clippy
 

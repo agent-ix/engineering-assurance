@@ -22,6 +22,10 @@ use std::collections::BTreeMap;
 
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
+#[path = "support/unread_signer.rs"]
+mod unread_signer;
+
+use unread_signer::add_unread_entry;
 
 const RECORD_ID: &str = "change-record-17";
 const DIGEST: &str = "sha256:0123456789abcdef";
@@ -1487,43 +1491,28 @@ fn an_ssh_approval_has_a_claimed_time_and_no_trusted_time_however_backdated() {
 const QUINN: &str = "quinn@example.test";
 const COMPOSITE_KEY_TYPE: &str = "mldsa44-ed25519";
 
-/// Generates a throwaway composite key at `path` with the `ssh-keygen` that
-/// `PATH` selects, the one the command under test runs. `false` only when that
-/// tool refuses the key type by name; any other failure fails the test.
-fn generate_composite_key(path: &Path) -> bool {
-    let output = Command::new("ssh-keygen")
-        .args(["-q", "-t", COMPOSITE_KEY_TYPE, "-N", "", "-C", "q", "-f"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .output()
-        .expect("ssh-keygen must start");
-    if output.status.success() {
-        return true;
-    }
-    let refusal = format!("unknown key type {COMPOSITE_KEY_TYPE}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .any(|line| line == refusal),
-        "ssh-keygen: {output:?}"
-    );
-    false
-}
-
 #[test]
 #[trace("FR-041-AC-1", "FR-095-AC-1")]
+#[ignore = "needs an ssh-keygen with mldsa44-ed25519 first on PATH; run with --include-ignored"]
 fn a_tag_signed_by_a_composite_post_quantum_key_is_approved() {
     let fixture = fixture();
-    if !generate_composite_key(&fixture.root().join("q")) {
-        // Written to the handle, not `eprintln!`, so libtest shows it on a pass.
-        writeln!(
-            std::io::stderr(),
-            "UNAVAILABLE: the ssh-keygen on PATH does not support {COMPOSITE_KEY_TYPE}; \
-             put OpenSSH 10.4 or later first on PATH. Nothing was verified."
-        )
-        .expect("stderr");
-        return;
-    }
+    // The tool `PATH` selects is the one the command under test runs.
+    run_program(
+        "ssh-keygen",
+        fixture.root(),
+        &[
+            "-q",
+            "-t",
+            COMPOSITE_KEY_TYPE,
+            "-N",
+            "",
+            "-C",
+            "q",
+            "-f",
+            "q",
+        ],
+        None,
+    );
     let public = fs::read_to_string(fixture.public("q")).expect("key");
     let mut allowed = fs::read_to_string(fixture.allowed()).expect("allowed");
     allowed.push_str(QUINN);
@@ -1571,4 +1560,25 @@ fn a_tag_signed_by_a_composite_post_quantum_key_is_approved() {
         approved["signature"]["authenticator"]["declared"],
         "software"
     );
+}
+
+#[test]
+#[trace("FR-036-AC-23")]
+fn a_failed_check_is_not_approved_whether_bad_or_unverifiable() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v-tampered", &good_message());
+    rewrite_tag(&fixture, "v-tampered", |o| {
+        o.replace("reviewed", "released")
+    });
+    let bad = status(&fixture, "v-tampered");
+    assert_eq!(bad["status"], "signed_bad", "{bad}");
+    add_unread_entry(&fixture.allowed());
+    let unread = status(&fixture, "v-tampered");
+    assert_eq!(unread["status"], "unverifiable", "{unread}");
+    assert_eq!(unread["reason"], "unsupported_key_type", "{unread}");
+    for result in [bad, unread] {
+        for member in ["approver", "meaning", "signature_kind"] {
+            assert!(result.get(member).is_none(), "{member}: {result}");
+        }
+    }
 }

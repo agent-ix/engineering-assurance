@@ -201,7 +201,8 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-035](./functional/FR-035-measurement-plan-population-set.md) — let a
   MeasurementPlan declare an enumerated population set or an exemption reason.
 - [FR-036](./functional/FR-036-ssh-signed-commit-and-tag-verification.md) — verify SSH
-  signatures on commits and annotated tags by delegating to git.
+  signatures on commits and annotated tags by delegating to git; a failed check follows the
+  [signature verdict machine](./objects/signature-verdict-machine.md).
 - [FR-037](./functional/FR-037-signer-mapping-and-signed-off-meaning.md) — map verified
   signers to named people and expose the signed-off meaning.
 - [FR-038](./functional/FR-038-syft-sbom-producer-request.md) — define the Syft producer as one

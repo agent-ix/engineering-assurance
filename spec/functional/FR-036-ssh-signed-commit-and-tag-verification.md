@@ -5,6 +5,8 @@ type: FR
 relationships:
   - target: "ix://agent-ix/signet/FR-003"
     type: "references"
+  - target: "ix://agent-ix/engineering-assurance/ea_ssh_signature_verdict_machine"
+    type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-014"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-019"
@@ -77,16 +79,20 @@ of "the signature" describe SSH signatures unless FR-040 is named.
     entry is outside its validity window (commit: grade `U`; tag: `git verify-tag` nonzero and the
     delegated signature check succeeded).
   - `signed_bad`: a signature that does not verify (commit: grade `B`; tag:
-    the delegated signature check failed).
+    the delegated signature check failed), from an `ssh-keygen` that reads
+    every entry of the allowed-signers bytes, as the
+    [verdict machine](../objects/signature-verdict-machine.md) defines.
   - `unsigned`: the object carries no signature (commit: grade `N`; tag: no
     SSH signature block in the tag object).
   - `unverifiable`: no classification is possible.
 - `reason` is present only for `unsigned` with value `lightweight_tag` and for
-  `unverifiable`, where it is exactly one of the nine codes below and, for
+  `unverifiable`, where it is exactly one of the ten codes below and, for
   gitsign signatures, the four FR-040 adds: `git_not_started`,
   `repository_unavailable`, `revision_unresolved`, `timeout`,
   `output_exceeded`, `signature_unchecked` (grade `E`),
-  `ssh_keygen_not_started`, `unsupported_signature_format`, `unrecognized_output`.
+  `ssh_keygen_not_started`, `unsupported_signature_format`, `unrecognized_output`,
+  `unsupported_key_type` (a signature check failed and `ssh-keygen` does not
+  read some entry of the allowed-signers bytes).
 - Every verdict also carries `ea_version` (the running executable's Cargo
   package version), `ea_source_revision` (the full commit id of the Engineering
   Assurance source used to build the executable, or JSON `null` when the build
@@ -162,8 +168,30 @@ of "the signature" describe SSH signatures unless FR-040 is named.
   - otherwise `git verify-tag` exit 0 is `signed_valid`;
   - otherwise the command runs `ssh-keygen -Y check-novalidate -n git` with the
     extracted signature over the tag payload, being the tag object with the
-    signature block removed: success is `signed_untrusted` and failure is
-    `signed_bad`.
+    signature block removed: success is `signed_untrusted` and failure is a
+    failed signature check.
+- The command SHALL, for a failed signature check (commit grade `B`, or a tag
+  that both checks reject) and for no other outcome, ask `ssh-keygen` to read
+  the entries of the run's allowed-signers bytes before it reports a verdict, as
+  the [verdict machine](../objects/signature-verdict-machine.md) defines.
+- The command SHALL report `signed_bad` only when every entry is read.
+- The command SHALL report `unverifiable` with reason `unsupported_key_type`
+  when an entry is not read.
+- The command SHALL report `unverifiable` when the entry reads cannot complete,
+  with reason `ssh_keygen_not_started` when a read cannot start, `timeout` when
+  a limit is reached, `output_exceeded` when the capture bound is passed and
+  `unrecognized_output` when a read cannot be prepared (the captured
+  allowed-signers file cannot be read back, or the private directory or key
+  file for a run cannot be made) or a run ends in no observable exit status.
+- The command SHALL read the entries at most once for its captured
+  allowed-signers bytes and use that answer for every failed check it makes.
+- The command SHALL bound that reading by one 60 second wall-clock limit, by
+  4096 program runs and, for each run, by the capture bound of the other runs.
+- The command SHALL NOT give an entry read any byte of the signature or of the
+  signed object.
+- Every consumer of the verdict SHALL treat `unverifiable` as at least as
+  blocking as `signed_bad`: neither approves, releases, verifies or accepts
+  anything.
 - The command SHALL split the tag object at the signature block header line.
 - The command SHALL pass the two parts to `ssh-keygen` unchanged.
 - The command SHALL require `ssh-keygen` for the signature check of a tag whose
@@ -228,7 +256,7 @@ of "the signature" describe SSH signatures unless FR-040 is named.
 | --- | --- | --- |
 | FR-036-AC-1 | On a real repository with fictional test keys, a commit and an annotated tag signed by a key the allowed-signers file names each yield `signed_valid`, and the commit result carries the `key_fingerprint` from `%GF`; a tag result carries no `key_fingerprint`. | Test |
 | FR-036-AC-2 | An unsigned commit and an unsigned annotated tag each yield `unsigned`, distinct from every other status. | Test |
-| FR-036-AC-3 | A commit and an annotated tag signed by a key absent from the allowed-signers file each yield `signed_untrusted`, and a commit and a tag altered after signing each yield `signed_bad`, on git 2.34.1 with `ssh-keygen` installed. | Test |
+| FR-036-AC-3 | A commit and an annotated tag signed by a key absent from the allowed-signers file each yield `signed_untrusted`, and a commit and a tag altered after signing each yield `signed_bad`, on git 2.34.1 with an `ssh-keygen` that reads every entry of the allowed-signers file. | Test |
 | FR-036-AC-4 | A lightweight tag yields `unsigned` with reason `lightweight_tag`. | Test |
 | FR-036-AC-5 | A missing git executable, an unknown revision and a directory that is not a repository each yield `unverifiable` with reason `git_not_started`, `revision_unresolved` and `repository_unavailable` respectively, exit 0, never `signed_valid` or `unsigned`. | Test |
 | FR-036-AC-6 | A simulated process outcome at the adapter boundary for a timeout and for output above the 8 MiB bound yields `unverifiable` with reason `timeout` and `output_exceeded` respectively. | Test |
@@ -242,6 +270,15 @@ of "the signature" describe SSH signatures unless FR-040 is named.
 | FR-036-AC-14 | Every tag verdict has `verified_commit_id: null`, including an annotated tag (whose verified object is a tag object) and a lightweight tag (`unsigned`/`lightweight_tag`); the existing FR-040 tag-name invocation remains unchanged. | Test |
 | FR-036-AC-15 | Every commit verdict after successful resolution, including `signed_valid`, `signed_untrusted`, `signed_bad`, `unsigned` and post-resolution `unverifiable`, carries the exact resolved commit id; an unresolved/wrong-kind revision, unavailable repository or git, or resolution timeout/output-bound failure carries `null`; machine errors carry no result member. | Test |
 | FR-036-AC-16 | Every verdict for both commit and tag requests, including `unsigned` and `unverifiable`, carries the running package version, the build-embedded Engineering Assurance source commit or `null` when unavailable, and one UTC `generated_at` value with source `host_clock`; all verdicts produced by one invocation share that value, which is not used as signing or trusted time. | Test |
+| FR-036-AC-17 | From captured outcomes without running a program, a failed commit check and a failed tag check yield `signed_bad` only when every trusted entry was read; an unread entry yields `unverifiable` with reason `unsupported_key_type`. | Test |
+| FR-036-AC-18 | From captured outcomes, a failed check whose entry reads did not start, reached the wall-clock or run limit, exceeded the capture bound, or could not be prepared or observed yields `unverifiable` with reason `ssh_keygen_not_started`, `timeout`, `output_exceeded` and `unrecognized_output` respectively, never `signed_bad`. | Test |
+| FR-036-AC-19 | The entry reads are requested only for a failed signature check: `signed_valid`, `signed_untrusted`, `unsigned` and every other `unverifiable` outcome are reached without them, also with an unread entry in the allowed-signers file. | Test |
+| FR-036-AC-20 | Each entry read is given a directory holding one file with a key type and key taken from the allowed-signers bytes and nothing else, and different signatures over the same allowed-signers bytes produce the same reason. | Test |
+| FR-036-AC-21 | An entry with principals, quoted principals containing spaces, one or several options, `cert-authority` or a trailing comment is read when its key type is implemented; blank and comment lines are skipped; a key that several entries hold is run once, so a file with more entries than the run limit and few keys is read; an entry whose key type `ssh-keygen` does not implement and an entry holding no key are not read. | Test |
+| FR-036-AC-22 | With an `ssh-keygen` that does not implement the signing key's type and an allowed-signers file naming that key, a correctly signed commit and annotated tag each yield `unverifiable` with reason `unsupported_key_type`; with one that implements it they yield `signed_valid`, and the same objects altered after signing yield `signed_bad`. | Test |
+| FR-036-AC-23 | For one failed signature check reported as `signed_bad` and as `unverifiable` with reason `unsupported_key_type`, `approval-verify` is not `approved`, `approval-trail` lists the tag with the verdict and approves nothing, `release verify` is not `released`, the proof checkpoint is not `verified` and a feature risk rating is not `accepted`. | Test |
+| FR-036-AC-24 | The signature verification how-to states that `unverifiable` never means the signature is good, and that with reason `unsupported_key_type` a forged signature is not ruled out. | Inspection |
+| FR-036-AC-25 | A second failed check of one command against the same captured allowed-signers bytes starts no further entry read and gets the same answer. | Test |
 
 ## Dependencies
 

@@ -39,6 +39,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
+#[path = "support/unread_signer.rs"]
+mod unread_signer;
+
+use unread_signer::add_unread_entry;
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-verify-result/v1";
@@ -1914,4 +1918,25 @@ fn enrollment_declaration_and_provenance_agree_on_all_four_routes() {
         );
         assert!(result["trust"].get("allowed_signers_commit").is_none());
     }
+}
+
+#[test]
+#[trace("FR-036-AC-23")]
+fn a_failed_check_is_not_released_whether_bad_or_unverifiable() {
+    let fixture = fixture();
+    standard(&fixture);
+    rewrite_tag(&fixture, "v1", |object| {
+        object.replace("approved for release", "approved for something else")
+    });
+    let bad = verdict(&fixture, "v1");
+    assert_not_released(&bad, &["signed_bad"]);
+    add_unread_entry(&fixture.allowed());
+    let unread = verdict(&fixture, "v1");
+    assert_not_released(&unread, &["unverifiable"]);
+    assert_eq!(unread["approval"]["status"], "unverifiable", "{unread}");
+    assert_eq!(
+        unread["approval"]["reason"], "unsupported_key_type",
+        "{unread}"
+    );
+    assert_workflow_rejects_release_verdict(&unread);
 }

@@ -6,12 +6,17 @@
 //!
 //! The module is pure and performs no cryptography: git decides whether an SSH
 //! signature is valid, `ssh-keygen` decides, for a tag git rejected, whether
-//! the signature is intact, and `gitsign` decides for a CMS signature. The
+//! the signature is intact, and `gitsign` decides for a CMS signature. A failed
+//! check is `signed_bad` only when `ssh-keygen` also reads every trusted entry.
+//! The
 //! classifier maps their exit statuses and fixed signals to a [`Verdict`]. The `Signed-off-meaning:` trailer (FR-037) is read
 //! from the output of `git interpret-trailers --parse`, never from raw message
 //! text. The binary's git adapter runs the programs and builds the
 //! observation.
 
+use std::collections::BTreeMap;
+
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 /// Longest accepted revision in bytes.
@@ -79,6 +84,10 @@ pub enum Reason {
     UnsupportedSignatureFormat,
     /// The output matches no known outcome.
     UnrecognizedOutput,
+    /// A signature check failed and `ssh-keygen` does not read some trusted
+    /// allowed-signers entry, so the signature may never have been checked. A
+    /// forgery is not ruled out.
+    UnsupportedKeyType,
     /// A CMS-signed object was given no `gitsign` identity to verify against.
     GitsignIdentityMissing,
     /// `gitsign` could not be started.
@@ -658,13 +667,113 @@ pub enum TagObservation {
     },
 }
 
+/// Most `ssh-keygen` runs one reading of the trusted entries may take: one per
+/// distinct candidate key.
+pub const MAX_ENTRY_READ_RUNS: usize = 4096;
+
+/// Whether the selected `ssh-keygen` reads the trusted allowed-signers
+/// entries, which is asked only after a failed signature check. Each variant is
+/// one guard of the signature verdict machine (FR-036).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrustedKeys {
+    /// Every entry was read.
+    EveryEntryRead,
+    /// Some entry was not read.
+    EntryUnread,
+    /// A read could not start.
+    KeygenNotStarted,
+    /// The reads reached their wall-clock or run limit.
+    LimitReached,
+    /// A read exceeded its capture bound.
+    OutputBoundPassed,
+    /// A read could not be prepared, or ended in no observable exit status.
+    ReadUnobserved,
+}
+
+/// Asks, through `run`, whether every entry of the allowed-signers bytes is
+/// read.
+///
+/// `run` is given the contents of a public key file: a key type and a key, taken
+/// from an entry as a field that begins with `AAAA` (as every base64 OpenSSH
+/// public key does) and the field before it. Principals, options and comments
+/// are left out, and nothing but the allowed-signers bytes reaches `run`. An
+/// entry is read when one of its candidates is; an entry with none is not.
+/// Blank and comment lines are not entries, each distinct candidate is run once
+/// however many entries hold it, and the first unread entry ends the reading.
+#[must_use]
+#[implements("FR-036-AC-18", "FR-036-AC-20", "FR-036-AC-21")]
+pub fn read_trusted_keys(allowed_signers: &str, mut run: impl FnMut(&str) -> Run) -> TrustedKeys {
+    let mut answers = BTreeMap::new();
+    for line in allowed_signers.split('\n') {
+        let entry = line.trim();
+        if entry.is_empty() || entry.starts_with('#') {
+            continue;
+        }
+        let fields = entry.split_ascii_whitespace();
+        let candidates = fields
+            .clone()
+            .zip(fields.skip(1))
+            .filter(|(_, key)| key.starts_with("AAAA"));
+        let mut read = false;
+        for candidate in candidates {
+            read = if let Some(&answer) = answers.get(&candidate) {
+                answer
+            } else {
+                if answers.len() == MAX_ENTRY_READ_RUNS {
+                    return TrustedKeys::LimitReached;
+                }
+                let (key_type, key) = candidate;
+                let answer = match run(&format!("{key_type} {key}\n")) {
+                    Run::Exit(status) => status == 0,
+                    Run::NotStarted => return TrustedKeys::KeygenNotStarted,
+                    Run::TimedOut => return TrustedKeys::LimitReached,
+                    Run::CutShort => return TrustedKeys::OutputBoundPassed,
+                    Run::Signaled | Run::Unobserved | Run::SnapshotChanged => {
+                        return TrustedKeys::ReadUnobserved;
+                    }
+                };
+                answers.insert(candidate, answer);
+                answer
+            };
+            if read {
+                break;
+            }
+        }
+        if !read {
+            return TrustedKeys::EntryUnread;
+        }
+    }
+    TrustedKeys::EveryEntryRead
+}
+
+/// The verdict of a failed signature check: `bad` when the tool reads every
+/// trusted entry, and otherwise `unverifiable`, because an `ssh-keygen` that
+/// does not implement a key type fails the same way as for a forged signature.
+#[implements("FR-036-AC-17", "FR-036-AC-18")]
+fn failed_check(bad: Verdict, trusted_keys: TrustedKeys) -> Verdict {
+    let reason = match trusted_keys {
+        TrustedKeys::EveryEntryRead => return bad,
+        TrustedKeys::EntryUnread => Reason::UnsupportedKeyType,
+        TrustedKeys::KeygenNotStarted => Reason::SshKeygenNotStarted,
+        TrustedKeys::LimitReached => Reason::Timeout,
+        TrustedKeys::OutputBoundPassed => Reason::OutputExceeded,
+        TrustedKeys::ReadUnobserved => Reason::UnrecognizedOutput,
+    };
+    Verdict::unverifiable(bad.kind, reason)
+}
+
 /// Classifies what was observed for a commit.
 ///
 /// The grade code is the commit mechanism only. `G` counts as valid only when
-/// `git verify-commit` agreed.
+/// `git verify-commit` agreed. `trusted_keys` is called only for a failed check
+/// (grade `B`).
 #[must_use]
-pub fn classify_commit(observation: &CommitObservation) -> Verdict {
-    let verdict = classify_ssh_commit(observation);
+#[implements("FR-036-AC-17", "FR-036-AC-19")]
+pub fn classify_commit(
+    observation: &CommitObservation,
+    trusted_keys: impl FnOnce() -> TrustedKeys,
+) -> Verdict {
+    let verdict = classify_ssh_commit(observation, trusted_keys);
     if verdict.status == Status::Unsigned {
         return verdict;
     }
@@ -672,7 +781,10 @@ pub fn classify_commit(observation: &CommitObservation) -> Verdict {
     verdict.with_signature_kind(signature_kind)
 }
 
-fn classify_ssh_commit(observation: &CommitObservation) -> Verdict {
+fn classify_ssh_commit(
+    observation: &CommitObservation,
+    trusted_keys: impl FnOnce() -> TrustedKeys,
+) -> Verdict {
     let kind = TargetKind::Commit;
     match observation.format {
         Some(SignatureFormat::Other) => {
@@ -704,7 +816,7 @@ fn classify_ssh_commit(observation: &CommitObservation) -> Verdict {
             Status::SignedUntrusted,
             Some(Signer::unmapped(SignerSource::AllowedSigners)),
         ),
-        'B' => signed(Status::SignedBad, None),
+        'B' => failed_check(signed(Status::SignedBad, None), trusted_keys()),
         'N' => Verdict::plain(kind, Status::Unsigned),
         'E' => Verdict::unverifiable(kind, Reason::SignatureUnchecked),
         _ => Verdict::unverifiable(kind, Reason::UnrecognizedOutput),
@@ -713,10 +825,14 @@ fn classify_ssh_commit(observation: &CommitObservation) -> Verdict {
 
 /// Classifies what was observed for a tag, in the order the tag is graded:
 /// no signature block, a non-SSH block, `git verify-tag`, then the delegated
-/// signature check.
+/// signature check. `trusted_keys` is called only for a failed check.
 #[must_use]
-pub fn classify_tag(observation: &TagObservation) -> Verdict {
-    let verdict = classify_ssh_tag(observation);
+#[implements("FR-036-AC-17", "FR-036-AC-19")]
+pub fn classify_tag(
+    observation: &TagObservation,
+    trusted_keys: impl FnOnce() -> TrustedKeys,
+) -> Verdict {
+    let verdict = classify_ssh_tag(observation, trusted_keys);
     match observation {
         TagObservation::Signature { format, .. } => {
             verdict.with_signature_kind(format.signature_kind())
@@ -725,7 +841,10 @@ pub fn classify_tag(observation: &TagObservation) -> Verdict {
     }
 }
 
-fn classify_ssh_tag(observation: &TagObservation) -> Verdict {
+fn classify_ssh_tag(
+    observation: &TagObservation,
+    trusted_keys: impl FnOnce() -> TrustedKeys,
+) -> Verdict {
     let kind = TargetKind::Tag;
     match observation {
         TagObservation::Lightweight => Verdict {
@@ -763,7 +882,9 @@ fn classify_ssh_tag(observation: &TagObservation) -> Verdict {
                 Status::SignedUntrusted,
                 Signer::unmapped(SignerSource::AllowedSigners),
             ),
-            Some(SshCheck::Rejected) => Verdict::plain(kind, Status::SignedBad),
+            Some(SshCheck::Rejected) => {
+                failed_check(Verdict::plain(kind, Status::SignedBad), trusted_keys())
+            }
             Some(SshCheck::NotStarted) => Verdict::unverifiable(kind, Reason::SshKeygenNotStarted),
             None => Verdict::unverifiable(kind, Reason::UnrecognizedOutput),
         },

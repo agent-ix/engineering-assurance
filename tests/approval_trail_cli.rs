@@ -18,6 +18,10 @@ use serde_json::{Value, json};
 
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
+#[path = "support/unread_signer.rs"]
+mod unread_signer;
+
+use unread_signer::add_unread_entry;
 
 const RECORD_ID: &str = "change-record-17";
 const DIGEST: &str = "sha256:0123456789abcdef";
@@ -1204,4 +1208,42 @@ fn tc_368_an_absent_notes_ref_is_checked_and_each_prefix_tag_is_unreceipted() {
     assert_eq!(listed["tag_receipt"], "none");
     assert_eq!(listed["accepted_by"], "alice@example.test");
     assert_eq!(listed["accepted_reason"], "predates adoption");
+}
+
+#[test]
+#[trace("FR-036-AC-23")]
+fn a_failed_check_is_listed_and_approves_nothing_whether_bad_or_unverifiable() {
+    let fixture = fixture();
+    signed_tag(
+        &fixture,
+        "a",
+        "v-tampered",
+        &good("approved"),
+        "2026-05-01T09:00:00+0000",
+    );
+    let repo = fixture.repo();
+    let object = git(&repo, &["cat-file", "tag", "v-tampered"])
+        .replace("Approve the change", "Approve the changes");
+    let id = run_program(
+        "git",
+        &repo,
+        &["hash-object", "-t", "tag", "-w", "--stdin"],
+        Some(object.as_bytes()),
+    );
+    let id = String::from_utf8(id).expect("utf-8");
+    git(&repo, &["update-ref", "refs/tags/v-tampered", id.trim()]);
+
+    let bad = trail(&fixture);
+    add_unread_entry(&fixture.allowed());
+    let unread = trail(&fixture);
+    for (result, status) in [(&bad, "signed_bad"), (&unread, "unverifiable")] {
+        assert_eq!(tags(result), ["v-tampered"], "{result}");
+        let listed = entry(result, "v-tampered");
+        assert_eq!(listed["status"], status, "{listed}");
+        assert!(listed.get("approver").is_none(), "{listed}");
+    }
+    assert_eq!(
+        entry(&unread, "v-tampered")["reason"],
+        "unsupported_key_type"
+    );
 }

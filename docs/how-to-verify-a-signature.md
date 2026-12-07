@@ -95,7 +95,17 @@ The command exits 0 for every verdict, so check `status`:
 | `signed_untrusted` | The signature is good, but no listed person holds the key. |
 | `signed_bad` | The signature does not match the content. |
 | `unsigned` | The object has no signature. |
-| `unverifiable` | The check could not run; `reason` says why. |
+| `unverifiable` | The check could not be completed; `reason` says why. |
+
+`unverifiable` never means the signature is good. Treat it as at least as
+blocking as `signed_bad`.
+
+The reason `unsupported_key_type` means that a signature check failed and your
+`ssh-keygen` cannot read a key in the allowed-signers file. An old `ssh-keygen`
+fails a correct signature by a newer key type in the same way, so the command
+does not report `signed_bad`. A forged signature is not ruled out. Put an
+`ssh-keygen` that reads every listed key first on `PATH`, or fix the entry that
+no version can read, and verify again.
 
 ## Result
 

@@ -5,13 +5,19 @@
 
 use engineering_assurance::signature_verify::{
     CommitObservation, GitGrade, GitsignIdentity, GitsignTrust, IdentityRegistry,
-    MAX_REGISTRY_ENTRIES, MAX_REVISION_BYTES, Mapping, Mismatch, Presence, PrincipalLookup, Probe,
-    Reason, RegistryEntry, Run, SignatureFormat, SignatureKind, SignerSource, SshCheck, Status,
-    TagObservation, TargetKind, TrustSourceAddress, classify_commit, classify_gitsign,
-    classify_tag, commit_signature_format, config_sets_gitsign_key, is_plain_revision,
-    object_message, signed_off_meaning, split_tag_object,
+    MAX_ENTRY_READ_RUNS, MAX_REGISTRY_ENTRIES, MAX_REVISION_BYTES, Mapping, Mismatch, Presence,
+    PrincipalLookup, Probe, Reason, RegistryEntry, Run, SignatureFormat, SignatureKind,
+    SignerSource, SshCheck, Status, TagObservation, TargetKind, TrustSourceAddress, TrustedKeys,
+    Verdict, classify_commit, classify_gitsign, classify_tag, commit_signature_format,
+    config_sets_gitsign_key, is_plain_revision, object_message, read_trusted_keys,
+    signed_off_meaning, split_tag_object,
 };
 use ix_trace_rs::trace;
+
+/// The answer of a tool that reads every trusted entry.
+fn every_read() -> TrustedKeys {
+    TrustedKeys::EveryEntryRead
+}
 
 fn commit(grade: char, verify_accepted: bool, fingerprint: Option<&str>) -> CommitObservation {
     CommitObservation {
@@ -28,54 +34,60 @@ fn commit(grade: char, verify_accepted: bool, fingerprint: Option<&str>) -> Comm
 #[test]
 #[trace("FR-036-AC-9", "FR-036-CON-1")]
 fn tc_248_commit_grades_map_to_statuses_and_reasons() {
-    let valid = classify_commit(&commit('G', true, Some("SHA256:key")));
+    let valid = classify_commit(&commit('G', true, Some("SHA256:key")), every_read);
     assert_eq!(valid.status, Status::SignedValid);
     assert_eq!(valid.kind, TargetKind::Commit);
     assert_eq!(valid.key_fingerprint.as_deref(), Some("SHA256:key"));
     assert_eq!(valid.reason, None);
 
-    let untrusted = classify_commit(&commit('U', false, Some("SHA256:other")));
+    let untrusted = classify_commit(&commit('U', false, Some("SHA256:other")), every_read);
     assert_eq!(untrusted.status, Status::SignedUntrusted);
     assert_eq!(untrusted.key_fingerprint.as_deref(), Some("SHA256:other"));
-    let bad = classify_commit(&commit('B', false, None));
+    let bad = classify_commit(&commit('B', false, None), every_read);
     assert_eq!(bad.status, Status::SignedBad);
     assert_eq!(bad.key_fingerprint, None);
-    let unsigned = classify_commit(&commit('N', false, None));
+    let unsigned = classify_commit(&commit('N', false, None), every_read);
     assert_eq!(unsigned.status, Status::Unsigned);
     assert_eq!(unsigned.reason, None);
 
-    let unchecked = classify_commit(&commit('E', false, None));
+    let unchecked = classify_commit(&commit('E', false, None), every_read);
     assert_eq!(unchecked.status, Status::Unverifiable);
     assert_eq!(unchecked.reason, Some(Reason::SignatureUnchecked));
     for code in ['X', 'Y', 'R', 'Z', '?'] {
-        let verdict = classify_commit(&commit(code, true, Some("SHA256:key")));
+        let verdict = classify_commit(&commit(code, true, Some("SHA256:key")), every_read);
         assert_eq!(verdict.status, Status::Unverifiable, "grade {code}");
         assert_eq!(verdict.reason, Some(Reason::UnrecognizedOutput));
         assert_eq!(verdict.key_fingerprint, None);
     }
 
     // A good grade git's own verification did not accept is never valid.
-    let disagreement = classify_commit(&commit('G', false, Some("SHA256:key")));
+    let disagreement = classify_commit(&commit('G', false, Some("SHA256:key")), every_read);
     assert_eq!(disagreement.status, Status::Unverifiable);
     assert_eq!(disagreement.reason, Some(Reason::UnrecognizedOutput));
     // Without a grade there is nothing to classify.
-    let ungraded = classify_commit(&CommitObservation {
-        format: Some(SignatureFormat::Ssh),
-        git: None,
-    });
+    let ungraded = classify_commit(
+        &CommitObservation {
+            format: Some(SignatureFormat::Ssh),
+            git: None,
+        },
+        every_read,
+    );
     assert_eq!(ungraded.reason, Some(Reason::UnrecognizedOutput));
 
     // A non-SSH header is unsupported, whatever grade accompanies it.
     for grade in ['G', 'B', 'N'] {
-        let other = classify_commit(&CommitObservation {
-            format: Some(SignatureFormat::Other),
-            git: Some(GitGrade {
-                verify_accepted: true,
-                grade,
-                fingerprint: None,
-                principal: None,
-            }),
-        });
+        let other = classify_commit(
+            &CommitObservation {
+                format: Some(SignatureFormat::Other),
+                git: Some(GitGrade {
+                    verify_accepted: true,
+                    grade,
+                    fingerprint: None,
+                    principal: None,
+                }),
+            },
+            every_read,
+        );
         assert_eq!(other.status, Status::Unverifiable);
         assert_eq!(other.reason, Some(Reason::UnsupportedSignatureFormat));
     }
@@ -102,32 +114,31 @@ fn signed(
 #[trace("FR-036-AC-9", "FR-036-CON-1")]
 fn tc_249_tag_outcomes_map_in_grading_order() {
     let ssh = SignatureFormat::Ssh;
-    let valid = classify_tag(&signed(true, None, ssh));
+    let valid = classify_tag(&signed(true, None, ssh), every_read);
     assert_eq!(valid.status, Status::SignedValid);
     assert_eq!(valid.kind, TargetKind::Tag);
     assert_eq!(valid.key_fingerprint, None);
 
-    let untrusted = classify_tag(&signed(false, Some(SshCheck::Accepted), ssh));
+    let untrusted = classify_tag(&signed(false, Some(SshCheck::Accepted), ssh), every_read);
     assert_eq!(untrusted.status, Status::SignedUntrusted);
-    let bad = classify_tag(&signed(false, Some(SshCheck::Rejected), ssh));
+    let bad = classify_tag(&signed(false, Some(SshCheck::Rejected), ssh), every_read);
     assert_eq!(bad.status, Status::SignedBad);
-    let missing = classify_tag(&signed(false, Some(SshCheck::NotStarted), ssh));
+    let missing = classify_tag(&signed(false, Some(SshCheck::NotStarted), ssh), every_read);
     assert_eq!(missing.status, Status::Unverifiable);
     assert_eq!(missing.reason, Some(Reason::SshKeygenNotStarted));
-    let unchecked = classify_tag(&signed(false, None, ssh));
+    let unchecked = classify_tag(&signed(false, None, ssh), every_read);
     assert_eq!(unchecked.reason, Some(Reason::UnrecognizedOutput));
 
-    let unsigned = classify_tag(&TagObservation::NoSignature);
+    let unsigned = classify_tag(&TagObservation::NoSignature, every_read);
     assert_eq!(unsigned.status, Status::Unsigned);
     assert_eq!(unsigned.reason, None);
-    let other = classify_tag(&signed(
-        false,
-        Some(SshCheck::Rejected),
-        SignatureFormat::Other,
-    ));
+    let other = classify_tag(
+        &signed(false, Some(SshCheck::Rejected), SignatureFormat::Other),
+        every_read,
+    );
     assert_eq!(other.status, Status::Unverifiable);
     assert_eq!(other.reason, Some(Reason::UnsupportedSignatureFormat));
-    let lightweight = classify_tag(&TagObservation::Lightweight);
+    let lightweight = classify_tag(&TagObservation::Lightweight, every_read);
     assert_eq!(lightweight.status, Status::Unsigned);
     assert_eq!(lightweight.reason, Some(Reason::LightweightTag));
 }
@@ -216,43 +227,52 @@ fn tc_256_plain_revisions_are_the_only_accepted_ones() {
 #[test]
 #[trace("FR-037-AC-1", "FR-037-AC-2", "FR-037-CON-1")]
 fn tc_273_only_an_accepted_key_with_a_principal_is_mapped() {
-    let mapped = classify_commit(&commit('G', true, Some("SHA256:key")));
+    let mapped = classify_commit(&commit('G', true, Some("SHA256:key")), every_read);
     let signer = mapped.signer.expect("signer");
     assert_eq!(signer.mapping, Mapping::Mapped);
     assert_eq!(signer.principal.as_deref(), Some("p"));
 
-    let untrusted = classify_commit(&commit('U', false, Some("SHA256:key")));
+    let untrusted = classify_commit(&commit('U', false, Some("SHA256:key")), every_read);
     assert_eq!(untrusted.signer.expect("signer").mapping, Mapping::Unmapped);
     // A good grade without a principal is not mapped as anything.
-    let nameless = classify_commit(&CommitObservation {
-        format: Some(SignatureFormat::Ssh),
-        git: Some(GitGrade {
-            verify_accepted: true,
-            grade: 'G',
-            fingerprint: None,
-            principal: None,
-        }),
-    });
+    let nameless = classify_commit(
+        &CommitObservation {
+            format: Some(SignatureFormat::Ssh),
+            git: Some(GitGrade {
+                verify_accepted: true,
+                grade: 'G',
+                fingerprint: None,
+                principal: None,
+            }),
+        },
+        every_read,
+    );
     assert_eq!(nameless.status, Status::Unverifiable);
     assert_eq!(nameless.signer, None);
     for (grade, accepted) in [('B', false), ('N', false), ('E', false)] {
-        assert_eq!(classify_commit(&commit(grade, accepted, None)).signer, None);
+        assert_eq!(
+            classify_commit(&commit(grade, accepted, None), every_read).signer,
+            None
+        );
     }
 
     let ssh = SignatureFormat::Ssh;
-    let tag = classify_tag(&signed(true, None, ssh));
+    let tag = classify_tag(&signed(true, None, ssh), every_read);
     assert_eq!(tag.signer.expect("signer").mapping, Mapping::Mapped);
-    let untrusted_tag = classify_tag(&signed(false, Some(SshCheck::Accepted), ssh));
+    let untrusted_tag = classify_tag(&signed(false, Some(SshCheck::Accepted), ssh), every_read);
     assert_eq!(
         untrusted_tag.signer.expect("signer").mapping,
         Mapping::Unmapped
     );
-    let no_lookup = classify_tag(&TagObservation::Signature {
-        format: ssh,
-        verify_accepted: true,
-        check: None,
-        principal: PrincipalLookup::Rejected,
-    });
+    let no_lookup = classify_tag(
+        &TagObservation::Signature {
+            format: ssh,
+            verify_accepted: true,
+            check: None,
+            principal: PrincipalLookup::Rejected,
+        },
+        every_read,
+    );
     assert_eq!(no_lookup.status, Status::Unverifiable);
     assert_eq!(no_lookup.signer, None);
 }
@@ -774,5 +794,184 @@ fn shared_observer_recognizes_canonical_certificate_success_records() {
             "{algorithm}"
         );
         assert_eq!(observed.gesture, EvidencedGesture::None);
+    }
+}
+
+/// A failed commit check and a failed tag check, classified with `trusted_keys`.
+fn failed_checks(trusted_keys: TrustedKeys) -> [Verdict; 2] {
+    let tag = signed(false, Some(SshCheck::Rejected), SignatureFormat::Ssh);
+    [
+        classify_commit(&commit('B', false, Some("SHA256:key")), || trusted_keys),
+        classify_tag(&tag, || trusted_keys),
+    ]
+}
+
+#[test]
+#[trace("FR-036-AC-17")]
+fn a_failed_check_is_bad_only_when_every_trusted_entry_was_read() {
+    for verdict in failed_checks(TrustedKeys::EveryEntryRead) {
+        assert_eq!(verdict.status, Status::SignedBad);
+        assert_eq!(verdict.reason, None);
+        assert_eq!(verdict.signature_kind, Some(SignatureKind::Ssh));
+    }
+    for verdict in failed_checks(TrustedKeys::EntryUnread) {
+        assert_eq!(verdict.status, Status::Unverifiable);
+        assert_eq!(verdict.reason, Some(Reason::UnsupportedKeyType));
+        assert_eq!(verdict.signature_kind, Some(SignatureKind::Ssh));
+        assert_eq!(verdict.signer, None);
+        assert_eq!(verdict.key_fingerprint, None);
+    }
+}
+
+#[test]
+#[trace("FR-036-AC-18")]
+fn entry_reads_that_cannot_complete_never_make_a_check_bad() {
+    for (run, guard, reason) in [
+        (
+            Run::NotStarted,
+            TrustedKeys::KeygenNotStarted,
+            Reason::SshKeygenNotStarted,
+        ),
+        (Run::TimedOut, TrustedKeys::LimitReached, Reason::Timeout),
+        (
+            Run::CutShort,
+            TrustedKeys::OutputBoundPassed,
+            Reason::OutputExceeded,
+        ),
+        (
+            Run::Signaled,
+            TrustedKeys::ReadUnobserved,
+            Reason::UnrecognizedOutput,
+        ),
+        (
+            Run::Unobserved,
+            TrustedKeys::ReadUnobserved,
+            Reason::UnrecognizedOutput,
+        ),
+    ] {
+        assert_eq!(
+            read_trusted_keys("alice type AAAAkey\n", |_| run),
+            guard,
+            "{run:?}"
+        );
+        for verdict in failed_checks(guard) {
+            assert_eq!(verdict.status, Status::Unverifiable, "{run:?}");
+            assert_eq!(verdict.reason, Some(reason), "{run:?}");
+        }
+    }
+
+    let keys = |count: usize| {
+        (0..count)
+            .map(|n| format!("alice type AAAA{n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let read_all = |allowed: &str| read_trusted_keys(allowed, |_| Run::Exit(0));
+    assert_eq!(
+        read_all(&keys(MAX_ENTRY_READ_RUNS)),
+        TrustedKeys::EveryEntryRead
+    );
+    assert_eq!(
+        read_all(&keys(MAX_ENTRY_READ_RUNS + 1)),
+        TrustedKeys::LimitReached
+    );
+}
+
+#[test]
+#[trace("FR-036-AC-19")]
+fn only_a_failed_check_asks_for_the_entry_reads() {
+    let never = || -> TrustedKeys { panic!("the entry reads were requested") };
+    let ssh = SignatureFormat::Ssh;
+    for (grade, accepted) in [
+        ('G', true),
+        ('G', false),
+        ('U', false),
+        ('N', false),
+        ('E', false),
+        ('X', false),
+        ('Y', false),
+        ('R', false),
+        ('?', false),
+    ] {
+        let verdict = classify_commit(&commit(grade, accepted, None), never);
+        assert_ne!(verdict.status, Status::SignedBad, "{grade}");
+    }
+    for format in [SignatureFormat::Other, SignatureFormat::Cms] {
+        let observation = CommitObservation {
+            format: Some(format),
+            git: None,
+        };
+        let tag = signed(false, Some(SshCheck::Rejected), format);
+        for verdict in [
+            classify_commit(&observation, never),
+            classify_tag(&tag, never),
+        ] {
+            assert_eq!(verdict.status, Status::Unverifiable, "{format:?}");
+        }
+    }
+    for observation in [
+        TagObservation::Lightweight,
+        TagObservation::NoSignature,
+        signed(true, None, ssh),
+        signed(false, Some(SshCheck::Accepted), ssh),
+        signed(false, Some(SshCheck::NotStarted), ssh),
+        signed(false, None, ssh),
+    ] {
+        let verdict = classify_tag(&observation, never);
+        assert_ne!(verdict.status, Status::SignedBad, "{observation:?}");
+    }
+}
+
+/// What `read_trusted_keys` asks to have read when only a key beginning
+/// `AAAAread` is readable, and the answer.
+fn recorded_reads(allowed_signers: &str) -> (Vec<String>, TrustedKeys) {
+    let mut reads = Vec::new();
+    let answer = read_trusted_keys(allowed_signers, |key| {
+        reads.push(key.to_owned());
+        Run::Exit(if key.contains(" AAAAread") { 0 } else { 255 })
+    });
+    (reads, answer)
+}
+
+#[test]
+#[trace("FR-036-AC-21")]
+fn each_distinct_candidate_key_is_read_until_an_entry_is_unread() {
+    let (reads, answer) = recorded_reads(
+        "# comment\n\n \t\r\n  # indented comment\n\"A B\"  opt\ttype AAAAread1 a note\r\n\
+         bob type AAAAread1\n\"x AAAAprincipal\" type AAAAread2\n",
+    );
+    assert_eq!(answer, TrustedKeys::EveryEntryRead);
+    assert_eq!(
+        reads,
+        [
+            "type AAAAread1\n",
+            "\"x AAAAprincipal\"\n",
+            "type AAAAread2\n",
+        ]
+    );
+
+    let (reads, answer) = recorded_reads("ghost type AAAAother\nalice type AAAAread1\n");
+    assert_eq!(answer, TrustedKeys::EntryUnread);
+    assert_eq!(reads, ["type AAAAother\n"]);
+
+    for no_key in ["alice", "alice type not-a-key", "AAAAalone"] {
+        let (reads, answer) = recorded_reads(no_key);
+        assert_eq!(answer, TrustedKeys::EntryUnread, "{no_key}");
+        assert!(reads.is_empty(), "{no_key}");
+    }
+
+    // The limit counts distinct keys, not entries.
+    let many = (0..=MAX_ENTRY_READ_RUNS)
+        .map(|n| format!("signer-{n} type AAAAread1"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (reads, answer) = recorded_reads(&many);
+    assert_eq!(answer, TrustedKeys::EveryEntryRead);
+    assert_eq!(reads.len(), 1);
+
+    for no_entry in ["", "\n", "# only a comment\n"] {
+        let (reads, answer) = recorded_reads(no_entry);
+        assert_eq!(answer, TrustedKeys::EveryEntryRead, "{no_entry:?}");
+        assert!(reads.is_empty(), "{no_entry:?}");
     }
 }
