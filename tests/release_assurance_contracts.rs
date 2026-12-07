@@ -6,14 +6,17 @@
 use engineering_assurance::release_assurance_contracts::{
     AttemptKind, CheckState, ContentReference, ContractErrorCode, DECISION_PROTOCOL, DecisionKind,
     DecisionOutcome, EVIDENCE_SET_PROTOCOL, EvidenceItem, EvidenceSetManifest, HumanDecision,
-    PACKAGE_MANIFEST_PROTOCOL, PackageManifest, PackageMember, PackageMemberKind, ProducerIdentity,
+    PACKAGE_CUSTODY_PROTOCOL, PACKAGE_DERIVATIVE_PROTOCOL, PACKAGE_MANIFEST_PROTOCOL,
+    PackageCustodyPlan, PackageDerivativeLineage, PackageManifest, PackageMember,
+    PackageMemberKind, ProducerIdentity, PublicationInventoryEntry, PublicationVisibility,
     SOFTWARE_SUBJECT_PROTOCOL, Sha256Digest, SoftwareSubject, SubjectReference,
     VERIFICATION_ATTEMPT_PROTOCOL, VERIFICATION_RECEIPT_PROTOCOL, VerificationAttempt,
     VerificationCheck, VerificationCheckCode, VerificationOutcome, VerificationReceipt,
     canonical_evidence_set_digest, decode_evidence_set, decode_human_decision,
-    decode_verification_receipt, validate_decision_for_evidence_set, validate_evidence_set,
-    validate_package_manifest, validate_verification_attempt, validate_verification_receipt,
-    verification_exit_code,
+    decode_package_custody_plan, decode_package_derivative, decode_verification_receipt,
+    validate_decision_for_evidence_set, validate_evidence_set, validate_package_custody_plan,
+    validate_package_derivative, validate_package_manifest, validate_verification_attempt,
+    validate_verification_receipt, verification_exit_code,
 };
 use ix_trace_rs::trace;
 
@@ -518,5 +521,141 @@ fn tc_005_verification_outcomes_keep_exit_classes_distinct() {
             .expect_err("receipt cannot omit a declared required check")
             .code,
         ContractErrorCode::ReferenceUnresolved
+    );
+}
+
+#[test]
+#[trace("FR-100-AC-1", "FR-100-AC-2")]
+fn tc_006_custody_plan_requires_explicit_inventory_and_responsibilities() {
+    let plan = PackageCustodyPlan {
+        protocol: PACKAGE_CUSTODY_PROTOCOL.to_owned(),
+        version: 1,
+        record_owner: "release-assurance-team".to_owned(),
+        retention_policy_reference: None,
+        archive_destination: "https://archive.example.invalid/releases".to_owned(),
+        retrieval_responsibility: "release-operations".to_owned(),
+        recovery_responsibility: "archive-recovery".to_owned(),
+        publication_inventory: vec![PublicationInventoryEntry {
+            path: "reports/summary.md".to_owned(),
+            visibility: PublicationVisibility::Public,
+            derivative_of: None,
+        }],
+        historical_verification_references: vec![ContentReference {
+            id: "receipt-001".to_owned(),
+            path: "receipts/verify-001.json".to_owned(),
+            digest: digest(),
+        }],
+    };
+    let encoded = serde_json::to_vec(&plan).expect("custody plan serializes");
+    let decoded: PackageCustodyPlan =
+        serde_json::from_slice(&encoded).expect("closed custody plan round-trips");
+    assert_eq!(decoded, plan);
+    assert_eq!(
+        decode_package_custody_plan(&encoded).expect("custody plan validates"),
+        decoded
+    );
+
+    let no_publication = PackageCustodyPlan {
+        publication_inventory: vec![],
+        ..decoded.clone()
+    };
+    assert!(validate_package_custody_plan(&no_publication).is_ok());
+
+    let duplicate = PackageCustodyPlan {
+        publication_inventory: vec![
+            decoded.publication_inventory[0].clone(),
+            decoded.publication_inventory[0].clone(),
+        ],
+        ..decoded.clone()
+    };
+    assert_eq!(
+        validate_package_custody_plan(&duplicate)
+            .expect_err("duplicate publication paths are refused")
+            .code,
+        ContractErrorCode::PackagePathConflict
+    );
+
+    let unsafe_path = PackageCustodyPlan {
+        publication_inventory: vec![PublicationInventoryEntry {
+            path: "../private.json".to_owned(),
+            visibility: PublicationVisibility::Public,
+            derivative_of: None,
+        }],
+        ..decoded.clone()
+    };
+    assert_eq!(
+        validate_package_custody_plan(&unsafe_path)
+            .expect_err("unsafe publication path is refused")
+            .code,
+        ContractErrorCode::PackagePathInvalid
+    );
+
+    let no_history = PackageCustodyPlan {
+        historical_verification_references: vec![],
+        ..decoded
+    };
+    assert_eq!(
+        validate_package_custody_plan(&no_history)
+            .expect_err("historical verification references are retained")
+            .code,
+        ContractErrorCode::ReferenceUnresolved
+    );
+
+    let mut unknown_field = serde_json::to_value(&plan).expect("custody plan converts to json");
+    unknown_field["unreviewed"] = serde_json::json!(true);
+    assert_eq!(
+        decode_package_custody_plan(&serde_json::to_vec(&unknown_field).expect("json encodes"))
+            .expect_err("unknown custody fields are refused")
+            .code,
+        ContractErrorCode::DeserializationInvalid
+    );
+
+    let unsupported_version = PackageCustodyPlan { version: 2, ..plan };
+    assert_eq!(
+        validate_package_custody_plan(&unsupported_version)
+            .expect_err("unknown custody protocol versions are refused")
+            .code,
+        ContractErrorCode::VersionUnsupported
+    );
+}
+
+#[test]
+#[trace("FR-100-AC-3")]
+fn tc_007_derivative_lineage_preserves_source_and_discloses_withheld_evidence() {
+    let derivative = PackageDerivativeLineage {
+        protocol: PACKAGE_DERIVATIVE_PROTOCOL.to_owned(),
+        version: 1,
+        derivative_id: "pkg-public-redacted-002".to_owned(),
+        source: ContentReference {
+            id: "pkg-controlled-001".to_owned(),
+            path: "archive/pkg-controlled-001.tar".to_owned(),
+            digest: digest(),
+        },
+        transformation: "redaction-profile-7".to_owned(),
+        actor: "release-operations".to_owned(),
+        occurred_at: "2026-12-06T14:00:00Z".to_owned(),
+        withheld_required_evidence: vec!["private-supplier-report".to_owned()],
+    };
+    let encoded = serde_json::to_vec(&derivative).expect("derivative serializes");
+    let decoded: PackageDerivativeLineage =
+        serde_json::from_slice(&encoded).expect("closed derivative round-trips");
+    assert_eq!(decoded, derivative);
+    assert_eq!(
+        decode_package_derivative(&encoded).expect("derivative validates"),
+        decoded
+    );
+
+    let duplicate_withheld = PackageDerivativeLineage {
+        withheld_required_evidence: vec![
+            "private-supplier-report".to_owned(),
+            "private-supplier-report".to_owned(),
+        ],
+        ..decoded
+    };
+    assert_eq!(
+        validate_package_derivative(&duplicate_withheld)
+            .expect_err("duplicate withheld identities are refused")
+            .code,
+        ContractErrorCode::IdentityDuplicate
     );
 }

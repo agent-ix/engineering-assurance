@@ -278,6 +278,8 @@ same canonical bundle and do not redefine these responsibilities.
   second signature in the tag message, covered by the tag signature.
 - [FR-099](./functional/FR-099-assurance-package-operations.md) — prepare, seal,
   and independently verify release assurance packages.
+- [FR-100](./functional/FR-100-assurance-package-custody-and-publication.md) —
+  declare package custody, explicit publication, and derivative lineage.
 
 ### Non-Functional Requirements
 
