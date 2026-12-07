@@ -46,7 +46,12 @@ A valid package signature SHALL NOT imply human approval.
 ## Behavior
 
 - The command SHALL reject requests with unknown fields, mismatched operation discriminators, oversized inputs, or missing required declarations.
-- The `assurance_package` library module SHALL declare the prepare request as `engineering-assurance.assurance-package-prepare-request/v1`, version 1, and the verify request as `engineering-assurance.assurance-package-verify-request/v1`, version 1.
+- The `assurance_package` library module SHALL declare the prepare request as `engineering-assurance.assurance-package-prepare-request/v1`, version 1, and the verify request as `engineering-assurance.assurance-package-verify-request/v2`, version 2.
+- Each signed statement of a verify request SHALL name a `predicateType` and one `subject` that is either `fixed`, a subject kind and value, or `softwareSubjects`, a list of `subjectId` values of the request's expected software subjects.
+- Verification SHALL require each verify-request statement to carry its declared predicate type and, for `fixed`, the given digest, or, for `softwareSubjects`, the SHA-256 digest of every listed expected software subject. Subjects are compared by digest only, and a statement may carry other subjects.
+- `release-preflight`, `release-seal` before it signs, and `verify` SHALL refuse an empty predicate type, an empty fixed value, an empty or repeating `softwareSubjects` list, and a listed `subjectId` that matches no expected software subject, matches more than one, or whose `artifactName` another expected software subject also names. The release commands report `assurance_package_trust_policy_invalid` and `verify` reports `assurance_package_request_invalid`.
+- `verify` SHALL refuse a `softwareSubjects` statement that does not set both the expected source revision and the expected run invocation URI.
+- `release-seal` SHALL take each bound digest from the expected software subject it has filled from the release artifact subjects computed by the workflow, never from the producer handoff alone.
 - Engineering Assurance SHALL publish one JSON schema for each of those two requests in `engineering_assurance/schemas`.
 - The command SHALL deserialize prepare requests, verify requests, and the release verify policy as those library types.
 - The command SHALL refuse a prepare or verify request whose protocol or version is not the declared one, or whose version is absent.
@@ -108,6 +113,11 @@ A valid package signature SHALL NOT imply human approval.
 | FR-099-AC-16 | `release-seal` checks its own output with the `verify-release` check, removes the output directory on any failure after creating it, and reports a signing failure as `assurance_package_signing_unavailable`. | Test |
 | FR-099-AC-17 | Documentation says which release files are authenticated, how a consumer checks them, and that archive members are checked by `verify` with the context's manifest digest. | Inspection |
 | FR-099-AC-18 | `release-seal` refuses, and leaves no output, when a member, the manifest or the set of files in the package differs from the manifest the verification receipt names. | Test |
+| FR-099-AC-19 | A verify-request statement requires `predicateType` and exactly one `subject` form; neither form, both forms, an unknown form or field, and a version 1 verify request are refused by the library decoder and the published schema. | Test |
+| FR-099-AC-20 | A `softwareSubjects` statement written before the artifacts exist is satisfied by a statement that carries every listed release digest, and refused when one is missing, when the predicate type differs, or when the certificate claims another revision or run. | Test |
+| FR-099-AC-21 | `release-preflight`, `release-seal` before signing, and `verify` refuse an empty predicate type or fixed value, an empty or repeating binding list, and a missing or ambiguous bound subject, with the stated codes. | Test |
+| FR-099-AC-22 | `verify` refuses a `softwareSubjects` statement without both the expected source revision and the expected run invocation URI. | Test |
+| FR-099-AC-23 | The preparation and release-check guides describe both subject forms, what a binding does and does not prove, same-attempt signing, the version 2 move for callers, the trust root for public-log producer statements, and that `verify-release` does not repeat the statement checks. | Inspection |
 
 ## Dependencies
 
