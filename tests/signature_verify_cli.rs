@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
+#[path = "support/second_signature.rs"]
+mod second;
 #[path = "support/unread_signer.rs"]
 mod unread_signer;
 
@@ -2841,32 +2843,355 @@ fn a_verdict_that_is_not_a_mapped_valid_signature_is_not_graded() {
     }
 }
 
-#[test]
-#[trace("FR-097-AC-20", "FR-098-AC-7")]
-fn a_second_signature_carrier_leaves_a_tag_undecided_and_not_a_commit() {
+const SIGNER_PRINCIPAL: &str = "signer@example.invalid";
+
+/// A repository with one commit whose signer also has the keys `names`, each
+/// listed by a published signer line.
+fn dual_fixture(names: &[(&str, &str)]) -> Fixture {
     let fixture = fixture();
     plain_commit(&fixture, "base");
+    let mut allowed = second::signer_line(SIGNER_PRINCIPAL, fixture.root(), "a");
+    for (name, key_type) in names {
+        if !fixture.root().join(name).exists() {
+            second::generate(fixture.root(), name, key_type);
+        }
+        allowed.push_str(&second::signer_line(SIGNER_PRINCIPAL, fixture.root(), name));
+    }
+    set_allowed(&fixture, &allowed);
+    fixture
+}
+
+fn dual_tag(fixture: &Fixture, name: &str, tag_key: &str, second_key: &str) {
+    second::dual_tag(
+        &fixture.repo(),
+        name,
+        &fixture.root().join(tag_key),
+        &fixture.root().join(second_key),
+        "approve\n\nSigned-off-meaning: reviewed\n",
+    );
+}
+
+/// An enrollment of `signer`'s keys as `(key, role, enrolled key type, class)`.
+fn enroll(fixture: &Fixture, entries: &[(&str, &str, &str, &str)]) {
+    let bytes = fs::read(fixture.allowed()).expect("signers");
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|(key, role, key_type, class)| {
+            json!({
+                "principal": SIGNER_PRINCIPAL,
+                "role": role,
+                "key_type": key_type,
+                "key_fingerprint": fixture.fingerprint(key),
+                "authenticator_class": class,
+            })
+        })
+        .collect();
+    let document = json!({
+        "protocol": "engineering-assurance.authenticator-enrollment/v2",
+        "allowed_signers_sha256":
+            format!("sha256:{}", sigstore_verify::crypto::sha256(&bytes).to_hex()),
+        "entries": entries,
+    });
+    fs::write(enrollment_path(fixture), document.to_string()).expect("enrollment");
+}
+
+#[test]
+#[trace("FR-097-AC-8", "FR-098-CON-1")]
+fn a_second_signature_by_another_listed_key_is_verified_and_reported() {
+    let fixture = dual_fixture(&[("b", "ed25519")]);
+    dual_tag(&fixture, "dual", "a", "b");
+    let result = status(&fixture, "dual", "tag");
+    assert_eq!(result["status"], "signed_valid", "{result}");
+    let grading = &result["grading"];
+    assert_eq!(grading["second_signature"], "verified", "{result}");
+    assert_eq!(grading["tier"], "classical_256");
+    assert_eq!(grading["signatures"][1]["role"], "second");
+    assert_eq!(grading["signatures"][1]["signature_kind"], "ssh");
+    assert_eq!(grading["signatures"][1]["key_type"], "ed25519");
+    assert_eq!(
+        grading["signatures"][1]["key_fingerprint"],
+        fixture.fingerprint("b")
+    );
+}
+
+#[test]
+#[trace("FR-098-AC-2")]
+fn a_byte_changed_after_the_second_signature_is_second_signature_bad() {
+    let fixture = dual_fixture(&[("b", "ed25519")]);
+    let first = git(&fixture.repo(), None, &["rev-parse", "HEAD"]);
+    let other = plain_commit(&fixture, "another");
+    let repo = fixture.repo();
+    let signed = second::payload(
+        &repo,
+        "approval",
+        first.trim(),
+        "approve record one\n\nSigned-off-meaning: reviewed\n",
+    );
+    let value = second::second_value(&fixture.root().join("b"), &signed);
+    let tagger = signed
+        .lines()
+        .find(|line| line.starts_with("tagger "))
+        .expect("tagger");
+    let date = tagger.rsplit(' ').nth(1).expect("date");
+    let earlier = (date.parse::<u64>().expect("seconds") - 86_400).to_string();
+    let cases = [
+        ("unchanged", signed.clone()),
+        ("tag-name", signed.replace("tag approval", "tag approvel")),
+        ("object", signed.replace(first.trim(), &other)),
+        (
+            "trailer",
+            signed.replace("meaning: reviewed", "meaning: released"),
+        ),
+        ("subject", signed.replace("record one", "record two")),
+        (
+            "tagger-name",
+            signed.replace("tagger Fixture", "tagger Forged"),
+        ),
+        ("tagger-email", signed.replace("tagger@", "forged@")),
+        ("tagger-date", signed.replace(date, &earlier)),
+    ];
+    for (name, changed) in cases {
+        let same = name == "unchanged";
+        assert_eq!(changed == signed, same, "{name}");
+        second::write_tag(
+            &repo,
+            name,
+            &fixture.root().join("a"),
+            &second::carried(&changed, &value),
+        );
+        let result = status(&fixture, name, "tag");
+        let (expected, state) = if same {
+            ("signed_valid", "verified")
+        } else {
+            ("second_signature_bad", "bad")
+        };
+        assert_eq!(result["status"], expected, "{name}: {result}");
+        assert_eq!(result["grading"]["second_signature"], state, "{name}");
+    }
+}
+
+/// A `PATH` whose `ssh-keygen` records its arguments, and runs `second_run`
+/// instead of the real tool's own answer for a second-signature verification.
+fn recording_keygen(fixture: &Fixture, name: &str, log: &Path, second_run: &str) -> PathBuf {
+    let directory = path_with(fixture, name, &["git"]);
+    let real = env::split_paths(&env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("ssh-keygen"))
+        .find(|candidate| candidate.is_file())
+        .expect("real ssh-keygen on PATH");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nreal='{}'\ncase \"$*\" in\n  *engineering-assurance-second-signature*) {second_run} ;;\nesac\nexec \"$real\" \"$@\"\n",
+        log.display(),
+        real.display()
+    );
+    fs::write(directory.join("ssh-keygen"), script).expect("stand-in");
+    fs::set_permissions(
+        directory.join("ssh-keygen"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .expect("mode");
+    directory
+}
+
+#[test]
+#[trace("FR-098-AC-3", "FR-098-AC-7", "FR-097-AC-16")]
+fn a_malformed_carrier_is_second_signature_bad_and_starts_no_second_check() {
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    let log = fixture.root().join("keygen-log");
+    let path = recording_keygen(&fixture, "recorder", &log, ":");
     for (name, message) in [
-        ("last", "approve\n\nSecond-Signature: AAAA"),
         ("lower", "approve\n\nsecond-signature: AAAA"),
         ("early", "Second-Signature: AAAA\n\nbody"),
         (
             "twice",
-            "approve\n\nSECOND-SIGNATURE: A\nSecond-Signature: B",
+            "approve\n\nSecond-Signature: AAAA\nSecond-Signature: AAAA",
         ),
+        ("spaced", "approve\n\nSecond-Signature: AA AA"),
+        ("padding", "approve\n\nSecond-Signature: A==="),
+        ("alphabet", "approve\n\nSecond-Signature: AA-_"),
     ] {
         signed_tag_with(&fixture, "a", name, message);
-        let result = status(&fixture, name, "tag");
-        assert_eq!(result["status"], "unverifiable", "{name}: {result}");
-        assert_eq!(result["reason"], "second_signature_unsupported");
-        assert_eq!(result["grading"]["second_signature"], "unverifiable");
-        assert!(result.get("signer").is_none(), "{result}");
+        let result = verdict_with(&request(&fixture, name, "tag"), Some(&path));
+        assert_eq!(result["status"], "second_signature_bad", "{name}: {result}");
+        assert_eq!(result["grading"]["second_signature"], "bad");
+        assert!(result.get("signer").is_some(), "{result}");
         assert!(result.get("gesture").is_none(), "{result}");
     }
+    let oversized = format!("approve\n\nSecond-Signature: {}", "A".repeat(16388));
+    signed_tag_with(&fixture, "a", "long", &oversized);
+    let result = verdict_with(&request(&fixture, "long", "tag"), Some(&path));
+    assert_eq!(result["status"], "second_signature_bad", "{result}");
+    let calls = fs::read_to_string(&log).expect("recorded runs");
+    assert!(calls.contains("-Y verify"), "{calls}");
+    assert!(
+        !calls.contains("engineering-assurance-second-signature"),
+        "{calls}"
+    );
     let commit = signed_commit(&fixture, "a", "approve\n\nSecond-Signature: AAAA");
     let result = status(&fixture, &commit, "commit");
     assert_eq!(result["status"], "signed_valid", "{result}");
     assert_eq!(result["grading"]["second_signature"], "absent");
+}
+
+#[test]
+#[trace("FR-098-AC-4", "FR-098-AC-5")]
+fn an_unlisted_or_repeated_second_key_is_refused() {
+    let fixture = dual_fixture(&[]);
+    // `b` is generated by the fixture and listed for nobody.
+    dual_tag(&fixture, "unlisted", "a", "b");
+    dual_tag(&fixture, "own", "a", "a");
+    for name in ["unlisted", "own"] {
+        let result = status(&fixture, name, "tag");
+        assert_eq!(result["status"], "second_signature_bad", "{name}: {result}");
+        assert_eq!(result["grading"]["second_signature"], "bad", "{name}");
+    }
+    // With an entry the tool cannot read, a failed check decides nothing.
+    add_unread_entry(&fixture.allowed());
+    let result = status(&fixture, "unlisted", "tag");
+    assert_eq!(result["status"], "unverifiable", "{result}");
+    assert_eq!(result["reason"], "unsupported_key_type", "{result}");
+    assert_eq!(result["grading"]["second_signature"], "unverifiable");
+    assert!(result.get("signer").is_none(), "{result}");
+}
+
+#[test]
+#[trace("FR-098-AC-10")]
+fn a_second_run_without_exactly_one_success_record_is_unverifiable() {
+    let fixture = dual_fixture(&[("b", "ed25519")]);
+    dual_tag(&fixture, "dual", "a", "b");
+    for (name, second_run) in [
+        ("none", "exit 0"),
+        (
+            "two",
+            "out=$(\"$real\" \"$@\"); printf '%s\\n%s\\n' \"$out\" \"$out\"; exit 0",
+        ),
+    ] {
+        let log = fixture.root().join(format!("log-{name}"));
+        let path = recording_keygen(&fixture, name, &log, second_run);
+        let result = verdict_with(&request(&fixture, "dual", "tag"), Some(&path));
+        assert_eq!(result["status"], "unverifiable", "{name}: {result}");
+        assert_eq!(result["reason"], "unrecognized_output", "{name}: {result}");
+        assert_eq!(result["grading"]["second_signature"], "unverifiable");
+    }
+}
+
+#[test]
+#[trace("FR-097-AC-6")]
+fn a_second_signature_must_be_the_enrolled_companions() {
+    let fixture = dual_fixture(&[("b", "ed25519"), ("c", "ed25519"), ("d", "ed25519")]);
+    // Tag by the unenrolled `a`, second by the enrolled primary `b`.
+    enroll(&fixture, &[("b", "primary", "ed25519", "software")]);
+    dual_tag(&fixture, "by-primary", "a", "b");
+    let result = status(&fixture, "by-primary", "tag");
+    assert_eq!(result["status"], "role_mismatch", "{result}");
+    assert_eq!(
+        result["grading"]["signatures"][1]["enrolled_role"],
+        "primary"
+    );
+    // A listed key that is not the enrolled companion.
+    enroll(
+        &fixture,
+        &[
+            ("a", "primary", "ed25519", "software"),
+            ("c", "companion", "mldsa44_ed25519", "software"),
+        ],
+    );
+    dual_tag(&fixture, "other-second", "a", "d");
+    let result = status(&fixture, "other-second", "tag");
+    assert_eq!(result["status"], "role_mismatch", "{result}");
+    assert_eq!(
+        result["grading"]["signatures"][1]["enrolled_companion_fingerprint"],
+        fixture.fingerprint("c")
+    );
+    // The enrolled companion key is not the type its entry records.
+    dual_tag(&fixture, "wrong-type", "a", "c");
+    let result = status(&fixture, "wrong-type", "tag");
+    assert_eq!(result["status"], "key_type_mismatch", "{result}");
+}
+
+/// Real composite keys: the `ssh-keygen` `PATH` selects must implement the type.
+#[test]
+#[ignore = "needs an ssh-keygen with mldsa44-ed25519 first on PATH; run with --include-ignored"]
+#[trace("FR-097-AC-8", "FR-097-AC-21", "FR-095-AC-1", "FR-098-AC-1")]
+fn a_composite_second_signature_makes_a_post_quantum_dual_set() {
+    let fixture = dual_fixture(&[("q", second::COMPOSITE_KEY_TYPE)]);
+    dual_tag(&fixture, "dual", "a", "q");
+    signed_tag(&fixture, "a", "single");
+    let write_policy = |minimum: &str, require: bool| {
+        fs::write(
+            policy_path(&fixture),
+            policy_document(&["ed25519", "mldsa44_ed25519"], minimum, require).to_string(),
+        )
+        .expect("policy");
+    };
+    write_policy("classical_384", false);
+    let result = status(&fixture, "single", "tag");
+    assert_eq!(result["status"], "below_policy", "{result}");
+    // Without an enrolled companion the second key raises nothing.
+    let result = status(&fixture, "dual", "tag");
+    assert_eq!(result["status"], "below_policy", "{result}");
+    assert_eq!(result["grading"]["tier"], "classical_256");
+    assert_eq!(result["grading"]["second_signature"], "verified");
+    assert_eq!(
+        result["grading"]["signatures"][1]["key_type"],
+        "mldsa44_ed25519"
+    );
+    write_policy("classical_256", true);
+    let result = status(&fixture, "dual", "tag");
+    assert_eq!(result["status"], "post_quantum_missing", "{result}");
+    for class in ["macos_se_biometric", "windows_hello_tpm"] {
+        enroll(
+            &fixture,
+            &[
+                ("a", "primary", "ed25519", class),
+                ("q", "companion", "mldsa44_ed25519", "software"),
+            ],
+        );
+        for (minimum, require) in [("classical_384", false), ("classical_256", true)] {
+            write_policy(minimum, require);
+            let result = status(&fixture, "dual", "tag");
+            assert_eq!(result["status"], "signed_valid", "{class}: {result}");
+            assert_eq!(result["grading"]["tier"], "post_quantum_dual");
+            assert_eq!(result["authenticator"]["declared"], class);
+            assert_eq!(result["authenticator"]["role"], "primary");
+            assert_eq!(result["authenticator"]["key_type"], "ed25519");
+            assert_eq!(
+                result["authenticator"]["key_fingerprint"],
+                fixture.fingerprint("a")
+            );
+        }
+        let result = status(&fixture, "single", "tag");
+        assert_eq!(result["status"], "second_signature_missing", "{result}");
+    }
+}
+
+/// As above, with a second `ssh-keygen` later on `PATH` that lacks the type.
+#[test]
+#[ignore = "needs an ssh-keygen with mldsa44-ed25519 first on PATH and one without it later; run with --include-ignored"]
+#[trace("FR-098-AC-4")]
+fn a_tool_without_the_key_type_leaves_a_composite_second_signature_undecided() {
+    let fixture = dual_fixture(&[("q", second::COMPOSITE_KEY_TYPE)]);
+    dual_tag(&fixture, "dual", "a", "q");
+    let incapable = env::split_paths(&env::var_os("PATH").expect("PATH"))
+        .map(|directory| directory.join("ssh-keygen"))
+        .filter(|tool| tool.is_file())
+        .find(|tool| {
+            !Command::new(tool)
+                .args(["-l", "-f"])
+                .arg(fixture.public("q"))
+                .stdin(Stdio::null())
+                .output()
+                .expect("ssh-keygen must start")
+                .status
+                .success()
+        })
+        .expect("an ssh-keygen on PATH without mldsa44-ed25519");
+    let path = path_with(&fixture, "incapable-bin", &["git"]);
+    symlink(incapable, path.join("ssh-keygen")).expect("symlink");
+    let result = verdict_with(&request(&fixture, "dual", "tag"), Some(&path));
+    assert_eq!(result["status"], "unverifiable", "{result}");
+    assert_eq!(result["reason"], "unsupported_key_type", "{result}");
+    assert_eq!(result["grading"]["second_signature"], "unverifiable");
 }
 
 /// A `PATH` whose `ssh-keygen` renames the key type of every success record

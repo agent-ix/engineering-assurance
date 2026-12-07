@@ -75,6 +75,29 @@ them the decision shows "not provided".
 `--key-type` goes to `ssh-keygen` unchanged, so `release-setup --key-type
 ed25519 --key <path>` makes a software key for a machine without a security key.
 
+### Add a second signature to a release
+
+```sh
+engineering-assurance release v1.0.0 \
+  --second-signature-key "$HOME/.ssh/release-companion"
+```
+
+The option takes the absolute path of a second key that
+`.engineering-assurance/allowed_signers` lists for the decision owner. See
+[add a second signature](how-to-sign-a-change-approval.md#add-a-second-signature).
+When the signature cannot be made or does not verify, the command removes the
+tag it wrote, pushes nothing and fails with `release_second_signature_failed`.
+Run the command in a terminal for `ssh-keygen` to ask for the key's passphrase,
+or hold the key in `ssh-agent`. Without either, the command fails at once.
+The key raises the tag's tier only when the enrollment file names it as the
+decision owner's `companion`.
+
+Every machine that verifies the tag needs an `ssh-keygen` that reads the second
+key's type; `mldsa44-ed25519` needs OpenSSH 10.4 or later. This includes CI. A
+tag attestation job on `ubuntu-24.04` with its system OpenSSH does not accept a
+tag with such a second signature, nor any tag from a person with an enrolled
+companion key.
+
 ## By hand
 
 The steps below do the same work with the individual commands.

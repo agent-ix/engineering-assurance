@@ -2076,3 +2076,18 @@ fn a_policy_committed_beside_the_trust_source_decides_the_release_result() {
         assert_eq!(error["code"], "release_verify_allowed_signers_invalid");
     }
 }
+
+#[test]
+#[trace("FR-097-AC-16", "FR-098-AC-3")]
+fn a_bad_second_signature_keeps_a_releasable_tag_unreleased() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let release = Release::standard(&baseline).commit(&fixture);
+    let digest = digest_at(&fixture, &release);
+    let message = format!("{}\nSecond-Signature: AA AA", message(&digest));
+    sign(&fixture, "a", "v1", &release, &message);
+    let result = verdict(&fixture, "v1");
+    assert_not_released(&result, &["second_signature_bad"]);
+    assert_eq!(result["approval"]["status"], "second_signature_bad");
+    assert!(result.get("release").is_none(), "{result}");
+}

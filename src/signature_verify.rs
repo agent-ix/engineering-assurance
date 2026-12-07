@@ -112,9 +112,6 @@ pub enum Reason {
     /// No single success record named the key type of an accepted SSH
     /// signature (FR-097).
     KeyTypeUnobserved,
-    /// The tag carries a `Second-Signature` line, which this command does not
-    /// check (FR-097).
-    SecondSignatureUnsupported,
 }
 
 /// Which verifier a signature belongs to.
@@ -802,15 +799,25 @@ pub fn read_trusted_keys(allowed_signers: &str, mut run: impl FnMut(&str) -> Run
 /// does not implement a key type fails the same way as for a forged signature.
 #[implements("FR-036-AC-17", "FR-036-AC-18")]
 fn failed_check(bad: Verdict, trusted_keys: TrustedKeys) -> Verdict {
-    let reason = match trusted_keys {
-        TrustedKeys::EveryEntryRead => return bad,
-        TrustedKeys::EntryUnread => Reason::UnsupportedKeyType,
-        TrustedKeys::KeygenNotStarted => Reason::SshKeygenNotStarted,
-        TrustedKeys::LimitReached => Reason::Timeout,
-        TrustedKeys::OutputBoundPassed => Reason::OutputExceeded,
-        TrustedKeys::ReadUnobserved => Reason::UnrecognizedOutput,
-    };
-    Verdict::unverifiable(bad.kind, reason)
+    match unchecked_reason(trusted_keys) {
+        None => bad,
+        Some(reason) => Verdict::unverifiable(bad.kind, reason),
+    }
+}
+
+/// Why a failed signature check decides nothing; `None` when the tool reads
+/// every trusted entry, so the failure means the signature is bad.
+#[implements("FR-036-AC-17", "FR-036-AC-18", "FR-098-AC-4")]
+#[must_use]
+pub const fn unchecked_reason(trusted_keys: TrustedKeys) -> Option<Reason> {
+    match trusted_keys {
+        TrustedKeys::EveryEntryRead => None,
+        TrustedKeys::EntryUnread => Some(Reason::UnsupportedKeyType),
+        TrustedKeys::KeygenNotStarted => Some(Reason::SshKeygenNotStarted),
+        TrustedKeys::LimitReached => Some(Reason::Timeout),
+        TrustedKeys::OutputBoundPassed => Some(Reason::OutputExceeded),
+        TrustedKeys::ReadUnobserved => Some(Reason::UnrecognizedOutput),
+    }
 }
 
 /// Classifies what was observed for a commit.

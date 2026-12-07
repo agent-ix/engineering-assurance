@@ -34,9 +34,6 @@ pub const VERIFIER_POLICY_PROTOCOL: &str = "engineering-assurance.verifier-polic
 /// Most bytes a verifier policy file may have: the shared bound.
 pub const MAX_POLICY_BYTES: usize = SharedPolicy::MAX_BYTES;
 
-/// Trailer key of the line that carries a second signature (FR-098).
-const SECOND_SIGNATURE_KEY: &[u8] = b"Second-Signature";
-
 /// What a verified signature is being used to accept.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,28 +94,6 @@ impl SignatureGrade {
             Self::BelowPolicy => "below_policy",
             Self::PostQuantumMissing => "post_quantum_missing",
         }
-    }
-}
-
-/// Whether the message of an annotated tag holds a line whose trailer key is
-/// `Second-Signature`, compared ASCII case-insensitively, in any position and
-/// any number of times; always false for a commit.
-///
-/// This decides only that a carrier is present, never that it is well formed.
-#[implements("FR-097-AC-20", "FR-098-AC-7")]
-#[must_use]
-pub fn carrier_present(target: TargetKind, message: &[u8]) -> bool {
-    match target {
-        TargetKind::Commit => false,
-        TargetKind::Tag => message.split(|byte| *byte == b'\n').any(|line| {
-            line.iter()
-                .position(|byte| *byte == b':')
-                .is_some_and(|colon| {
-                    line[..colon]
-                        .trim_ascii()
-                        .eq_ignore_ascii_case(SECOND_SIGNATURE_KEY)
-                })
-        }),
     }
 }
 
@@ -367,13 +342,13 @@ pub struct SshRecord {
 }
 
 impl SshRecord {
-    /// The key the one success record of a principal-bound verify run for the
-    /// `git` namespace names; `None` when `output` holds no such record or
-    /// more than one. The caller establishes that the run succeeded.
+    /// The key the one success record of a principal-bound verify run for
+    /// `namespace` names; `None` when `output` holds no such record or more
+    /// than one. The caller establishes that the run succeeded.
     #[implements("FR-097-AC-14")]
     #[must_use]
-    pub fn from_success_output(output: &[u8], principal: &str) -> Option<Self> {
-        let record = VerifyRecord::parse(output, principal, "git")?;
+    pub fn from_success_output(output: &[u8], principal: &str, namespace: &str) -> Option<Self> {
+        let record = VerifyRecord::parse(output, principal, namespace)?;
         Some(Self {
             key_type: *record.key_type().get(),
             fingerprint: record.fingerprint().get().clone(),
@@ -601,8 +576,7 @@ impl<'a> Member<'a> {
     "FR-097-AC-10",
     "FR-097-AC-11",
     "FR-097-AC-12",
-    "FR-097-AC-14",
-    "FR-097-AC-20"
+    "FR-097-AC-14"
 )]
 #[must_use]
 pub fn grade_signatures(
@@ -644,13 +618,16 @@ pub fn grade_signatures(
             .iter()
             .find(|entry| entry.role == KeyRole::Companion && entry.principal == input.principal)
     });
+    let primary_tier = primary.strength.map(tier_of);
     let members: Vec<Member<'_>> = std::iter::once(primary).chain(second_member).collect();
     let strengths: Vec<StrengthInput> = members
         .iter()
         .filter(|member| member.valid)
-        // A second signature by the primary key adds nothing to the set.
         .filter(|member| {
-            member.role == SignatureRole::Primary || second_state == SecondState::Verified
+            member.role == SignatureRole::Primary
+                // A second signature by the primary key adds nothing to the set.
+                || (second_state == SecondState::Verified
+                    && enters_judgment(member, primary_tier, rule, companion))
         })
         .filter_map(|member| member.strength)
         .collect();
@@ -698,6 +675,35 @@ pub fn grade_signatures(
             second_signature: second_state,
             signatures,
         },
+    }
+}
+
+/// Whether a verified second signature enters the strength judgment. Under
+/// every rule only the principal's enrolled companion raises the tier above the
+/// primary's, so a key listed for many principals gives none of them more
+/// strength. A key type the rule does not accept always enters, because that
+/// can only refuse the set.
+#[implements("FR-097-AC-21")]
+fn enters_judgment(
+    second: &Member<'_>,
+    primary_tier: Option<Tier>,
+    rule: &AlgorithmRule,
+    companion: Option<&AuthenticatorEnrollmentEntry>,
+) -> bool {
+    let enrolled = second
+        .record
+        .zip(companion)
+        .is_some_and(|(record, companion)| record.fingerprint == companion.key_fingerprint);
+    let unaccepted = matches!(second.strength,
+        Some(StrengthInput::Ssh(key_type)) if !rule.accepted_key_types().contains(&key_type));
+    enrolled || unaccepted || second.strength.map(tier_of) <= primary_tier
+}
+
+/// The tier a signature brings to the judgment.
+const fn tier_of(strength: StrengthInput) -> Tier {
+    match strength {
+        StrengthInput::Ssh(key_type) => key_type.tier(),
+        StrengthInput::FixedTier(tier) => tier,
     }
 }
 
