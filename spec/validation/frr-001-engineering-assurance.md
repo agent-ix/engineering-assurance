@@ -93,12 +93,24 @@ relationships:
     type: rates_feature
   - target: "ix://agent-ix/engineering-assurance/FR-092"
     type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-093"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-094"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-095"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-096"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-097"
+    type: rates_feature
+  - target: "ix://agent-ix/engineering-assurance/FR-098"
+    type: rates_feature
 ---
 # Engineering Assurance high process-risk supplier assessment
 
 ## Rationale
 
-This is a supplier-side rating for IU-001. The named human assigned to review and accept it is Peter Krenesky. He accepted the record through the signed-commit workflow. No score or product-safety classification is assigned.
+This is a supplier-side rating for IU-001. The named human assigned to review and accept it is Peter Krenesky. For the features rated up to FR-092, Peter Krenesky accepted the record through the signed-commit workflow. Peter Krenesky, the decision owner, accepted the ratings for FR-093 to FR-098 directly on 2026-12-06; no signed commit records that acceptance yet. No score or product-safety classification is assigned.
 
 The listed features can affect whether engineering evidence is complete, correctly attributed, validated, private, or accepted by the stated policy. A failure could therefore make an engineering record appear verified, traceable, published, or approved when its supporting evidence does not justify that result. These ratings are human judgments, not outputs calculated from code, test, coverage, or performance data.
 
@@ -148,6 +160,12 @@ The listed features can affect whether engineering evidence is complete, correct
 | FR-090 | rating verification can accept a proposed record as a human-accepted decision. |
 | FR-091 | a modified source, checksum, license, owner, purpose, or consumer entry can permit an unreviewed test binary to produce evidence treated as valid. |
 | FR-092 | execution-observation verification can report an unsigned, foreign or altered execution record as one a named run signed. |
+| FR-093 | release setup can add a trust entry for a key or principal other than the one the maintainer intends to sign releases with. |
+| FR-094 | the release command can sign and push a release tag for the wrong commit, with unaccepted anomalies, or without a `released` verification. |
+| FR-095 | enrollment reporting can attach a declared authenticator class, role or key type to a key other than the one that signed. |
+| FR-096 | package contracts can let a machine assertion or a decision on earlier evidence appear as a satisfied release package. |
+| FR-097 | signature grading can report `signed_valid` for a signature that falls short of the receiver's verifier policy. |
+| FR-098 | second-signature verification can count a signature that does not cover the verified tag toward its tier. |
 
 ## Assurance activities
 
@@ -193,3 +211,9 @@ The listed features can affect whether engineering evidence is complete, correct
 | Create tags with and without gesture under a pseudo-terminal; assert process-group/terminal behavior, exact message trailers and result fields, and that signer cancellation/failure writes no tag. | FR-085-AC-1–13 |
 | Verify software-key and declared-gesture tags through both commands; compare declared/evidenced fields and assert status is identical with and without the gesture declaration. | FR-086-AC-1–8 |
 | Verify observation bundles under a stand-in verifier; vary signer workflow, ref, predicate type and subject list, and assert only the exact signed record from a listed observer is verified and a refusal carries one reason alone. | FR-092-AC-1–4 |
+| Run release setup twice with a software key, then with missing key and missing or invalid principal, and generate a key of an unknown type with a stand-in; assert the exact trust line, git settings and key arguments, no change on refusal or to an existing key, and inspect that no key-type list exists. | FR-093-AC-1–4 |
+| Run the release command in fixture repositories with dirty, existing-tag, shallow, unlisted-signer, unaccepted-anomaly and unverified cases; assert stable codes, no remaining tag or push, and that a passing run pushes only the verified tag; also refuse invalid tag names, resolve the release name from `--name` or origin or refuse, and release from an only commit. | FR-094-AC-1–8 |
+| Verify signatures with matching, absent, malformed and digest-mismatched enrollment; assert the declaration follows only the actual verified key from one captured snapshot, and refusal precedes verification; require exactly one success record for a tag fingerprint, inspect the README guidance, and admit only the exact Signet dependency URL. | FR-095-AC-1–8 |
+| Round-trip each package contract, then submit unknown fields, malformed or conflicting digests, stale decisions and machine assertions as decisions; assert typed refusals and the exit class for each required-check outcome; reject the manifest or signature path as a member, and check that each history event keeps its predecessor receipt apart from current verification. | FR-096-AC-1–7 |
+| Grade signed fixtures under built-in, file and malformed policies, mismatched enrollment, weak and below-tier keys and either side of the cut-over; assert each consumer's refusing result, and record live gitsign cases as not run when unavailable. | FR-097-AC-1–19 |
+| Create tags with a second signature, then alter the payload, tagger line or carrier, reuse the tag key and make verification fail; assert no tier credit and that only the newly written tag is deleted; grade a commit on its own signature despite a carrier line, and report `unverifiable` for zero or two success records. | FR-098-AC-1–11 |
