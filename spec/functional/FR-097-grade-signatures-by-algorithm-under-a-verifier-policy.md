@@ -176,18 +176,19 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   signer, and SHALL report the status of the state it reaches.
 - The command SHALL NOT grade a verdict other than `signed_valid` with a mapped
   signer.
-- The command SHALL read the observed key type and fingerprint of an SSH tag
+- The command SHALL read the verified key type and the fingerprint of an SSH tag
   signature from the one success record of FR-095, and of an SSH commit
   signature from the one complete success record in git's `%GG` output whose
   principal is the mapped principal and whose fingerprint equals `%GF`.
-- The observed key type SHALL be the one that principal-bound success record
-  names.
+- The verified key type of an SSH signature SHALL be the one that
+  principal-bound success record names. It comes from the verification against
+  the trusted allowed-signers entries; no separate signature check supplies it.
 - The command SHALL report `unverifiable` with reason `key_type_unobserved`
   when an SSH primary yields no such record or more than one.
 - The command SHALL take a gitsign signature's tier as `classical_256`.
 - The command SHALL NOT raise a gitsign signature's tier for its certificate
   authority, its log or any other input.
-- The command SHALL compare a signature's observed key type, role and mapped
+- The command SHALL compare a signature's verified key type, role and mapped
   principal with the enrollment entry for its fingerprint.
 - The command SHALL NOT compare a declared class.
 - The command SHALL validate each rule with the shared rule checks of its
@@ -197,7 +198,7 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   in force.
 - The command SHALL decide `weak_algorithm`, `below_policy`,
   `post_quantum_missing` and the set tier only through the shared strength
-  judgment, giving each valid SSH signature as its observed key type and a
+  judgment, giving each valid SSH signature as its verified key type and a
   gitsign signature as the fixed tier `classical_256`.
 - The command SHALL use one grading function for every command.
 - The grading function SHALL take the observations, the rule, the cut-over and
@@ -229,7 +230,7 @@ verifies or accepts anything, and none counts as `unsigned` or `signed_bad`.
 | second_signature_bad | release verify | `not_released`; `reasons` holds the FR-041 status `second_signature_bad`; no `release` member |
 | second_signature_bad | proof checkpoint | `status` `second_signature_bad`; no accepted signer; never `verified` |
 | second_signature_bad | feature risk rating | not reached: a commit has no second signature; a verdict carrying it gives `not_accepted` with reason `second_signature_bad` |
-| key_type_mismatch | signature verify | `status` `key_type_mismatch`, the observed and enrolled key types in `grading.signatures`, exit 0 |
+| key_type_mismatch | signature verify | `status` `key_type_mismatch`, the verified and enrolled key types in `grading.signatures`, exit 0 |
 | key_type_mismatch | approval verify | `status` `key_type_mismatch`; `signature` carries it; no approval members |
 | key_type_mismatch | approval trail | entry listed with `status` `key_type_mismatch`; nothing approved; `complete` unchanged |
 | key_type_mismatch | release verify | `not_released`; `reasons` holds `key_type_mismatch`; no `release` member |
@@ -289,7 +290,7 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 | FR-097-AC-2 | A policy file that has an unknown or duplicate member, a wrong protocol, an empty or repeated accepted list, `rsa`, `dsa` or `mldsa87_p384` in a list, minimum tier `post_quantum_dual`, no accepted type at or above the minimum, `require_post_quantum` without `mldsa44_ed25519`, two kind rules for one kind, an unknown kind, a malformed cut-over, a cut-over with no post-quantum rule, more than 65536 bytes, or that is a directory or committed symlink, yields the command's `allowed_signers_invalid` error named in the Behavior, for each of the six commands, and starts no verifier. | Test |
 | FR-097-AC-3 | A `<rev>:<path>` source reads the policy blob at the commit it resolved once; editing the worktree file or moving the branch afterwards changes neither the grade nor `policy_sha256`. | Test |
 | FR-097-AC-4 | With a policy whose `release` kind rule requires post-quantum and whose default rule does not, one tag signed by an `ed25519` or `ed25519_sk` key yields `approved` from `approval-verify` with `grading.rule` `configured_default` and `post_quantum_missing` from `release-verify`'s approval with `grading.rule` `release`; the `release` result takes nothing from the default rule. | Test |
-| FR-097-AC-5 | A tag signed by a key whose enrollment entry records the observed key type yields `signed_valid`; the same key enrolled with another key type yields `key_type_mismatch`, never `signed_untrusted` or `signed_bad`. | Test |
+| FR-097-AC-5 | A tag signed by a key whose enrollment entry records the verified key type yields `signed_valid`; the same key enrolled with another key type yields `key_type_mismatch`, never `signed_untrusted` or `signed_bad`. | Test |
 | FR-097-AC-6 | A tag signed by a key enrolled as `companion` yields `role_mismatch`; a second signature made by the principal's `primary` key yields `role_mismatch`. A key whose entry names another principal than the mapped one yields `role_mismatch`, and so does a second signature by a key the allowed-signers file lists for the principal when the principal's enrolled companion is a different key. | Test |
 | FR-097-AC-7 | An `ecdsa` signature under a rule whose accepted list omits `ecdsa` yields `weak_algorithm`, not `signed_untrusted` or `signed_bad`, and `type_accepted` false. | Test |
 | FR-097-AC-8 | Under minimum tier `classical_384`, a tag signed by an `ed25519` or `ed25519_sk` key alone yields `below_policy`, and the same tag with a valid `mldsa44_ed25519` second signature yields `signed_valid` with `tier` `post_quantum_dual`. | Test |

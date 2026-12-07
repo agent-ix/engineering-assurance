@@ -998,3 +998,105 @@ fn tc_1011_the_registry_captured_before_verification_survives_a_moved_branch_and
         "the stand-in edited the working tree"
     );
 }
+
+#[test]
+#[ignore = "needs real gitsign v0.18.0, available Sigstore trust services and a public offline-Rekor approval tag named by FR_041_LIVE_*"]
+#[trace("FR-097-AC-13")]
+fn a_live_gitsign_approval_is_graded_at_its_log_time() {
+    let (
+        Ok(repository),
+        Ok(tag),
+        Ok(identity),
+        Ok(issuer),
+        Ok(record_id),
+        Ok(record_digest),
+        Ok(trusted_at),
+    ) = (
+        std::env::var("FR_041_LIVE_REPOSITORY"),
+        std::env::var("FR_041_LIVE_TAG"),
+        std::env::var("FR_041_LIVE_IDENTITY"),
+        std::env::var("FR_041_LIVE_ISSUER"),
+        std::env::var("FR_041_LIVE_RECORD_ID"),
+        std::env::var("FR_041_LIVE_RECORD_DIGEST"),
+        std::env::var("FR_041_LIVE_TRUSTED_AT"),
+    )
+    else {
+        panic!(
+            "UNAVAILABLE: set the FR_041_LIVE_* variables of a public offline-Rekor approval tag; FR-097-AC-13 is not executed"
+        );
+    };
+    let fixture = fixture();
+    let clone = fixture.root().join("live");
+    git(
+        fixture.root(),
+        &["clone", "-q", &repository, &clone.display().to_string()],
+    );
+    let live = LiveApproval {
+        repository: clone,
+        tag_ref: format!("refs/tags/{tag}"),
+        tag,
+        record_id,
+        record_digest,
+        identity,
+        issuer,
+        trusted_at,
+        path: std::env::var_os("PATH").expect("PATH"),
+    };
+    let logged = utc_epoch(&live.trusted_at);
+    let graded = |cut_over_seconds: i64| {
+        let cut_over = time::OffsetDateTime::from_unix_timestamp(cut_over_seconds)
+            .expect("instant")
+            .format(&time::format_description::well_known::Rfc3339)
+            .expect("UTC");
+        let policy = json!({
+            "protocol": "engineering-assurance.verifier-policy/v1",
+            "default_rule": {
+                "accepted_key_types": ["ed25519", "mldsa44_ed25519"],
+                "minimum_tier": "classical_256",
+                "require_post_quantum": true,
+            },
+            "cut_over": cut_over,
+        });
+        fs::write(
+            fixture.root().join("allowed_signers.verifier-policy.json"),
+            policy.to_string(),
+        )
+        .expect("policy");
+        let result = live.result(&fixture, &live.identity, &live.issuer);
+        assert_ne!(
+            result["status"], "unverifiable",
+            "UNAVAILABLE: the trust service or tag did not verify; FR-097-AC-13 is not executed: {result}"
+        );
+        result
+    };
+
+    // One second after the log time, which the host clock is long past.
+    let before = graded(logged + 1);
+    assert_eq!(before["status"], "approved", "{before}");
+    let grading = &before["signature"]["grading"];
+    assert_eq!(grading["evaluated_at"], before["trusted_at"], "{before}");
+    assert_eq!(grading["evaluated_at_source"], "transparency_log");
+    assert_eq!(grading["post_quantum_deferred"], true);
+
+    let after = graded(logged - 1);
+    assert_eq!(after["status"], "post_quantum_missing", "{after}");
+}
+
+#[test]
+#[trace("FR-097-AC-13")]
+fn a_gitsign_tag_with_no_verified_entry_is_graded_at_the_host_clock() {
+    let fixture = fixture();
+    forged_tag(
+        &fixture,
+        "v-no-entry",
+        &good_message(),
+        &cms_block_without_rekor_entry(),
+    );
+
+    let approved = result(&fixture, &request(&fixture, "v-no-entry", true));
+
+    assert_eq!(approved["status"], "approved", "{approved}");
+    let grading = &approved["signature"]["grading"];
+    assert_eq!(grading["evaluated_at_source"], "host_clock", "{approved}");
+    assert_eq!(grading["evaluated_at"], approved["generated_at"]);
+}

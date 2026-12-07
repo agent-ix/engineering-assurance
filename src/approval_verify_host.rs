@@ -159,12 +159,13 @@ impl Assessment {
 /// The verification of one extracted log entry against a trust root.
 pub(crate) type EntryCheck = fn(&sigstore_types::Bundle, &[u8], &str) -> Option<i64>;
 
-/// The one transparency-log lookup of a tag (FR-041). It runs at most once, so
-/// the instant a gitsign tag is graded at and its trusted-time members agree.
+/// The one transparency-log lookup of a tag (FR-041). Its first result is kept
+/// with the tag object it was read from, so the instant a gitsign tag is graded
+/// at and its trusted-time members agree, and no other object is given it.
 pub(crate) struct LogLookup<'r> {
     trusted_root_json: &'r str,
     verify: EntryCheck,
-    found: OnceCell<Result<i64, TrustedAtMissing>>,
+    found: OnceCell<(Vec<u8>, Result<i64, TrustedAtMissing>)>,
 }
 
 impl<'r> LogLookup<'r> {
@@ -188,18 +189,27 @@ impl<'r> LogLookup<'r> {
     /// The verified integrated time of the entry `tag_object` embeds, or why
     /// there is none.
     fn read(&self, tag_object: &[u8]) -> Result<i64, TrustedAtMissing> {
-        *self
+        let (object, found) = self
             .found
-            .get_or_init(|| match crate::approval_rekor::extract(tag_object) {
-                crate::approval_rekor::EmbeddedEntry::Missing => Err(TrustedAtMissing::NoLogEntry),
-                crate::approval_rekor::EmbeddedEntry::Invalid => {
-                    Err(TrustedAtMissing::LogEntryUnverified)
-                }
-                crate::approval_rekor::EmbeddedEntry::Bundle { artifact, bundle } => {
-                    (self.verify)(&bundle, &artifact, self.trusted_root_json)
-                        .ok_or(TrustedAtMissing::LogEntryUnverified)
-                }
-            })
+            .get_or_init(|| (tag_object.to_vec(), self.look_up(tag_object)));
+        if object.as_slice() == tag_object {
+            *found
+        } else {
+            self.look_up(tag_object)
+        }
+    }
+
+    fn look_up(&self, tag_object: &[u8]) -> Result<i64, TrustedAtMissing> {
+        match crate::approval_rekor::extract(tag_object) {
+            crate::approval_rekor::EmbeddedEntry::Missing => Err(TrustedAtMissing::NoLogEntry),
+            crate::approval_rekor::EmbeddedEntry::Invalid => {
+                Err(TrustedAtMissing::LogEntryUnverified)
+            }
+            crate::approval_rekor::EmbeddedEntry::Bundle { artifact, bundle } => {
+                (self.verify)(&bundle, &artifact, self.trusted_root_json)
+                    .ok_or(TrustedAtMissing::LogEntryUnverified)
+            }
+        }
     }
 
     /// The verified log time in Unix seconds, the instant FR-097 grades a
@@ -404,6 +414,25 @@ mod tests {
             "object 0000000000000000000000000000000000000000\ntype commit\ntag verified\ntagger Alice <alice@example.test> {epoch} +0000\n\nmessage\n"
         );
         tagger_signed_at(object.as_bytes()).expect("fixture tagger date is valid")
+    }
+
+    #[test]
+    #[trace("FR-097-AC-13", "FR-041-AC-28")]
+    fn a_log_lookup_never_gives_one_object_the_time_of_another() {
+        let root = fixture_trusted_root();
+        let other: &[u8] = b"object 0\n\nunsigned\n";
+        let without_entry = LogLookup::new(&root, verify_without_sct).integrated_seconds(other);
+        assert_eq!(without_entry, None);
+
+        let log = LogLookup::new(&root, verify_without_sct);
+        let logged = log.integrated_seconds(VERIFIED_TAG);
+        assert!(logged.is_some());
+        assert_eq!(log.integrated_seconds(other), None);
+        assert_eq!(log.integrated_seconds(VERIFIED_TAG), logged);
+
+        let log = LogLookup::new(&root, verify_without_sct);
+        assert_eq!(log.integrated_seconds(other), None);
+        assert_eq!(log.integrated_seconds(VERIFIED_TAG), logged);
     }
 
     #[test]

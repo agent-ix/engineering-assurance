@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! A `git` on `PATH` that records that a signature verifier was started.
+//! A `git` on `PATH` that records that a signature verifier was started, and the
+//! verifier policy fixtures the same test targets share.
 
 use std::{
     fs,
@@ -47,6 +48,11 @@ pub fn broken_policies(allowed_signers: &Path, mut refused: impl FnMut()) {
 /// Writes, beside `allowed_signers`, a policy whose rule for `kind` demands a
 /// tier no `ed25519` signature reaches, and whose default rule accepts it.
 pub fn strict_kind_policy(allowed_signers: &Path, kind: &str) {
+    strict_kinds_policy(allowed_signers, &[kind]);
+}
+
+/// [`strict_kind_policy`] giving each of `kinds` that same demanding rule.
+pub fn strict_kinds_policy(allowed_signers: &Path, kinds: &[&str]) {
     let mut path = allowed_signers.as_os_str().to_owned();
     path.push(".verifier-policy.json");
     let rule = |minimum: &str| {
@@ -54,12 +60,16 @@ pub fn strict_kind_policy(allowed_signers: &Path, kind: &str) {
             r#"{{"accepted_key_types":["ed25519","ecdsa384_sk"],"minimum_tier":"{minimum}","require_post_quantum":false}}"#
         )
     };
+    let kind_rules: Vec<String> = kinds
+        .iter()
+        .map(|kind| format!(r#"{{"kind":"{kind}","rule":{}}}"#, rule("classical_384")))
+        .collect();
     fs::write(
         PathBuf::from(path),
         format!(
-            r#"{{"protocol":"engineering-assurance.verifier-policy/v1","default_rule":{},"kind_rules":[{{"kind":"{kind}","rule":{}}}]}}"#,
+            r#"{{"protocol":"engineering-assurance.verifier-policy/v1","default_rule":{},"kind_rules":[{}]}}"#,
             rule("classical_256"),
-            rule("classical_384"),
+            kind_rules.join(","),
         ),
     )
     .expect("policy");

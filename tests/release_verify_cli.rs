@@ -1333,41 +1333,41 @@ fn tc_408_the_approval_member_equals_the_approval_verify_output() {
     let fixture = fixture();
     let (_, release) = standard(&fixture);
     let digest = digest_at(&fixture, &release);
-    let result = verdict(&fixture, "v1");
-    let approval = json!({
-        "protocol": "engineering-assurance.approval-verify-request/v1",
-        "repository": fixture.repo().display().to_string(),
-        "tag": "v1",
-        "record_id": "REL-1",
-        "record_digest": digest,
-        "allowed_signers": fixture.allowed().display().to_string(),
-    });
-    let output = run_command("approval-verify", approval.to_string().as_bytes(), None);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let mut expected: Value = serde_json::from_slice(&output.stdout).expect("json");
-    let mut embedded = result["approval"].clone();
-    assert_eq!(embedded["generated_at"], result["generated_at"]);
-    expected
-        .as_object_mut()
-        .expect("approval result")
-        .remove("generated_at");
-    embedded
-        .as_object_mut()
-        .expect("embedded approval")
-        .remove("generated_at");
-    // release-verify grades under the release kind, approval-verify under the
-    // change-approval kind, each at its own clock sample.
-    assert_eq!(embedded["signature"]["grading"]["kind"], "release");
-    assert_eq!(expected["signature"]["grading"]["kind"], "change_approval");
-    for side in [&mut embedded, &mut expected] {
-        let mut signature = without_instant(side["signature"].take());
-        signature["grading"]
-            .as_object_mut()
-            .expect("grading")
-            .remove("kind");
-        side["signature"] = signature;
-    }
-    assert_eq!(embedded, expected);
+    // With no policy, and with one that gives both kinds the same rule, the
+    // two commands differ only in the kind they name and in their instants.
+    let compare = |status: &str| {
+        let result = verdict(&fixture, "v1");
+        let approval = json!({
+            "protocol": "engineering-assurance.approval-verify-request/v1",
+            "repository": fixture.repo().display().to_string(),
+            "tag": "v1",
+            "record_id": "REL-1",
+            "record_digest": digest,
+            "allowed_signers": fixture.allowed().display().to_string(),
+        });
+        let output = run_command("approval-verify", approval.to_string().as_bytes(), None);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let mut expected: Value = serde_json::from_slice(&output.stdout).expect("json");
+        let mut embedded = result["approval"].clone();
+        assert_eq!(embedded["generated_at"], result["generated_at"]);
+        assert_eq!(embedded["signature"]["status"], status, "{embedded}");
+        assert_eq!(embedded["signature"]["grading"]["kind"], "release");
+        assert_eq!(expected["signature"]["grading"]["kind"], "change_approval");
+        for side in [&mut embedded, &mut expected] {
+            side.as_object_mut()
+                .expect("approval result")
+                .remove("generated_at");
+            let mut signature = without_instant(side["signature"].take());
+            let grading = signature["grading"].as_object_mut().expect("grading");
+            grading.remove("kind");
+            grading.remove("rule");
+            side["signature"] = signature;
+        }
+        assert_eq!(embedded, expected);
+    };
+    compare("signed_valid");
+    verifier_marker::strict_kinds_policy(&fixture.allowed(), &["release", "change_approval"]);
+    compare("below_policy");
 }
 
 #[test]
@@ -1993,7 +1993,7 @@ fn without_instant(mut verdict: Value) -> Value {
 }
 
 #[test]
-#[trace("FR-097-AC-4", "FR-097-AC-16")]
+#[trace("FR-097-AC-4", "FR-097-AC-16", "FR-047-AC-10")]
 fn the_release_kind_rule_refuses_a_tag_that_approval_verify_accepts() {
     let fixture = fixture();
     let (_, release) = standard(&fixture);

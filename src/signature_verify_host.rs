@@ -2385,4 +2385,115 @@ pub(crate) mod enrollment_tests {
         assert_eq!(unverified["status"], "post_quantum_missing", "{unverified}");
         assert_eq!(unverified["grading"]["evaluated_at_source"], "host_clock");
     }
+
+    #[test]
+    #[trace("FR-041-AC-11", "FR-041-AC-21", "FR-047-AC-10")]
+    fn log_time_and_release_kind_change_only_what_the_equalities_name() {
+        use crate::approval_rekor::tests::{
+            VERIFIED_TAG, fixture_trusted_root, verify_without_sct,
+        };
+        use crate::approval_verify_host::LogLookup;
+
+        const LATE_CLOCK: u64 = 40_000_000_000;
+        let root = fixture_trusted_root();
+        let directory = tempfile::tempdir().expect("tempdir");
+        let allowed = directory.path().join("allowed_signers");
+        std::fs::write(&allowed, "").expect("allowed signers");
+        let graded = |cut_over: &str, kind: ApprovalKind, at_log_time: bool| {
+            let rule = serde_json::json!({
+                "accepted_key_types": ["ed25519", "mldsa44_ed25519"],
+                "minimum_tier": "classical_256",
+                "require_post_quantum": true,
+            });
+            let policy = serde_json::json!({
+                "protocol": "engineering-assurance.verifier-policy/v1",
+                "default_rule": rule,
+                "kind_rules": [
+                    {"kind": "change_approval", "rule": rule},
+                    {"kind": "release", "rule": rule},
+                ],
+                "cut_over": cut_over,
+            });
+            std::fs::write(
+                directory
+                    .path()
+                    .join("allowed_signers.verifier-policy.json"),
+                policy.to_string(),
+            )
+            .expect("policy");
+            let Ok(snapshot) = capture_allowed_signers(
+                directory.path(),
+                &AllowedSignersSource::File(allowed.clone()),
+            ) else {
+                panic!("snapshot");
+            };
+            let log = LogLookup::new(&root, verify_without_sct);
+            let log_time = |object: &[u8]| log.integrated_seconds(object);
+            let verdict = Verifier::new(
+                directory.path(),
+                &snapshot,
+                None,
+                Grading {
+                    kind: Some(kind),
+                    host_seconds: LATE_CLOCK,
+                    log_time: if at_log_time { Some(&log_time) } else { None },
+                },
+            )
+            .graded(
+                mapped_gitsign_tag(),
+                None,
+                Some(TagParts {
+                    object: VERIFIED_TAG,
+                    message: b"approve\n",
+                }),
+            );
+            serde_json::to_value(verdict).expect("verdict")
+        };
+        let without = |mut verdict: serde_json::Value, members: &[&str]| {
+            let grading = verdict["grading"].as_object_mut().expect("grading");
+            for member in members {
+                grading.remove(*member);
+            }
+            verdict
+        };
+        let instant = ["evaluated_at", "evaluated_at_source"];
+
+        // A cut-over before both instants: only the instant itself differs.
+        let approval = graded("2001-01-01T00:00:00Z", ApprovalKind::ChangeApproval, true);
+        let plain = graded("2001-01-01T00:00:00Z", ApprovalKind::ChangeApproval, false);
+        assert_eq!(
+            approval["grading"]["evaluated_at_source"],
+            "transparency_log"
+        );
+        assert_eq!(plain["grading"]["evaluated_at_source"], "host_clock");
+        assert_eq!(without(approval, &instant), without(plain, &instant));
+
+        // A cut-over between them: the status and the deferral differ too.
+        let approval = graded("2999-01-01T00:00:00Z", ApprovalKind::ChangeApproval, true);
+        let plain = graded("2999-01-01T00:00:00Z", ApprovalKind::ChangeApproval, false);
+        assert_eq!(approval["status"], "signed_valid", "{approval}");
+        assert_eq!(plain["status"], "post_quantum_missing", "{plain}");
+        let decided = [
+            "evaluated_at",
+            "evaluated_at_source",
+            "post_quantum_deferred",
+            "status_after_cut_over",
+        ];
+        let mut approval = without(approval, &decided);
+        let mut plain = without(plain, &decided);
+        for side in [&mut approval, &mut plain] {
+            side.as_object_mut().expect("verdict").remove("status");
+        }
+        assert_eq!(approval, plain);
+
+        // The release kind at log time, with the same rule.
+        let approval = graded("2999-01-01T00:00:00Z", ApprovalKind::ChangeApproval, true);
+        let release = graded("2999-01-01T00:00:00Z", ApprovalKind::Release, true);
+        assert_eq!(release["grading"]["kind"], "release");
+        assert_eq!(release["grading"]["rule"], "release");
+        assert_eq!(
+            without(release, &["kind", "rule"]),
+            without(approval, &["kind", "rule"])
+        );
+    }
 }
