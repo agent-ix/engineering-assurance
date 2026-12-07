@@ -183,7 +183,7 @@ fn rewrite(fixture: &Fixture, kind: &str, revision: &str, edit: impl Fn(&str) ->
     let id = run_program(
         "git",
         &repo,
-        &["hash-object", "-t", kind, "-w", "--stdin"],
+        &["hash-object", "--literally", "-t", kind, "-w", "--stdin"],
         Some(edited.as_bytes()),
     );
     let id = String::from_utf8(id).expect("utf-8").trim().to_owned();
@@ -1672,9 +1672,10 @@ fn the_run_gets_the_tag_signature_block_byte_for_byte() {
     let calls = fs::read_to_string(path.join("vv_calls")).expect("calls");
     assert_eq!(calls.lines().count(), 1, "{calls}");
     let line = calls.trim_end();
-    assert!(line.starts_with("-Y verify -vv -f "), "{line}");
+    assert!(line.starts_with("-Y verify -vv -O verify-time="), "{line}");
     assert!(
-        line.contains(" -I signer@example.invalid -n git -s "),
+        line.contains(" -O verify-time=")
+            && line.contains(" -I signer@example.invalid -n git -s "),
         "{line}"
     );
 }
@@ -1770,6 +1771,9 @@ fn git_2_35_judges_a_backdated_tag_at_the_claimed_date() {
         return;
     }
     let fixture = fixture();
+    // An annotated tag always names the current commit; this fixture otherwise
+    // has only an index and an unborn `main` branch.
+    plain_commit(&fixture, "backdated tag target");
     set_allowed(
         &fixture,
         &format!(

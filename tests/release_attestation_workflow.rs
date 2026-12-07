@@ -1003,6 +1003,7 @@ fn assert_attest_job(workflow: &Value) {
     );
 }
 
+#[allow(clippy::too_many_lines)]
 fn assert_package_job(workflow: &Value) {
     let package = &workflow["jobs"]["package"];
     assert_eq!(package["needs"], "verify");

@@ -1306,6 +1306,10 @@ fn tc_425_a_git_that_fails_is_a_machine_error_and_never_a_reason() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "requires creating a non-UTF-8 repository path; macOS filesystem APIs reject it"
+)]
 #[trace("FR-047-AC-6")]
 fn tc_426_a_non_utf8_path_is_not_mistaken_for_the_snapshot_path() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};

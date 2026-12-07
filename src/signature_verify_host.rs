@@ -713,7 +713,9 @@ pub(crate) fn written_second_verifies(
         let (principal, tag_key) = match split.format {
             SignatureFormat::Ssh => {
                 let principal = git.only_principal(split.signature)?;
-                let (_, record) = git.ssh_verification_observation(&split, &principal);
+                let tagger_time = tagger_signed_at(split.payload);
+                let (_, record) =
+                    git.ssh_verification_observation(&split, &principal, tagger_time.as_ref());
                 (principal, Some(record?.fingerprint))
             }
             SignatureFormat::Cms => (git.only_principal(armor(value).as_bytes())?, None),
@@ -1423,7 +1425,10 @@ impl<'a> Verifier<'a> {
         let principal = verdict.signer.as_ref().and_then(|s| s.principal.as_deref());
         Ok(match (verdict.status, split, principal) {
             (Status::SignedValid, Some(split), Some(principal)) => {
-                let (observation, record) = self.git.ssh_verification_observation(split, principal);
+                let tagger_time = tagger_signed_at(split.payload);
+                let (observation, record) =
+                    self.git
+                        .ssh_verification_observation(split, principal, tagger_time.as_ref());
                 TagReading {
                     verdict: verdict.with_gesture(observation.gesture),
                     record,
@@ -1731,11 +1736,20 @@ impl Git<'_> {
     /// Observes flags on stderr independently of a successful-verification
     /// record on stdout. The tag's signature block is passed as extracted and
     /// never parsed; a run that fails or cannot start evidences nothing.
-    #[implements("FR-084-AC-2", "FR-084-AC-4", "FR-095-AC-5", "FR-097-AC-14")]
+    #[implements(
+        "FR-037-AC-23",
+        "FR-041-AC-31",
+        "FR-041-AC-36",
+        "FR-084-AC-2",
+        "FR-084-AC-4",
+        "FR-095-AC-5",
+        "FR-097-AC-14"
+    )]
     fn ssh_verification_observation(
         &self,
         split: &SplitTag<'_>,
         principal: &str,
+        tagger_time: Option<&SignedAt>,
     ) -> (SshVerificationObservation, Option<SshRecord>) {
         let run = || -> Option<(SshVerificationObservation, Option<SshRecord>)> {
             let directory = tempfile::tempdir().ok()?;
@@ -1744,19 +1758,29 @@ impl Git<'_> {
             std::fs::write(&signature_path, split.signature).ok()?;
             std::fs::write(&payload_path, split.payload).ok()?;
             let stdin = File::open(&payload_path).ok()?;
-            let arguments = [
-                OsStr::new("-Y"),
-                OsStr::new("verify"),
-                OsStr::new("-vv"),
-                OsStr::new("-f"),
-                self.allowed_signers.as_os_str(),
-                OsStr::new("-I"),
-                OsStr::new(principal),
-                OsStr::new("-n"),
-                OsStr::new("git"),
-                OsStr::new("-s"),
-                signature_path.as_os_str(),
+            let verify_time = tagger_time.and_then(ssh_keygen_verify_time);
+            let mut owned_arguments = vec![
+                OsString::from("-Y"),
+                OsString::from("verify"),
+                OsString::from("-vv"),
             ];
+            if let Some(verify_time) = verify_time {
+                owned_arguments.extend([
+                    OsString::from("-O"),
+                    OsString::from(format!("verify-time={}", verify_time.to_string_lossy())),
+                ]);
+            }
+            owned_arguments.extend([
+                OsString::from("-f"),
+                self.allowed_signers.as_os_str().to_owned(),
+                OsString::from("-I"),
+                OsString::from(principal),
+                OsString::from("-n"),
+                OsString::from("git"),
+                OsString::from("-s"),
+                signature_path.as_os_str().to_owned(),
+            ]);
+            let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
             let (executable, path) = resolve_program("ssh-keygen").ok()?;
             let output = process_host::run_configured_stdin(
                 executable.as_os_str(),
@@ -1802,6 +1826,7 @@ impl Git<'_> {
         Ok(output.status.success() && output.stdout.starts_with(b"refs/tags/"))
     }
 
+    #[implements("FR-037-AC-23", "FR-041-AC-31", "FR-041-AC-36")]
     fn annotated_tag(&self, id: &str, split: &SplitTag<'_>) -> Result<TagObservation, Reason> {
         if split.format == SignatureFormat::Other {
             return Ok(TagObservation::Signature {
@@ -1811,9 +1836,13 @@ impl Git<'_> {
                 principal: PrincipalLookup::NotRun,
             });
         }
+        let tagger_time = tagger_signed_at(split.payload);
         let verify_accepted = self.run(&["verify-tag", id])?.status.success();
         let (check, principal) = if verify_accepted {
-            (None, self.find_principal(split.signature)?)
+            (
+                None,
+                self.find_principal(split.signature, tagger_time.as_ref())?,
+            )
         } else {
             (
                 Some(ssh_check(split.signature, split.payload)?),
@@ -1829,8 +1858,14 @@ impl Git<'_> {
     }
 
     /// The first principal `ssh-keygen -Y find-principals` prints for `signature`.
-    fn find_principal(&self, signature: &[u8]) -> Result<PrincipalLookup, Reason> {
-        match self.find_principals(signature)? {
+    #[implements("FR-037-AC-23", "FR-041-AC-31", "FR-041-AC-36")]
+    fn find_principal(
+        &self,
+        signature: &[u8],
+        tagger_time: Option<&SignedAt>,
+    ) -> Result<PrincipalLookup, Reason> {
+        let verify_time = tagger_time.and_then(ssh_keygen_verify_time);
+        match self.find_principals_at_time(signature, verify_time.as_deref())? {
             Some(principals) => Ok(principals
                 .into_iter()
                 .next()
@@ -1842,17 +1877,33 @@ impl Git<'_> {
     /// Every principal `ssh-keygen -Y find-principals` prints for `signature`,
     /// none when it refuses; `None` when it cannot start.
     fn find_principals(&self, signature: &[u8]) -> Result<Option<Vec<String>>, Reason> {
+        self.find_principals_at_time(signature, None)
+    }
+
+    /// Finds principals at the tagger date when a signed tag supplied one.
+    #[implements("FR-037-AC-23", "FR-041-AC-31", "FR-041-AC-36")]
+    fn find_principals_at_time(
+        &self,
+        signature: &[u8],
+        verify_time: Option<&OsStr>,
+    ) -> Result<Option<Vec<String>>, Reason> {
         let directory = tempfile::tempdir().map_err(|_| Reason::UnrecognizedOutput)?;
         let signature_path = directory.path().join("signature");
         std::fs::write(&signature_path, signature).map_err(|_| Reason::UnrecognizedOutput)?;
-        let arguments = [
-            OsStr::new("-Y"),
-            OsStr::new("find-principals"),
-            OsStr::new("-s"),
-            signature_path.as_os_str(),
-            OsStr::new("-f"),
-            self.allowed_signers.as_os_str(),
-        ];
+        let mut owned_arguments = vec![OsString::from("-Y"), OsString::from("find-principals")];
+        if let Some(verify_time) = verify_time {
+            owned_arguments.extend([
+                OsString::from("-O"),
+                OsString::from(format!("verify-time={}", verify_time.to_string_lossy())),
+            ]);
+        }
+        owned_arguments.extend([
+            OsString::from("-s"),
+            signature_path.as_os_str().to_owned(),
+            OsString::from("-f"),
+            self.allowed_signers.as_os_str().to_owned(),
+        ]);
+        let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
         let result = resolve_program("ssh-keygen").and_then(|(executable, path)| {
             process_host::run_configured(
                 executable.as_os_str(),
@@ -2088,6 +2139,18 @@ impl Git<'_> {
         }
         .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))
     }
+}
+
+fn ssh_keygen_verify_time(signed_at: &SignedAt) -> Option<OsString> {
+    let timestamp = time::OffsetDateTime::parse(
+        signed_at.as_str(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .ok()?;
+    let format =
+        time::format_description::parse_borrowed::<3>("[year][month][day][hour][minute][second]Z")
+            .ok()?;
+    Some(OsString::from(timestamp.format(&format).ok()?))
 }
 
 /// The object id of the one regular-file entry (mode 100644 or 100755) that

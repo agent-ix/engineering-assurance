@@ -40,7 +40,9 @@ echo "$n" > "$d/count"
 for a in "$@"; do printf '%s\n' "$a"; done > "$d/args_$n"
 pwd > "$d/cwd_$n"
 if [ -d .git ]; then echo present > "$d/git_dir_$n"; else echo absent > "$d/git_dir_$n"; fi
-/usr/bin/tr '\0' '\n' < /proc/$$/environ > "$d/env_$n"
+# /bin/sh adds these interpreter variables on macOS; record the environment
+# supplied to the stand-in without those shell-only additions.
+/usr/bin/env | /usr/bin/grep -Ev '^(PWD|SHLVL|_)=' > "$d/env_$n"
 id=exact
 iss=exact
 for a in "$@"; do
@@ -1068,7 +1070,9 @@ fn tc_289_a_gitsign_key_in_any_repository_configuration_stops_the_run() {
 #[trace("FR-040-AC-18")]
 fn tc_290_gitsign_gets_exactly_four_environment_variables() {
     let fixture = fixture_with_commit();
-    verdict(&fixture, &request(&fixture, "signed", "commit", true));
+    let result = verdict(&fixture, &request(&fixture, "signed", "commit", true));
+    assert_eq!(result["signature_kind"], "gitsign", "{result}");
+    assert_eq!(fixture.calls(), 1, "the gitsign stand-in must run once");
     let mut names: Vec<String> = fixture
         .lines("env", 1)
         .iter()
@@ -1906,7 +1910,7 @@ fn tc_1046_a_git_failure_while_reading_the_registry_is_unverifiable_not_invalid(
 fn tc_1046_a_git_that_times_out_while_reading_the_registry_is_unverifiable() {
     // The real 60 second process bound: no production knob shortens it.
     let fixture = fixture_with_commit();
-    git_misbehaving_when(&fixture, "*ls-tree*", "exec /usr/bin/sleep 120");
+    git_misbehaving_when(&fixture, "*ls-tree*", "exec /bin/sleep 120");
     let result = verdict(&fixture, &request_with_registry(&fixture, REGISTRY));
     assert_eq!(result["status"], "unverifiable", "{result}");
     assert_eq!(result["reason"], "timeout");

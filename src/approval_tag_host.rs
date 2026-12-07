@@ -1039,6 +1039,9 @@ mod tests {
             "'{}' --exact approval_tag_host::tests::restore_failure_propagates_through_approval_tag_and_removes_the_ref --nocapture",
             std::env::current_exe().expect("test binary").display()
         );
+        #[cfg(target_os = "macos")]
+        let args = ["-q", "/dev/null", "/bin/sh", "-c", test.as_str()].map(OsStr::new);
+        #[cfg(not(target_os = "macos"))]
         let args = ["-q", "-e", "-c", test.as_str(), "/dev/null"].map(OsStr::new);
         let restore_fixture = fixture.path().as_os_str();
         let signer_ran = fixture.path().join("signer-ran");
