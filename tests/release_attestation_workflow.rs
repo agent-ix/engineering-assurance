@@ -865,9 +865,7 @@ fn assert_verify_job(workflow: &Value) {
         .expect("release verification script");
     assert!(release_check_run.contains("if [[ \"$status\" != \"released\" ]]"));
     assert!(release_check_run.contains("release_verify_status=$status"));
-    assert!(
-        release_check_run.contains("git -C protected-base show \"HEAD:$ALLOWED_SIGNERS_PATH\"")
-    );
+    assert!(release_check_run.contains("allowed_signers=\"$base_commit:$ALLOWED_SIGNERS_PATH\""));
     let role_source_check = verify_steps
         .iter()
         .position(|step| step["name"] == "Verify exact merged-commit approval roles")
@@ -1258,4 +1256,91 @@ fn every_verify_step_that_reads_through_gh_works_with_an_empty_store_token() {
             "${{ secrets.private_store_read_token || github.token }}"
         );
     }
+}
+
+#[cfg(unix)]
+#[trace("FR-067-AC-3", "FR-067-AC-12")]
+#[test]
+fn release_verify_step_passes_the_committed_source_of_the_protected_base() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let workflow = reusable_workflow();
+    let script = workflow["jobs"]["verify"]["steps"]
+        .as_array()
+        .expect("verify steps")
+        .iter()
+        .find(|step| step["name"] == "Verify the signed release tag against protected policy")
+        .and_then(|step| step["run"].as_str())
+        .expect("release verification script");
+
+    let root = tempfile::tempdir().expect("temporary workflow root");
+    let workspace = root.path().join("workspace");
+    let runner_temp = root.path().join("runner-temp");
+    let tooling = runner_temp.join("ea-tooling");
+    fs::create_dir_all(&tooling).expect("tooling directory");
+    let base = workspace.join("protected-base");
+    let source = workspace.join("source");
+    for repository in [&base, &source] {
+        fs::create_dir_all(repository).expect("repository directory");
+        git_in(repository, &["init", "-q", "-b", "main"]);
+    }
+    fs::write(base.join("allowed_signers"), "protected\n").expect("signers");
+    fs::write(base.join("allowed_signers.verifier-policy.json"), "{}\n").expect("policy");
+    git_in(&base, &["add", "-A"]);
+    git_in(&base, &["commit", "-qm", "protected policy"]);
+    let base_commit = git_in(&base, &["rev-parse", "HEAD"]);
+    let captured = root.path().join("request.json");
+    fs::write(
+        tooling.join("engineering-assurance"),
+        "#!/bin/bash\nprintf '%s' \"$3\" > \"$REQUEST_CAPTURE\"\nprintf '%s\\n' '{\"status\":\"released\"}'\n",
+    )
+    .expect("stand-in");
+    fs::set_permissions(
+        tooling.join("engineering-assurance"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .expect("executable");
+
+    let output = Command::new("bash")
+        .args(["-euo", "pipefail", "-c", script])
+        .current_dir(&workspace)
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("GITHUB_WORKSPACE", &workspace)
+        .env("GITHUB_OUTPUT", root.path().join("output"))
+        .env("INPUT_TAG", "v1.2.3")
+        .env("RECORD_PATH", "records/release.md")
+        .env("ALLOWED_SIGNERS_PATH", "allowed_signers")
+        .env("REQUEST_CAPTURE", &captured)
+        .output()
+        .expect("run the production workflow step");
+    assert!(output.status.success(), "{output:?}");
+    let request: Value =
+        serde_json::from_slice(&fs::read(captured).expect("request")).expect("request JSON");
+    let allowed = format!("{base_commit}:allowed_signers");
+    assert_eq!(request["allowed_signers"], allowed.as_str());
+    // The source checkout can now read the files beside the trust source.
+    assert_eq!(
+        git_in(
+            &source,
+            &["show", &format!("{allowed}.verifier-policy.json")]
+        ),
+        "{}"
+    );
+}
+
+#[cfg(unix)]
+fn git_in(repository: &std::path::Path, arguments: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(repository)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(arguments)
+        .output()
+        .expect("git");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .expect("utf-8")
+        .trim()
+        .to_owned()
 }

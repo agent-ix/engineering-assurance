@@ -2025,3 +2025,50 @@ fn the_release_kind_rule_refuses_a_tag_that_approval_verify_accepts() {
     );
     assert!(result.get("release").is_none(), "{result}");
 }
+
+#[test]
+#[trace("FR-067-AC-12", "FR-097-AC-3")]
+fn a_policy_committed_beside_the_trust_source_decides_the_release_result() {
+    let fixture = fixture();
+    standard(&fixture);
+    let repo = fixture.repo();
+    // The trust commit is a branch of its own, as a protected base is.
+    git(&repo, None, &["checkout", "-q", "--orphan", "trust"]);
+    git(&repo, None, &["rm", "-qrf", "."]);
+    fs::copy(fixture.allowed(), repo.join("allowed_signers")).expect("signers");
+    let pin = |message: &str| {
+        git(&repo, None, &["add", "-A"]);
+        git(&repo, None, &["commit", "-qm", message]);
+        format!("{}:allowed_signers", head(&fixture))
+    };
+    let judged = |source: &str| {
+        let mut body = request(&fixture, "v1");
+        body["allowed_signers"] = json!(source);
+        run_command("release-verify", body.to_string().as_bytes(), None)
+    };
+    let result = |source: &str| -> Value {
+        let output = judged(source);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("result")
+    };
+    let plain = pin("signers only");
+    assert_eq!(result(&plain)["status"], "released");
+    verifier_marker::strict_kind_policy(&repo.join("allowed_signers"), "release");
+    let strict = pin("policy beside the signers");
+    assert_not_released(&result(&strict), &["below_policy"]);
+
+    let policy = repo.join("allowed_signers.verifier-policy.json");
+    fs::rename(&policy, repo.join("elsewhere.json")).expect("move");
+    std::os::unix::fs::symlink("elsewhere.json", &policy).expect("symlink");
+    let linked = pin("symlinked policy");
+    fs::remove_file(&policy).expect("remove");
+    fs::create_dir(&policy).expect("directory");
+    fs::write(policy.join("inner"), "{}").expect("inner");
+    let directory = pin("directory policy");
+    for source in [linked, directory] {
+        let output = judged(&source);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "release_verify_allowed_signers_invalid");
+    }
+}
