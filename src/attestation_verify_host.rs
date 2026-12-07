@@ -25,6 +25,7 @@ use engineering_assurance::{
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
@@ -473,30 +474,24 @@ fn read_signed_statement(
     Ok(ReadStatement { payload, bundle })
 }
 
+#[implements("FR-066-AC-9", "FR-068-AC-1")]
 pub(crate) fn sha256_file(path: &Path) -> Result<String, ()> {
-    let args: [&OsStr; 2] = [OsStr::new("--"), path.as_os_str()];
-    let output = process_host::run(
-        OsStr::new("/usr/bin/sha256sum"),
-        &args,
-        ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes: 1024,
-        },
-    )
-    .map_err(|_| ())?;
-    if !output.status.success() {
-        return Err(());
+    let mut file = File::open(path).map_err(|_| ())?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 65_536].into_boxed_slice();
+    loop {
+        let bytes_read = file.read(&mut buffer).map_err(|_| ())?;
+        if bytes_read == 0 {
+            break;
+        }
+        digest.update(&buffer[..bytes_read]);
     }
-    let text = std::str::from_utf8(&output.stdout).map_err(|_| ())?;
-    let digest = text.split_ascii_whitespace().next().ok_or(())?;
-    if digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    {
-        return Err(());
+    let mut output = String::with_capacity(64);
+    for byte in digest.finalize() {
+        use std::fmt::Write as _;
+        write!(output, "{byte:02x}").map_err(|_| ())?;
     }
-    Ok(digest.to_owned())
+    Ok(output)
 }
 
 pub(crate) fn sha256_canonical_bytes(canonical: &[u8]) -> Result<String, ()> {

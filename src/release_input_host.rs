@@ -57,6 +57,24 @@ struct SubjectsRequest {
     output_path: PathBuf,
 }
 
+/// One artifact file and its computed in-toto SHA-256 digest.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArtifactSubject {
+    /// Release-relative subject name.
+    pub(crate) name: String,
+    /// Structured in-toto digest object.
+    pub(crate) digest: ArtifactSubjectDigest,
+}
+
+/// SHA-256 component of an in-toto subject digest.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArtifactSubjectDigest {
+    /// Lowercase SHA-256 digest.
+    pub(crate) sha256: String,
+}
+
 /// Write the in-toto subject list of every file below the request's directory.
 #[implements("FR-066-AC-9")]
 pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputError> {
@@ -79,7 +97,10 @@ pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputErr
                 .and_then(Path::to_str)
                 .ok_or(ReleaseInputError::Subjects)?;
             let digest = sha256_file(file).map_err(|()| ReleaseInputError::Subjects)?;
-            Ok(json!({"name": name, "digest": {"sha256": digest}}))
+            Ok(ArtifactSubject {
+                name: name.to_owned(),
+                digest: ArtifactSubjectDigest { sha256: digest },
+            })
         })
         .collect::<Result<Vec<_>, ReleaseInputError>>()?;
     let document = serde_json::to_vec(&subjects).map_err(|_| ReleaseInputError::Subjects)?;

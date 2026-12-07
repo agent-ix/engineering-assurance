@@ -144,20 +144,24 @@ fn install_fake_release_role_tool(runner_temp: &Path, bin_dir: &Path, capture: &
     fs::set_permissions(&tool, permissions).expect("make fake EA executable");
 }
 
-#[trace("FR-070-AC-3", "NFR-011-AC-1", "NFR-011-AC-2")]
+#[trace("FR-070-AC-3", "FR-070-AC-19", "NFR-011-AC-1", "NFR-011-AC-2")]
 #[test]
 #[trace("NFR-011-M-2")]
 fn signing_jobs_run_no_agent_or_repository_code() {
     let reusable = reusable_workflow();
-    let signing_jobs = [(&reusable["jobs"]["attest"], "reusable workflow")];
+    let signing_jobs = [
+        (&reusable["jobs"]["attest"], "attest job"),
+        (&reusable["jobs"]["package"], "package job"),
+    ];
 
     for (job, name) in signing_jobs {
         let permissions = &job["permissions"];
         assert_eq!(permissions["id-token"], "write", "{name} OIDC permission");
-        assert_eq!(
-            permissions["attestations"], "write",
-            "{name} signing permission"
-        );
+        if name == "attest job" {
+            assert_eq!(permissions["attestations"], "write", "{name} permission");
+        } else {
+            assert_eq!(permissions["attestations"], Value::Null);
+        }
         if let Some(reference) = job["uses"].as_str() {
             assert!(
                 reference.starts_with("agent-ix/engineering-assurance/.github/workflows/"),
@@ -275,6 +279,7 @@ fn signing_jobs_use_the_github_workflow_identity() {
     "FR-070-AC-6",
     "FR-070-AC-11",
     "FR-070-AC-12",
+    "FR-070-AC-19",
     "FR-067-AC-1",
     "FR-067-AC-7",
     "FR-067-AC-9"
@@ -295,10 +300,11 @@ fn reusable_release_workflow_checks_tag_and_fails_closed_before_signing_without_
         .keys()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    assert_eq!(job_names, ["attest", "verify"]);
+    assert_eq!(job_names, ["attest", "package", "verify"]);
     assert_workflow_inputs_and_permissions(&workflow);
     assert_verify_job(&workflow);
     assert_attest_job(&workflow);
+    assert_package_job(&workflow);
 }
 
 /// Role result, private store token, exit status and error of the role step.
@@ -686,13 +692,16 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
 }
 
 #[cfg(unix)]
-#[trace("FR-069-AC-4")]
+#[trace("FR-069-AC-4", "FR-070-AC-19")]
 #[test]
 fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
     use std::os::unix::fs::PermissionsExt;
 
     let workflow = reusable_workflow();
-    assert_eq!(workflow["jobs"]["attest"]["needs"], "verify");
+    assert_eq!(
+        workflow["jobs"]["attest"]["needs"],
+        serde_json::json!(["verify", "package"])
+    );
     let verify_steps = workflow["jobs"]["verify"]["steps"]
         .as_array()
         .expect("verify steps");
@@ -803,8 +812,24 @@ fn assert_workflow_inputs_and_permissions(workflow: &Value) {
             "record_path": {"required": true, "type": "string"},
             "allowed_signers_path": {"required": true, "type": "string"},
             "artifact_name": {"required": false, "type": "string", "default": "release-artifacts"},
-            "evidence_artifact": {"required": false, "type": "string", "default": "release-evidence"}
+            "evidence_artifact": {"required": false, "type": "string", "default": "release-evidence"},
+            "assurance_package_artifact": {
+                "description": "Optional immutable package handoff artifact from the release producer.",
+                "required": false,
+                "type": "string",
+                "default": ""
+            },
+            "assurance_package_policy_path": {
+                "description": "Protected-base path containing the expected assurance-package verify request.",
+                "required": false,
+                "type": "string",
+                "default": ""
+            }
         })
+    );
+    assert_eq!(
+        workflow["on"]["workflow_call"]["outputs"]["assurance_package_artifact"]["value"],
+        "${{ jobs.package.outputs.assurance_package_artifact }}"
     );
 
     let verify = &workflow["jobs"]["verify"];
@@ -906,7 +931,7 @@ fn assert_verify_job(workflow: &Value) {
 
 fn assert_attest_job(workflow: &Value) {
     let attest = &workflow["jobs"]["attest"];
-    assert_eq!(attest["needs"], "verify");
+    assert_eq!(attest["needs"], serde_json::json!(["verify", "package"]));
     assert_eq!(
         attest["permissions"],
         serde_json::json!({
@@ -943,6 +968,318 @@ fn assert_attest_job(workflow: &Value) {
         attest_steps[1]["with"]["name"],
         "${{ needs.verify.outputs.attestation_inputs_artifact }}"
     );
+}
+
+fn assert_package_job(workflow: &Value) {
+    let package = &workflow["jobs"]["package"];
+    assert_eq!(package["needs"], "verify");
+    assert_eq!(
+        package["permissions"],
+        serde_json::json!({"contents": "read", "id-token": "write"})
+    );
+    assert_eq!(
+        package["outputs"]["assurance_package_artifact"],
+        "${{ steps.seal-package.outputs.name }}"
+    );
+    let steps = package["steps"].as_array().expect("package steps");
+    assert!(steps.iter().all(|step| {
+        step["uses"]
+            .as_str()
+            .is_none_or(|reference| !reference.starts_with("actions/checkout@"))
+    }));
+    let tooling_download = steps
+        .iter()
+        .find(|step| {
+            step["name"] == "Download trusted Engineering Assurance tooling for package sealing"
+        })
+        .expect("package tooling download exists");
+    let tooling_script = tooling_download["run"].as_str().expect("download script");
+    assert!(tooling_script.contains("gh release download"));
+    assert!(!tooling_script.contains("if [[") && !tooling_script.contains("jq "));
+    let seal = steps
+        .iter()
+        .find(|step| step["name"] == "Seal and verify release assurance package")
+        .expect("package sealer exists");
+    let script = seal["run"].as_str().expect("package sealer script");
+    assert!(script.contains("assurance-package release-seal"));
+    assert!(script.contains("--expected-policy-sha256"));
+    assert!(script.contains("--server-url \"$GITHUB_SERVER_URL\""));
+    for returned_asset in [
+        "release-assurance-package.tar.gz",
+        "manifest.json",
+        "package-manifest.sigstore.json",
+        "verification-receipt.json",
+        "release-context.json",
+        "package_id",
+        "manifest_sha256",
+        "archive_sha256",
+    ] {
+        assert!(
+            include_str!("../src/assurance_package_host.rs").contains(returned_asset),
+            "the caller receives {returned_asset}"
+        );
+    }
+    for forbidden_operation in [
+        "actions/checkout@",
+        "gh release create",
+        "gh release upload",
+        "gh release edit",
+        "git push",
+    ] {
+        assert!(
+            !script.contains(forbidden_operation),
+            "the package job does not run {forbidden_operation}"
+        );
+    }
+    assert!(
+        !script.contains("${{"),
+        "run values use env for expressions"
+    );
+    assert!(
+        seal["if"]
+            .as_str()
+            .is_some_and(|condition| { condition == "inputs.assurance_package_artifact != ''" })
+    );
+    let output_upload = steps
+        .iter()
+        .find(|step| step["name"] == "Upload sealed release assurance package for the caller")
+        .expect("package result upload exists");
+    assert_eq!(
+        output_upload["with"]["name"],
+        "${{ steps.seal-package.outputs.name }}"
+    );
+    assert!(
+        output_upload["if"]
+            .as_str()
+            .is_some_and(|condition| { condition == "inputs.assurance_package_artifact != ''" })
+    );
+    assert_eq!(output_upload["with"]["if-no-files-found"], "error");
+    assert_eq!(package["permissions"]["contents"], "read");
+
+    let verify_steps = workflow["jobs"]["verify"]["steps"]
+        .as_array()
+        .expect("verify steps");
+    let preflight = verify_steps
+        .iter()
+        .find(|step| step["name"] == "Validate optional assurance package handoff")
+        .expect("package handoff preflight exists");
+    let preflight_script = preflight["run"].as_str().expect("preflight script");
+    assert!(preflight_script.contains("assurance-package release-preflight"));
+    assert!(preflight_script.contains("--protected-base"));
+    assert!(!preflight_script.contains("if [[") && !preflight_script.contains("jq "));
+    assert!(include_str!("../src/assurance_package_host.rs").contains("software_archive"));
+    assert_eq!(
+        workflow["jobs"]["verify"]["outputs"]["assurance_package_policy_sha256"],
+        "${{ steps.package-preflight.outputs.policy_sha256 }}"
+    );
+    assert!(
+        !preflight_script.contains("${{"),
+        "run values use env for expressions"
+    );
+}
+
+#[trace("FR-070-AC-19")]
+#[test]
+fn package_preflight_cli_preserves_no_input_and_fails_closed_for_missing_or_wrong_policy() {
+    use sha2::{Digest, Sha256};
+    use std::process::Command;
+
+    let workspace = tempfile::tempdir().expect("temporary workflow workspace");
+    let handoff = workspace.path().join("handoff");
+    let protected = workspace.path().join("protected");
+    let output = workspace.path().join("attestation-inputs");
+    let github_output = workspace.path().join("github-output");
+    fs::create_dir_all(&protected).expect("protected base");
+    let run = |artifact: &str, policy: &str, tooling_tag: &str| {
+        Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args([
+                "assurance-package",
+                "release-preflight",
+                "--handoff-dir",
+                handoff.to_str().unwrap(),
+                "--protected-base",
+                protected.to_str().unwrap(),
+                "--output",
+                output.to_str().unwrap(),
+                "--artifact-name",
+                artifact,
+                "--policy-path",
+                policy,
+                "--tooling-tag",
+                tooling_tag,
+            ])
+            .env("GITHUB_OUTPUT", &github_output)
+            .output()
+            .expect("preflight CLI starts")
+    };
+    assert!(
+        run("", "", "v1.2.3").status.success(),
+        "no-input mode remains supported"
+    );
+    assert!(!output.exists(), "no-input mode has no protected outputs");
+    assert!(
+        !run("handoff", "", "v1.2.3").status.success(),
+        "missing policy fails closed"
+    );
+    assert!(
+        !run("handoff", "policy.json", "v1.2.3").status.success(),
+        "missing handoff fails closed"
+    );
+    assert!(
+        !run("handoff", "../policy.json", "v1.2.3").status.success(),
+        "unsafe policy path fails closed"
+    );
+
+    let prepare_result = write_preflight_fixture(&handoff, &protected);
+    let mut mismatched_digest = prepare_result.clone();
+    mismatched_digest["evidenceSetSha256"] = serde_json::json!("c".repeat(64));
+    fs::write(
+        handoff.join("prepare-result.json"),
+        serde_json::to_vec(&mismatched_digest).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !run("handoff", "policy.json", "v1.2.3").status.success(),
+        "inconsistent prepare result digest fails closed"
+    );
+    assert!(
+        !output.join("assurance-package-verify-policy.json").exists(),
+        "inconsistent prepare result is not forwarded"
+    );
+    fs::write(
+        handoff.join("prepare-result.json"),
+        serde_json::to_vec(&prepare_result).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !run("handoff", "policy.json", "v1.2.4").status.success(),
+        "wrong protected signer tag fails closed"
+    );
+    assert!(
+        !output.join("assurance-package-verify-policy.json").exists(),
+        "rejected policy is not forwarded"
+    );
+    assert!(run("handoff", "policy.json", "v1.2.3").status.success());
+    assert_eq!(
+        fs::read(output.join("assurance-package-verify-policy.json")).unwrap(),
+        fs::read(protected.join("policy.json")).unwrap()
+    );
+    assert_eq!(
+        fs::read(output.join("assurance-package-trusted-root.json")).unwrap(),
+        b"{}"
+    );
+    let digest_output = fs::read_to_string(github_output).unwrap();
+    let expected_policy_sha256 = format!(
+        "{:x}",
+        Sha256::digest(fs::read(protected.join("policy.json")).unwrap())
+    );
+    assert_eq!(
+        digest_output.trim(),
+        format!("policy_sha256={expected_policy_sha256}")
+    );
+}
+
+fn write_preflight_fixture(handoff: &Path, protected: &Path) -> Value {
+    fs::create_dir_all(handoff.join("package")).expect("package directory");
+    fs::write(handoff.join("package/archive.tar.gz"), b"archive").expect("archive fixture");
+    fs::write(protected.join("trust-root.json"), b"{}").expect("protected trust root");
+    let policy = serde_json::json!({
+        "protocol": "engineering-assurance.assurance-package-request/v1",
+        "operation": "verify",
+        "package_root": "/protected/package",
+        "verify": {
+            "expected_package_id": "",
+            "expected_manifest_sha256": "",
+            "expected_evidence_set_sha256": "",
+            "evidence_set_path": "evidence-set.json",
+            "trusted_root_path": "trust-root.json",
+            "signer": {
+                "repository": "agent-ix/engineering-assurance",
+                "workflow_path": ".github/workflows/release-attestation.yml",
+                "references": ["refs/tags/v1.2.3"],
+                "issuer": "https://token.actions.githubusercontent.com",
+                "transparency": "timestamp_only"
+            },
+            "expected_subjects": [{
+                "subjectId": "release", "name": "release", "version": "1",
+                "sourceRevision": null, "artifactName": "archive.tar.gz", "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }],
+            "signed_statements": [{
+                "id": "build", "payloadPath": "evidence/build.json", "bundlePath": "evidence/build.sigstore.json",
+                "subjectKind": "commit", "expectedSubject": "deadbeef",
+                "signer": {
+                    "repository": "example/repo", "workflow_path": ".github/workflows/build.yml",
+                    "references": ["refs/tags/v1.2.3"], "issuer": "https://token.actions.githubusercontent.com",
+                    "transparency": "timestamp_only"
+                }
+            }],
+            "required_statement_ids": ["build"]
+        }
+    });
+    fs::write(
+        protected.join("policy.json"),
+        serde_json::to_vec(&policy).unwrap(),
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "protocol": "engineering-assurance.package-manifest/v1", "version": 1,
+        "packageId": "pkg-1", "evidenceSetDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "members": [{"path": "archive.tar.gz", "kind": "software_archive", "byteLength": 7,
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
+        "manifestPath": "manifest.json", "detachedSignaturePath": "attestations/package-manifest.sigstore.json",
+        "attempt": {"protocol": "engineering-assurance.verification-attempt/v1", "version": 1,
+            "attemptId": "attempt-1", "packageId": "pkg-1", "kind": "initial", "predecessor": null,
+            "reason": null, "actor": "producer", "occurredAt": "2026-12-06T00:00:00Z", "predecessorReceipt": null}
+    });
+    let prepare_result = serde_json::json!({
+        "protocol": "engineering-assurance.assurance-package-result/v1", "packageId": "pkg-1",
+        "evidenceSetSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "manifest": manifest
+    });
+    fs::write(
+        handoff.join("prepare-result.json"),
+        serde_json::to_vec(&prepare_result).unwrap(),
+    )
+    .unwrap();
+    prepare_result
+}
+
+#[trace("FR-070-AC-19")]
+#[test]
+fn package_signing_workflow_invokes_rust_and_uploads_only_the_returned_assets() {
+    let workflow = reusable_workflow();
+    let package = &workflow["jobs"]["package"];
+    let steps = package["steps"].as_array().expect("package steps");
+    let seal = steps
+        .iter()
+        .find(|step| step["name"] == "Seal and verify release assurance package")
+        .expect("package sealer exists");
+    let script = seal["run"].as_str().expect("package invocation");
+    assert!(script.contains("assurance-package release-seal"));
+    assert!(script.contains("--expected-policy-sha256"));
+    assert!(
+        !script.contains("jq ") && !script.contains("tar -"),
+        "workflow shell contains invocation only"
+    );
+    let upload = steps
+        .iter()
+        .find(|step| step["name"] == "Upload sealed release assurance package for the caller")
+        .expect("artifact upload step");
+    assert_eq!(
+        upload["with"]["path"],
+        "${{ runner.temp }}/sealed-assurance-package-output/"
+    );
+    for asset in [
+        "release-assurance-package.tar.gz",
+        "manifest.json",
+        "package-manifest.sigstore.json",
+        "verification-receipt.json",
+        "release-context.json",
+    ] {
+        assert!(
+            include_str!("../src/assurance_package_host.rs").contains(asset),
+            "Rust assembles {asset}"
+        );
+    }
 }
 
 #[trace("FR-070-AC-13")]

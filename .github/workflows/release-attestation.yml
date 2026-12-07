@@ -27,6 +27,20 @@ on:
         required: false
         type: string
         default: release-evidence
+      assurance_package_artifact:
+        description: Optional immutable package handoff artifact from the release producer.
+        required: false
+        type: string
+        default: ""
+      assurance_package_policy_path:
+        description: Protected-base path containing the expected assurance-package verify request.
+        required: false
+        type: string
+        default: ""
+    outputs:
+      assurance_package_artifact:
+        description: Artifact name containing the sealed assurance package and verification receipt.
+        value: ${{ jobs.package.outputs.assurance_package_artifact }}
     secrets:
       private_store_read_token:
         required: false
@@ -44,6 +58,7 @@ jobs:
       release_commit: ${{ steps.roles.outputs.commit }}
       release_status: ${{ steps.release-verify.outputs.status }}
       role_status: ${{ steps.roles.outputs.status }}
+      assurance_package_policy_sha256: ${{ steps.package-preflight.outputs.policy_sha256 }}
     steps:
       - name: Generate an unpredictable handoff artifact name
         id: attestation-artifact-name
@@ -87,6 +102,45 @@ jobs:
           name: ${{ inputs.artifact_name }}
           path: release-artifacts
 
+      - name: Download optional assurance package handoff
+        if: inputs.assurance_package_artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.assurance_package_artifact }}
+          path: assurance-package-handoff
+
+      - name: Download trusted Engineering Assurance tooling
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ea-tooling"
+          gh release download "$EA_TOOLING_TAG" \
+            --repo agent-ix/engineering-assurance \
+            --pattern engineering-assurance \
+            --dir "$RUNNER_TEMP/ea-tooling"
+          chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+
+      - name: Validate optional assurance package handoff
+        id: package-preflight
+        shell: bash
+        env:
+          EA_TOOLING: ${{ runner.temp }}/ea-tooling/engineering-assurance
+          PACKAGE_ARTIFACT: ${{ inputs.assurance_package_artifact }}
+          PACKAGE_POLICY_PATH: ${{ inputs.assurance_package_policy_path }}
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+        run: |
+          set -euo pipefail
+          "$EA_TOOLING" assurance-package release-preflight \
+            --handoff-dir "$GITHUB_WORKSPACE/assurance-package-handoff" \
+            --protected-base "$GITHUB_WORKSPACE/protected-base" \
+            --output "$GITHUB_WORKSPACE/attestation-inputs" \
+            --artifact-name "$PACKAGE_ARTIFACT" \
+            --policy-path "$PACKAGE_POLICY_PATH" \
+            --tooling-tag "$EA_TOOLING_TAG"
+
       - name: Download retained evidence when present
         id: retained-evidence
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -112,23 +166,7 @@ jobs:
             exit 1
           fi
 
-      - name: Download trusted Engineering Assurance tooling
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$EA_TOOLING_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::ea_tooling_tag_invalid"
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/ea-tooling"
-          gh release download "$EA_TOOLING_TAG" \
-            --repo agent-ix/engineering-assurance \
-            --pattern engineering-assurance \
-            --dir "$RUNNER_TEMP/ea-tooling"
-          chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+
 
       - name: Verify the signed release tag against protected policy
         id: release-verify
@@ -191,6 +229,7 @@ jobs:
           RELEASE_ARTIFACTS_DIR: release-artifacts
           EVIDENCE_DIR: release-evidence
           TEST_RESULT_OUTPUT: ${{ runner.temp }}/test-result.json
+          PACKAGE_ARTIFACT: ${{ inputs.assurance_package_artifact }}
         run: |
           set -euo pipefail
           subject_path="$RUNNER_TEMP/release-artifact-subject.json"
@@ -203,6 +242,8 @@ jobs:
             echo "::error::release_artifact_subject_invalid"
             exit 1
           fi
+          mkdir -p attestation-inputs
+          cp -- "$subject_path" attestation-inputs/release-artifact-subjects.json
 
           error_path="$RUNNER_TEMP/quoin-test-result.stderr"
           release_commit="$(git -C source rev-parse --verify "refs/tags/${INPUT_TAG}^{commit}")"
@@ -258,6 +299,9 @@ jobs:
 
           mkdir -p attestation-inputs
           jq -c .predicate "$TEST_RESULT_OUTPUT" > attestation-inputs/test-result.json
+          if [[ -n "${PACKAGE_ARTIFACT:-}" ]]; then
+            cp -R -- assurance-package-handoff attestation-inputs/assurance-package-handoff
+          fi
 
       - name: Install Syft
         shell: bash
@@ -375,7 +419,9 @@ jobs:
           if-no-files-found: error
 
   attest:
-    needs: verify
+    needs:
+      - verify
+      - package
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -425,10 +471,6 @@ jobs:
           EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
         run: |
           set -euo pipefail
-          if [[ ! "$EA_TOOLING_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::ea_tooling_tag_invalid"
-            exit 1
-          fi
           mkdir -p "$RUNNER_TEMP/ea-tooling"
           gh release download "$EA_TOOLING_TAG" \
             --repo agent-ix/engineering-assurance \
@@ -482,3 +524,73 @@ jobs:
           fi
           jq -n --slurpfile bundle "$summary_bundle" '{bundle:$bundle[0]}' \
             | gh api --method POST "repos/$GITHUB_REPOSITORY/attestations" --input -
+
+  package:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      assurance_package_artifact: ${{ steps.seal-package.outputs.name }}
+    steps:
+      - name: Download verified attestation inputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.verify.outputs.attestation_inputs_artifact }}
+          path: attestation-inputs
+
+      - name: Download trusted Engineering Assurance tooling for package sealing
+        if: inputs.assurance_package_artifact != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ea-tooling"
+          gh release download "$EA_TOOLING_TAG" \
+            --repo agent-ix/engineering-assurance \
+            --pattern engineering-assurance \
+            --dir "$RUNNER_TEMP/ea-tooling"
+          chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+
+      - name: Seal and verify release assurance package
+        id: seal-package
+        if: inputs.assurance_package_artifact != ''
+        shell: bash
+        env:
+          EA_TOOLING: ${{ runner.temp }}/ea-tooling/engineering-assurance
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_COMMIT: ${{ needs.verify.outputs.release_commit }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          EXPECTED_POLICY_SHA256: ${{ needs.verify.outputs.assurance_package_policy_sha256 }}
+        run: |
+          set -euo pipefail
+          handoff="$GITHUB_WORKSPACE/attestation-inputs/assurance-package-handoff"
+          "$EA_TOOLING" assurance-package release-seal \
+            --package-root "$handoff/package" \
+            --prepare-result "$handoff/prepare-result.json" \
+            --policy "$GITHUB_WORKSPACE/attestation-inputs/assurance-package-verify-policy.json" \
+            --trusted-root "$GITHUB_WORKSPACE/attestation-inputs/assurance-package-trusted-root.json" \
+            --release-subjects "$GITHUB_WORKSPACE/attestation-inputs/release-artifact-subjects.json" \
+            --output "$RUNNER_TEMP/sealed-assurance-package-output" \
+            --repository "$RELEASE_REPOSITORY" \
+            --server-url "$GITHUB_SERVER_URL" \
+            --tag "$INPUT_TAG" \
+            --tooling-tag "$EA_TOOLING_TAG" \
+            --commit "$RELEASE_COMMIT" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --expected-policy-sha256 "$EXPECTED_POLICY_SHA256"
+
+      - name: Upload sealed release assurance package for the caller
+        if: inputs.assurance_package_artifact != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.seal-package.outputs.name }}
+          path: ${{ runner.temp }}/sealed-assurance-package-output/
+          if-no-files-found: error

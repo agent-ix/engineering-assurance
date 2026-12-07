@@ -53,7 +53,7 @@ mod workflow_host;
 use std::{
     fmt::Write as _,
     fs,
-    io::{self, Read},
+    io::{self, Read, Write as _},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -273,6 +273,7 @@ fn assurance_package_operation(operation: &'static str) -> Command {
         .arg(required_path_arg("request"))
 }
 
+#[implements("FR-070-AC-19")]
 fn assurance_package_command() -> Command {
     Command::new(ASSURANCE_PACKAGE_CAPABILITY)
         .about("Prepare, seal, or independently verify a frozen assurance package")
@@ -280,6 +281,46 @@ fn assurance_package_command() -> Command {
         .subcommand(assurance_package_operation("prepare"))
         .subcommand(assurance_package_operation("seal"))
         .subcommand(assurance_package_operation("verify"))
+        .subcommand(
+            Command::new("release-seal")
+                .about("Seal, verify, and assemble the protected release package handoff")
+                .arg(required_path_arg("package-root"))
+                .arg(required_path_arg("prepare-result"))
+                .arg(required_path_arg("policy"))
+                .arg(required_path_arg("trusted-root"))
+                .arg(required_path_arg("release-subjects"))
+                .arg(required_path_arg("output"))
+                .arg(Arg::new("repository").long("repository").required(true))
+                .arg(Arg::new("server-url").long("server-url").required(true))
+                .arg(Arg::new("tag").long("tag").required(true))
+                .arg(Arg::new("tooling-tag").long("tooling-tag").required(true))
+                .arg(Arg::new("commit").long("commit").required(true))
+                .arg(Arg::new("run-id").long("run-id").required(true))
+                .arg(Arg::new("run-attempt").long("run-attempt").required(true))
+                .arg(
+                    Arg::new("expected-policy-sha256")
+                        .long("expected-policy-sha256")
+                        .required(true),
+                ),
+        )
+        .subcommand(
+            Command::new("release-preflight")
+                .about("Validate an optional release package handoff against protected policy")
+                .arg(required_path_arg("handoff-dir"))
+                .arg(required_path_arg("protected-base"))
+                .arg(required_path_arg("output"))
+                .arg(
+                    Arg::new("artifact-name")
+                        .long("artifact-name")
+                        .default_value(""),
+                )
+                .arg(
+                    Arg::new("policy-path")
+                        .long("policy-path")
+                        .default_value(""),
+                )
+                .arg(Arg::new("tooling-tag").long("tooling-tag").required(true)),
+        )
 }
 
 fn proof_checkpoint_verify_command() -> Command {
@@ -1310,7 +1351,7 @@ fn run_signature_verify(arguments: &ArgMatches) -> ExitCode {
     )
 }
 
-#[implements("FR-099-AC-1")]
+#[implements("FR-099-AC-1", "FR-070-AC-19")]
 fn run_assurance_package(arguments: &ArgMatches) -> ExitCode {
     let Some((operation, selected)) = arguments.subcommand() else {
         return emit_error(
@@ -1319,6 +1360,131 @@ fn run_assurance_package(arguments: &ArgMatches) -> ExitCode {
             "assurance-package requires prepare, seal, or verify",
         );
     };
+    if operation == "release-preflight" {
+        let (
+            Some(handoff),
+            Some(protected_base),
+            Some(output),
+            Some(artifact_name),
+            Some(policy_path),
+            Some(tooling_tag),
+        ) = (
+            selected.get_one::<PathBuf>("handoff-dir"),
+            selected.get_one::<PathBuf>("protected-base"),
+            selected.get_one::<PathBuf>("output"),
+            selected.get_one::<String>("artifact-name"),
+            selected.get_one::<String>("policy-path"),
+            selected.get_one::<String>("tooling-tag"),
+        )
+        else {
+            return emit_error(
+                ASSURANCE_PACKAGE_CAPABILITY,
+                "assurance_package_request_unreadable",
+                "release package preflight inputs are incomplete",
+            );
+        };
+        return match assurance_package_host::preflight_release_handoff(
+            artifact_name,
+            handoff,
+            protected_base,
+            policy_path,
+            tooling_tag,
+            output,
+        ) {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(error) => emit_error(
+                ASSURANCE_PACKAGE_CAPABILITY,
+                error.code(),
+                &error.to_string(),
+            ),
+        };
+    }
+    if operation == "release-seal" {
+        let path = |name: &str| selected.get_one::<PathBuf>(name);
+        let string = |name: &str| selected.get_one::<String>(name);
+        let (
+            Some(package_root),
+            Some(prepare_result),
+            Some(policy),
+            Some(trusted_root),
+            Some(release_subjects),
+            Some(output),
+            Some(repository),
+            Some(server_url),
+            Some(tag),
+            Some(tooling_tag),
+            Some(commit),
+            Some(run_id),
+            Some(run_attempt),
+            Some(expected_policy_sha256),
+        ) = (
+            path("package-root"),
+            path("prepare-result"),
+            path("policy"),
+            path("trusted-root"),
+            path("release-subjects"),
+            path("output"),
+            string("repository"),
+            string("server-url"),
+            string("tag"),
+            string("tooling-tag"),
+            string("commit"),
+            string("run-id"),
+            string("run-attempt"),
+            string("expected-policy-sha256"),
+        )
+        else {
+            return emit_error(
+                ASSURANCE_PACKAGE_CAPABILITY,
+                "assurance_package_request_unreadable",
+                "release package inputs are incomplete",
+            );
+        };
+        return match assurance_package_host::seal_release_handoff(
+            &assurance_package_host::ReleaseHandoffRequest {
+                package_root,
+                prepare_result_path: prepare_result,
+                policy_path: policy,
+                trusted_root_path: trusted_root,
+                release_subjects_path: release_subjects,
+                release_repository: repository,
+                github_server_url: server_url,
+                release_tag: tag,
+                tooling_tag,
+                release_commit: commit,
+                run_id,
+                run_attempt,
+                expected_policy_sha256,
+                output_dir: output,
+            },
+        ) {
+            Ok(name) => {
+                if let Some(output_path) = std::env::var_os("GITHUB_OUTPUT") {
+                    match std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(output_path)
+                        .and_then(|mut file| writeln!(file, "name={name}"))
+                    {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(_) => emit_error(
+                            ASSURANCE_PACKAGE_CAPABILITY,
+                            "assurance_package_result_encoding_failed",
+                            "release package output could not be recorded",
+                        ),
+                    }
+                } else {
+                    println!("{{\"name\":\"{name}\"}}");
+                    ExitCode::SUCCESS
+                }
+            }
+            Err(error) => emit_error(
+                ASSURANCE_PACKAGE_CAPABILITY,
+                error.code(),
+                &error.to_string(),
+            ),
+        };
+    }
     let Some(request_path) = selected.get_one::<PathBuf>("request") else {
         return emit_error(
             ASSURANCE_PACKAGE_CAPABILITY,

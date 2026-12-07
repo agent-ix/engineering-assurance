@@ -532,7 +532,9 @@ fn tc_006_custody_plan_requires_explicit_inventory_and_responsibilities() {
         version: 1,
         record_owner: "release-assurance-team".to_owned(),
         retention_policy_reference: None,
+        access_policy_reference: None,
         archive_destination: "https://archive.example.invalid/releases".to_owned(),
+        access_responsibility: "release-access-owners".to_owned(),
         retrieval_responsibility: "release-operations".to_owned(),
         recovery_responsibility: "archive-recovery".to_owned(),
         publication_inventory: vec![PublicationInventoryEntry {
@@ -560,6 +562,8 @@ fn tc_006_custody_plan_requires_explicit_inventory_and_responsibilities() {
         ..decoded.clone()
     };
     assert!(validate_package_custody_plan(&no_publication).is_ok());
+
+    assert_access_responsibility_contract(&decoded);
 
     let duplicate = PackageCustodyPlan {
         publication_inventory: vec![
@@ -619,6 +623,31 @@ fn tc_006_custody_plan_requires_explicit_inventory_and_responsibilities() {
             .code,
         ContractErrorCode::VersionUnsupported
     );
+}
+
+fn assert_access_responsibility_contract(plan: &PackageCustodyPlan) {
+    let absent_access_policy = PackageCustodyPlan {
+        access_policy_reference: None,
+        ..plan.clone()
+    };
+    assert!(validate_package_custody_plan(&absent_access_policy).is_ok());
+    for invalid in [
+        PackageCustodyPlan {
+            access_responsibility: "  ".to_owned(),
+            ..plan.clone()
+        },
+        PackageCustodyPlan {
+            access_policy_reference: Some("  ".to_owned()),
+            ..plan.clone()
+        },
+    ] {
+        assert_eq!(
+            validate_package_custody_plan(&invalid)
+                .expect_err("empty access responsibility or reference is refused")
+                .code,
+            ContractErrorCode::FieldEmpty
+        );
+    }
 }
 
 #[test]
