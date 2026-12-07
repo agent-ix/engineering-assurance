@@ -5,6 +5,7 @@
 
 use engineering_assurance::identifiers::{GITHUB_ORIGIN, github_url};
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     io::{Seek, SeekFrom, Write},
@@ -878,6 +879,40 @@ struct MissingHistoryContext {
     in_progress: BTreeSet<String>,
 }
 
+/// The receipt state of each commit. The verification setup, and with it any
+/// trusted root, is loaded at the first commit that has a note and kept.
+#[implements("FR-101-AC-9")]
+fn receipt_history(
+    request: &MissingRequest,
+    commits: Vec<String>,
+    pushed_at: &BTreeMap<String, u64>,
+    in_progress: &BTreeSet<String>,
+    load: &SetupLoader<'_>,
+) -> Result<Vec<ReceiptHistoryEntry>, ReceiptHostError> {
+    let setup = OnceCell::new();
+    let mut history = Vec::with_capacity(commits.len());
+    for commit in commits {
+        let state = receipt_state_for_commit(request, &commit, || setup.get_or_init(load));
+        let (state, receipt_run_in_progress) = match state {
+            Ok(state) => (state, in_progress.contains(&commit)),
+            Err(SetupFailure::TrustRoot(error)) => {
+                return Err(ReceiptHostError::TrustRoot(error));
+            }
+            Err(SetupFailure::Inputs(_)) => (
+                engineering_assurance::receipt::ReceiptCheckState::StatusUnknown,
+                false,
+            ),
+        };
+        history.push(ReceiptHistoryEntry {
+            pushed_at_unix: pushed_at.get(&commit).copied(),
+            commit,
+            receipt_run_in_progress,
+            state,
+        });
+    }
+    Ok(history)
+}
+
 fn missing_receipt_findings(
     request: &MissingRequest,
 ) -> Result<
@@ -909,30 +944,11 @@ fn missing_receipt_findings(
         approval_signer_workflow_path: request.approval_signer_workflow_path.clone(),
         approval_signer_ref: request.approval_signer_ref.clone(),
     };
-    let verification_setup = match load_verification_setup(&verify_template) {
-        Ok(setup) => Some(setup),
-        Err(SetupFailure::TrustRoot(error)) => return Err(ReceiptHostError::TrustRoot(error)),
-        Err(SetupFailure::Inputs(_)) => None,
-    };
     let now_unix = u64::try_from(time::OffsetDateTime::now_utc().unix_timestamp())
         .map_err(|_| ReceiptHostError::MissingRequest)?;
-    let mut history = Vec::with_capacity(history_commits.len());
-    for commit in history_commits {
-        let state = receipt_state_for_commit(request, &commit, verification_setup.as_ref());
-        let (state, receipt_run_in_progress) = match state {
-            Ok(state) => (state, in_progress.contains(&commit)),
-            Err(_) => (
-                engineering_assurance::receipt::ReceiptCheckState::StatusUnknown,
-                false,
-            ),
-        };
-        history.push(ReceiptHistoryEntry {
-            pushed_at_unix: pushed_at.get(&commit).copied(),
-            commit,
-            receipt_run_in_progress,
-            state,
-        });
-    }
+    let history = receipt_history(request, history_commits, &pushed_at, &in_progress, &|| {
+        load_verification_setup(&verify_template)
+    })?;
     let findings =
         find_missing_receipts(&history, &policy.adopted_at, policy.grace_minutes, now_unix)
             .map_err(|error| match error {
@@ -1047,11 +1063,11 @@ fn load_missing_history_context(
     })
 }
 
-fn receipt_state_for_commit(
+fn receipt_state_for_commit<'a>(
     request: &MissingRequest,
     commit: &str,
-    setup: Option<&VerificationSetup>,
-) -> Result<engineering_assurance::receipt::ReceiptCheckState, UnverifiableReason> {
+    setup: impl FnOnce() -> &'a Result<VerificationSetup, SetupFailure>,
+) -> Result<engineering_assurance::receipt::ReceiptCheckState, SetupFailure> {
     use engineering_assurance::receipt::ReceiptCheckState;
     let note = match git_output(
         &request.repository,
@@ -1059,13 +1075,17 @@ fn receipt_state_for_commit(
     ) {
         Ok(note) => note,
         Err(GitError::NotFound) => return Ok(ReceiptCheckState::NoNote),
-        Err(GitError::Failed) => return Err(UnverifiableReason::NoteUnreadable),
+        Err(GitError::Failed) => return Err(UnverifiableReason::NoteUnreadable.into()),
     };
     if ReceiptBundleSet::parse_note_groups(&note).is_err() {
-        return Err(UnverifiableReason::NoteUnreadable);
+        return Err(UnverifiableReason::NoteUnreadable.into());
     }
-    let Some(setup) = setup else {
-        return Ok(ReceiptCheckState::StatusUnknown);
+    let setup = match setup() {
+        Ok(setup) => setup,
+        Err(SetupFailure::TrustRoot(error)) => {
+            return Err(SetupFailure::TrustRoot(error.clone()));
+        }
+        Err(SetupFailure::Inputs(_)) => return Ok(ReceiptCheckState::StatusUnknown),
     };
     let verify = VerifyRequest {
         protocol: VERIFY_REQUEST_PROTOCOL.to_owned(),
@@ -1331,6 +1351,9 @@ struct ProtectedVerificationInputs {
     sink_config: SinkConfig,
 }
 
+/// Loads the verification setup of one repository; tests supply their own.
+type SetupLoader<'a> = dyn Fn() -> Result<VerificationSetup, SetupFailure> + 'a;
+
 /// Why no verification could be set up.
 enum SetupFailure {
     /// The policy or another trust input of the repository.
@@ -1348,7 +1371,7 @@ impl From<UnverifiableReason> for SetupFailure {
 impl SetupFailure {
     /// The reason `receipt-verify` reports; its result line has no room for the
     /// cause, which goes to standard error.
-    #[implements("FR-101-AC-6")]
+    #[implements("FR-101-AC-6", "FR-101-AC-8")]
     fn reason(self) -> UnverifiableReason {
         match self {
             Self::Inputs(reason) => reason,
@@ -1828,6 +1851,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReceiptHostError> {
     Ok(encoded)
 }
 
+#[implements("FR-101-AC-8")]
 fn store_note_bytes<F>(
     repository: &Path,
     commit: &str,
@@ -2288,7 +2312,79 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-101-AC-4")]
+    #[trace("FR-101-AC-9")]
+    fn the_setup_is_loaded_only_for_a_noted_commit_and_once() {
+        let (directory, commit) = fixture_repo();
+        let repository = directory.path();
+        let request: MissingRequest = serde_json::from_value(serde_json::json!({
+            "protocol": MISSING_REQUEST_PROTOCOL,
+            "repository": repository,
+            "github_repository": "fictional/product",
+            "base_branch": "main",
+            "receipt_signer_repository": "fictional/engineering-assurance",
+            "receipt_signer_workflow_path": ".github/workflows/change-receipt.yml",
+            "receipt_signer_ref": "refs/heads/main",
+            "approval_signer_repository": "fictional/engineering-assurance",
+            "approval_signer_workflow_path": ".github/workflows/review-gate.yml",
+            "approval_signer_ref": "refs/heads/main",
+            "merged_pull_requests": {}
+        }))
+        .expect("request");
+        let loads = std::cell::Cell::new(0);
+        let history = |failure: fn() -> SetupFailure| {
+            loads.set(0);
+            receipt_history(
+                &request,
+                vec![commit.clone(), commit.clone()],
+                &BTreeMap::new(),
+                &BTreeSet::new(),
+                &|| {
+                    loads.set(loads.get() + 1);
+                    Err(failure())
+                },
+            )
+        };
+        let outage =
+            || SetupFailure::TrustRoot(TrustRootError::GitHub("fixture outage".to_owned()));
+
+        let unnoted = history(outage).expect("no note needs no root");
+        assert_eq!(unnoted.len(), 2);
+        assert_eq!(loads.get(), 0);
+
+        let original: ReceiptBundleSet =
+            serde_json::from_value(bundle_value()).expect("fixture receipt bundles");
+        let note = original.encode_note().expect("fixture note bytes");
+        let added = git_with_input(
+            repository,
+            &[
+                "notes",
+                "--ref",
+                RECEIPT_NOTES_REF,
+                "add",
+                "-F",
+                "-",
+                &commit,
+            ],
+            &note,
+        );
+        assert!(added.is_ok());
+        let error = history(outage)
+            .map(|history| history.len())
+            .expect_err("a note needs the root");
+        assert_eq!(error.code(), "github_trust_root_unavailable");
+        assert_eq!(loads.get(), 1);
+
+        let unreadable = history(|| SetupFailure::Inputs(UnverifiableReason::PolicyUnreadable))
+            .expect("unreadable inputs stay a status");
+        assert_eq!(loads.get(), 1);
+        assert!(unreadable.iter().all(|entry| matches!(
+            entry.state,
+            engineering_assurance::receipt::ReceiptCheckState::StatusUnknown
+        )));
+    }
+
+    #[test]
+    #[trace("FR-101-AC-8")]
     fn an_unobtainable_root_is_reported_not_turned_into_a_conflict_or_a_status() {
         let failure = || TrustRootError::GitHub("fixture outage".to_owned());
         assert_eq!(
