@@ -19,6 +19,9 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/second_signature.rs"]
+mod second;
+
 const RECORD_ID: &str = "change-record-17";
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const TAG_PROTOCOL: &str = "engineering-assurance.approval-tag-request/v1";
@@ -1496,4 +1499,414 @@ fn without_a_gesture_git_runs_outside_the_terminal_foreground_group() {
     assert_eq!(line["status"], "created");
     assert!(line.get("gesture").is_none(), "{line}");
     assert!(tags(&fixture).contains("approve-17"));
+}
+
+// ---------------------------------------------------------------------------
+// The second signature (FR-098)
+// ---------------------------------------------------------------------------
+
+const CODE: &str = "approval_tag_second_signature_failed";
+const PASSPHRASE: &str = "fictional passphrase";
+
+/// The fixture with `a` signing tags and the companion key `c` of `key_type`
+/// listed for the same principal by a published signer line.
+fn companion_fixture(key_type: &str) -> Fixture {
+    let fixture = fixture();
+    fixture.ssh_config("a");
+    second::generate(fixture.root(), "c", key_type);
+    list(&fixture, ALICE, "c");
+    fixture
+}
+
+fn list(fixture: &Fixture, principal: &str, key: &str) {
+    let path = fixture.root().join("allowed_signers");
+    let mut signers = fs::read_to_string(&path).expect("allowed signers");
+    signers.push_str(&second::signer_line(principal, fixture.root(), key));
+    fs::write(path, signers).expect("allowed signers");
+}
+
+fn second_request(fixture: &Fixture, tag: &str, key: &str) -> Value {
+    let mut request = tag_request(fixture, tag, "reviewed");
+    request["second_signature_key"] = json!(fixture.root().join(key).display().to_string());
+    request["allowed_signers"] =
+        json!(fixture.root().join("allowed_signers").display().to_string());
+    request
+}
+
+/// The last line of the message of `tag`.
+fn last_line(fixture: &Fixture, tag: &str) -> String {
+    tag_message(fixture, tag)
+        .lines()
+        .last()
+        .expect("message")
+        .to_owned()
+}
+
+fn assert_dual(fixture: &Fixture, tag: &str, key_type: &str, tier: &str) {
+    assert!(last_line(fixture, tag).starts_with("Second-Signature: "));
+    let approved = verified(fixture, tag, false);
+    assert_eq!(approved["status"], "approved", "{approved}");
+    let grading = &approved["signature"]["grading"];
+    assert_eq!(grading["second_signature"], "verified", "{approved}");
+    assert_eq!(grading["tier"], tier, "{approved}");
+    assert_eq!(grading["signatures"][1]["role"], "second");
+    assert_eq!(grading["signatures"][1]["key_type"], key_type);
+}
+
+#[test]
+#[trace("FR-098-AC-11", "FR-042-AC-3")]
+fn a_requested_second_signature_covers_the_tagger_line_git_writes() {
+    let fixture = companion_fixture("ed25519");
+    // Git drops angle brackets from a name, and the local zone is not UTC.
+    fixture.config(&format!(
+        "[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = {}\n\tname = Fixture <Name>\n",
+        fixture.public("a").display()
+    ));
+    let request = second_request(&fixture, "approve-17", "c");
+    let output = run_env(
+        &fixture,
+        "approval-tag",
+        request.to_string().as_bytes(),
+        &fixture.bin(),
+        &[("TZ", Path::new("Etc/GMT-5"))],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let object = git(&fixture.repo(), &["cat-file", "tag", "approve-17"]);
+    let tagger = object
+        .lines()
+        .find(|line| line.starts_with("tagger "))
+        .expect("tagger");
+    assert!(
+        tagger.starts_with("tagger Fixture Name <t@example.test> "),
+        "{tagger}"
+    );
+    assert!(tagger.ends_with(" +0000"), "{tagger}");
+    assert_dual(&fixture, "approve-17", "ed25519", "classical_256");
+}
+
+/// The `ssh-keygen` on `PATH` must implement the composite key type.
+#[test]
+#[ignore = "needs an ssh-keygen with mldsa44-ed25519 first on PATH; run with --include-ignored"]
+#[trace("FR-098-AC-1")]
+fn a_composite_companion_makes_an_approved_post_quantum_dual_tag() {
+    let fixture = companion_fixture(second::COMPOSITE_KEY_TYPE);
+    created(&fixture, &second_request(&fixture, "approve-17", "c"));
+    assert_dual(
+        &fixture,
+        "approve-17",
+        "mldsa44_ed25519",
+        "post_quantum_dual",
+    );
+}
+
+#[test]
+#[trace("FR-098-AC-8", "FR-098-AC-15")]
+fn a_second_signature_that_cannot_be_made_or_verified_leaves_no_tag() {
+    let fixture = companion_fixture("ed25519");
+    second::generate(fixture.root(), "unlisted", "ed25519");
+    run_program(
+        "ssh-keygen",
+        fixture.root(),
+        &[
+            "-q", "-t", "ed25519", "-N", PASSPHRASE, "-C", "locked", "-f", "locked",
+        ],
+    );
+    list(&fixture, ALICE, "locked");
+    // `a` is the tag key itself.
+    for key in ["missing", "unlisted", "locked", "a"] {
+        let (_, message) = refused(&fixture, &second_request(&fixture, "t", key), CODE);
+        let path = fixture.root().join(key).display().to_string();
+        assert!(!message.contains(&path), "{key}: {message}");
+        assert!(!message.contains(PASSPHRASE), "{key}: {message}");
+    }
+    let mut unread = second_request(&fixture, "t", "c");
+    unread["allowed_signers"] = json!(fixture.root().join("absent").display().to_string());
+    refused(&fixture, &unread, CODE);
+    // One entry now names two principals for the tag key. `ssh-keygen` answers
+    // with the principals of the first entry that holds a key, so it leads.
+    let path = fixture.root().join("allowed_signers");
+    let signers = fs::read_to_string(&path).expect("allowed signers");
+    let shared = second::signer_line(&format!("{ALICE},{BOB}"), fixture.root(), "a");
+    fs::write(&path, format!("{shared}{signers}")).expect("allowed signers");
+    refused(&fixture, &second_request(&fixture, "t", "c"), CODE);
+}
+
+#[test]
+#[trace("FR-042-AC-9", "FR-098-AC-8")]
+fn the_two_second_signature_members_come_together() {
+    let fixture = companion_fixture("ed25519");
+    let whole = second_request(&fixture, "t", "c");
+    let mut cases = Vec::new();
+    for member in ["second_signature_key", "allowed_signers"] {
+        let mut alone = whole.clone();
+        alone.as_object_mut().expect("object").remove(member);
+        cases.push(alone);
+        let mut null = whole.clone();
+        null[member] = Value::Null;
+        cases.push(null);
+    }
+    let mut relative = whole.clone();
+    relative["second_signature_key"] = json!("c");
+    cases.push(relative);
+    let mut source = whole;
+    source["allowed_signers"] = json!("not a source");
+    cases.push(source);
+    for request in cases {
+        refused(&fixture, &request, "approval_tag_request_invalid");
+    }
+}
+
+#[test]
+#[trace("FR-098-AC-12", "FR-042-CON-1")]
+fn a_tag_another_writer_put_there_survives_a_failed_run() {
+    let fixture = companion_fixture("ed25519");
+    let real = which("git");
+    let head = git(&fixture.repo(), &["rev-parse", "HEAD"]);
+    git(
+        &fixture.repo(),
+        &["tag", "-a", "-m", "other writer", "other"],
+    );
+    let other = git(&fixture.repo(), &["rev-parse", "refs/tags/other"]);
+    let named = |name: &str| {
+        git(
+            &fixture.repo(),
+            &["rev-parse", &format!("refs/tags/{name}")],
+        )
+    };
+    let plant = |name: &str| {
+        format!(
+            "'{}' update-ref refs/tags/{name} {}",
+            real.display(),
+            other.trim()
+        )
+    };
+    // Planted before `git tag -s`, which then fails; and put in place of the
+    // tag `git tag -s` wrote.
+    for (name, script) in [
+        (
+            "before",
+            format!(
+                "case \"$*\" in 'tag -s'*) {} ;; esac\nexec '{}' \"$@\"\n",
+                plant("before"),
+                real.display()
+            ),
+        ),
+        (
+            "after",
+            format!(
+                "case \"$*\" in 'tag -s'*) '{}' \"$@\" || exit 1; {}; exit 0 ;; esac\nexec '{}' \"$@\"\n",
+                real.display(),
+                plant("after"),
+                real.display()
+            ),
+        ),
+    ] {
+        fixture.executable("git", &format!("#!/bin/sh\n{script}"));
+        let output = create(&fixture, &second_request(&fixture, name, "c"));
+        assert_eq!(output.status.code(), Some(2), "{name}: {output:?}");
+        assert_eq!(named(name), other, "{name}");
+    }
+    // Put in place of the written tag while its second signature is checked.
+    fixture.executable(
+        "git",
+        &format!("#!/bin/sh\nexec '{}' \"$@\"\n", real.display()),
+    );
+    fixture.executable(
+        "ssh-keygen",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *find-principals*) cd '{}' && {}; exit 1 ;; esac\nexec '{}' \"$@\"\n",
+            fixture.repo().display(),
+            plant("during"),
+            which("ssh-keygen").display()
+        ),
+    );
+    let output = create(&fixture, &second_request(&fixture, "during", "c"));
+    let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
+    assert_eq!(error["code"], CODE, "{output:?}");
+    assert_eq!(named("during"), other);
+    assert_eq!(head, git(&fixture.repo(), &["rev-parse", "HEAD"]));
+}
+
+/// A companion fixture whose key `locked` has a passphrase, whose `ssh-keygen`
+/// records the environment and input of each `-Y sign` run, and an askpass
+/// program that answers with the passphrase.
+struct Locked {
+    fixture: Fixture,
+    environment: PathBuf,
+    input: PathBuf,
+    askpass: PathBuf,
+    asked: PathBuf,
+}
+
+fn locked_fixture() -> Locked {
+    let fixture = companion_fixture("ed25519");
+    run_program(
+        "ssh-keygen",
+        fixture.root(),
+        &[
+            "-q", "-t", "ed25519", "-N", PASSPHRASE, "-C", "locked", "-f", "locked",
+        ],
+    );
+    list(&fixture, ALICE, "locked");
+    let environment = fixture.root().join("sign.env");
+    let input = fixture.root().join("sign.input");
+    fixture.executable(
+        "ssh-keygen",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *engineering-assurance-second-signature*) case \"$*\" in *'-Y sign'*) /usr/bin/env > '{}'; /usr/bin/wc -c > '{}' ;; esac ;; esac\nexec '{}' \"$@\"\n",
+            environment.display(),
+            input.display(),
+            which("ssh-keygen").display()
+        ),
+    );
+    let asked = fixture.root().join("asked");
+    let askpass = fixture.root().join("askpass.sh");
+    fs::write(
+        &askpass,
+        format!(
+            "#!/bin/sh\necho call >> '{}'\necho '{PASSPHRASE}'\n",
+            asked.display()
+        ),
+    )
+    .expect("askpass");
+    fs::set_permissions(&askpass, fs::Permissions::from_mode(0o755)).expect("mode");
+    Locked {
+        fixture,
+        environment,
+        input,
+        askpass,
+        asked,
+    }
+}
+
+impl Locked {
+    /// The caller's environment: askpass forced, and a variable of no use.
+    fn caller(&self) -> [(&'static str, &Path); 5] {
+        [
+            ("SSH_ASKPASS", &self.askpass),
+            ("SSH_ASKPASS_REQUIRE", Path::new("force")),
+            ("DISPLAY", Path::new(":0")),
+            ("SSH_AUTH_SOCK", Path::new("/nonexistent/agent")),
+            ("FIXTURE_UNLISTED", Path::new("leak")),
+        ]
+    }
+
+    /// The names of the variables the companion run saw, and the bytes it
+    /// could read from standard input.
+    fn observed(&self) -> (Vec<String>, String) {
+        let text = fs::read_to_string(&self.environment).expect("environment");
+        let mut names: Vec<String> = text
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, _)| name.to_owned())
+            // A shell adds these itself.
+            .filter(|name| !matches!(name.as_str(), "PWD" | "SHLVL" | "_" | "OLDPWD"))
+            .collect();
+        names.sort();
+        let input = fs::read_to_string(&self.input).expect("input");
+        (names, input.trim().to_owned())
+    }
+
+    fn assert_silent(&self, text: &str) {
+        let key = self.fixture.root().join("locked").display().to_string();
+        assert!(!text.contains(PASSPHRASE) && !text.contains(&key), "{text}");
+    }
+}
+
+#[test]
+#[trace("FR-098-AC-13")]
+fn without_a_gesture_the_companion_run_cannot_prompt() {
+    let locked = locked_fixture();
+    let request = second_request(&locked.fixture, "quiet", "locked");
+    let output = run_env(
+        &locked.fixture,
+        "approval-tag",
+        request.to_string().as_bytes(),
+        &locked.fixture.bin(),
+        &locked.caller(),
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        !locked.asked.exists(),
+        "askpass must not run without a gesture"
+    );
+    let (names, input) = locked.observed();
+    assert_eq!(
+        names,
+        ["HOME", "PATH", "SSH_ASKPASS_REQUIRE", "SSH_AUTH_SOCK"]
+    );
+    assert_eq!(input, "0");
+    let environment = fs::read_to_string(&locked.environment).expect("environment");
+    assert!(environment.contains("SSH_ASKPASS_REQUIRE=never"));
+    locked.assert_silent(&String::from_utf8_lossy(&output.stdout));
+    locked.assert_silent(&String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+#[trace("FR-098-AC-13", "FR-098-AC-8")]
+fn with_a_gesture_askpass_answers_the_companion_key() {
+    let locked = locked_fixture();
+    let mut request = second_request(&locked.fixture, "asked", "locked");
+    request["gesture"] = json!("agent_confirm");
+    let caller = locked.caller();
+    let caller: Vec<(&str, &OsStr)> = caller
+        .iter()
+        .map(|(name, value)| (*name, value.as_os_str()))
+        .collect();
+    let run = approval_tag_under_pty_with_env(&locked.fixture, &request, "", &caller);
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+    assert!(locked.asked.exists(), "askpass answers with a gesture");
+    let (names, input) = locked.observed();
+    assert_eq!(
+        names,
+        [
+            "DISPLAY",
+            "HOME",
+            "PATH",
+            "SSH_ASKPASS",
+            "SSH_ASKPASS_REQUIRE",
+            "SSH_AUTH_SOCK"
+        ]
+    );
+    assert_eq!(input, "0");
+    assert_dual(&locked.fixture, "asked", "ed25519", "classical_256");
+    locked.assert_silent(&run.stdout);
+    locked.assert_silent(&run.stderr);
+}
+
+#[test]
+#[trace("FR-098-AC-6", "FR-098-AC-8")]
+fn a_gitsign_style_tag_takes_its_second_principal_from_the_second_key() {
+    let fixture = companion_fixture("ed25519");
+    fixture.x509_config();
+    let registry = json!({
+        "protocol": "engineering-assurance.gitsign-identity-registry/v1",
+        "entries": [{
+            "certificate_identity": IDENTITY,
+            "certificate_oidc_issuer": ISSUER,
+            "principal": ALICE,
+        }],
+    });
+    fs::write(
+        fixture.repo().join("identity-registry.json"),
+        registry.to_string(),
+    )
+    .expect("registry");
+    git(&fixture.repo(), &["add", "identity-registry.json"]);
+    git(
+        &fixture.repo(),
+        &["commit", "-q", "-m", "identity registry"],
+    );
+    created(&fixture, &second_request(&fixture, "approve-17", "c"));
+    let approved = verified(&fixture, "approve-17", true);
+    assert_eq!(approved["status"], "approved", "{approved}");
+    assert_eq!(
+        approved["signature"]["grading"]["second_signature"], "verified",
+        "{approved}"
+    );
+    second::generate(fixture.root(), "unlisted", "ed25519");
+    let output = create(&fixture, &second_request(&fixture, "other", "unlisted"));
+    let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
+    assert_eq!(error["code"], CODE, "{output:?}");
+    assert_eq!(tags(&fixture), "approve-17\n");
 }

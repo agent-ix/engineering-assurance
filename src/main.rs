@@ -613,6 +613,13 @@ fn release_cut_command() -> Command {
                     "The installed assurance-onboarding skill; defaults to the one under IX_HOME",
                 ),
         )
+        .arg(
+            Arg::new("second-signature-key")
+                .long("second-signature-key")
+                .value_name("PATH")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("Companion key file, by absolute path, that adds a second signature"),
+        )
 }
 
 fn release_verify_command() -> Command {
@@ -1749,6 +1756,9 @@ fn run_release(arguments: &ArgMatches) -> ExitCode {
             .cloned()
             .unwrap_or_default(),
         skill_root: arguments.get_one::<PathBuf>("skill-root").cloned(),
+        second_signature_key: arguments
+            .get_one::<PathBuf>("second-signature-key")
+            .cloned(),
     };
     emit_line(
         RELEASE_CAPABILITY,

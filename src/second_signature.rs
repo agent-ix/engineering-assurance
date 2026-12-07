@@ -56,7 +56,7 @@ fn has_key(line: &[u8]) -> bool {
 fn is_value(value: &str) -> bool {
     let body = value.trim_end_matches('=');
     VALUE_LENGTH.contains(&value.len())
-        && value.len() % 4 == 0
+        && value.len().is_multiple_of(4)
         && value.len() - body.len() <= 2
         && body
             .bytes()

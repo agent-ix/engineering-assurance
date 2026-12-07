@@ -185,7 +185,7 @@ passphrase.
 | FR-098-AC-12 | A tag of the same name that another writer creates while the command runs, or puts in place of the written one, is still there with its own object id after the command fails. | Test |
 | FR-098-AC-13 | The companion `ssh-keygen` sees a null standard input and only the listed environment. With a `gesture`, an askpass program answers a passphrase-protected key and the tag is created; without one, askpass is not run and the command fails. No output holds the passphrase or the key path. | Test |
 | FR-098-AC-14 | A message that does not end in LF yields no second-signed payload and no carrier. | Test |
-| FR-098-AC-15 | At creation, a second signature by the tag key, and a signing key that the allowed-signers source gives two principals, each fail with the code in Outputs and leave no tag. | Test |
+| FR-098-AC-15 | At creation, a second signature by the tag key, and a signing key for which `find-principals` prints two principals (the first entry holding it names both), each fail with the code in Outputs and leave no tag. | Test |
 
 ## Dependencies
 

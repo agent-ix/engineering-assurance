@@ -3017,8 +3017,8 @@ fn a_malformed_carrier_is_second_signature_bad_and_starts_no_second_check() {
         assert!(result.get("signer").is_some(), "{result}");
         assert!(result.get("gesture").is_none(), "{result}");
     }
-    let long = format!("approve\n\nSecond-Signature: {}", "A".repeat(16388));
-    signed_tag_with(&fixture, "a", "long", &long);
+    let oversized = format!("approve\n\nSecond-Signature: {}", "A".repeat(16388));
+    signed_tag_with(&fixture, "a", "long", &oversized);
     let result = verdict_with(&request(&fixture, "long", "tag"), Some(&path));
     assert_eq!(result["status"], "second_signature_bad", "{result}");
     let calls = fs::read_to_string(&log).expect("recorded runs");

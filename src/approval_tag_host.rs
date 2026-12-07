@@ -4,18 +4,20 @@
 //! Adapter for the `approval-tag` command (FR-042).
 //!
 //! The request is checked, the record file is resolved, and `git tag -s` writes
-//! the one tag through the caller's own git configuration. Git is the only
-//! program started, from the absolute entries of `PATH` alone, and the only git
-//! subcommands are `rev-parse`, `check-ref-format`, `config --get` and
-//! `tag -s`: nothing is pushed, no configuration is written, and nothing signs
-//! except the program the caller's configuration names.
+//! the one tag through the caller's own git configuration. Programs are found in
+//! the absolute entries of `PATH` alone. The git subcommands are `rev-parse`,
+//! `check-ref-format`, `config --get`, `var`, `tag -s`, `cat-file tag` and
+//! `update-ref -d` of the tag this run wrote: nothing is pushed and no
+//! configuration is written. The tag is signed by the program the caller's
+//! configuration names; a request that names a companion key also has
+//! `ssh-keygen` make and check the second signature of FR-098.
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io::Read,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use engineering_assurance::approval_tag::{
@@ -23,12 +25,19 @@ use engineering_assurance::approval_tag::{
     signing_deadline_seconds, signing_refusal, tag_is_signed,
 };
 use engineering_assurance::approval_verify::SigningGesture;
-use engineering_assurance::signature_verify::is_plain_revision;
+use engineering_assurance::second_signature::{
+    SECOND_SIGNATURE_NAMESPACE, append_carrier, carrier_value, tag_payload,
+};
+use engineering_assurance::signature_verify::{is_plain_revision, split_tag_object};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::process_host::{self, CompletedProcess, ProcessError, ProcessLimits};
-use crate::signature_verify_host::{REMOVED_ENVIRONMENT, resolve_program};
+use crate::signature_verify_host::{
+    AllowedSignersSnapshot, AllowedSignersSource, REMOVED_ENVIRONMENT, capture_allowed_signers,
+    resolve_program, written_second_verifies,
+};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.approval-tag-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.approval-tag-result/v1";
@@ -55,14 +64,21 @@ struct Request {
     record_digest: String,
     meaning: String,
     /// A `null` is refused like any other value that is not one of the three.
-    #[serde(default, deserialize_with = "declared_gesture")]
+    #[serde(default, deserialize_with = "present")]
     gesture: Option<SigningGesture>,
+    /// The companion key file of a second signature.
+    #[serde(default, deserialize_with = "present")]
+    second_signature_key: Option<PathBuf>,
+    /// The signers the second signature is checked against.
+    #[serde(default, deserialize_with = "present")]
+    allowed_signers: Option<String>,
 }
 
-fn declared_gesture<'de, D: serde::Deserializer<'de>>(
+/// An optional member that, when written, holds a value: `null` is refused.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<SigningGesture>, D::Error> {
-    SigningGesture::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 fn head() -> String {
@@ -149,6 +165,12 @@ pub(crate) enum ApprovalTagError {
         "approval-tag: git tag -s did not create a signed tag (signing key, program or ref update failed, the signer denied, or it timed out; without a request `gesture` the signer must be non-interactive); no tag was left"
     )]
     CreateFailed,
+    /// The second signature could not be made, or the written tag's did not
+    /// verify. The message holds no key path and no child output.
+    #[error(
+        "approval-tag could not make or verify the second signature; the tag this run wrote, if any, was removed"
+    )]
+    SecondSignatureFailed,
     /// The message file could not be prepared locally.
     #[error("approval-tag could not prepare its message file")]
     LocalIo,
@@ -176,6 +198,7 @@ impl ApprovalTagError {
             Self::RevisionUnresolved => "approval_tag_revision_unresolved",
             Self::SigningUnconfigured(_) => "approval_tag_signing_unconfigured",
             Self::CreateFailed => "approval_tag_create_failed",
+            Self::SecondSignatureFailed => "approval_tag_second_signature_failed",
             Self::LocalIo => "approval_tag_local_io_failed",
             Self::GitUnavailable => "approval_tag_git_unavailable",
             Self::GitFailed => "approval_tag_git_failed",
@@ -200,6 +223,14 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalTagError> {
     {
         return Err(ApprovalTagError::Invalid);
     }
+    let second = match (&request.second_signature_key, &request.allowed_signers) {
+        (None, None) => None,
+        (Some(key), Some(source)) if key.is_absolute() => Some((
+            key,
+            AllowedSignersSource::parse(source).ok_or(ApprovalTagError::Invalid)?,
+        )),
+        _ => return Err(ApprovalTagError::Invalid),
+    };
     // A name `refs/...` would create `refs/tags/refs/...`, not the tag named.
     if request.tag.starts_with("refs/") {
         return Err(ApprovalTagError::TagInvalid);
@@ -226,7 +257,10 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalTagError> {
         .resolve(&format!("{}^{{commit}}", request.revision))?
         .ok_or(ApprovalTagError::RevisionUnresolved)?;
     git.require_signing()?;
-    git.create(
+    let second = second
+        .map(|(key, source)| SecondSigner::capture(&request.repository, key, &source))
+        .transpose()?;
+    let tag_object = git.write_tag(
         &request.tag,
         &target,
         &compose_message(
@@ -236,8 +270,8 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalTagError> {
             request.gesture,
         ),
         SigningRun::for_gesture(request.gesture),
+        second.as_ref(),
     )?;
-    let tag_object = git.created_signed(&request.tag)?;
     let mut line = serde_json::to_vec(&ResultLine {
         protocol: RESULT_PROTOCOL,
         status: "created",
@@ -300,6 +334,122 @@ fn resolve_record(path: &Path, record_id: &str) -> Result<(), ApprovalTagError> 
     } else {
         Err(ApprovalTagError::RecordUnresolved)
     }
+}
+
+/// The companion key of a second signature and the signers the signature must
+/// verify against. The key file is never opened here; `ssh-keygen` reads it.
+pub(crate) struct SecondSigner {
+    key: PathBuf,
+    signers: AllowedSignersSnapshot,
+}
+
+impl SecondSigner {
+    /// Captures `source` before anything is signed.
+    pub(crate) fn capture(
+        repository: &Path,
+        key: &Path,
+        source: &AllowedSignersSource,
+    ) -> Result<Self, ApprovalTagError> {
+        let signers = capture_allowed_signers(repository, source)
+            .map_err(|_| ApprovalTagError::SecondSignatureFailed)?;
+        Ok(Self {
+            key: key.to_path_buf(),
+            signers,
+        })
+    }
+
+    /// The carrier value of a signature of `payload` by the companion key,
+    /// made by `ssh-keygen` in a private directory with a null standard input
+    /// and only the variables a key or an agent needs. A run with the terminal
+    /// may also prompt through the caller's askpass program.
+    #[implements("FR-098-AC-8", "FR-098-AC-13")]
+    fn sign(&self, payload: &str, signing: SigningRun) -> Option<String> {
+        let directory = tempfile::tempdir().ok()?;
+        let payload_path = directory.path().join("payload");
+        std::fs::write(&payload_path, payload).ok()?;
+        let (executable, path) = resolve_program("ssh-keygen").ok()?;
+        let inherited: &[&str] = if signing.interactive {
+            &[
+                "HOME",
+                "SSH_AUTH_SOCK",
+                "SSH_ASKPASS",
+                "SSH_ASKPASS_REQUIRE",
+                "DISPLAY",
+            ]
+        } else {
+            &["HOME", "SSH_AUTH_SOCK"]
+        };
+        let mut set: Vec<(OsString, OsString)> = vec![("PATH".into(), path)];
+        set.extend(
+            inherited
+                .iter()
+                .filter_map(|name| Some(((*name).into(), std::env::var_os(name)?))),
+        );
+        if !signing.interactive {
+            set.push(("SSH_ASKPASS_REQUIRE".into(), "never".into()));
+        }
+        let removed: Vec<OsString> = std::env::vars_os()
+            .map(|(name, _)| name)
+            .filter(|name| set.iter().all(|(set_name, _)| set_name != name))
+            .collect();
+        let set: Vec<(&OsStr, &OsStr)> = set
+            .iter()
+            .map(|(name, value)| (name.as_os_str(), value.as_os_str()))
+            .collect();
+        let removed: Vec<&OsStr> = removed.iter().map(OsString::as_os_str).collect();
+        let arguments = [
+            OsStr::new("-Y"),
+            OsStr::new("sign"),
+            OsStr::new("-n"),
+            OsStr::new(SECOND_SIGNATURE_NAMESPACE),
+            OsStr::new("-f"),
+            self.key.as_os_str(),
+            payload_path.as_os_str(),
+        ];
+        let limits = ProcessLimits {
+            timeout: signing.deadline,
+            max_output_bytes: MAX_OUTPUT_BYTES,
+        };
+        let run = if signing.interactive {
+            process_host::run_configured_foreground
+        } else {
+            process_host::run_configured
+        };
+        let output = run(
+            executable.as_os_str(),
+            &arguments,
+            Some(directory.path()),
+            &set,
+            &removed,
+            limits,
+        )
+        .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let armored = std::fs::read_to_string(directory.path().join("payload.sig")).ok()?;
+        carrier_value(&armored)
+    }
+}
+
+/// The committer variables that make git write exactly the tagger line `ident`
+/// (`Name <email> seconds zone`, as `git var` prints it).
+fn committer_variables(ident: &str) -> Option<[(&'static str, String); 3]> {
+    let (name, rest) = ident.split_once(" <")?;
+    let (email, date) = rest.rsplit_once("> ")?;
+    Some([
+        ("GIT_COMMITTER_NAME", name.to_owned()),
+        ("GIT_COMMITTER_EMAIL", email.to_owned()),
+        ("GIT_COMMITTER_DATE", format!("@{date}")),
+    ])
+}
+
+/// Borrowed form of an environment held as owned values.
+fn borrowed<'a>(environment: &'a [(&'static str, String)]) -> Vec<(&'a OsStr, &'a OsStr)> {
+    environment
+        .iter()
+        .map(|(name, value)| (OsStr::new(*name), OsStr::new(value)))
+        .collect()
 }
 
 pub(crate) struct Git<'a> {
@@ -500,15 +650,95 @@ impl Git<'_> {
         })
     }
 
-    /// `git tag -s` of `target` as `name` with `message`. Signing goes through
-    /// the caller's configuration alone: no key, program or format is passed,
-    /// and `-f` is never passed, so an existing tag is never replaced.
-    pub(crate) fn create(
+    /// Writes the signed tag `name` of the commit `target` with `message` and
+    /// returns the id of the tag object. The tagger line is fixed first, so the
+    /// payload of the tag is known before it is written. With `second`, the
+    /// companion signs that payload, the message gains the carrier, git signs
+    /// last and the written tag's second signature is verified. A failure
+    /// leaves no tag of this run.
+    #[implements("FR-098-AC-8", "FR-098-AC-11", "FR-098-AC-12", "FR-042-AC-3")]
+    pub(crate) fn write_tag(
         &self,
         name: &str,
         target: &str,
         message: &str,
         signing: SigningRun,
+        second: Option<&SecondSigner>,
+    ) -> Result<String, ApprovalTagError> {
+        let failed = || {
+            if second.is_some() {
+                ApprovalTagError::SecondSignatureFailed
+            } else {
+                ApprovalTagError::CreateFailed
+            }
+        };
+        let (environment, tagger) = self.fixed_tagger(second.is_some())?;
+        let payload_of = |message: &str| tag_payload(target, "commit", name, &tagger, message);
+        let carried;
+        let message = match second {
+            Some(second) => {
+                let signed = payload_of(message).ok_or_else(failed)?;
+                let value = second.sign(&signed, signing).ok_or_else(failed)?;
+                carried = append_carrier(message, &value).ok_or_else(failed)?;
+                carried.as_str()
+            }
+            None => message,
+        };
+        let expected = payload_of(message).ok_or_else(failed)?;
+        let environment = borrowed(&environment);
+        self.create(name, target, message, signing, &environment, &expected)?;
+        let id = self.created_signed(name, &expected)?;
+        if let Some(second) = second {
+            let verified = self.tag_object(&id).is_some_and(|object| {
+                written_second_verifies(self.repository, &second.signers, &object)
+            });
+            if !verified {
+                self.remove_written(name, &id);
+                return Err(ApprovalTagError::SecondSignatureFailed);
+            }
+        }
+        Ok(id)
+    }
+
+    /// The tagger line git will write, as git itself resolves the committer
+    /// identity, and the environment that keeps it so. With `sampled`, the date
+    /// is the one time sampled here, in UTC.
+    fn fixed_tagger(
+        &self,
+        sampled: bool,
+    ) -> Result<(Vec<(&'static str, String)>, String), ApprovalTagError> {
+        let arguments = ["var", "GIT_COMMITTER_IDENT"].map(OsStr::new);
+        let mut environment = Vec::new();
+        if sampled {
+            let seconds = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| ApprovalTagError::LocalIo)?
+                .as_secs();
+            environment.push(("GIT_COMMITTER_DATE", format!("@{seconds} +0000")));
+        }
+        let ident = self
+            .capture(&arguments, &borrowed(&environment))
+            .map_err(|_| ApprovalTagError::CreateFailed)?;
+        let environment = committer_variables(&ident)
+            .ok_or(ApprovalTagError::CreateFailed)?
+            .to_vec();
+        let tagger = self
+            .capture(&arguments, &borrowed(&environment))
+            .map_err(|_| ApprovalTagError::CreateFailed)?;
+        Ok((environment, tagger))
+    }
+
+    /// `git tag -s` of `target` as `name` with `message`. Signing goes through
+    /// the caller's configuration alone: no key, program or format is passed,
+    /// and `-f` is never passed, so an existing tag is never replaced.
+    fn create(
+        &self,
+        name: &str,
+        target: &str,
+        message: &str,
+        signing: SigningRun,
+        environment: &[(&OsStr, &OsStr)],
+        expected: &str,
     ) -> Result<(), ApprovalTagError> {
         let directory = tempfile::tempdir().map_err(|_| ApprovalTagError::LocalIo)?;
         let path = directory.path().join("message");
@@ -523,47 +753,62 @@ impl Git<'_> {
             OsStr::new(name),
             OsStr::new(target),
         ];
-        // A timeout or kill can come after the ref update; the check below
-        // removes whatever this run wrote.
+        // A timeout or kill can come after the ref update, so a failed run may
+        // have written the tag.
         let created = self
-            .run_hosted(&arguments, Some(signing), &[])
+            .run_hosted(&arguments, Some(signing), environment)
             .is_ok_and(|output| output.status.success());
         if created {
             Ok(())
         } else {
-            self.remove_written(name);
+            if let Some((id, _)) = self.own_tag(name, expected) {
+                self.remove_written(name, &id);
+            }
             Err(ApprovalTagError::CreateFailed)
         }
     }
 
-    /// The id of the tag object `name` now names, once it is read to carry a
+    /// The bytes of the tag object `id`.
+    fn tag_object(&self, id: &str) -> Option<Vec<u8>> {
+        self.run(&["cat-file", "tag", id].map(OsStr::new))
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| output.stdout)
+    }
+
+    /// The id and bytes of the object `refs/tags/<name>` names, when it is the
+    /// tag this run composed: its payload equals `expected`. A tag another
+    /// writer made is not this run's, whatever its name.
+    #[implements("FR-098-AC-12", "FR-042-CON-1")]
+    fn own_tag(&self, name: &str, expected: &str) -> Option<(String, Vec<u8>)> {
+        let id = self.resolve(&format!("refs/tags/{name}")).ok()??;
+        let object = self.tag_object(&id)?;
+        let payload = split_tag_object(&object).map_or(object.as_slice(), |split| split.payload);
+        (payload == expected.as_bytes()).then_some((id, object))
+    }
+
+    /// The id of the tag object this run wrote, once it is read to carry a
     /// signature. Git 2.34 exits 0 from `git tag -s` after a failed SSH
     /// signature and leaves an unsigned tag, so the object is read back; an
     /// unsigned one is removed and refused.
-    pub(crate) fn created_signed(&self, name: &str) -> Result<String, ApprovalTagError> {
-        let full = format!("refs/tags/{name}");
-        let id = self.resolve(&full)?.ok_or(ApprovalTagError::CreateFailed)?;
-        let signed = self
-            .run(&["cat-file", "tag", &id].map(OsStr::new))
-            .ok()
-            .filter(|output| output.status.success())
-            .is_some_and(|output| tag_is_signed(&output.stdout));
-        if signed {
+    fn created_signed(&self, name: &str, expected: &str) -> Result<String, ApprovalTagError> {
+        let (id, object) = self
+            .own_tag(name, expected)
+            .ok_or(ApprovalTagError::CreateFailed)?;
+        if tag_is_signed(&object) {
             Ok(id)
         } else {
-            self.remove_written(name);
+            self.remove_written(name, &id);
             Err(ApprovalTagError::CreateFailed)
         }
     }
 
-    /// Deletes the ref `refs/tags/<name>` this run wrote, only if it still names
-    /// the object it names now (compare-and-delete). Nothing else is deleted.
-    pub(crate) fn remove_written(&self, name: &str) {
+    /// Deletes the ref `refs/tags/<name>` only if it names the object `id` this
+    /// run wrote (compare-and-delete). Nothing else is deleted.
+    pub(crate) fn remove_written(&self, name: &str, id: &str) {
         let full = format!("refs/tags/{name}");
-        if let Ok(Some(id)) = self.resolve(&full) {
-            let arguments = ["update-ref", "-d", &full, &id].map(OsStr::new);
-            let _ = self.run_raw(&arguments);
-        }
+        let arguments = ["update-ref", "-d", &full, id].map(OsStr::new);
+        let _ = self.run_raw(&arguments);
     }
 }
 

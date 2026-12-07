@@ -5,6 +5,8 @@
 //! test can change any byte between the two signatures. Keys are fictional
 //! software keys generated in the test; no agent or askpass program is reached.
 
+#![allow(dead_code, reason = "each test binary uses its own part")]
+
 use std::{
     fs,
     io::Write,
