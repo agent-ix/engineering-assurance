@@ -1629,3 +1629,25 @@ fn without_instant(mut verdict: Value) -> Value {
     assert!(removed.is_some(), "graded verdict: {verdict}");
     verdict
 }
+
+#[test]
+#[trace("FR-097-AC-16", "FR-097-AC-4")]
+fn a_grade_is_the_approval_status_and_carries_no_approval_members() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v1", &good_message());
+    verifier_marker::strict_kind_policy(&fixture.allowed(), "change_approval");
+    let result = status(&fixture, "v1");
+    assert_eq!(result["status"], "below_policy", "{result}");
+    assert_eq!(result["signature"]["status"], "below_policy");
+    assert_eq!(result["signature"]["grading"]["rule"], "change_approval");
+    for member in [
+        "approver",
+        "meaning",
+        "signature_kind",
+        "signed_at",
+        "trusted_at_missing",
+        "gesture",
+    ] {
+        assert!(result.get(member).is_none(), "{member}: {result}");
+    }
+}

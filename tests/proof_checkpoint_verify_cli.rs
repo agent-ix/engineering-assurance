@@ -834,3 +834,14 @@ fn a_broken_policy_refuses_before_any_verifier() {
         }
     });
 }
+
+#[test]
+#[trace("FR-097-AC-16")]
+fn a_graded_checkpoint_tag_is_never_verified() {
+    let fixture = fixture();
+    let object_id = signed_tag(&fixture, "proof", &checkpoint_message(&[]));
+    verifier_marker::strict_kind_policy(&fixture.allowed(), "proof_checkpoint");
+    let output = result(run_request(&request(&fixture, "proof", &object_id)));
+    assert_eq!(output["status"], "below_policy", "{output}");
+    assert!(output["signer"].is_null(), "{output}");
+}

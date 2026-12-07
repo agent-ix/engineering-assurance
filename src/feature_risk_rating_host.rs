@@ -986,6 +986,7 @@ fn verify_rating_commit_with_executable(
     )
 }
 
+#[implements("FR-097-AC-17")]
 fn verify_rating_commit_with_executable_and_timeout(
     repository: &Path,
     revision: &str,
@@ -1000,6 +1001,7 @@ fn verify_rating_commit_with_executable_and_timeout(
         "revision": revision,
         "kind": "commit",
         "allowed_signers": allowed_signers,
+        "approval_kind": "risk_rating",
     });
     let Ok(bytes) = serde_json::to_vec(&request) else {
         return Some("unverifiable");

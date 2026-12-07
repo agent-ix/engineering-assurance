@@ -43,3 +43,24 @@ pub fn broken_policies(allowed_signers: &Path, mut refused: impl FnMut()) {
     refused();
     fs::remove_dir(&path).expect("remove");
 }
+
+/// Writes, beside `allowed_signers`, a policy whose rule for `kind` demands a
+/// tier no `ed25519` signature reaches, and whose default rule accepts it.
+pub fn strict_kind_policy(allowed_signers: &Path, kind: &str) {
+    let mut path = allowed_signers.as_os_str().to_owned();
+    path.push(".verifier-policy.json");
+    let rule = |minimum: &str| {
+        format!(
+            r#"{{"accepted_key_types":["ed25519","ecdsa384_sk"],"minimum_tier":"{minimum}","require_post_quantum":false}}"#
+        )
+    };
+    fs::write(
+        PathBuf::from(path),
+        format!(
+            r#"{{"protocol":"engineering-assurance.verifier-policy/v1","default_rule":{},"kind_rules":[{{"kind":"{kind}","rule":{}}}]}}"#,
+            rule("classical_256"),
+            rule("classical_384"),
+        ),
+    )
+    .expect("policy");
+}

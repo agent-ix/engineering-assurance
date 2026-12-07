@@ -34,7 +34,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::approval_verify_host::{Assessment, GitsignEcho, Trust, TrustReading, assess};
+use crate::approval_verify_host::{
+    Assessment, GitsignEcho, LogLookup, Trust, TrustReading, assess,
+};
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
     AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, GitsignRequest, Grading,
@@ -541,6 +543,8 @@ fn examine(parsed: &Parsed, listed: &ListedRef) -> Examined {
         return Examined::Other;
     }
     let object = loaded.id().to_owned();
+    let log = LogLookup::production();
+    let log_time = |object: &[u8]| log.integrated_seconds(object);
     let checked = verify_loaded_tag(
         &request.repository,
         &parsed.allowed_signers,
@@ -549,7 +553,7 @@ fn examine(parsed: &Parsed, listed: &ListedRef) -> Examined {
         Grading {
             kind: Some(ApprovalKind::ChangeApproval),
             host_seconds: parsed.producer.generated_seconds(),
-            log_time: None,
+            log_time: Some(&log_time),
         },
     );
     Examined::Entry(Box::new(Entry {
@@ -557,7 +561,7 @@ fn examine(parsed: &Parsed, listed: &ListedRef) -> Examined {
         object,
         producer: parsed.producer.clone(),
         claimed_at: checked.tagger_signed_at.clone(),
-        assessment: assess(&checked, &request.record_id, &request.record_digest),
+        assessment: assess(&checked, &request.record_id, &request.record_digest, &log),
         receipt: None,
     }))
 }

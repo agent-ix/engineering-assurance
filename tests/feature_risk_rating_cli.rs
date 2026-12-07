@@ -461,3 +461,18 @@ fn a_broken_policy_refuses_before_any_verifier() {
         assert!(!marker.exists());
     });
 }
+
+#[test]
+#[trace("FR-097-AC-16", "FR-097-AC-17")]
+fn rating_acceptance_grades_under_the_risk_rating_rule() {
+    let fixture = fixture();
+    rating_file(&fixture);
+    commit_rating(&fixture, true);
+    verifier_marker::strict_kind_policy(&fixture.allowed_signers(), "risk_rating");
+    // The same commit passes with no kind, so the refusal comes from the kind.
+    assert_eq!(verify_head(&fixture)["status"], "signed_valid");
+    let (output, result) = acceptance(&fixture);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(result["results"][0]["status"], "not_accepted", "{result}");
+    assert_eq!(result["results"][0]["reason"], "below_policy", "{result}");
+}

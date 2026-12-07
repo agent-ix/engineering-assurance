@@ -9,16 +9,19 @@
 //! that block with the `signature-verify` trailer reader and hands the verdict
 //! and the bindings to the pure decision. It starts no process of its own.
 
-use std::path::{Path, PathBuf};
+use std::{
+    cell::OnceCell,
+    path::{Path, PathBuf},
+};
 
 use engineering_assurance::approval_verify::{
     Approval, ApprovalStatus, Bindings, GESTURE_TRAILER, GestureDeclaration, RECORD_DIGEST_TRAILER,
-    RECORD_ID_TRAILER, TrustedAtMissing, TrustedAtSource, TrustedTime, UnverifiableReason, bind,
-    decide, is_record_value,
+    RECORD_ID_TRAILER, SigningTime, TrustedAtMissing, TrustedAtSource, TrustedTime,
+    UnverifiableReason, bind, decide, is_record_value,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{
-    Reason, SignatureKind, SignedAt, Status, Verdict, is_plain_revision, trailer_values,
+    Reason, SignatureKind, SignedAt, Verdict, is_plain_revision, trailer_values,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -153,8 +156,71 @@ impl Assessment {
     }
 }
 
-/// Decides the FR-041 result for a tag already verified by `check_tag`.
-pub(crate) fn assess(checked: &CheckedTag, record_id: &str, record_digest: &str) -> Assessment {
+/// The verification of one extracted log entry against a trust root.
+pub(crate) type EntryCheck = fn(&sigstore_types::Bundle, &[u8], &str) -> Option<i64>;
+
+/// The one transparency-log lookup of a tag (FR-041). It runs at most once, so
+/// the instant a gitsign tag is graded at and its trusted-time members agree.
+pub(crate) struct LogLookup<'r> {
+    trusted_root_json: &'r str,
+    verify: EntryCheck,
+    found: OnceCell<Result<i64, TrustedAtMissing>>,
+}
+
+impl<'r> LogLookup<'r> {
+    /// A lookup that verifies entries with `verify` against `trusted_root_json`.
+    pub(crate) const fn new(trusted_root_json: &'r str, verify: EntryCheck) -> Self {
+        Self {
+            trusted_root_json,
+            verify,
+            found: OnceCell::new(),
+        }
+    }
+
+    /// The lookup every command uses.
+    pub(crate) const fn production() -> LogLookup<'static> {
+        LogLookup::new(
+            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT,
+            crate::approval_rekor::verify,
+        )
+    }
+
+    /// The verified integrated time of the entry `tag_object` embeds, or why
+    /// there is none.
+    fn read(&self, tag_object: &[u8]) -> Result<i64, TrustedAtMissing> {
+        *self
+            .found
+            .get_or_init(|| match crate::approval_rekor::extract(tag_object) {
+                crate::approval_rekor::EmbeddedEntry::Missing => Err(TrustedAtMissing::NoLogEntry),
+                crate::approval_rekor::EmbeddedEntry::Invalid => {
+                    Err(TrustedAtMissing::LogEntryUnverified)
+                }
+                crate::approval_rekor::EmbeddedEntry::Bundle { artifact, bundle } => {
+                    (self.verify)(&bundle, &artifact, self.trusted_root_json)
+                        .ok_or(TrustedAtMissing::LogEntryUnverified)
+                }
+            })
+    }
+
+    /// The verified log time in Unix seconds, the instant FR-097 grades a
+    /// gitsign tag at; `None` when no entry verifies.
+    #[implements("FR-097-AC-13")]
+    pub(crate) fn integrated_seconds(&self, tag_object: &[u8]) -> Option<u64> {
+        self.read(tag_object)
+            .ok()
+            .and_then(|seconds| u64::try_from(seconds).ok())
+    }
+}
+
+/// Decides the FR-041 result for a tag already verified by `check_tag`, with
+/// the trusted time of an `approved` gitsign tag.
+#[implements("FR-043-AC-27", "FR-041-AC-28")]
+pub(crate) fn assess(
+    checked: &CheckedTag,
+    record_id: &str,
+    record_digest: &str,
+    log: &LogLookup<'_>,
+) -> Assessment {
     let bindings = checked.trailers.as_deref().map(|trailers| Bindings {
         record_id: bind(&trailer_values(trailers, RECORD_ID_TRAILER), record_id),
         record_digest: bind(
@@ -162,7 +228,29 @@ pub(crate) fn assess(checked: &CheckedTag, record_id: &str, record_digest: &str)
             record_digest,
         ),
     });
-    let decision = decide(&checked.verdict, bindings, checked.tagger_signed_at.clone());
+    let mut decision = decide(&checked.verdict, bindings, checked.tagger_signed_at.clone());
+    if let Some(approval) = decision
+        .approval
+        .as_mut()
+        .filter(|approval| approval.signature_kind == SignatureKind::Gitsign)
+    {
+        let found = checked
+            .tag_object
+            .as_deref()
+            .map_or(Err(TrustedAtMissing::LogEntryUnverified), |object| {
+                log.read(object)
+            });
+        approval.trusted_time = match found {
+            Ok(seconds) => trusted_time(
+                seconds,
+                match &approval.signing_time {
+                    SigningTime::Known { signed_at, .. } => Some(signed_at),
+                    SigningTime::Missing { .. } => None,
+                },
+            ),
+            Err(trusted_at_missing) => TrustedTime::Missing { trusted_at_missing },
+        };
+    }
     let gesture = (decision.status == ApprovalStatus::Approved)
         .then(|| {
             checked.trailers.as_deref().map(|trailers| {
@@ -215,10 +303,12 @@ impl<'a> ResultLine<'a> {
         producer: ProducerIdentity,
         kind: ApprovalKind,
     ) -> Self {
+        let log = LogLookup::production();
+        let log_time = |object: &[u8]| log.integrated_seconds(object);
         let grading = Grading {
             kind: Some(kind),
             host_seconds: producer.generated_seconds(),
-            log_time: None,
+            log_time: Some(&log_time),
         };
         let checked = check_tag(repository, tag, reading.snapshot, loaded, grading);
         Self::from_checked(
@@ -227,6 +317,7 @@ impl<'a> ResultLine<'a> {
             record,
             Some(Trust::new(reading, echo, loaded)),
             producer,
+            &log,
         )
     }
 
@@ -237,62 +328,10 @@ impl<'a> ResultLine<'a> {
         record: (&'a str, &'a str),
         trust: Option<Trust<'a>>,
         producer: ProducerIdentity,
-    ) -> Self {
-        Self::from_checked_with_trusted_root(
-            checked,
-            tag,
-            record,
-            trust,
-            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT,
-            producer,
-        )
-    }
-
-    /// Result builder with a caller-supplied trust root for deterministic
-    /// verification tests.
-    pub(crate) fn from_checked_with_trusted_root(
-        checked: &CheckedTag,
-        tag: &'a str,
-        record: (&'a str, &'a str),
-        trust: Option<Trust<'a>>,
-        trusted_root_json: &str,
-        producer: ProducerIdentity,
+        log: &LogLookup<'_>,
     ) -> Self {
         let (record_id, record_digest) = record;
-        let mut assessment = assess(checked, record_id, record_digest);
-        if checked.verdict.status == Status::SignedValid
-            && assessment.status == ApprovalStatus::Approved
-            && assessment
-                .approval()
-                .is_some_and(|approval| approval.signature_kind == SignatureKind::Gitsign)
-        {
-            let trusted_time = match checked.tag_object.as_deref().map(crate::approval_rekor::extract) {
-                None | Some(crate::approval_rekor::EmbeddedEntry::Invalid) => {
-                    TrustedTime::Missing {
-                        trusted_at_missing: TrustedAtMissing::LogEntryUnverified,
-                    }
-                }
-                Some(crate::approval_rekor::EmbeddedEntry::Missing) => TrustedTime::Missing {
-                    trusted_at_missing: TrustedAtMissing::NoLogEntry,
-                },
-                Some(crate::approval_rekor::EmbeddedEntry::Bundle { artifact, bundle }) => {
-                    match crate::approval_rekor::verify(&bundle, &artifact, trusted_root_json) {
-                        Some(timestamp) => trusted_time(timestamp, assessment.approval().and_then(|approval| {
-                            match &approval.signing_time {
-                                engineering_assurance::approval_verify::SigningTime::Known { signed_at, .. } => Some(signed_at),
-                                engineering_assurance::approval_verify::SigningTime::Missing { .. } => None,
-                            }
-                        })),
-                        None => TrustedTime::Missing {
-                            trusted_at_missing: TrustedAtMissing::LogEntryUnverified,
-                        },
-                    }
-                }
-            };
-            if let Some(approval) = assessment.approval.as_mut() {
-                approval.trusted_time = trusted_time;
-            }
-        }
+        let assessment = assess(checked, record_id, record_digest, log);
         Self {
             protocol: RESULT_PROTOCOL,
             tag: tag.strip_prefix("refs/tags/").unwrap_or(tag),
@@ -354,7 +393,9 @@ fn trusted_time(trusted_seconds: i64, signed_at: Option<&SignedAt>) -> TrustedTi
     reason = "in a test, a panic IS the failure report; the production lints stand"
 )]
 mod tests {
-    use super::trusted_time;
+    use super::{LogLookup, assess, trusted_time};
+    use crate::approval_rekor::tests::{VERIFIED_TAG, fixture_trusted_root, verify_without_sct};
+    use crate::signature_verify_host::CheckedTag;
     use engineering_assurance::signature_verify::{SignedAt, tagger_signed_at};
     use ix_trace_rs::trace;
 
@@ -363,6 +404,33 @@ mod tests {
             "object 0000000000000000000000000000000000000000\ntype commit\ntag verified\ntagger Alice <alice@example.test> {epoch} +0000\n\nmessage\n"
         );
         tagger_signed_at(object.as_bytes()).expect("fixture tagger date is valid")
+    }
+
+    #[test]
+    #[trace("FR-043-AC-27", "FR-041-AC-28")]
+    fn an_approved_gitsign_assessment_carries_the_verified_log_time() {
+        let mut verdict = crate::signature_verify_host::enrollment_tests::mapped_gitsign_tag();
+        verdict.signed_off_meaning =
+            Some(engineering_assurance::signature_verify::signed_off_meaning(
+                "Signed-off-meaning: reviewed\n",
+            ));
+        let mut checked =
+            CheckedTag::unread(engineering_assurance::signature_verify::Reason::UnrecognizedOutput);
+        checked.verdict = verdict;
+        checked.trailers =
+            Some("Approved-Record-Id: record\nApproved-Record-Digest: digest\n".to_owned());
+        checked.tag_object = Some(VERIFIED_TAG.to_vec());
+        let root = fixture_trusted_root();
+        let assessment = assess(
+            &checked,
+            "record",
+            "digest",
+            &LogLookup::new(&root, verify_without_sct),
+        );
+        let value = serde_json::to_value(&assessment).expect("assessment");
+        assert_eq!(value["status"], "approved", "{value}");
+        assert_eq!(value["trusted_at_source"], "transparency_log", "{value}");
+        assert!(value["trusted_at"].is_string(), "{value}");
     }
 
     #[trace("FR-041-AC-28")]
@@ -486,6 +554,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
                 record,
                 None,
                 producer,
+                &LogLookup::production(),
             );
             return encode(&result);
         }
@@ -519,6 +588,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
             record,
             Some(Trust::new(reading, echo, None)),
             producer,
+            &LogLookup::production(),
         ),
     };
     encode(&result)

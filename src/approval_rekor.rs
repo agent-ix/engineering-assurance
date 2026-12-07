@@ -281,7 +281,7 @@ struct RekorInclusionProof {
     clippy::expect_used,
     reason = "in a test, a panic IS the failure report; the production lints stand"
 )]
-mod tests {
+pub(crate) mod tests {
     use super::{DER_SET_OF_TAG, EmbeddedEntry, bundle_signature, extract, verify_with_policy};
     use base64::{Engine, engine::general_purpose::STANDARD};
     use der::asn1::OctetString;
@@ -289,13 +289,14 @@ mod tests {
     use serde_json::json;
     use sigstore_types::Bundle;
 
-    const VERIFIED_TAG: &[u8] = include_bytes!("../tests/fixtures/approval-rekor/tag-object.txt");
+    pub(crate) const VERIFIED_TAG: &[u8] =
+        include_bytes!("../tests/fixtures/approval-rekor/tag-object.txt");
     const SECOND_VERIFIED_TAG: &[u8] =
         include_bytes!("../tests/fixtures/approval-rekor/tag-object-second.txt");
     const FIXTURE_ROOT_CERTIFICATE: &str =
         include_str!("../tests/fixtures/approval-rekor/ca-certificate.txt");
 
-    fn fixture_trusted_root() -> String {
+    pub(crate) fn fixture_trusted_root() -> String {
         let root_certificate = sigstore_types::DerCertificate::from_pem(FIXTURE_ROOT_CERTIFICATE)
             .expect("fixture root certificate is PEM text");
         json!({
@@ -340,6 +341,21 @@ mod tests {
         let mut value = bundle_json(bundle);
         mutate(&mut value);
         Bundle::from_json(&value.to_string()).expect("mutated fixture bundle remains parseable")
+    }
+
+    /// The production entry check without the certificate-timestamp step, which
+    /// the offline fixture certificate cannot pass.
+    pub(crate) fn verify_without_sct(
+        bundle: &Bundle,
+        artifact: &[u8],
+        trusted_root_json: &str,
+    ) -> Option<i64> {
+        verify_with_policy(
+            bundle,
+            artifact,
+            trusted_root_json,
+            &sigstore_verify::VerificationPolicy::any_identity().skip_sct(),
+        )
     }
 
     fn verify_fixture(bundle: &Bundle, artifact: &[u8]) -> Result<Option<i64>, String> {

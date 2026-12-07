@@ -1994,3 +1994,34 @@ fn without_instant(mut verdict: Value) -> Value {
     assert!(removed.is_some(), "graded verdict: {verdict}");
     verdict
 }
+
+#[test]
+#[trace("FR-097-AC-4", "FR-097-AC-16")]
+fn the_release_kind_rule_refuses_a_tag_that_approval_verify_accepts() {
+    let fixture = fixture();
+    let (_, release) = standard(&fixture);
+    verifier_marker::strict_kind_policy(&fixture.allowed(), "release");
+    let approval = json!({
+        "protocol": "engineering-assurance.approval-verify-request/v1",
+        "repository": fixture.repo().display().to_string(),
+        "tag": "v1",
+        "record_id": "REL-1",
+        "record_digest": digest_at(&fixture, &release),
+        "allowed_signers": fixture.allowed().display().to_string(),
+    });
+    let output = run_command("approval-verify", approval.to_string().as_bytes(), None);
+    let approved: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(approved["status"], "approved", "{approved}");
+    assert_eq!(
+        approved["signature"]["grading"]["rule"],
+        "configured_default"
+    );
+    let result = verdict(&fixture, "v1");
+    assert_not_released(&result, &["below_policy"]);
+    assert_eq!(result["approval"]["status"], "below_policy");
+    assert_eq!(
+        result["approval"]["signature"]["grading"]["rule"],
+        "release"
+    );
+    assert!(result.get("release").is_none(), "{result}");
+}

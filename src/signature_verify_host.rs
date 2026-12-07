@@ -2136,12 +2136,13 @@ mod tests {
 }
 
 #[cfg(test)]
-mod enrollment_tests {
+pub(crate) mod enrollment_tests {
     use super::*;
     use engineering_assurance::signature_verify::{
         AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollmentEntry,
         KeyRole, KeyType,
     };
+    use engineering_assurance::signature_verify::{Signer, SignerSource};
     use ix_trace_rs::trace;
     use std::os::unix::fs::PermissionsExt;
 
@@ -2275,5 +2276,107 @@ mod enrollment_tests {
             read_optional_sibling(&path),
             Err(CaptureFailure::Invalid)
         ));
+    }
+
+    /// A `signed_valid` gitsign tag verdict mapped to a person.
+    pub(crate) fn mapped_gitsign_tag() -> Verdict {
+        let mut verdict = Verdict::unverifiable(TargetKind::Tag, Reason::UnrecognizedOutput)
+            .with_signature_kind(Some(SignatureKind::Gitsign));
+        verdict.status = Status::SignedValid;
+        verdict.reason = None;
+        verdict.signer = Some(Signer {
+            source: SignerSource::GitsignRegistry,
+            mapping: Mapping::Mapped,
+            principal: Some("signer@example.invalid".to_owned()),
+        });
+        verdict
+    }
+
+    #[test]
+    #[trace("FR-097-AC-13", "FR-097-AC-12")]
+    fn a_gitsign_tag_is_graded_at_its_verified_log_time() {
+        use crate::approval_rekor::tests::{
+            VERIFIED_TAG, fixture_trusted_root, verify_without_sct,
+        };
+        use crate::approval_verify_host::LogLookup;
+
+        // A host clock later than every cut-over used here.
+        const LATE_CLOCK: u64 = 40_000_000_000;
+        let root = fixture_trusted_root();
+        let logged = LogLookup::new(&root, verify_without_sct)
+            .integrated_seconds(VERIFIED_TAG)
+            .expect("the fixture entry verifies");
+        let directory = tempfile::tempdir().expect("tempdir");
+        let allowed = directory.path().join("allowed_signers");
+        std::fs::write(&allowed, "").expect("allowed signers");
+        let graded = |cut_over: &str, trusted_root: &str| {
+            let policy = serde_json::json!({
+                "protocol": "engineering-assurance.verifier-policy/v1",
+                "default_rule": {
+                    "accepted_key_types": ["ed25519", "mldsa44_ed25519"],
+                    "minimum_tier": "classical_256",
+                    "require_post_quantum": true,
+                },
+                "cut_over": cut_over,
+            });
+            std::fs::write(
+                directory
+                    .path()
+                    .join("allowed_signers.verifier-policy.json"),
+                policy.to_string(),
+            )
+            .expect("policy");
+            let snapshot = capture_allowed_signers(
+                directory.path(),
+                &AllowedSignersSource::File(allowed.clone()),
+            )
+            .ok()
+            .expect("snapshot");
+            let log = LogLookup::new(trusted_root, verify_without_sct);
+            let log_time = |object: &[u8]| log.integrated_seconds(object);
+            let verdict = Verifier::new(
+                directory.path(),
+                &snapshot,
+                None,
+                Grading {
+                    kind: Some(ApprovalKind::ChangeApproval),
+                    host_seconds: LATE_CLOCK,
+                    log_time: Some(&log_time),
+                },
+            )
+            .graded(
+                mapped_gitsign_tag(),
+                None,
+                Some(TagParts {
+                    object: VERIFIED_TAG,
+                    message: b"approve\n",
+                }),
+            );
+            serde_json::to_value(verdict).expect("verdict")
+        };
+
+        let before = graded("2999-01-01T00:00:00Z", &root);
+        assert_eq!(before["status"], "signed_valid", "{before}");
+        assert_eq!(before["grading"]["evaluated_at_source"], "transparency_log");
+        assert_eq!(before["grading"]["post_quantum_deferred"], true);
+        let evaluated = before["grading"]["evaluated_at"].as_str().expect("instant");
+        assert_eq!(
+            time::OffsetDateTime::parse(evaluated, &time::format_description::well_known::Rfc3339)
+                .expect("UTC")
+                .unix_timestamp(),
+            i64::try_from(logged).expect("seconds")
+        );
+
+        let after = graded("2001-01-01T00:00:00Z", &root);
+        assert_eq!(after["status"], "post_quantum_missing", "{after}");
+        assert_eq!(after["grading"]["evaluated_at_source"], "transparency_log");
+
+        // An entry that does not verify leaves the host clock.
+        let unverified = graded(
+            "2999-01-01T00:00:00Z",
+            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT,
+        );
+        assert_eq!(unverified["status"], "post_quantum_missing", "{unverified}");
+        assert_eq!(unverified["grading"]["evaluated_at_source"], "host_clock");
     }
 }
