@@ -149,10 +149,12 @@ impl WorkflowIdentityPolicy {
 /// Trusted policy for how a signature's transparency evidence is checked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TransparencyRequirement {
-    /// Require Sigstore transparency-log inclusion evidence.
+    /// Require Sigstore transparency-log inclusion evidence and a signed
+    /// certificate timestamp.
     PublicLog,
     /// Accept timestamp-only bundles from a Sigstore instance that operates
-    /// no transparency log, such as GitHub's private-repository instance.
+    /// no transparency log, such as GitHub's private-repository instance. Its
+    /// certificates carry no signed certificate timestamp, so none is required.
     TimestampOnly,
 }
 
@@ -839,6 +841,7 @@ impl BundleVerifier for SigstoreBundleVerifier {
 }
 
 impl SigstoreBundleVerifier {
+    #[implements("FR-064-AC-32", "FR-064-AC-33")]
     fn verify_authenticated(
         &self,
         payload: &[u8],
@@ -853,9 +856,12 @@ impl SigstoreBundleVerifier {
         // valid signature by an unlisted workflow.
         let cryptographic_policy = match policy.transparency {
             TransparencyRequirement::PublicLog => VerificationPolicy::any_identity(),
-            TransparencyRequirement::TimestampOnly => {
-                VerificationPolicy::any_identity().skip_tlog_unsafe()
-            }
+            // GitHub's instance runs neither a transparency log nor a
+            // certificate-transparency log. The certificate chain, the signed
+            // time and the signature are still verified.
+            TransparencyRequirement::TimestampOnly => VerificationPolicy::any_identity()
+                .skip_tlog_unsafe()
+                .skip_sct(),
         };
         let result = self
             .verifier

@@ -411,6 +411,11 @@ name = "workflow_identity_policy"
 path = "tests/workflow_identity_policy.rs"
 required-features = ["full"]
 
+[[test]]
+name = "sigstore_transparency"
+path = "tests/sigstore_transparency.rs"
+required-features = ["full"]
+
 [features]
 # EMPTY ON PURPOSE (EA-17). Cargo unifies features across a whole build, so a
 # default that reached `serde_json/arbitrary_precision` would switch it on for
