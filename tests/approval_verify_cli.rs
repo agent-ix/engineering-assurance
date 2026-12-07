@@ -1528,9 +1528,15 @@ fn a_tag_signed_by_a_composite_post_quantum_key_is_approved() {
     let listing = String::from_utf8(listing).expect("utf-8");
     let fingerprint = listing.split_whitespace().nth(1).expect("fingerprint");
     let enrollment = json!({
-        "protocol": "engineering-assurance.authenticator-enrollment/v1",
+        "protocol": "engineering-assurance.authenticator-enrollment/v2",
         "allowed_signers_sha256": sha256_of(allowed.as_bytes()),
-        "entries": [{"key_fingerprint": fingerprint, "authenticator_class": "software"}],
+        "entries": [{
+            "principal": QUINN,
+            "role": "primary",
+            "key_type": "mldsa44_ed25519",
+            "key_fingerprint": fingerprint,
+            "authenticator_class": "software",
+        }],
     });
     fs::write(
         fixture.root().join("allowed_signers.enrollment.json"),

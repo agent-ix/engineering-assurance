@@ -1793,37 +1793,65 @@ fn enrollment_path(fixture: &Fixture) -> PathBuf {
     fixture.root().join("allowed_signers.enrollment.json")
 }
 
+/// The principal each fixture key is enrolled for.
+fn enrolled_principal(key: &str) -> &'static str {
+    if key == "a" {
+        "signer@example.invalid"
+    } else {
+        "other@example.invalid"
+    }
+}
+
+/// A version 2 enrollment of the software ed25519 fixture keys. A class that
+/// requires a companion gets one with a fictional fingerprint.
 fn enrollment_document(fixture: &Fixture, entries: &[(&str, &str)]) -> Value {
     use engineering_assurance::signature_verify::{
         AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollment,
-        AuthenticatorEnrollmentEntry,
+        AuthenticatorEnrollmentEntry, KeyRole, KeyType,
     };
     let bytes = fs::read(fixture.allowed()).expect("signers");
+    let mut enrolled = Vec::new();
+    for (key, class) in entries {
+        let class = serde_json::from_value::<AuthenticatorClass>(json!(class)).expect("class");
+        let primary = AuthenticatorEnrollmentEntry {
+            principal: enrolled_principal(key).into(),
+            role: KeyRole::Primary,
+            key_type: KeyType::Ed25519,
+            key_fingerprint: fixture.fingerprint(key),
+            authenticator_class: class,
+        };
+        if matches!(
+            class,
+            AuthenticatorClass::MacosSeBiometric | AuthenticatorClass::WindowsHelloTpm
+        ) {
+            enrolled.push(AuthenticatorEnrollmentEntry {
+                role: KeyRole::Companion,
+                key_type: KeyType::Mldsa44Ed25519,
+                key_fingerprint: format!("SHA256:{}A", key.to_uppercase().repeat(42)),
+                authenticator_class: AuthenticatorClass::Software,
+                ..primary.clone()
+            });
+        }
+        enrolled.push(primary);
+    }
     let document = AuthenticatorEnrollment {
         protocol: AUTHENTICATOR_ENROLLMENT_PROTOCOL.into(),
         allowed_signers_sha256: format!(
             "sha256:{}",
             sigstore_verify::crypto::sha256(&bytes).to_hex()
         ),
-        entries: entries
-            .iter()
-            .map(|(key, class)| AuthenticatorEnrollmentEntry {
-                key_fingerprint: fixture.fingerprint(key),
-                authenticator_class: serde_json::from_value::<AuthenticatorClass>(json!(class))
-                    .expect("class"),
-            })
-            .collect(),
+        entries: enrolled,
     };
     serde_json::to_value(document).expect("enrollment")
 }
 
 #[test]
 #[trace("FR-095-AC-1", "FR-095-AC-2")]
-fn enrollment_classes_follow_the_actual_key_even_for_one_principal() {
+fn enrollment_classes_follow_the_actual_key() {
     let fixture = fixture();
     let public_b = fs::read_to_string(fixture.public("b")).expect("b");
     let mut allowed = fs::read_to_string(fixture.allowed()).expect("allowed");
-    allowed.push_str("signer@example.invalid ");
+    allowed.push_str("other@example.invalid ");
     allowed.push_str(&public_b);
     fs::write(fixture.allowed(), allowed).expect("both keys");
     let commit = signed_commit(&fixture, "a", "signed");
@@ -1846,6 +1874,8 @@ fn enrollment_classes_follow_the_actual_key_even_for_one_principal() {
             assert_eq!(result["status"], "signed_valid", "{result}");
             assert_eq!(result["gesture"], json!({"evidenced":"none"}));
             assert_eq!(result["authenticator"]["declared"], expected, "{result}");
+            assert_eq!(result["authenticator"]["role"], "primary");
+            assert_eq!(result["authenticator"]["key_type"], "ed25519");
             assert_eq!(
                 result["authenticator"]["key_fingerprint"],
                 fixture.fingerprint(key)
@@ -1924,11 +1954,55 @@ fn enrollment_invalid_present_documents_refuse_before_verification() {
         ("authenticator_class", json!("biometric")),
         ("extra", json!(true)),
         ("authenticator_class", json!(3)),
+        ("principal", json!("")),
+        ("role", json!("backup")),
+        ("key_type", json!("ssh-ed25519")),
+        ("key_type", json!("rsa")),
+        ("key_type", json!("dsa")),
+        // No primary for the principal.
+        ("role", json!("companion")),
+        // A hardware class with no companion.
+        ("authenticator_class", json!("macos_se_biometric")),
+        ("authenticator_class", json!("windows_hello_tpm")),
     ] {
         let mut document = good.clone();
         document["entries"][0][key] = value;
         documents.push(document);
     }
+    for member in ["principal", "role", "key_type"] {
+        let mut document = good.clone();
+        document["entries"][0]
+            .as_object_mut()
+            .expect("entry")
+            .remove(member);
+        documents.push(document);
+    }
+    let paired = enrollment_document(&fixture, &[("a", "macos_se_biometric")]);
+    // A companion that is not of the companion key type.
+    let mut companion_type = paired.clone();
+    companion_type["entries"][0]["key_type"] = json!("ed25519");
+    documents.push(companion_type);
+    // Two companions, then two primaries, for one principal.
+    for position in [0, 1] {
+        let mut second = paired["entries"][position].clone();
+        second["key_fingerprint"] = json!(format!("SHA256:{}A", "Z".repeat(42)));
+        let mut document = paired.clone();
+        document["entries"]
+            .as_array_mut()
+            .expect("entries")
+            .push(second);
+        documents.push(document);
+    }
+    let mut empty = good.clone();
+    empty["entries"] = json!([]);
+    documents.push(empty);
+    let mut version_one = good.clone();
+    version_one["protocol"] = json!("engineering-assurance.authenticator-enrollment/v1");
+    version_one["entries"] = json!([{
+        "key_fingerprint": good["entries"][0]["key_fingerprint"],
+        "authenticator_class": "software",
+    }]);
+    documents.push(version_one);
     let mut duplicate = good.clone();
     duplicate["entries"] = json!([good["entries"][0], good["entries"][0]]);
     documents.push(duplicate);
@@ -1942,7 +2016,13 @@ fn enrollment_invalid_present_documents_refuse_before_verification() {
                 char::from(alphabet[index / 64 % 64]),
                 char::from(alphabet[index % 64])
             );
-            json!({"key_fingerprint":fingerprint, "authenticator_class":"software"})
+            json!({
+                "principal": format!("signer-{index}@example.invalid"),
+                "role": "primary",
+                "key_type": "ed25519",
+                "key_fingerprint": fingerprint,
+                "authenticator_class": "software",
+            })
         })
         .collect();
     let mut many = good.clone();
@@ -2029,7 +2109,7 @@ fn enrollment_committed_pair_ignores_worktree_and_uses_one_revision() {
     let trust = fixture.repo().join("trust");
     fs::create_dir(&trust).expect("trust");
     fs::copy(fixture.allowed(), trust.join("allowed")).expect("signers");
-    let document = enrollment_document(&fixture, &[("a", "windows_hello_tpm")]).to_string();
+    let document = enrollment_document(&fixture, &[("a", "yubikey_fido2")]).to_string();
     fs::write(trust.join("allowed.enrollment.json"), &document).expect("metadata");
     git(&fixture.repo(), None, &["add", "trust"]);
     git(&fixture.repo(), None, &["commit", "-qm", "trust"]);
@@ -2046,7 +2126,7 @@ fn enrollment_committed_pair_ignores_worktree_and_uses_one_revision() {
             "trust-pin:trust/allowed",
         ));
         assert_eq!(
-            result["authenticator"]["declared"], "windows_hello_tpm",
+            result["authenticator"]["declared"], "yubikey_fido2",
             "{result}"
         );
         assert_eq!(result["authenticator"]["enrollment_commit"], pin);
@@ -2093,7 +2173,7 @@ fn enrollment_committed_pair_ignores_worktree_and_uses_one_revision() {
         result["authenticator"]["enrollment_commit"], pin,
         "{result}"
     );
-    assert_eq!(result["authenticator"]["declared"], "windows_hello_tpm");
+    assert_eq!(result["authenticator"]["declared"], "yubikey_fido2");
     assert_eq!(
         git(&fixture.repo(), None, &["rev-parse", "trust-moving"]).trim(),
         invalid_commit
@@ -2106,7 +2186,7 @@ fn enrollment_tag_lookup_failures_preserve_valid_status_and_independent_gesture(
     let fixture = fixture();
     plain_commit(&fixture, "base");
     signed_tag(&fixture, "a", "v1");
-    let document = enrollment_document(&fixture, &[("a", "macos_se_biometric")]);
+    let document = enrollment_document(&fixture, &[("a", "yubikey_fido2")]);
     fs::write(enrollment_path(&fixture), document.to_string()).expect("metadata");
     let bin = path_with(&fixture, "lookup-bin", &["git"]);
     let real = env::split_paths(&env::var_os("PATH").expect("PATH"))

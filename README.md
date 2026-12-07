@@ -368,12 +368,18 @@ Enroll a key's declared class in the adjacent `allowed_signers.enrollment.json` 
 The versioned document binds its entries to the allowed-signers SHA256 digest:
 
 ```json
-{"protocol":"engineering-assurance.authenticator-enrollment/v1","allowed_signers_sha256":"sha256:<digest>","entries":[{"key_fingerprint":"SHA256:<fingerprint>","authenticator_class":"software"}]}
+{"protocol":"engineering-assurance.authenticator-enrollment/v2","allowed_signers_sha256":"sha256:<digest>","entries":[{"principal":"signer@example.invalid","role":"primary","key_type":"ed25519","key_fingerprint":"SHA256:<fingerprint>","authenticator_class":"software"}]}
 ```
+
+Each entry names the allowed-signers principal of a key, its `role` (`primary` or
+`companion`), its OpenSSH `key_type` and its declared class. The file lists one to 4096
+keys; each principal has one primary and at most one `mldsa44_ed25519` companion, and a
+`macos_se_biometric` or `windows_hello_tpm` primary requires one. A file that breaks a
+rule, including one with another `protocol` value, is refused.
 
 The four declared classes are `yubikey_fido2`, `macos_se_biometric`,
 `windows_hello_tpm`, and `software`. Accepted SSH results with a matching verified key
-carry `authenticator.declared`, its `key_fingerprint`, and the enrollment and signers
+carry `authenticator.declared`, its `role`, `key_type` and `key_fingerprint`, and the enrollment and signers
 digests. Approval, trail and release results embed the same declaration.
 
 For a committed trust source, both blobs come from the caller-selected reviewed revision;

@@ -485,6 +485,8 @@ pub use ix_signet::authenticator::{
     AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorDeclaration,
     AuthenticatorEnrollment, AuthenticatorEnrollmentEntry, is_ssh_sha256_fingerprint,
 };
+/// Shared key types, strength tiers and enrolled key roles (FR-095, FR-097).
+pub use ix_signet::keys::{KeyRole, KeyType, Tier};
 /// Shared successful OpenSSH observation and wire-compatible gesture evidence (FR-084).
 pub use ix_signet::openssh::{EvidencedGesture, GestureEvidence, SshVerificationObservation};
 

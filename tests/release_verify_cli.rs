@@ -1832,7 +1832,7 @@ fn every_verdict_keeps_the_trust_identity_of_the_run() {
 fn enrollment_declaration_and_provenance_agree_on_all_four_routes() {
     use engineering_assurance::signature_verify::{
         AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollment,
-        AuthenticatorEnrollmentEntry,
+        AuthenticatorEnrollmentEntry, KeyRole, KeyType,
     };
     let fixture = fixture();
     let (_, release) = standard(&fixture);
@@ -1855,8 +1855,11 @@ fn enrollment_declaration_and_provenance_agree_on_all_four_routes() {
             sigstore_verify::crypto::sha256(&signers).to_hex()
         ),
         entries: vec![AuthenticatorEnrollmentEntry {
+            principal: ALICE.into(),
+            role: KeyRole::Primary,
+            key_type: KeyType::Ed25519,
             key_fingerprint: fingerprint.into(),
-            authenticator_class: AuthenticatorClass::MacosSeBiometric,
+            authenticator_class: AuthenticatorClass::YubikeyFido2,
         }],
     };
     let enrollment_bytes = serde_json::to_vec(&enrollment).expect("enrollment");
@@ -1881,7 +1884,7 @@ fn enrollment_declaration_and_provenance_agree_on_all_four_routes() {
     signature_request["kind"] = json!("tag");
     let signature = invoke("signature-verify", signature_request);
     assert_eq!(signature["status"], "signed_valid");
-    assert_eq!(signature["authenticator"]["declared"], "macos_se_biometric");
+    assert_eq!(signature["authenticator"]["declared"], "yubikey_fido2");
     assert_eq!(signature["gesture"], json!({"evidenced":"none"}));
     let mut approval_request = common.clone();
     approval_request["protocol"] = json!("engineering-assurance.approval-verify-request/v1");

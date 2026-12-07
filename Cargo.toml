@@ -713,7 +713,7 @@ full = [
 ]
 
 [dependencies]
-ix-signet = { git = "https://github.com/agent-ix/signet", rev = "1f959dfd8592a811d7ebe0ef46abbd0cf579b8b8", default-features = false, optional = true }
+ix-signet = { git = "https://github.com/agent-ix/signet", rev = "e46efa48dc2cf44d84b93efa487693e86d348beb", default-features = false, optional = true }
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }
 der = { version = "0.7", optional = true }

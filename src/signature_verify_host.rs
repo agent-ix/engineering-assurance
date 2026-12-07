@@ -529,9 +529,9 @@ fn capture_enrollment(
 ) -> Result<(AuthenticatorEnrollment, String), CaptureFailure> {
     let document: AuthenticatorEnrollment =
         serde_json::from_slice(bytes).map_err(|_| CaptureFailure::Invalid)?;
-    if !document.is_valid_for(allowed_signers_sha256) {
-        return Err(CaptureFailure::Invalid);
-    }
+    document
+        .validate(allowed_signers_sha256)
+        .map_err(|_| CaptureFailure::Invalid)?;
     let digest = sigstore_verify::crypto::sha256(bytes);
     Ok((document, format!("sha256:{}", digest.to_hex())))
 }
@@ -687,6 +687,8 @@ impl AllowedSignersSnapshot {
             .find(|entry| entry.key_fingerprint == fingerprint)?;
         Some(AuthenticatorDeclaration {
             declared: entry.authenticator_class,
+            role: entry.role,
+            key_type: entry.key_type,
             key_fingerprint: fingerprint.to_owned(),
             enrollment_sha256: digest.clone(),
             allowed_signers_sha256: self.sha256.clone(),
@@ -1933,6 +1935,7 @@ mod enrollment_tests {
     use super::*;
     use engineering_assurance::signature_verify::{
         AUTHENTICATOR_ENROLLMENT_PROTOCOL, AuthenticatorClass, AuthenticatorEnrollmentEntry,
+        KeyRole, KeyType,
     };
     use ix_trace_rs::trace;
     use std::os::unix::fs::PermissionsExt;
@@ -2006,6 +2009,9 @@ mod enrollment_tests {
                 sigstore_verify::crypto::sha256(original).to_hex()
             ),
             entries: vec![AuthenticatorEnrollmentEntry {
+                principal: "signer@example.invalid".into(),
+                role: KeyRole::Primary,
+                key_type: KeyType::Ed25519,
                 key_fingerprint: fingerprint.clone(),
                 authenticator_class: AuthenticatorClass::Software,
             }],
