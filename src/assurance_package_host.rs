@@ -5,7 +5,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -28,7 +28,7 @@ use engineering_assurance::{
         PackageMemberKind, Sha256Digest, VERIFICATION_RECEIPT_PROTOCOL, VerificationAttempt,
         VerificationCheck, VerificationCheckCode, VerificationOutcome, VerificationReceipt,
         canonical_evidence_set_digest, decode_evidence_set, decode_package_manifest,
-        validate_verification_attempt, validate_verification_receipt,
+        decode_verification_receipt, validate_verification_attempt, validate_verification_receipt,
     },
 };
 use ix_trace_rs::implements;
@@ -39,7 +39,8 @@ use thiserror::Error;
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.assurance-package-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.assurance-package-result/v1";
-const PACKAGE_PREDICATE: &str = "https://schemas.agent-ix.ai/attestation/release-assurance-package/v1";
+const PACKAGE_PREDICATE: &str =
+    "https://schemas.agent-ix.ai/attestation/release-assurance-package/v1";
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 const MAX_TRUST_ROOT_BYTES: u64 = 8_388_608;
 const MAX_EVIDENCE_SET_BYTES: u64 = 8_388_608;
@@ -47,21 +48,17 @@ const MAX_REPORT_BYTES: u64 = 33_554_432;
 const MAX_RENDERER_BYTES: u64 = 268_435_456;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(120);
 const PROCESS_OUTPUT_BYTES: usize = 8_388_608;
-const REMOVED_ENVIRONMENT: [&str; 14] = [
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-    "ACTIONS_RUNTIME_TOKEN",
-    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "GOOGLE_APPLICATION_CREDENTIALS",
-    "AZURE_CLIENT_SECRET",
-    "SSH_AUTH_SOCK",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
+const SAFE_RENDERER_ENVIRONMENT: [&str; 10] = [
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "HOMEDRIVE",
 ];
 
 #[derive(Deserialize)]
@@ -830,7 +827,8 @@ fn run_report_renderer(
     request: &Path,
     package_root: &Path,
 ) -> Result<(), AssurancePackageError> {
-    let removed_environment: Vec<_> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
+    let removed_names = renderer_environment_names_to_remove(std::env::vars_os());
+    let removed_environment: Vec<_> = removed_names.iter().map(OsStr::new).collect();
     let arguments = [
         OsStr::new("dossier"),
         OsStr::new("assurance-report"),
@@ -854,6 +852,21 @@ fn run_report_renderer(
     } else {
         Err(AssurancePackageError::Renderer)
     }
+}
+
+#[implements("FR-099-AC-2")]
+fn renderer_environment_names_to_remove(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<OsString> {
+    inherited
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| {
+            !SAFE_RENDERER_ENVIRONMENT
+                .iter()
+                .any(|safe| name == OsStr::new(safe))
+        })
+        .collect()
 }
 
 #[implements("FR-099-AC-4")]
@@ -942,7 +955,7 @@ fn verify_package(
         package_id: data.manifest.package_id,
         manifest_digest: Sha256Digest::parse(manifest_sha256)
             .map_err(|_| AssurancePackageError::Package)?,
-        historical: None,
+        historical: data.historical,
         current,
         checks,
         required_check_ids,
@@ -963,6 +976,7 @@ struct VerificationData {
     manifest: PackageManifest,
     inspection: engineering_assurance::assurance_package::PackageTreeInspection,
     evidence_digest: Sha256Digest,
+    historical: Option<VerificationOutcome>,
     report: ReportCheck,
 }
 
@@ -1006,12 +1020,53 @@ fn load_verification_data(
     verify_evidence_bytes(root, &manifest.members, &evidence_set)?;
     verify_software_archives(root, &manifest.members, &evidence_set)?;
     let report = verify_report(root, &manifest, &evidence_set)?;
+    let historical = load_historical_result(root, &manifest)?;
     Ok(VerificationData {
         manifest,
         inspection,
         evidence_digest,
+        historical,
         report,
     })
+}
+
+#[implements("FR-099-AC-6")]
+fn load_historical_result(
+    root: &Path,
+    manifest: &PackageManifest,
+) -> Result<Option<VerificationOutcome>, AssurancePackageError> {
+    if manifest.attempt.kind == AttemptKind::Initial {
+        return Ok(None);
+    }
+    let predecessor = manifest
+        .attempt
+        .predecessor
+        .as_ref()
+        .ok_or(AssurancePackageError::Package)?;
+    let reference = manifest
+        .attempt
+        .predecessor_receipt
+        .as_ref()
+        .ok_or(AssurancePackageError::Package)?;
+    if !manifest.members.iter().any(|member| {
+        member.path == reference.path
+            && member.digest == reference.digest
+            && member.kind == PackageMemberKind::Evidence
+    }) {
+        return Err(AssurancePackageError::Package);
+    }
+    let path = safe_package_path(root, &reference.path)?;
+    let bytes =
+        read_bounded(&path, MAX_REPORT_BYTES).map_err(|_| AssurancePackageError::Package)?;
+    if digest_hex(&bytes) != reference.digest.as_str() {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    let receipt =
+        decode_verification_receipt(&bytes).map_err(|_| AssurancePackageError::Package)?;
+    if receipt.package_id != predecessor.id || receipt.manifest_digest != predecessor.digest {
+        return Err(AssurancePackageError::ExpectedIdentity);
+    }
+    Ok(Some(receipt.current))
 }
 
 struct PackageTrustChecks {
@@ -1748,7 +1803,7 @@ fn digest_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, sync::Mutex};
+    use std::{ffi::OsString, fs, sync::Mutex};
 
     use ix_trace_rs::trace;
     use serde_json::json;
@@ -1759,6 +1814,121 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    #[trace("FR-099-AC-2")]
+    fn renderer_environment_removes_unlisted_credentials() {
+        let inherited = [
+            (OsString::from("HOME"), OsString::from("/fixture/home")),
+            (OsString::from("LANG"), OsString::from("C")),
+            (
+                OsString::from("GIT_ASKPASS"),
+                OsString::from("fixture-helper"),
+            ),
+            (
+                OsString::from("CARGO_REGISTRIES_CRATES_IO_TOKEN"),
+                OsString::from("fictional-secret"),
+            ),
+            (
+                OsString::from("AWS_SESSION_TOKEN"),
+                OsString::from("fictional-secret"),
+            ),
+        ];
+        let removed = renderer_environment_names_to_remove(inherited);
+        assert!(removed.contains(&OsString::from("GIT_ASKPASS")));
+        assert!(removed.contains(&OsString::from("CARGO_REGISTRIES_CRATES_IO_TOKEN")));
+        assert!(removed.contains(&OsString::from("AWS_SESSION_TOKEN")));
+        assert!(!removed.contains(&OsString::from("HOME")));
+        assert!(!removed.contains(&OsString::from("LANG")));
+    }
+
+    #[test]
+    #[trace("FR-099-AC-6")]
+    fn verification_preserves_the_exact_predecessor_result() {
+        let directory = tempfile::tempdir().expect("temporary package root");
+        fs::create_dir_all(directory.path().join("history")).expect("history directory");
+        let predecessor_manifest_digest = "c".repeat(64);
+        let predecessor_receipt = VerificationReceipt {
+            protocol: VERIFICATION_RECEIPT_PROTOCOL.to_owned(),
+            version: 1,
+            package_id: "package-prior".to_owned(),
+            manifest_digest: Sha256Digest::parse(predecessor_manifest_digest.clone())
+                .expect("prior manifest digest"),
+            historical: None,
+            current: VerificationOutcome::NegativeOrIncomplete,
+            checks: vec![check(
+                "evidence_complete",
+                VerificationCheckCode::EvidenceIncomplete,
+                CheckState::Incomplete,
+                "Fixture predecessor omitted required evidence.".to_owned(),
+                Vec::new(),
+            )],
+            required_check_ids: vec!["evidence_complete".to_owned()],
+            verified_at: "2026-12-06T00:00:00Z".to_owned(),
+        };
+        let receipt_bytes = serde_json::to_vec(&predecessor_receipt).expect("receipt JSON");
+        let receipt_digest = digest_hex(&receipt_bytes);
+        fs::write(
+            directory.path().join("history/verification-receipt.json"),
+            &receipt_bytes,
+        )
+        .expect("retained predecessor receipt");
+        let manifest = PackageManifest {
+            protocol: engineering_assurance::release_assurance_contracts::PACKAGE_MANIFEST_PROTOCOL
+                .to_owned(),
+            version: 1,
+            package_id: "package-corrected".to_owned(),
+            evidence_set_digest: Sha256Digest::parse("a".repeat(64)).expect("evidence digest"),
+            members: vec![PackageMember {
+                path: "history/verification-receipt.json".to_owned(),
+                kind: PackageMemberKind::Evidence,
+                byte_length: receipt_bytes.len() as u64,
+                digest: Sha256Digest::parse(receipt_digest.clone()).expect("receipt digest"),
+            }],
+            detached_signature_path: "attestations/package.sigstore.json".to_owned(),
+            manifest_path: "manifest.json".to_owned(),
+            attempt: VerificationAttempt {
+                protocol:
+                    engineering_assurance::release_assurance_contracts::VERIFICATION_ATTEMPT_PROTOCOL
+                        .to_owned(),
+                version: 1,
+                attempt_id: "attempt-corrected".to_owned(),
+                package_id: "package-corrected".to_owned(),
+                kind: AttemptKind::Correction,
+                predecessor: Some(engineering_assurance::release_assurance_contracts::ContentReference {
+                    id: "package-prior".to_owned(),
+                    path: "history/manifest-prior.json".to_owned(),
+                    digest: Sha256Digest::parse(predecessor_manifest_digest)
+                        .expect("prior manifest digest"),
+                }),
+                reason: Some("Retain omitted producer attempt evidence.".to_owned()),
+                actor: "fixture-verifier".to_owned(),
+                occurred_at: "2026-12-06T00:01:00Z".to_owned(),
+                predecessor_receipt: Some(
+                    engineering_assurance::release_assurance_contracts::ContentReference {
+                        id: "receipt-prior".to_owned(),
+                        path: "history/verification-receipt.json".to_owned(),
+                        digest: Sha256Digest::parse(receipt_digest).expect("receipt digest"),
+                    },
+                ),
+            },
+        };
+        assert_eq!(
+            load_historical_result(directory.path(), &manifest)
+                .expect("valid historical receipt")
+                .expect("historical outcome present"),
+            VerificationOutcome::NegativeOrIncomplete
+        );
+
+        let mut modified_reference = manifest;
+        modified_reference
+            .attempt
+            .predecessor_receipt
+            .as_mut()
+            .expect("predecessor receipt ref")
+            .digest = Sha256Digest::parse("d".repeat(64)).expect("different digest");
+        assert!(load_historical_result(directory.path(), &modified_reference).is_err());
+    }
 
     #[test]
     #[trace("FR-099-AC-1")]
