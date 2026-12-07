@@ -21,9 +21,10 @@ use ix_trace_rs::implements;
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::approval_tag_host::{ApprovalTagError, Git, SigningRun};
+use crate::approval_tag_host::{ApprovalTagError, Git, SecondFailure, SecondSigner, SigningRun};
 use crate::process_host::{self, ProcessLimits};
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
+use crate::signature_verify_host::AllowedSignersSource;
 use crate::{release_decision_host, release_host};
 
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-result/v1";
@@ -47,6 +48,7 @@ pub(crate) struct Options {
     pub(crate) push: bool,
     pub(crate) ix_flow: String,
     pub(crate) skill_root: Option<PathBuf>,
+    pub(crate) second_signature_key: Option<PathBuf>,
 }
 
 #[derive(Debug, Error)]
@@ -91,6 +93,10 @@ pub(crate) enum ReleaseError {
     DecisionIncomplete,
     #[error("the tag message has no open Approved-Record-Digest line")]
     TagMessageInvalid,
+    #[error("release second signature failed: {0}; no tag of this run was left")]
+    SecondSignature(SecondFailure),
+    #[error("--second-signature-key is not an absolute path")]
+    SecondKeyNotAbsolute,
     #[error(transparent)]
     Tag(#[from] ApprovalTagError),
     #[error("release-verify did not report released: {0}")]
@@ -102,7 +108,7 @@ pub(crate) enum ReleaseError {
 }
 
 impl ReleaseError {
-    #[implements("FR-094-AC-6")]
+    #[implements("FR-094-AC-6", "FR-098-AC-8")]
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::NotARepository => "release_not_a_repository",
@@ -123,6 +129,9 @@ impl ReleaseError {
             Self::Io => "release_io_failed",
             Self::DecisionIncomplete => "release_decision_incomplete",
             Self::TagMessageInvalid => "release_tag_message_invalid",
+            Self::SecondSignature(_) | Self::SecondKeyNotAbsolute => {
+                "release_second_signature_failed"
+            }
             Self::Tag(error) => error.code(),
             Self::NotVerified(_) => "release_not_verified",
             Self::PushFailed => "release_push_failed",
@@ -147,7 +156,8 @@ fn git_failed(_: ApprovalTagError) -> ReleaseError {
     "FR-094-AC-5",
     "FR-094-AC-6",
     "FR-094-AC-7",
-    "FR-094-AC-8"
+    "FR-094-AC-8",
+    "FR-098-AC-8"
 )]
 pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     let here = std::env::current_dir().map_err(|_| ReleaseError::NotARepository)?;
@@ -163,6 +173,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     let tag = options.tag.as_str();
     let owner = preflight(options, &git, &top)?;
     let name = release_name(options, &git)?;
+    let second = second_signer(options, &top)?;
 
     let baseline_commit = git
         .capture(&[os("rev-parse"), os("--verify"), os("HEAD^{commit}")], &[])
@@ -216,33 +227,29 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
         .map_err(git_failed)?;
     let message = complete_digest(&decision.tag_message, &blob)?;
 
-    git.create(tag, &release_commit, &message, SigningRun::for_person())?;
-    git.created_signed(tag)?;
+    let tag_object = git
+        .write_tag(
+            tag,
+            &release_commit,
+            &message,
+            SigningRun::for_person(),
+            second.as_ref(),
+        )
+        .map_err(second_failed)?;
 
     let status = match verify(&top, tag, &record_path) {
         Ok(verified) if verified.status == "released" => verified,
         Ok(verified) => {
-            git.remove_written(tag);
+            git.remove_written(tag, &tag_object);
             return Err(ReleaseError::NotVerified(verified.reasons));
         }
         Err(error) => {
-            git.remove_written(tag);
+            git.remove_written(tag, &tag_object);
             return Err(error);
         }
     };
     if options.push {
-        let refspec = format!("refs/tags/{tag}:refs/tags/{tag}");
-        let pushed = git
-            .run(&[
-                os("push"),
-                os("--no-follow-tags"),
-                os("origin"),
-                os(&refspec),
-            ])
-            .map_err(git_failed)?;
-        if !pushed.status.success() {
-            return Err(ReleaseError::PushFailed);
-        }
+        push_tag(&git, tag)?;
     }
 
     let mut line = serde_json::to_vec(&json!({
@@ -258,6 +265,46 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     .map_err(|_| ReleaseError::Encoding)?;
     line.push(b'\n');
     Ok(line)
+}
+
+/// Pushes the tag and nothing else.
+fn push_tag(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
+    let refspec = format!("refs/tags/{tag}:refs/tags/{tag}");
+    let pushed = git
+        .run(&[
+            os("push"),
+            os("--no-follow-tags"),
+            os("origin"),
+            os(&refspec),
+        ])
+        .map_err(git_failed)?;
+    if pushed.status.success() {
+        Ok(())
+    } else {
+        Err(ReleaseError::PushFailed)
+    }
+}
+
+fn second_failed(error: ApprovalTagError) -> ReleaseError {
+    match error {
+        ApprovalTagError::SecondSignatureFailed(why) => ReleaseError::SecondSignature(why),
+        other => ReleaseError::Tag(other),
+    }
+}
+
+/// The companion of `--second-signature-key`, checked against the worktree's
+/// allowed signers.
+fn second_signer(options: &Options, top: &Path) -> Result<Option<SecondSigner>, ReleaseError> {
+    let Some(key) = &options.second_signature_key else {
+        return Ok(None);
+    };
+    if !key.is_absolute() {
+        return Err(ReleaseError::SecondKeyNotAbsolute);
+    }
+    let source = AllowedSignersSource::File(top.join(ALLOWED_SIGNERS_PATH));
+    SecondSigner::capture(top, key, &source)
+        .map(Some)
+        .map_err(second_failed)
 }
 
 /// Every refusal that precedes any work: the tag name, a clean tree, an unused

@@ -59,7 +59,7 @@
 //! | `receipt` | `receipt`, `tag_receipt` | `attestation-verify`, `change-record` | `serde`, `serde_json`, `serde_json_canonicalizer`, `time`, `thiserror` |
 //! | `scope-footprint` | `scope_footprint` | `content-rights` | `serde`, `thiserror` |
 //! | `semantics` | `semantics` | `claim-strength`, `exact-numbers` | `serde`, `serde_json`, `thiserror` |
-//! | `signature-verify` | `signature_grade`, `signature_verify` | | `serde`, `ix-trace-rs`, `ix-signet` (shared OpenSSH observation and enrollment types) |
+//! | `signature-verify` | `second_signature`, `signature_grade`, `signature_verify` | | `serde`, `ix-trace-rs`, `ix-signet` (shared OpenSSH observation and enrollment types) |
 //! | `attestation-signing` | `attestation_signing`; with `approval-gate`, `approval_statement` | `attestation-verify`, `record-sink` | `serde`, `serde_json`, `serde_json_canonicalizer`, `sigstore-types`, `sigstore-verify`, `thiserror`, `time` |
 //! | `attestation-verify` | `attestation_signing`, `attestation_verify`; with `approval-gate`, `approval_statement` | | `serde`, `serde_json`, `serde_json_canonicalizer`, `sigstore-types`, `sigstore-verify`, `thiserror` |
 //! | `source-audit` | `source_audit` | | `serde`, `syn`, `thiserror` |
@@ -144,6 +144,8 @@ pub mod release_attestation_record;
 pub mod release_history;
 #[cfg(feature = "scope-footprint")]
 pub mod scope_footprint;
+#[cfg(feature = "signature-verify")]
+pub mod second_signature;
 #[cfg(feature = "semantics")]
 pub mod semantics;
 #[cfg(feature = "signature-verify")]

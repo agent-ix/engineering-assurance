@@ -13,7 +13,13 @@
     "record_id": { "type": "string" },
     "record_digest": { "type": "string" },
     "meaning": { "type": "string" },
-    "gesture": { "enum": ["device_touch", "agent_confirm", "oidc_interactive"] }
+    "gesture": { "enum": ["device_touch", "agent_confirm", "oidc_interactive"] },
+    "second_signature_key": { "type": "string" },
+    "allowed_signers": { "type": "string" }
+  },
+  "dependencies": {
+    "second_signature_key": ["allowed_signers"],
+    "allowed_signers": ["second_signature_key"]
   },
   "required": ["protocol", "repository", "tag", "record", "record_id", "record_digest", "meaning"]
 }

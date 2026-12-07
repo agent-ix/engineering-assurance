@@ -16,6 +16,9 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::Value;
 
+#[path = "support/second_signature.rs"]
+mod second;
+
 const OWNER: &str = "owner@example.test";
 const NAME: &str = "Service";
 const TAG: &str = "v0.0.1";
@@ -872,4 +875,135 @@ fn release_refuses_a_snapshot_over_the_input_bound_as_an_unreadable_input() {
     );
     assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
     assert_eq!(local_tags(&fixture.repo()).lines().count(), 1);
+}
+
+/// `setup`, then the companion key `name` of `key_type` listed for the owner
+/// and committed.
+fn setup_companion(fixture: &Fixture, name: &str, key_type: &str) -> String {
+    setup(fixture);
+    second::generate(fixture.root.path(), name, key_type);
+    let path = fixture
+        .repo()
+        .join(".engineering-assurance/allowed_signers");
+    let mut signers = fs::read_to_string(&path).expect("signers");
+    signers.push_str(&second::signer_line(OWNER, fixture.root.path(), name));
+    fs::write(path, signers).expect("signers");
+    git(&fixture.repo(), &["add", ".engineering-assurance"]);
+    git(
+        &fixture.repo(),
+        &["commit", "-q", "-m", "trust the companion key"],
+    );
+    fixture.path(name).display().to_string()
+}
+
+fn tag_object(repo: &Path) -> String {
+    git(repo, &["cat-file", "tag", TAG])
+}
+
+#[trace("FR-098-AC-8", "FR-094-AC-1")]
+#[test]
+fn release_adds_a_second_signature_or_leaves_no_tag() {
+    let fixture = fixture(true);
+    let companion = setup_companion(&fixture, "companion", "ed25519");
+    let repo = fixture.repo();
+    keygen(fixture.root.path(), "unlisted");
+    for key in [
+        fixture.path("unlisted").display().to_string(),
+        fixture.path("missing").display().to_string(),
+        fixture.key().display().to_string(),
+        "companion".to_owned(),
+    ] {
+        let output = release(&fixture, &["--no-push", "--second-signature-key", &key]);
+        refused(&output, "release_second_signature_failed");
+        let message = json(&output)["message"].to_string();
+        assert!(!message.contains(&key), "{message}");
+        assert_eq!(local_tags(&repo), "", "{key}");
+    }
+    let output = release(
+        &fixture,
+        &["--no-push", "--second-signature-key", &companion],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(json(&output)["status"], "released");
+    let object = tag_object(&repo);
+    let (message, _) = object
+        .split_once("-----BEGIN SSH SIGNATURE-----")
+        .expect("signed");
+    let last = message.lines().last().expect("message");
+    assert!(last.starts_with("Second-Signature: "), "{last}");
+}
+
+/// The `ssh-keygen` on `PATH` must implement the composite key type.
+#[trace("FR-097-AC-8", "FR-097-AC-21", "FR-098-AC-1")]
+#[test]
+#[ignore = "needs an ssh-keygen with mldsa44-ed25519 first on PATH; run with --include-ignored"]
+fn a_release_rule_requiring_post_quantum_is_met_by_an_enrolled_companion() {
+    let fixture = fixture(true);
+    let companion = setup_companion(&fixture, "companion", second::COMPOSITE_KEY_TYPE);
+    let repo = fixture.repo();
+    let directory = repo.join(".engineering-assurance");
+    let rule = |require: bool| {
+        serde_json::json!({
+            "accepted_key_types": ["ed25519", "mldsa44_ed25519"],
+            "minimum_tier": "classical_256",
+            "require_post_quantum": require,
+        })
+    };
+    let policy = serde_json::json!({
+        "protocol": "engineering-assurance.verifier-policy/v1",
+        "default_rule": rule(false),
+        "kind_rules": [{"kind": "release", "rule": rule(true)}],
+    });
+    fs::write(
+        directory.join("allowed_signers.verifier-policy.json"),
+        policy.to_string(),
+    )
+    .expect("policy");
+    let fingerprint = |name: &str| {
+        let listed = run(
+            "ssh-keygen",
+            fixture.root.path(),
+            &["-l", "-f", &format!("{name}.pub")],
+        );
+        listed
+            .split_whitespace()
+            .nth(1)
+            .expect("fingerprint")
+            .to_owned()
+    };
+    let signers = fs::read(directory.join("allowed_signers")).expect("signers");
+    let entry = |name: &str, role: &str, key_type: &str| {
+        serde_json::json!({
+            "principal": OWNER,
+            "role": role,
+            "key_type": key_type,
+            "key_fingerprint": fingerprint(name),
+            "authenticator_class": "software",
+        })
+    };
+    let enrollment = serde_json::json!({
+        "protocol": "engineering-assurance.authenticator-enrollment/v2",
+        "allowed_signers_sha256":
+            format!("sha256:{}", sigstore_verify::crypto::sha256(&signers).to_hex()),
+        "entries": [
+            entry("key", "primary", "ed25519"),
+            entry("companion", "companion", "mldsa44_ed25519"),
+        ],
+    });
+    fs::write(
+        directory.join("allowed_signers.enrollment.json"),
+        enrollment.to_string(),
+    )
+    .expect("enrollment");
+    git(&repo, &["add", ".engineering-assurance"]);
+    git(&repo, &["commit", "-q", "-m", "require post-quantum"]);
+
+    refused(&release(&fixture, &["--no-push"]), "release_not_verified");
+    assert_eq!(local_tags(&repo), "");
+    let output = release(
+        &fixture,
+        &["--no-push", "--second-signature-key", &companion],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(json(&output)["status"], "released");
 }

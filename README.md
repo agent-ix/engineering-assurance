@@ -390,6 +390,9 @@ metadata is refused. Every class remains declared, including biometric classes.
 
 Enrollment also grades signatures: a key of another type than its entry records is
 `key_type_mismatch`, and a key enrolled for another person or role is `role_mismatch`.
+A person with an enrolled companion signs each annotated tag with a
+[second signature](docs/how-to-sign-a-change-approval.md#add-a-second-signature)
+by that key.
 See [how strong a signature must be](docs/how-to-verify-a-signature.md#set-how-strong-a-signature-must-be)
 for the verifier policy file that sits beside the same allowed-signers source.
 

@@ -42,9 +42,14 @@ fido-integration:
 composite-key-integration:
 	$(call real_tool_cargo_test,$(CURDIR)/target) --no-fail-fast \
 		--test signature_verify_cli --test approval_verify_cli \
+		--test approval_tag_cli --test release_commands_cli \
 		-- --include-ignored --test-threads=4 \
 		a_tool_without_the_key_type_reports_unverifiable_and_a_capable_one_decides \
-		a_tag_signed_by_a_composite_post_quantum_key_is_approved
+		a_tag_signed_by_a_composite_post_quantum_key_is_approved \
+		a_composite_second_signature_makes_a_post_quantum_dual_set \
+		a_tool_without_the_key_type_leaves_a_composite_second_signature_undecided \
+		a_composite_companion_makes_an_approved_post_quantum_dual_tag \
+		a_release_rule_requiring_post_quantum_is_met_by_an_enrolled_companion
 
 lint: rust-format rust-clippy
 
