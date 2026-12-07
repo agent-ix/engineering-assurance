@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:agent-ix:engineering-assurance:assurance-package-verify-request:v1",
+  "title": "Engineering Assurance assurance-package verify request v1",
+  "description": "The request read by assurance-package verify, and the protected policy file named by the release workflow's assurance_package_policy_path. This schema states shape, protocol and version; the command also checks paths, digests, signer rules and the package contents.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "version", "operation", "package_root", "verify"],
+  "properties": {
+    "protocol": {"const": "engineering-assurance.assurance-package-verify-request/v1"},
+    "version": {"const": 1},
+    "operation": {"const": "verify"},
+    "package_root": {"type": "string"},
+    "verify": {"$ref": "#/definitions/verify"}
+  },
+  "definitions": {
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expected_package_id", "expected_manifest_sha256", "expected_evidence_set_sha256",
+        "evidence_set_path", "trusted_root_path", "signer", "expected_subjects",
+        "signed_statements", "required_statement_ids"
+      ],
+      "properties": {
+        "expected_package_id": {"type": "string"},
+        "expected_manifest_sha256": {"type": "string"},
+        "expected_evidence_set_sha256": {"type": "string"},
+        "evidence_set_path": {"type": "string"},
+        "trusted_root_path": {"type": "string"},
+        "signer": {"$ref": "#/definitions/signer"},
+        "expected_subjects": {"type": "array", "items": {"$ref": "#/definitions/subject"}},
+        "signed_statements": {"type": "array", "items": {"$ref": "#/definitions/signedStatement"}},
+        "required_statement_ids": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subjectId", "name", "version", "artifactName", "digest"],
+      "properties": {
+        "subjectId": {"type": "string"},
+        "name": {"type": "string"},
+        "version": {"type": "string"},
+        "sourceRevision": {"type": ["string", "null"]},
+        "artifactName": {"type": "string"},
+        "digest": {"type": "string"}
+      }
+    },
+    "signedStatement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "payloadPath", "bundlePath", "subjectKind", "expectedSubject", "signer"],
+      "properties": {
+        "id": {"type": "string"},
+        "payloadPath": {"type": "string"},
+        "bundlePath": {"type": "string"},
+        "subjectKind": {"enum": ["commit", "tree", "sha256"]},
+        "expectedSubject": {"type": "string"},
+        "expectedSourceRevision": {"type": ["string", "null"]},
+        "expectedRunInvocationUri": {"type": ["string", "null"]},
+        "signer": {"$ref": "#/definitions/signer"}
+      }
+    },
+    "signer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "workflow_path", "references", "issuer", "transparency"],
+      "properties": {
+        "repository": {"type": "string"},
+        "workflow_path": {"type": "string"},
+        "references": {"type": "array", "items": {"type": "string"}},
+        "issuer": {"type": "string"},
+        "transparency": {"enum": ["public_log", "timestamp_only"]}
+      }
+    }
+  }
+}

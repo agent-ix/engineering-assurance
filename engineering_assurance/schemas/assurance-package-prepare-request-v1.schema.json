@@ -1,0 +1,109 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:agent-ix:engineering-assurance:assurance-package-prepare-request:v1",
+  "title": "Engineering Assurance assurance-package prepare request v1",
+  "description": "The request read by assurance-package prepare. This schema states shape, protocol and version; the command also checks paths, digests, signer rules and the package contents.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "version", "operation", "package_root", "prepare"],
+  "properties": {
+    "protocol": {"const": "engineering-assurance.assurance-package-prepare-request/v1"},
+    "version": {"const": 1},
+    "operation": {"const": "prepare"},
+    "package_root": {"type": "string"},
+    "prepare": {"$ref": "#/definitions/prepare"}
+  },
+  "definitions": {
+    "prepare": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidenceSetPath", "reportRequestPath", "reportRequestSha256", "rendererExecutable",
+        "rendererSha256", "releaseCheckout", "trustedRootPath", "signedStatements",
+        "requiredStatementIds", "expectedMembers", "attempt"
+      ],
+      "properties": {
+        "evidenceSetPath": {"type": "string"},
+        "reportRequestPath": {"type": "string"},
+        "reportRequestSha256": {"type": "string"},
+        "rendererExecutable": {"type": "string"},
+        "rendererSha256": {"type": "string"},
+        "releaseCheckout": {"type": "string"},
+        "trustedRootPath": {"type": "string"},
+        "signedStatements": {"type": "array", "items": {"$ref": "#/definitions/signedStatement"}},
+        "requiredStatementIds": {"type": "array", "items": {"type": "string"}},
+        "expectedMembers": {"type": "array", "items": {"$ref": "#/definitions/member"}},
+        "attempt": {"$ref": "#/definitions/attempt"}
+      }
+    },
+    "signedStatement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "payloadPath", "bundlePath", "subjectKind", "expectedSubject", "signer"],
+      "properties": {
+        "id": {"type": "string"},
+        "payloadPath": {"type": "string"},
+        "bundlePath": {"type": "string"},
+        "subjectKind": {"enum": ["commit", "tree", "sha256"]},
+        "expectedSubject": {"type": "string"},
+        "expectedSourceRevision": {"type": ["string", "null"]},
+        "expectedRunInvocationUri": {"type": ["string", "null"]},
+        "signer": {"$ref": "#/definitions/signer"}
+      }
+    },
+    "signer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "workflow_path", "references", "issuer", "transparency"],
+      "properties": {
+        "repository": {"type": "string"},
+        "workflow_path": {"type": "string"},
+        "references": {"type": "array", "items": {"type": "string"}},
+        "issuer": {"type": "string"},
+        "transparency": {"enum": ["public_log", "timestamp_only"]}
+      }
+    },
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind"],
+      "properties": {
+        "path": {"type": "string"},
+        "kind": {
+          "enum": [
+            "html_report", "json_report", "markdown_report", "evidence", "decision",
+            "software_archive", "policy", "attestation", "original_bundle",
+            "workflow_summary", "verify_instructions"
+          ]
+        }
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "version", "attemptId", "packageId", "kind", "actor", "occurredAt"],
+      "properties": {
+        "protocol": {"type": "string"},
+        "version": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "attemptId": {"type": "string"},
+        "packageId": {"type": "string"},
+        "kind": {"enum": ["initial", "correction", "invalidation", "withdrawal", "supersession"]},
+        "predecessor": {"anyOf": [{"$ref": "#/definitions/contentReference"}, {"type": "null"}]},
+        "reason": {"type": ["string", "null"]},
+        "actor": {"type": "string"},
+        "occurredAt": {"type": "string"},
+        "predecessorReceipt": {"anyOf": [{"$ref": "#/definitions/contentReference"}, {"type": "null"}]}
+      }
+    },
+    "contentReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "digest"],
+      "properties": {
+        "id": {"type": "string"},
+        "path": {"type": "string"},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

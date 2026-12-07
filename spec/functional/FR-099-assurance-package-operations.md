@@ -32,7 +32,7 @@ A valid package signature SHALL NOT imply human approval.
 
 ## Inputs
 
-- Closed operation request selecting `prepare`, `seal`, or `verify`
+- Closed operation request selecting `prepare`, `seal`, `verify`, or `verify-release`
 - Explicit package inventory, evidence references, report request, and selected renderer for preparation
 - Canonical package manifest and signing configuration for sealing
 - Expected package, software subject, evidence-set, signer, and trust-root identities for verification
@@ -46,6 +46,23 @@ A valid package signature SHALL NOT imply human approval.
 ## Behavior
 
 - The command SHALL reject requests with unknown fields, mismatched operation discriminators, oversized inputs, or missing required declarations.
+- The `assurance_package` library module SHALL declare the prepare request as `engineering-assurance.assurance-package-prepare-request/v1`, version 1, and the verify request as `engineering-assurance.assurance-package-verify-request/v1`, version 1.
+- Engineering Assurance SHALL publish one JSON schema for each of those two requests in `engineering_assurance/schemas`.
+- The command SHALL deserialize prepare requests, verify requests, and the release verify policy as those library types.
+- The command SHALL refuse a prepare or verify request whose protocol or version is not the declared one, or whose version is absent.
+- The seal request SHALL keep the `engineering-assurance.assurance-package-request/v1` protocol. It is written by the sealing caller, not by a release producer, and is not a published contract.
+- `release-seal` SHALL write the release context as `engineering-assurance.release-package-binding/v2`, carrying the repository, tag, commit, run id, run attempt, tooling tag, package id, policy digest, and the SHA-256 of the exact verification-receipt, manifest, manifest-signature, and package-archive bytes.
+- `release-seal` SHALL sign a statement naming the SHA-256 of the exact release-context bytes with the signer that signs the package manifest, and SHALL return that bundle as `release-context.sigstore.json`.
+- `assurance-package verify-release` SHALL read a closed `engineering-assurance.assurance-package-release-verify-request/v1` request, version 1, naming the asset directory, a trusted root, a signer policy, and the expected repository, tag, commit, and server URL.
+- `verify-release` SHALL require the context and manifest signatures to satisfy the signer policy at `refs/tags/<tooling tag>` of the Engineering Assurance release workflow.
+- `verify-release` SHALL require both certificates to claim the expected repository, `refs/tags/<tag>` as source ref, the expected commit, a `push` trigger, a build configuration of that repository at that ref, and the run and attempt the context names.
+- Engineering Assurance SHALL publish one JSON schema for the release-verify request in `engineering_assurance/schemas`.
+- `release-seal` SHALL put into the package archive only the manifest the verification receipt names, its detached signature, and every manifest member with the length and digest the manifest records.
+- `verify-release` SHALL refuse a required file that is missing, a symlink, or not a regular file, and SHALL ignore other files in the directory.
+- `verify-release` SHALL accept `run_id` with `run_attempt`, `repository_id`, and `policy_sha256` as optional pins, and SHALL refuse one of `run_id` and `run_attempt` without the other.
+- `release-seal` SHALL run the `verify-release` check over its own output before it succeeds.
+- If any step fails after `release-seal` creates the output directory, then `release-seal` SHALL remove that directory.
+- If statement signing fails, then the command SHALL report `assurance_package_signing_unavailable`.
 - Preparation SHALL verify the evidence-set digest, required signed statement population, producer identities, and explicit member inventory before rendering.
 - Preparation SHALL invoke only the explicitly selected installed renderer whose executable digest matches the request, with fixed arguments, bounded execution, and release credentials removed.
 - Preparation SHALL verify that report outputs bind the declared input evidence.
@@ -81,6 +98,16 @@ A valid package signature SHALL NOT imply human approval.
 | FR-099-AC-6 | Valid signatures do not alter producer-reported negative outcomes or imply human approval; offline receipts distinguish historical and not-repeated live checks and apply exit classes 0/1/2. | Test |
 | FR-099-AC-7 | Package inspection rejects traversal, symlinks, special files, omitted or unlisted members, duplicate declared paths, byte mismatches, and declared size or total bounds violations. | Test |
 | FR-099-AC-8 | The operational adapter has no Quoin crate dependency and invokes report rendering only through the installed executable boundary. | Inspection |
+| FR-099-AC-9 | The `assurance_package` library module exports typed prepare and verify requests with the declared protocol names and version 1, each has a published JSON schema that accepts what the type serializes, and the command reads those same types for both operations and for the release verify policy. | Test |
+| FR-099-AC-10 | A prepare or verify request with another protocol, another version, no version, or an unknown field at any level is refused by the library decoder, by the published schema, and by the command with a stable error. The shared `assurance-package-request/v1` protocol is not accepted for prepare or verify. | Test |
+| FR-099-AC-11 | A request built only through the public library types is accepted by the command: the command gets past request decoding to its package or trust checks, and release preflight accepts such a verify request as its policy file. | Test |
+| FR-099-AC-12 | Usage documentation gives the preparation payload, the release handoff directory layout, and the content of the file named by `assurance_package_policy_path`. | Inspection |
+| FR-099-AC-13 | `release-seal` writes the version 2 release context with the digests of the exact receipt, manifest, manifest-signature and archive bytes and the tooling tag, signs a statement over the exact context bytes with the manifest's signer, and returns the bundle as the sixth asset. | Test |
+| FR-099-AC-14 | `verify-release` accepts an unchanged asset set and refuses an altered, missing, symlinked, non-regular or swapped asset, a version 1 or unsigned context, a signer outside the policy or not at the context's tooling tag, and a certificate claim that differs from the expected repository, tag, commit, push trigger, build configuration or run; other files in the directory are ignored. | Test |
+| FR-099-AC-15 | The `verify-release` request is a published closed versioned type and schema; expected values and the optional run pair, repository id and policy digest pins are enforced, and the result returns the certificate's run invocation URI, build configuration URI and repository identifiers. | Test |
+| FR-099-AC-16 | `release-seal` checks its own output with the `verify-release` check, removes the output directory on any failure after creating it, and reports a signing failure as `assurance_package_signing_unavailable`. | Test |
+| FR-099-AC-17 | Documentation says which release files are authenticated, how a consumer checks them, and that archive members are checked by `verify` with the context's manifest digest. | Inspection |
+| FR-099-AC-18 | `release-seal` refuses, and leaves no output, when a member, the manifest or the set of files in the package differs from the manifest the verification receipt names. | Test |
 
 ## Dependencies
 

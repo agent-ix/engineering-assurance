@@ -35,8 +35,8 @@ FR-100 defines closed custody and publication metadata only. The existing
 private record sink stores record forms and limits each file to 8 MiB; it does
 not provide package archive, retrieval, or restore operations. The protected
 reusable workflow returns the sealed package archive, manifest, detached
-signature, verification receipt, and release-context binding as an artifact for
-the adopter's publication job. That adopter job attaches the returned files to
+signature, verification receipt, release-context binding, and release-context
+signature as an artifact for the adopter's publication job. That adopter job attaches the returned files to
 the matching GitHub Release; its package archive asset is the archive
 destination. The private record sink remains limited to record forms.
 Engineering Assurance SHALL NOT add a separate archive service or

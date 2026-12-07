@@ -1,0 +1,772 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Agent-IX
+
+//! The published prepare and verify request contracts (FR-099).
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+use engineering_assurance::{
+    assurance_package::request::{
+        ExpectedRelease, ExpectedSoftwareSubject, MemberDeclaration, PreparePayload,
+        PrepareRequest, ReleaseVerifyRequest, RequestError, SignedStatement, SignedSubjectKind,
+        SignerPolicy, Transparency, VerifyPayload, VerifyRequest, decode_prepare_request,
+        decode_release_verify_request, decode_verify_request,
+    },
+    release_assurance_contracts::{
+        AttemptKind, ContentReference, EVIDENCE_SET_PROTOCOL, EvidenceSetManifest,
+        PACKAGE_MANIFEST_PROTOCOL, PackageManifest, PackageMember, PackageMemberKind,
+        SOFTWARE_SUBJECT_PROTOCOL, Sha256Digest, SoftwareSubject, VERIFICATION_ATTEMPT_PROTOCOL,
+        VerificationAttempt, canonical_evidence_set_digest,
+    },
+};
+use ix_trace_rs::trace;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const SHARED_PROTOCOL: &str = "engineering-assurance.assurance-package-request/v1";
+/// A trusted root that parses and trusts nothing.
+const EMPTY_TRUSTED_ROOT: &str = r#"{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1","tlogs":[],"certificateAuthorities":[],"ctlogs":[],"timestampAuthorities":[]}"#;
+
+fn digest_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn signer(repository: &str, workflow_path: &str) -> SignerPolicy {
+    SignerPolicy {
+        repository: repository.to_owned(),
+        workflow_path: workflow_path.to_owned(),
+        references: vec!["refs/tags/v1.2.3".to_owned()],
+        issuer: "https://token.actions.githubusercontent.com".to_owned(),
+        transparency: Transparency::TimestampOnly,
+    }
+}
+
+fn statement() -> SignedStatement {
+    SignedStatement {
+        id: "build".to_owned(),
+        payload_path: "evidence/build.json".to_owned(),
+        bundle_path: "evidence/build.sigstore.json".to_owned(),
+        subject_kind: SignedSubjectKind::Commit,
+        expected_subject: "a".repeat(40),
+        expected_source_revision: None,
+        expected_run_invocation_uri: None,
+        signer: signer("example/widget", ".github/workflows/build.yml"),
+    }
+}
+
+fn prepare_request(workspace: &Path) -> PrepareRequest {
+    let reference = ContentReference {
+        id: "earlier".to_owned(),
+        path: "evidence/earlier.json".to_owned(),
+        digest: Sha256Digest::parse("c".repeat(64)).expect("fixture digest"),
+    };
+    PrepareRequest::new(
+        workspace.join("package"),
+        PreparePayload {
+            evidence_set_path: "evidence/set.json".to_owned(),
+            report_request_path: workspace.join("report-request.json"),
+            report_request_sha256: "a".repeat(64),
+            renderer_executable: workspace.join("renderer"),
+            renderer_sha256: "b".repeat(64),
+            release_checkout: workspace.join("checkout"),
+            trusted_root_path: workspace.join("trusted-root.json"),
+            signed_statements: vec![statement()],
+            required_statement_ids: vec!["build".to_owned()],
+            expected_members: vec![MemberDeclaration {
+                path: "evidence/set.json".to_owned(),
+                kind: PackageMemberKind::Evidence,
+            }],
+            attempt: VerificationAttempt {
+                protocol: VERIFICATION_ATTEMPT_PROTOCOL.to_owned(),
+                version: 1,
+                attempt_id: "attempt-1".to_owned(),
+                package_id: "widget-1".to_owned(),
+                kind: AttemptKind::Initial,
+                predecessor: Some(reference.clone()),
+                reason: None,
+                actor: "example-producer".to_owned(),
+                occurred_at: "2026-12-06T00:00:00Z".to_owned(),
+                predecessor_receipt: Some(reference),
+            },
+        },
+    )
+}
+
+fn verify_request(package_root: PathBuf) -> VerifyRequest {
+    VerifyRequest::new(
+        package_root,
+        VerifyPayload {
+            expected_package_id: "widget-1".to_owned(),
+            expected_manifest_sha256: "a".repeat(64),
+            expected_evidence_set_sha256: "b".repeat(64),
+            evidence_set_path: "evidence/set.json".to_owned(),
+            trusted_root_path: PathBuf::from("trust-root.json"),
+            signer: signer(
+                "agent-ix/engineering-assurance",
+                ".github/workflows/release-attestation.yml",
+            ),
+            expected_subjects: vec![ExpectedSoftwareSubject {
+                subject_id: "widget".to_owned(),
+                name: "widget".to_owned(),
+                version: "1.2.3".to_owned(),
+                source_revision: None,
+                artifact_name: "widget.tar.gz".to_owned(),
+                digest: "a".repeat(64),
+            }],
+            signed_statements: vec![statement()],
+            required_statement_ids: vec!["build".to_owned()],
+        },
+    )
+}
+
+fn validator(name: &str) -> jsonschema::Validator {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("engineering_assurance/schemas")
+        .join(name);
+    let schema: Value =
+        serde_json::from_slice(&fs::read(path).expect("published schema")).expect("schema is JSON");
+    jsonschema::validator_for(&schema).expect("schema compiles")
+}
+
+/// JSON pointers of every object in a document, the root included.
+fn object_pointers(value: &Value, at: &str, found: &mut Vec<String>) {
+    match value {
+        Value::Object(members) => {
+            found.push(at.to_owned());
+            for (name, member) in members {
+                object_pointers(member, &format!("{at}/{name}"), found);
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                object_pointers(item, &format!("{at}/{index}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The documents that must be refused: another protocol, version or operation,
+/// no version, the shared protocol name, and an unknown field in each object.
+fn refused_variants(valid: &Value) -> Vec<(String, Value)> {
+    let mut variants = Vec::new();
+    for (member, replacement) in [
+        ("protocol", json!(SHARED_PROTOCOL)),
+        ("protocol", json!("example.other-request/v1")),
+        ("version", json!(2)),
+        ("operation", json!("seal")),
+    ] {
+        let mut changed = valid.clone();
+        changed[member] = replacement.clone();
+        variants.push((format!("{member}={replacement}"), changed));
+    }
+    let mut unversioned = valid.clone();
+    unversioned
+        .as_object_mut()
+        .expect("request object")
+        .remove("version");
+    variants.push(("no version".to_owned(), unversioned));
+    let mut pointers = Vec::new();
+    object_pointers(valid, "", &mut pointers);
+    for pointer in pointers {
+        let mut changed = valid.clone();
+        changed
+            .pointer_mut(&pointer)
+            .and_then(Value::as_object_mut)
+            .expect("object at pointer")
+            .insert("unexpected".to_owned(), json!(true));
+        variants.push((format!("unknown field at {pointer:?}"), changed));
+    }
+    variants
+}
+
+#[test]
+#[trace("FR-099-AC-9", "FR-099-AC-10")]
+fn prepare_request_type_decoder_and_schema_agree() {
+    let request = prepare_request(Path::new("/fictional"));
+    let encoded = serde_json::to_vec(&request).expect("encode");
+    let value: Value = serde_json::from_slice(&encoded).expect("JSON");
+    let schema = validator("assurance-package-prepare-request-v1.schema.json");
+
+    assert_eq!(
+        value["protocol"],
+        "engineering-assurance.assurance-package-prepare-request/v1"
+    );
+    assert_eq!(value["version"], 1);
+    assert_eq!(decode_prepare_request(&encoded), Ok(request));
+    assert!(schema.is_valid(&value));
+    for (name, changed) in refused_variants(&value) {
+        let bytes = serde_json::to_vec(&changed).expect("encode variant");
+        assert!(decode_prepare_request(&bytes).is_err(), "decoder: {name}");
+        assert!(!schema.is_valid(&changed), "schema: {name}");
+    }
+}
+
+#[test]
+#[trace("FR-099-AC-9", "FR-099-AC-10")]
+fn verify_request_type_decoder_and_schema_agree() {
+    let request = verify_request(PathBuf::from("/fictional/package"));
+    let encoded = serde_json::to_vec(&request).expect("encode");
+    let value: Value = serde_json::from_slice(&encoded).expect("JSON");
+    let schema = validator("assurance-package-verify-request-v1.schema.json");
+
+    assert_eq!(
+        value["protocol"],
+        "engineering-assurance.assurance-package-verify-request/v1"
+    );
+    assert_eq!(value["version"], 1);
+    assert_eq!(decode_verify_request(&encoded), Ok(request));
+    assert!(schema.is_valid(&value));
+    for (name, changed) in refused_variants(&value) {
+        let bytes = serde_json::to_vec(&changed).expect("encode variant");
+        assert!(decode_verify_request(&bytes).is_err(), "decoder: {name}");
+        assert!(!schema.is_valid(&changed), "schema: {name}");
+    }
+}
+
+#[test]
+#[trace("FR-099-AC-10")]
+fn decoder_names_why_a_request_was_refused() {
+    let mut request = verify_request(PathBuf::from("/fictional/package"));
+    request.version = 2;
+    let other_version = serde_json::to_vec(&request).expect("encode");
+    assert_eq!(
+        decode_verify_request(&other_version),
+        Err(RequestError::VersionUnsupported)
+    );
+    assert_eq!(decode_verify_request(b"{}"), Err(RequestError::Malformed));
+    assert_eq!(
+        decode_verify_request(&vec![b' '; 1_048_577]),
+        Err(RequestError::TooLarge)
+    );
+}
+
+fn run(operation: &str, request: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["assurance-package", operation, "--request"])
+        .arg(request)
+        .output()
+        .expect("CLI starts")
+}
+
+fn error_code(output: &Output) -> String {
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let line: Value = serde_json::from_slice(&output.stdout)
+        .or_else(|_| serde_json::from_slice(&output.stderr))
+        .expect("machine error");
+    line["code"].as_str().expect("error code").to_owned()
+}
+
+/// A package workspace whose every input is real up to the statement trust
+/// root, which is deliberately not a Sigstore trusted root.
+fn prepare_workspace(root: &Path) -> PrepareRequest {
+    for directory in ["package/evidence", "package/input", "checkout"] {
+        fs::create_dir_all(root.join(directory)).expect("workspace directory");
+    }
+    let evidence_set = EvidenceSetManifest {
+        protocol: EVIDENCE_SET_PROTOCOL.to_owned(),
+        version: 1,
+        evidence_set_id: "widget-evidence".to_owned(),
+        subjects: vec![SoftwareSubject {
+            protocol: SOFTWARE_SUBJECT_PROTOCOL.to_owned(),
+            schema_version: 1,
+            subject_id: "widget".to_owned(),
+            name: "widget".to_owned(),
+            version: "1.2.3".to_owned(),
+            source_revision: None,
+            artifact_name: "widget.tar.gz".to_owned(),
+            digest: Sha256Digest::parse("a".repeat(64)).expect("fixture digest"),
+        }],
+        intended_use: None,
+        scope: "fictional scope".to_owned(),
+        required_population: Vec::new(),
+        evidence: Vec::new(),
+        producers: Vec::new(),
+        policies: Vec::new(),
+        created_at: "2026-12-06T00:00:00Z".to_owned(),
+    };
+    fs::write(
+        root.join("package/evidence/set.json"),
+        serde_json::to_vec(&evidence_set).expect("encode evidence set"),
+    )
+    .expect("evidence set");
+    let report_request = serde_json::to_vec(&json!({
+        "protocol": "quoin.assurance-report-request/v1",
+        "schemaVersion": 1,
+        "operation": "generate",
+        "inputRoot": "package/input",
+        "outputDirectory": "package/report"
+    }))
+    .expect("encode report request");
+    fs::write(root.join("report-request.json"), &report_request).expect("report request");
+    fs::write(root.join("renderer"), b"fictional renderer").expect("renderer");
+    fs::write(root.join("trusted-root.json"), b"{}").expect("trust root");
+
+    let mut request = prepare_request(root);
+    request.prepare.report_request_sha256 = digest_hex(&report_request);
+    request.prepare.renderer_sha256 = digest_hex(b"fictional renderer");
+    request.prepare.attempt.predecessor = None;
+    request.prepare.attempt.predecessor_receipt = None;
+    request
+}
+
+#[test]
+#[trace("FR-099-AC-9", "FR-099-AC-11")]
+fn command_accepts_a_prepare_request_built_from_the_public_type() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    let request = prepare_workspace(&root);
+    let path = root.join("prepare.json");
+    fs::write(&path, serde_json::to_vec(&request).expect("encode")).expect("request");
+
+    // Reaching the trust root means the request decoded and its paths,
+    // digests, evidence set and attempt were all read and accepted.
+    assert_eq!(
+        error_code(&run("prepare", &path)),
+        "assurance_package_trust_policy_invalid"
+    );
+
+    // With a trusted root that loads, it goes on to the declared statement
+    // files, which this workspace does not have.
+    fs::write(root.join("trusted-root.json"), EMPTY_TRUSTED_ROOT).expect("trust root");
+    assert_eq!(
+        error_code(&run("prepare", &path)),
+        "assurance_package_invalid"
+    );
+
+    let mut other_version = request;
+    other_version.version = 2;
+    fs::write(&path, serde_json::to_vec(&other_version).expect("encode")).expect("request");
+    assert_eq!(
+        error_code(&run("prepare", &path)),
+        "assurance_package_request_invalid"
+    );
+}
+
+#[test]
+#[trace("FR-099-AC-9", "FR-099-AC-10", "FR-099-AC-11")]
+fn command_accepts_a_verify_request_built_from_the_public_type() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    fs::create_dir_all(root.join("package")).expect("package directory");
+    let request = verify_request(root.join("package"));
+    let path = root.join("verify.json");
+    fs::write(&path, serde_json::to_vec(&request).expect("encode")).expect("request");
+
+    // The empty package has no manifest: the request itself was accepted.
+    assert_eq!(
+        error_code(&run("verify", &path)),
+        "assurance_package_invalid"
+    );
+
+    let value = serde_json::to_value(&request).expect("encode");
+    for (name, changed) in refused_variants(&value) {
+        fs::write(&path, serde_json::to_vec(&changed).expect("encode")).expect("request");
+        assert_eq!(
+            error_code(&run("verify", &path)),
+            "assurance_package_request_invalid",
+            "{name}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-099-AC-9", "FR-099-AC-11")]
+fn release_preflight_accepts_a_policy_built_from_the_public_type() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path();
+    let (handoff, base, output) = (root.join("handoff"), root.join("base"), root.join("out"));
+    fs::create_dir_all(handoff.join("package")).expect("package directory");
+    fs::create_dir_all(&base).expect("protected base");
+    fs::write(base.join("trust-root.json"), b"{}").expect("trust root");
+    let policy = verify_request(PathBuf::from("/replaced/by/release-seal"));
+    fs::write(
+        base.join("policy.json"),
+        serde_json::to_vec(&policy).expect("encode"),
+    )
+    .expect("policy");
+    let evidence_digest = "b".repeat(64);
+    let attempt = prepare_request(root).prepare.attempt;
+    let prepare_result = json!({
+        "protocol": "engineering-assurance.assurance-package-result/v1",
+        "packageId": "widget-1",
+        "evidenceSetSha256": evidence_digest,
+        "manifest": {
+            "protocol": "engineering-assurance.package-manifest/v1",
+            "version": 1,
+            "packageId": "widget-1",
+            "evidenceSetDigest": evidence_digest,
+            "members": [{
+                "path": "widget.tar.gz", "kind": "software_archive",
+                "byteLength": 1, "digest": "a".repeat(64)
+            }],
+            "manifestPath": "manifest.json",
+            "detachedSignaturePath": "attestations/package-manifest.sigstore.json",
+            "attempt": VerificationAttempt {
+                predecessor: None,
+                predecessor_receipt: None,
+                ..attempt
+            }
+        }
+    });
+    fs::write(
+        handoff.join("prepare-result.json"),
+        serde_json::to_vec(&prepare_result).expect("encode"),
+    )
+    .expect("prepare result");
+
+    let preflight = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["assurance-package", "release-preflight", "--handoff-dir"])
+        .arg(&handoff)
+        .arg("--protected-base")
+        .arg(&base)
+        .arg("--output")
+        .arg(&output)
+        .args(["--artifact-name", "handoff", "--policy-path", "policy.json"])
+        .args(["--tooling-tag", "v1.2.3"])
+        .env_remove("GITHUB_OUTPUT")
+        .output()
+        .expect("CLI starts");
+
+    assert!(preflight.status.success(), "{preflight:?}");
+    assert_eq!(
+        fs::read(output.join("assurance-package-verify-policy.json")).expect("forwarded policy"),
+        fs::read(base.join("policy.json")).expect("policy")
+    );
+}
+
+/// The fenced JSON examples of the usage document.
+fn documented_examples() -> Vec<Value> {
+    include_str!("../docs/how-to-prepare-a-release-assurance-package.md")
+        .split("```json\n")
+        .skip(1)
+        .map(|block| {
+            let (body, _) = block.split_once("\n```").expect("closed code block");
+            serde_json::from_str(body).expect("example is JSON")
+        })
+        .collect()
+}
+
+#[test]
+#[trace("FR-099-AC-12")]
+fn documented_request_examples_are_valid_requests() {
+    let examples = documented_examples();
+    let find = |protocol: &str| {
+        let example = examples
+            .iter()
+            .find(|example| example["protocol"] == protocol)
+            .expect("documented example");
+        serde_json::to_vec(example).expect("encode")
+    };
+
+    decode_prepare_request(&find(
+        "engineering-assurance.assurance-package-prepare-request/v1",
+    ))
+    .expect("documented prepare request");
+    decode_verify_request(&find(
+        "engineering-assurance.assurance-package-verify-request/v1",
+    ))
+    .expect("documented verify policy");
+}
+
+/// The two examples describe one package. This checks them against each other
+/// only; whether the renderer accepts the report request is not checked here.
+#[test]
+#[trace("FR-099-AC-12")]
+fn documented_report_request_names_members_of_the_documented_package() {
+    let examples = documented_examples();
+    let find = |protocol: &str| {
+        examples
+            .iter()
+            .find(|example| example["protocol"] == protocol)
+            .expect("documented example")
+    };
+    let prepare = find("engineering-assurance.assurance-package-prepare-request/v1");
+    let report = find("quoin.assurance-report-request/v1");
+    let text = |value: &Value| value.as_str().expect("string").to_owned();
+    let package = PathBuf::from(text(&prepare["package_root"]));
+    let request = PathBuf::from(text(&prepare["prepare"]["reportRequestPath"]));
+    let base = request.parent().expect("request directory");
+    let members: Vec<String> = prepare["prepare"]["expectedMembers"]
+        .as_array()
+        .expect("members")
+        .iter()
+        .map(|member| text(&member["path"]))
+        .collect();
+    let is_member = |path: PathBuf| {
+        let relative = path.strip_prefix(&package).expect("inside the package");
+        members.iter().any(|member| Path::new(member) == relative)
+    };
+
+    let input_root = base.join(text(&report["inputRoot"]));
+    let inputs = report["inputs"].as_array().expect("inputs");
+    assert!(!inputs.is_empty());
+    for input in inputs {
+        assert!(is_member(input_root.join(text(&input["path"]))));
+    }
+    let output = base.join(text(&report["outputDirectory"]));
+    for name in [
+        "index.html",
+        "assurance-report.json",
+        "assurance-report.md",
+        "workflow-summary.md",
+        "manifest.json",
+    ] {
+        assert!(is_member(output.join(name)), "{name}");
+    }
+}
+
+fn release_verify_request(root: &Path) -> ReleaseVerifyRequest {
+    ReleaseVerifyRequest::new(
+        root.join("assets"),
+        root.join("trusted-root.json"),
+        signer(
+            "agent-ix/engineering-assurance",
+            ".github/workflows/release-attestation.yml",
+        ),
+        ExpectedRelease {
+            repository: "example/widget".to_owned(),
+            tag: "v1.2.3".to_owned(),
+            commit: "a".repeat(40),
+            server_url: "https://git.example.test".to_owned(),
+            run_id: Some("41".to_owned()),
+            run_attempt: Some("1".to_owned()),
+            repository_id: Some("1001".to_owned()),
+            policy_sha256: Some("b".repeat(64)),
+        },
+    )
+}
+
+#[test]
+#[trace("FR-099-AC-15")]
+fn release_verify_request_type_decoder_and_schema_agree() {
+    let request = release_verify_request(Path::new("/fictional"));
+    let encoded = serde_json::to_vec(&request).expect("encode");
+    let value: Value = serde_json::from_slice(&encoded).expect("JSON");
+    let schema = validator("assurance-package-release-verify-request-v1.schema.json");
+
+    assert_eq!(decode_release_verify_request(&encoded), Ok(request.clone()));
+    assert!(schema.is_valid(&value));
+    for (name, changed) in refused_variants(&value) {
+        let bytes = serde_json::to_vec(&changed).expect("encode variant");
+        assert!(
+            decode_release_verify_request(&bytes).is_err(),
+            "decoder: {name}"
+        );
+        assert!(!schema.is_valid(&changed), "schema: {name}");
+    }
+    for unpaired in ["run_id", "run_attempt"] {
+        let mut changed = value.clone();
+        changed["expected"][unpaired] = Value::Null;
+        let bytes = serde_json::to_vec(&changed).expect("encode variant");
+        assert_eq!(
+            decode_release_verify_request(&bytes),
+            Err(RequestError::Malformed),
+            "without {unpaired}"
+        );
+        assert!(!schema.is_valid(&changed), "schema without {unpaired}");
+    }
+    let mut unpinned = request;
+    unpinned.expected.run_id = None;
+    unpinned.expected.run_attempt = None;
+    unpinned.expected.repository_id = None;
+    unpinned.expected.policy_sha256 = None;
+    let bytes = serde_json::to_vec(&unpinned).expect("encode");
+    assert_eq!(decode_release_verify_request(&bytes), Ok(unpinned.clone()));
+    assert!(schema.is_valid(&serde_json::to_value(&unpinned).expect("encode")));
+}
+
+#[test]
+#[trace("FR-099-AC-15")]
+fn command_reads_a_release_verify_request_built_from_the_public_type() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    fs::write(root.join("trusted-root.json"), b"{}").expect("trust root");
+    let request = release_verify_request(&root);
+    let path = root.join("verify-release.json");
+    fs::write(&path, serde_json::to_vec(&request).expect("encode")).expect("request");
+
+    // Reaching the trust root means the request itself was accepted.
+    assert_eq!(
+        error_code(&run("verify-release", &path)),
+        "assurance_package_trust_policy_invalid"
+    );
+
+    let mut unpaired = request;
+    unpaired.expected.run_attempt = None;
+    fs::write(&path, serde_json::to_vec(&unpaired).expect("encode")).expect("request");
+    assert_eq!(
+        error_code(&run("verify-release", &path)),
+        "assurance_package_request_invalid"
+    );
+}
+
+#[test]
+#[trace("FR-099-AC-17")]
+fn documented_release_check_example_is_a_valid_request() {
+    let document = include_str!("../docs/how-to-check-a-released-assurance-package.md");
+    let (_, rest) = document.split_once("```json\n").expect("example block");
+    let (example, _) = rest.split_once("\n```").expect("closed code block");
+
+    decode_release_verify_request(example.as_bytes()).expect("documented request");
+}
+
+/// A sealed fictional package whose every file agrees, with signature files
+/// that no verifier accepts. Returns the request that names it.
+fn unsigned_package(root: &Path) -> VerifyRequest {
+    let package = root.join("package");
+    for directory in ["evidence", "attestations", "report"] {
+        fs::create_dir_all(package.join(directory)).expect("package directory");
+    }
+    let mut members = Vec::new();
+    let mut member = |path: &str, kind: PackageMemberKind, bytes: &[u8]| {
+        fs::write(package.join(path), bytes).expect("package member");
+        members.push(PackageMember {
+            path: path.to_owned(),
+            kind,
+            byte_length: bytes.len() as u64,
+            digest: Sha256Digest::parse(digest_hex(bytes)).expect("digest"),
+        });
+        digest_hex(bytes)
+    };
+    let archive = member(
+        "widget.tar.gz",
+        PackageMemberKind::SoftwareArchive,
+        b"fictional archive",
+    );
+    let results = member(
+        "evidence/unit-tests.json",
+        PackageMemberKind::Evidence,
+        b"fictional results",
+    );
+    let evidence_set: EvidenceSetManifest = serde_json::from_value(json!({
+        "protocol": EVIDENCE_SET_PROTOCOL, "version": 1,
+        "evidenceSetId": "widget-evidence",
+        "subjects": [{
+            "protocol": SOFTWARE_SUBJECT_PROTOCOL, "schemaVersion": 1,
+            "subjectId": "widget", "name": "widget", "version": "1.2.3",
+            "sourceRevision": null, "artifactName": "widget.tar.gz", "digest": archive
+        }],
+        "intendedUse": null, "scope": "fictional scope", "requiredPopulation": [],
+        "evidence": [], "producers": [], "policies": [],
+        "createdAt": "2026-12-06T00:00:00Z"
+    }))
+    .expect("evidence set");
+    member(
+        "evidence/set.json",
+        PackageMemberKind::Evidence,
+        &serde_json::to_vec(&evidence_set).expect("encode"),
+    );
+    member(
+        "evidence/build.json",
+        PackageMemberKind::Attestation,
+        b"fictional statement",
+    );
+    member(
+        "evidence/build.sigstore.json",
+        PackageMemberKind::OriginalBundle,
+        b"not a bundle",
+    );
+    let report = serde_json::to_vec(&json!({
+        "protocol": "quoin.assurance-report/v1", "schemaVersion": 1,
+        "evidenceSetId": "widget-evidence",
+        "subjects": [{
+            "subjectId": "widget", "name": "widget", "version": "1.2.3",
+            "artifactName": "widget.tar.gz", "sha256": archive, "sourceRevision": null
+        }],
+        "sources": [{"id": "unit-tests", "sha256": results}],
+        "testActivities": [{"record": {"entries": [{"outcome": "pass"}]}}],
+        "populationCompleteness": {"state": "complete"}
+    }))
+    .expect("encode report");
+    let outputs = json!({
+        "index.html": member("report/index.html", PackageMemberKind::HtmlReport, b"<p></p>"),
+        "assurance-report.json":
+            member("report/assurance-report.json", PackageMemberKind::JsonReport, &report),
+        "assurance-report.md":
+            member("report/assurance-report.md", PackageMemberKind::MarkdownReport, b"# r"),
+        "workflow-summary.md":
+            member("report/workflow-summary.md", PackageMemberKind::WorkflowSummary, b"# s"),
+    });
+    member(
+        "report/manifest.json",
+        PackageMemberKind::Evidence,
+        &serde_json::to_vec(&json!({
+            "protocol": "quoin.assurance-report-manifest/v1", "schemaVersion": 1,
+            "evidenceSetId": "widget-evidence", "modelSha256": digest_hex(&report),
+            "inputs": {"unit-tests": results}, "outputs": outputs
+        }))
+        .expect("encode report manifest"),
+    );
+    members.sort_by(|left, right| left.path.cmp(&right.path));
+    let evidence_digest = canonical_evidence_set_digest(&evidence_set).expect("digest");
+    let mut attempt = prepare_request(root).prepare.attempt;
+    attempt.predecessor = None;
+    attempt.predecessor_receipt = None;
+    let manifest = serde_json_canonicalizer::to_vec(&PackageManifest {
+        protocol: PACKAGE_MANIFEST_PROTOCOL.to_owned(),
+        version: 1,
+        package_id: "widget-1".to_owned(),
+        evidence_set_digest: evidence_digest.clone(),
+        members,
+        detached_signature_path: "attestations/package-manifest.sigstore.json".to_owned(),
+        manifest_path: "manifest.json".to_owned(),
+        attempt,
+    })
+    .expect("canonical manifest");
+    fs::write(package.join("manifest.json"), &manifest).expect("manifest");
+    fs::write(
+        package.join("attestations/package-manifest.sigstore.json"),
+        b"not a bundle",
+    )
+    .expect("signature");
+    fs::write(root.join("trust-root.json"), EMPTY_TRUSTED_ROOT).expect("trust root");
+
+    let mut request = verify_request(package);
+    request.verify.expected_manifest_sha256 = digest_hex(&manifest);
+    evidence_digest
+        .as_str()
+        .clone_into(&mut request.verify.expected_evidence_set_sha256);
+    request.verify.trusted_root_path = root.join("trust-root.json");
+    request.verify.expected_subjects[0].digest = archive;
+    request
+}
+
+#[test]
+#[trace("FR-099-AC-9", "FR-099-AC-11")]
+fn command_runs_every_check_for_a_verify_request_built_from_the_public_type() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    let request = unsigned_package(&root);
+    let path = root.join("verify.json");
+    fs::write(&path, serde_json::to_vec(&request).expect("encode")).expect("request");
+
+    let output = run("verify", &path);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let line: Value = serde_json::from_slice(&output.stdout).expect("result line");
+    let state = |id: &str| {
+        line["receipt"]["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .find(|check| check["checkId"] == id)
+            .unwrap_or_else(|| panic!("check {id} in {line}"))["state"]
+            .clone()
+    };
+    for id in [
+        "package_inventory",
+        "frozen_evidence_set",
+        "report_consistency",
+        "factual_outcomes",
+        "subject_identity",
+        "trust_policy",
+    ] {
+        assert_eq!(state(id), "satisfied", "{id}");
+    }
+    assert_eq!(state("producer_attestations"), "invalid");
+    assert_eq!(state("package_signature"), "invalid");
+}
