@@ -149,10 +149,15 @@ impl WorkflowIdentityPolicy {
 /// Trusted policy for how a signature's transparency evidence is checked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TransparencyRequirement {
-    /// Require Sigstore transparency-log inclusion evidence.
+    /// Require Sigstore transparency-log inclusion evidence and a signed
+    /// certificate timestamp.
     PublicLog,
     /// Accept timestamp-only bundles from a Sigstore instance that operates
-    /// no transparency log, such as GitHub's private-repository instance.
+    /// no transparency log, such as GitHub's private-repository instance. Its
+    /// certificates carry no signed certificate timestamp, so none is required
+    /// of a bundle that verifies against the authorities the trusted root names
+    /// `GitHub, Inc.` alone. A certificate under any other authority still needs
+    /// one.
     TimestampOnly,
 }
 
@@ -765,7 +770,10 @@ impl SourceWorkflowPolicy {
 
 /// The production verifier backed by sigstore-rust and a caller-selected root.
 pub struct SigstoreBundleVerifier {
+    /// The whole root.
     verifier: sigstore_verify::Verifier,
+    /// Only the root's GitHub-instance authorities, where it names any.
+    github_instance: Option<sigstore_verify::Verifier>,
 }
 
 impl SigstoreBundleVerifier {
@@ -777,10 +785,35 @@ impl SigstoreBundleVerifier {
     pub fn new(
         trusted_root: &sigstore_verify::trust_root::TrustedRoot,
     ) -> Result<Self, VerificationFailure> {
-        sigstore_verify::Verifier::new(trusted_root)
-            .map(|verifier| Self { verifier })
-            .map_err(|_| VerificationFailure::InvalidSignature)
+        let prepare = |root: &sigstore_verify::trust_root::TrustedRoot| {
+            sigstore_verify::Verifier::new(root).map_err(|_| VerificationFailure::InvalidSignature)
+        };
+        Ok(Self {
+            verifier: prepare(trusted_root)?,
+            github_instance: github_instance_root(trusted_root)
+                .as_ref()
+                .map(prepare)
+                .transpose()?,
+        })
     }
+}
+
+/// The part of `trusted_root` that is GitHub's Sigstore instance: the
+/// certificate and timestamp authorities the root names `GitHub, Inc.`, and no
+/// logs. `None` when it names no such certificate authority.
+#[implements("FR-064-AC-32")]
+fn github_instance_root(
+    trusted_root: &sigstore_verify::trust_root::TrustedRoot,
+) -> Option<sigstore_verify::trust_root::TrustedRoot> {
+    const ORGANIZATION: Option<&str> = Some("GitHub, Inc.");
+    let mut root = trusted_root.clone();
+    root.certificate_authorities
+        .retain(|authority| authority.subject.organization.as_deref() == ORGANIZATION);
+    root.timestamp_authorities
+        .retain(|authority| authority.subject.organization.as_deref() == ORGANIZATION);
+    root.ctlogs.clear();
+    root.tlogs.clear();
+    (!root.certificate_authorities.is_empty()).then_some(root)
 }
 
 impl BundleVerifier for SigstoreBundleVerifier {
@@ -844,6 +877,7 @@ impl BundleVerifier for SigstoreBundleVerifier {
 }
 
 impl SigstoreBundleVerifier {
+    #[implements("FR-064-AC-32", "FR-064-AC-33")]
     fn verify_authenticated(
         &self,
         payload: &[u8],
@@ -856,20 +890,7 @@ impl SigstoreBundleVerifier {
         // Verify cryptography and Sigstore transparency material before
         // classifying identity. This keeps a bad signature distinct from a
         // valid signature by an unlisted workflow.
-        let cryptographic_policy = match policy.transparency {
-            TransparencyRequirement::PublicLog => VerificationPolicy::any_identity(),
-            TransparencyRequirement::TimestampOnly => {
-                VerificationPolicy::any_identity().skip_tlog_unsafe()
-            }
-        };
-        let result = self
-            .verifier
-            .verify(
-                signed_artifact(payload, &bundle)?,
-                &bundle,
-                &cryptographic_policy,
-            )
-            .map_err(|_| VerificationFailure::InvalidSignature)?;
+        let result = self.verify_cryptography(payload, &bundle, policy.transparency)?;
         let identity_matches = result
             .identity()
             .is_some_and(|identity| policy.matches_identity(identity));
@@ -877,6 +898,39 @@ impl SigstoreBundleVerifier {
             return Err(VerificationFailure::UntrustedSigner);
         }
         Ok(result)
+    }
+
+    /// Check the chain, signed time, signature and the transparency material
+    /// that `transparency` asks of the bundle's instance.
+    #[implements("FR-064-AC-32", "FR-064-AC-33")]
+    fn verify_cryptography(
+        &self,
+        payload: &[u8],
+        bundle: &sigstore_types::Bundle,
+        transparency: TransparencyRequirement,
+    ) -> Result<sigstore_verify::VerificationResult, VerificationFailure> {
+        let attempt = |verifier: &sigstore_verify::Verifier, policy: &VerificationPolicy| {
+            verifier
+                .verify(signed_artifact(payload, bundle)?, bundle, policy)
+                .map_err(|_| VerificationFailure::InvalidSignature)
+        };
+        let every_instance = match transparency {
+            TransparencyRequirement::PublicLog => VerificationPolicy::any_identity(),
+            TransparencyRequirement::TimestampOnly => {
+                let timestamp_only = VerificationPolicy::any_identity().skip_tlog_unsafe();
+                // GitHub's instance runs no certificate-transparency log. The
+                // excuse is granted only to a path that ends at its authorities,
+                // which a verifier holding nothing else decides: a certificate
+                // the bundle carries can help build that path, never end it.
+                if let Some(github) = &self.github_instance
+                    && let Ok(result) = attempt(github, &timestamp_only.clone().skip_sct())
+                {
+                    return Ok(result);
+                }
+                timestamp_only
+            }
+        };
+        attempt(&self.verifier, &every_instance)
     }
 }
 

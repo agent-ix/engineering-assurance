@@ -420,7 +420,8 @@ gh attestation trusted-root | jq -s -c '{
 
 A merged root widens trust. A signer with `timestamp_only` is then accepted from
 a certificate of either instance, except a producer statement from a public
-repository. The repository, workflow, reference and issuer are still required.
+repository. A public-instance certificate still needs its signed certificate
+timestamp. The repository, workflow, reference and issuer are still required.
 `public_log` requires a public log entry, which only the public instance makes.
 
 ### Moving from a version 1 policy
