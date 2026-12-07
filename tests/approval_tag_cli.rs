@@ -1591,12 +1591,8 @@ fn a_requested_second_signature_covers_the_tagger_line_git_writes() {
 fn a_composite_companion_makes_an_approved_post_quantum_dual_tag() {
     let fixture = companion_fixture(second::COMPOSITE_KEY_TYPE);
     created(&fixture, &second_request(&fixture, "approve-17", "c"));
-    assert_dual(
-        &fixture,
-        "approve-17",
-        "mldsa44_ed25519",
-        "post_quantum_dual",
-    );
+    // No enrollment names the key a companion, so it raises no tier.
+    assert_dual(&fixture, "approve-17", "mldsa44_ed25519", "classical_256");
 }
 
 #[test]
@@ -1833,13 +1829,92 @@ fn without_a_gesture_the_companion_run_cannot_prompt() {
     let (names, input) = locked.observed();
     assert_eq!(
         names,
-        ["HOME", "PATH", "SSH_ASKPASS_REQUIRE", "SSH_AUTH_SOCK"]
+        [
+            "HOME",
+            "PATH",
+            "SSH_ASKPASS",
+            "SSH_ASKPASS_REQUIRE",
+            "SSH_AUTH_SOCK"
+        ]
     );
     assert_eq!(input, "0");
     let environment = fs::read_to_string(&locked.environment).expect("environment");
-    assert!(environment.contains("SSH_ASKPASS_REQUIRE=never"));
+    assert!(environment.contains("SSH_ASKPASS=/dev/null\n"));
+    assert!(environment.contains("SSH_ASKPASS_REQUIRE=force\n"));
     locked.assert_silent(&String::from_utf8_lossy(&output.stdout));
     locked.assert_silent(&String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+#[trace("FR-098-AC-13")]
+fn from_a_terminal_without_a_gesture_the_companion_run_fails_at_once() {
+    let locked = locked_fixture();
+    let request = second_request(&locked.fixture, "quiet", "locked");
+    let caller = locked.caller();
+    let caller: Vec<(&str, &OsStr)> = caller
+        .iter()
+        .map(|(name, value)| (*name, value.as_os_str()))
+        .collect();
+    let started = std::time::Instant::now();
+    let run = approval_tag_under_pty_with_env(&locked.fixture, &request, "", &caller);
+    let elapsed = started.elapsed();
+    // A run stopped on a terminal prompt would last its whole 60 second limit.
+    assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
+    assert_eq!(run.code, 2, "{} {}", run.stdout, run.stderr);
+    let error: Value = serde_json::from_str(&run.stdout).expect("error json");
+    assert_eq!(error["code"], CODE);
+    assert!(run.stderr.contains("cannot prompt"), "{}", run.stderr);
+    assert!(!locked.asked.exists(), "askpass must not run");
+    assert_eq!(tags(&locked.fixture), "");
+    locked.assert_silent(&run.stdout);
+    locked.assert_silent(&run.stderr);
+}
+
+/// A private `ssh-agent`, never the caller's, holding the key `locked`.
+fn agent_with_locked_key(locked: &Locked) -> Agent {
+    let socket = locked.fixture.root().join("agent.sock");
+    let child = Command::new(which("ssh-agent"))
+        .args(["-D", "-a"])
+        .arg(&socket)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("ssh-agent must start");
+    let agent = Agent { child, socket };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !agent.socket.exists() {
+        assert!(std::time::Instant::now() < deadline, "no agent socket");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let added = Command::new(which("ssh-add"))
+        .arg(locked.fixture.root().join("locked"))
+        .env("SSH_AUTH_SOCK", &agent.socket)
+        .env("SSH_ASKPASS", &locked.askpass)
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .stdin(Stdio::null())
+        .output()
+        .expect("ssh-add must start");
+    assert!(added.status.success(), "{added:?}");
+    agent
+}
+
+#[test]
+#[trace("FR-098-AC-13")]
+fn an_agent_held_passphrase_key_signs_without_a_gesture() {
+    let locked = locked_fixture();
+    let agent = agent_with_locked_key(&locked);
+    fs::remove_file(&locked.asked).expect("ssh-add asked once");
+    let request = second_request(&locked.fixture, "held", "locked");
+    let output = run_env(
+        &locked.fixture,
+        "approval-tag",
+        request.to_string().as_bytes(),
+        &locked.fixture.bin(),
+        &[("SSH_AUTH_SOCK", &agent.socket)],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!locked.asked.exists(), "nothing prompts");
+    assert_dual(&locked.fixture, "held", "ed25519", "classical_256");
 }
 
 #[test]

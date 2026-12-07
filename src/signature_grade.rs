@@ -618,6 +618,7 @@ pub fn grade_signatures(
             .iter()
             .find(|entry| entry.role == KeyRole::Companion && entry.principal == input.principal)
     });
+    let primary_tier = primary.strength.map(tier_of);
     let members: Vec<Member<'_>> = std::iter::once(primary).chain(second_member).collect();
     let strengths: Vec<StrengthInput> = members
         .iter()
@@ -626,7 +627,7 @@ pub fn grade_signatures(
             member.role == SignatureRole::Primary
                 // A second signature by the primary key adds nothing to the set.
                 || (second_state == SecondState::Verified
-                    && gives_credit(member, rule, companion))
+                    && enters_judgment(member, primary_tier, rule, companion))
         })
         .filter_map(|member| member.strength)
         .collect();
@@ -677,23 +678,33 @@ pub fn grade_signatures(
     }
 }
 
-/// Whether a second signature counts toward the set: under a rule that requires
-/// post-quantum, a post-quantum one counts only when its key is the companion
-/// enrolled for the principal, so a key listed for many principals gives none of
-/// them that credit.
+/// Whether a verified second signature enters the strength judgment. Under
+/// every rule only the principal's enrolled companion raises the tier above the
+/// primary's, so a key listed for many principals gives none of them more
+/// strength. A key type the rule does not accept always enters, because that
+/// can only refuse the set.
 #[implements("FR-097-AC-21")]
-fn gives_credit(
+fn enters_judgment(
     second: &Member<'_>,
+    primary_tier: Option<Tier>,
     rule: &AlgorithmRule,
     companion: Option<&AuthenticatorEnrollmentEntry>,
 ) -> bool {
-    let post_quantum = matches!(second.strength,
-        Some(StrengthInput::Ssh(key_type)) if key_type.tier() == Tier::PostQuantumDual);
-    !(rule.require_post_quantum() && post_quantum)
-        || second
-            .record
-            .zip(companion)
-            .is_some_and(|(record, companion)| record.fingerprint == companion.key_fingerprint)
+    let enrolled = second
+        .record
+        .zip(companion)
+        .is_some_and(|(record, companion)| record.fingerprint == companion.key_fingerprint);
+    let unaccepted = matches!(second.strength,
+        Some(StrengthInput::Ssh(key_type)) if !rule.accepted_key_types().contains(&key_type));
+    enrolled || unaccepted || second.strength.map(tier_of) <= primary_tier
+}
+
+/// The tier a signature brings to the judgment.
+const fn tier_of(strength: StrengthInput) -> Tier {
+    match strength {
+        StrengthInput::Ssh(key_type) => key_type.tier(),
+        StrengthInput::FixedTier(tier) => tier,
+    }
 }
 
 /// The second signature: its state, the member it adds and any outcome it

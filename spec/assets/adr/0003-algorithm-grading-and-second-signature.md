@@ -100,11 +100,11 @@ other key type.
 13. **Who the second signer is.** The second signature is verified against the
     caller's allowed-signers bytes for the principal mapped from the tag
     signature. An enrolled companion makes the second signature mandatory on
-    every annotated tag of that principal. Under a rule that requires
-    post-quantum, only the enrolled companion's post-quantum signature counts,
-    so a key listed through a principal pattern or a shared line gives no
-    principal that credit. Otherwise an allowed-signers line is enough for a
-    second key. Enrolling it, which also pins it, needs a primary entry for that
+    every annotated tag of that principal. Only the enrolled companion raises
+    the tier above the tag signature's, so a key listed through a principal
+    pattern or a shared line gives no principal more strength. An
+    allowed-signers line is enough for a second signature to be verified.
+    Enrolling the key, which also pins it, needs a primary entry for that
     principal, as enrollment version 2 requires, gitsign approvers included.
 14. **Enrollment version 2 only.** EA reads version 2 and refuses version 1. EA
     writes no enrollment; the repository's maintainers write it beside the

@@ -780,6 +780,15 @@ fn tc_653_signature_verification_delegates_to_system_verifiers() {
     audit_signature_adapter_delegation();
 }
 
+/// The source audits of the carrier module and of the gitsign branches, run on
+/// their own so that no dependency expectation hides them.
+#[test]
+#[trace("FR-098-AC-9", "FR-098-CON-2", "FR-036-AC-12")]
+fn the_signature_sources_decode_nothing_and_confine_gitsign() {
+    audit_pure_signature_classifier();
+    audit_signature_adapter_delegation();
+}
+
 #[test]
 #[trace("FR-036-AC-12")]
 fn tc_653_rejects_a_direct_signature_primitive_dependency() {

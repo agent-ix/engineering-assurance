@@ -57,8 +57,8 @@ unchanged.
   the status the same signatures would get with the requirement applied. When a
   step before the strength judgment decided the status, it is that same status
 - `tier`: the highest tier among the signatures the strength judgment was given
-  (FR-097 withholds an unenrolled post-quantum second signature under a
-  post-quantum rule); absent only on an `unverifiable` verdict whose primary key
+  (FR-097 withholds an unenrolled second signature that would raise the tier);
+  absent only on an `unverifiable` verdict whose primary key
   type was not observed
 - `second_signature`: `absent` (no carrier, or a commit), `verified`, `bad` or
   `unverifiable`, which includes a carrier that no check read

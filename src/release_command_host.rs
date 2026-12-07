@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::approval_tag_host::{ApprovalTagError, Git, SecondSigner, SigningRun};
+use crate::approval_tag_host::{ApprovalTagError, Git, SecondFailure, SecondSigner, SigningRun};
 use crate::process_host::{self, ProcessLimits};
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::signature_verify_host::AllowedSignersSource;
@@ -93,10 +93,10 @@ pub(crate) enum ReleaseError {
     DecisionIncomplete,
     #[error("the tag message has no open Approved-Record-Digest line")]
     TagMessageInvalid,
-    #[error(
-        "release could not make or verify the second signature; the tag this run wrote, if any, was removed"
-    )]
-    SecondSignature,
+    #[error("release second signature failed: {0}; no tag of this run was left")]
+    SecondSignature(SecondFailure),
+    #[error("--second-signature-key is not an absolute path")]
+    SecondKeyNotAbsolute,
     #[error(transparent)]
     Tag(#[from] ApprovalTagError),
     #[error("release-verify did not report released: {0}")]
@@ -129,7 +129,9 @@ impl ReleaseError {
             Self::Io => "release_io_failed",
             Self::DecisionIncomplete => "release_decision_incomplete",
             Self::TagMessageInvalid => "release_tag_message_invalid",
-            Self::SecondSignature => "release_second_signature_failed",
+            Self::SecondSignature(_) | Self::SecondKeyNotAbsolute => {
+                "release_second_signature_failed"
+            }
             Self::Tag(error) => error.code(),
             Self::NotVerified(_) => "release_not_verified",
             Self::PushFailed => "release_push_failed",
@@ -285,7 +287,7 @@ fn push_tag(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
 
 fn second_failed(error: ApprovalTagError) -> ReleaseError {
     match error {
-        ApprovalTagError::SecondSignatureFailed => ReleaseError::SecondSignature,
+        ApprovalTagError::SecondSignatureFailed(why) => ReleaseError::SecondSignature(why),
         other => ReleaseError::Tag(other),
     }
 }
@@ -297,7 +299,7 @@ fn second_signer(options: &Options, top: &Path) -> Result<Option<SecondSigner>, 
         return Ok(None);
     };
     if !key.is_absolute() {
-        return Err(ReleaseError::SecondSignature);
+        return Err(ReleaseError::SecondKeyNotAbsolute);
     }
     let source = AllowedSignersSource::File(top.join(ALLOWED_SIGNERS_PATH));
     SecondSigner::capture(top, key, &source)

@@ -67,10 +67,12 @@ pub fn generate(directory: &Path, name: &str, key_type: &str) {
 }
 
 /// The allowed-signers line a signer tool publishes: the principal, the
-/// namespaces the key may sign in, then the public key.
+/// namespaces the key may sign in, then the key type and key, with no comment.
 pub fn signer_line(principal: &str, directory: &Path, name: &str) -> String {
     let public = fs::read_to_string(directory.join(format!("{name}.pub"))).expect("public key");
-    format!("{principal} namespaces=\"git,{SECOND_SIGNATURE_NAMESPACE}\" {public}")
+    let mut fields = public.split_whitespace();
+    let (key_type, key) = fields.next().zip(fields.next()).expect("type and key");
+    format!("{principal} namespaces=\"git,{SECOND_SIGNATURE_NAMESPACE}\" {key_type} {key}\n")
 }
 
 /// An armored signature of `payload` by the key file `key` in `namespace`.

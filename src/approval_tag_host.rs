@@ -126,6 +126,33 @@ impl SigningRun {
             deadline: Duration::from_secs(signing_deadline_seconds(gesture)),
         }
     }
+
+    /// The limit of the companion's `ssh-keygen`: without the terminal nobody
+    /// can answer it, so it has the limit of an unattended run.
+    #[implements("FR-098-AC-13")]
+    const fn companion_deadline(self) -> Duration {
+        if self.interactive {
+            self.deadline
+        } else {
+            Duration::from_secs(signing_deadline_seconds(None))
+        }
+    }
+}
+
+/// Why a second signature was not made or not accepted. No variant holds a key
+/// path or child output.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+pub(crate) enum SecondFailure {
+    #[error("the allowed signers could not be read")]
+    SignersUnread,
+    #[error("ssh-keygen did not sign with the companion key")]
+    NotSigned,
+    #[error(
+        "ssh-keygen did not sign with the companion key, and this run cannot prompt: hold the key in ssh-agent, or run in a terminal (approval-tag also needs a `gesture`)"
+    )]
+    NotSignedWithoutPrompt,
+    #[error("the second signature of the written tag did not verify, and the tag was removed")]
+    NotVerified,
 }
 
 /// Typed refusal that writes no tag.
@@ -167,10 +194,8 @@ pub(crate) enum ApprovalTagError {
     CreateFailed,
     /// The second signature could not be made, or the written tag's did not
     /// verify. The message holds no key path and no child output.
-    #[error(
-        "approval-tag could not make or verify the second signature; the tag this run wrote, if any, was removed"
-    )]
-    SecondSignatureFailed,
+    #[error("approval-tag second signature failed: {0}; no tag of this run was left")]
+    SecondSignatureFailed(SecondFailure),
     /// The message file could not be prepared locally.
     #[error("approval-tag could not prepare its message file")]
     LocalIo,
@@ -198,7 +223,7 @@ impl ApprovalTagError {
             Self::RevisionUnresolved => "approval_tag_revision_unresolved",
             Self::SigningUnconfigured(_) => "approval_tag_signing_unconfigured",
             Self::CreateFailed => "approval_tag_create_failed",
-            Self::SecondSignatureFailed => "approval_tag_second_signature_failed",
+            Self::SecondSignatureFailed(_) => "approval_tag_second_signature_failed",
             Self::LocalIo => "approval_tag_local_io_failed",
             Self::GitUnavailable => "approval_tag_git_unavailable",
             Self::GitFailed => "approval_tag_git_failed",
@@ -351,7 +376,7 @@ impl SecondSigner {
         source: &AllowedSignersSource,
     ) -> Result<Self, ApprovalTagError> {
         let signers = capture_allowed_signers(repository, source)
-            .map_err(|_| ApprovalTagError::SecondSignatureFailed)?;
+            .map_err(|_| ApprovalTagError::SecondSignatureFailed(SecondFailure::SignersUnread))?;
         Ok(Self {
             key: key.to_path_buf(),
             signers,
@@ -361,7 +386,9 @@ impl SecondSigner {
     /// The carrier value of a signature of `payload` by the companion key,
     /// made by `ssh-keygen` in a private directory with a null standard input
     /// and only the variables a key or an agent needs. A run with the terminal
-    /// may also prompt through the caller's askpass program.
+    /// may also prompt through the caller's askpass program. A run without it
+    /// is given an askpass that cannot start: `ssh-keygen` then fails at once
+    /// instead of opening a terminal and being stopped there.
     #[implements("FR-098-AC-8", "FR-098-AC-13")]
     fn sign(&self, payload: &str, signing: SigningRun) -> Option<String> {
         let directory = tempfile::tempdir().ok()?;
@@ -386,7 +413,8 @@ impl SecondSigner {
                 .filter_map(|name| Some(((*name).into(), std::env::var_os(name)?))),
         );
         if !signing.interactive {
-            set.push(("SSH_ASKPASS_REQUIRE".into(), "never".into()));
+            set.push(("SSH_ASKPASS".into(), "/dev/null".into()));
+            set.push(("SSH_ASKPASS_REQUIRE".into(), "force".into()));
         }
         let removed: Vec<OsString> = std::env::vars_os()
             .map(|(name, _)| name)
@@ -407,7 +435,7 @@ impl SecondSigner {
             payload_path.as_os_str(),
         ];
         let limits = ProcessLimits {
-            timeout: signing.deadline,
+            timeout: signing.companion_deadline(),
             max_output_bytes: MAX_OUTPUT_BYTES,
         };
         let run = if signing.interactive {
@@ -670,7 +698,7 @@ impl Git<'_> {
     ) -> Result<String, ApprovalTagError> {
         let failed = || {
             if second.is_some() {
-                ApprovalTagError::SecondSignatureFailed
+                ApprovalTagError::SecondSignatureFailed(SecondFailure::NotSigned)
             } else {
                 ApprovalTagError::CreateFailed
             }
@@ -681,7 +709,13 @@ impl Git<'_> {
         let message = match second {
             Some(second) => {
                 let signed = payload_of(message).ok_or_else(failed)?;
-                let value = second.sign(&signed, signing).ok_or_else(failed)?;
+                let value = second.sign(&signed, signing).ok_or({
+                    ApprovalTagError::SecondSignatureFailed(if signing.interactive {
+                        SecondFailure::NotSigned
+                    } else {
+                        SecondFailure::NotSignedWithoutPrompt
+                    })
+                })?;
                 carried = append_carrier(message, &value).ok_or_else(failed)?;
                 carried.as_str()
             }
@@ -697,7 +731,9 @@ impl Git<'_> {
             });
             if !verified {
                 self.remove_written(name, &id);
-                return Err(ApprovalTagError::SecondSignatureFailed);
+                return Err(ApprovalTagError::SecondSignatureFailed(
+                    SecondFailure::NotVerified,
+                ));
             }
         }
         Ok(id)
@@ -971,6 +1007,22 @@ mod tests {
                 interactive: false,
                 deadline: Duration::from_secs(60),
             }
+        );
+    }
+
+    #[test]
+    #[trace("FR-098-AC-13")]
+    fn a_companion_run_without_the_terminal_is_given_60_seconds() {
+        for deadline in [60, 300] {
+            let unattended = SigningRun {
+                interactive: false,
+                deadline: Duration::from_secs(deadline),
+            };
+            assert_eq!(unattended.companion_deadline(), Duration::from_secs(60));
+        }
+        assert_eq!(
+            SigningRun::for_gesture(Some(SigningGesture::AgentConfirm)).companion_deadline(),
+            Duration::from_secs(300)
         );
     }
 

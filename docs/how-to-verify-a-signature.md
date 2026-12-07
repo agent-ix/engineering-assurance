@@ -151,11 +151,12 @@ source, for the person who signed the tag:
 
 - List the second key for that person. An entry with a `namespaces=` option must
   include `engineering-assurance-second-signature`.
-- A second key of type `mldsa44_ed25519` raises the tier to
-  `post_quantum_dual`. It needs an `ssh-keygen` of OpenSSH 10.4 or later;
+- Only the person's enrolled `companion` key raises the tier. With such a key
+  of type `mldsa44_ed25519` the tag reaches `post_quantum_dual`. A second
+  signature by a key with no companion entry is verified and reported, and
+  adds no strength.
+- An `mldsa44_ed25519` key needs an `ssh-keygen` of OpenSSH 10.4 or later;
   an older one gives `unverifiable`.
-- Under a rule that sets `require_post_quantum`, only the person's enrolled
-  `companion` key counts as post-quantum.
 - When the enrollment names a `companion` for the person, each of their tags
   needs a second signature by that key.
 

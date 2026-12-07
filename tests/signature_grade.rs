@@ -389,6 +389,13 @@ fn a_second_post_quantum_signature_raises_the_set_tier() {
             refused(SignatureGrade::BelowPolicy)
         );
         input.second = SecondEvidence::Verified(record(KeyType::Mldsa44Ed25519, 'b'));
+        let companion = enrollment(vec![entry(
+            SIGNER,
+            KeyRole::Companion,
+            KeyType::Mldsa44Ed25519,
+            'b',
+        )]);
+        input.enrollment = Some(&companion);
         let graded = grade(&input, &policy);
         assert_eq!(graded.outcome, GradeOutcome::SignedValid);
         assert_eq!(grading(&graded)["tier"], "post_quantum_dual");
@@ -562,9 +569,34 @@ fn only_an_enrolled_companion_gives_post_quantum_credit_under_a_post_quantum_rul
             grading(&graded)["status_after_cut_over"],
             "post_quantum_missing"
         );
-        let open = policy(&document(rule(&EVERY, "classical_384", false)));
-        assert_eq!(grade(&input, &open).outcome, GradeOutcome::SignedValid);
     }
+    // Without a post-quantum requirement an unenrolled stronger key, classical
+    // or post-quantum, still raises nothing.
+    let open = |minimum| policy(&document(rule(&EVERY, minimum, false)));
+    for stronger in [KeyType::Ecdsa384Sk, KeyType::Mldsa44Ed25519] {
+        for enrolled in [None, Some(&primary_only)] {
+            let mut input = tag(record(KeyType::Ed25519, 'a'));
+            input.second = SecondEvidence::Verified(record(stronger, 'b'));
+            input.enrollment = enrolled;
+            let graded = grade(&input, &open("classical_384"));
+            assert_eq!(graded.outcome, refused(SignatureGrade::BelowPolicy));
+            assert_eq!(grading(&graded)["tier"], "classical_256");
+            assert_eq!(grading(&graded)["second_signature"], "verified");
+            let graded = grade(&input, &open("classical_256"));
+            assert_eq!(graded.outcome, GradeOutcome::SignedValid);
+            assert_eq!(grading(&graded)["tier"], "classical_256");
+            let narrow = policy(&document(rule(&["ed25519"], "classical_256", false)));
+            assert_eq!(
+                grade(&input, &narrow).outcome,
+                refused(SignatureGrade::WeakAlgorithm)
+            );
+        }
+    }
+    let mut enrolled = dual.clone();
+    enrolled.enrollment = Some(&companion);
+    let graded = grade(&enrolled, &open("classical_384"));
+    assert_eq!(graded.outcome, GradeOutcome::SignedValid);
+    assert_eq!(grading(&graded)["tier"], "post_quantum_dual");
     dual.enrollment = Some(&companion);
     for minimum in ["classical_256", "classical_384"] {
         let graded = grade(&dual, &required(minimum));

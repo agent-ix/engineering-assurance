@@ -87,8 +87,10 @@ The option takes the absolute path of a second key that
 [add a second signature](how-to-sign-a-change-approval.md#add-a-second-signature).
 When the signature cannot be made or does not verify, the command removes the
 tag it wrote, pushes nothing and fails with `release_second_signature_failed`.
-In a terminal `ssh-keygen` can ask for a passphrase; without one the key must
-sign with no prompt.
+Run the command in a terminal for `ssh-keygen` to ask for the key's passphrase,
+or hold the key in `ssh-agent`. Without either, the command fails at once.
+The key raises the tag's tier only when the enrollment file names it as the
+decision owner's `companion`.
 
 Every machine that verifies the tag needs an `ssh-keygen` that reads the second
 key's type; `mldsa44-ed25519` needs OpenSSH 10.4 or later. This includes CI. A

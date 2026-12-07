@@ -164,14 +164,15 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   allowed-signers bytes.
 - Every command that grades an annotated tag SHALL run the second-signature
   check of FR-098.
-- Under a rule that sets `require_post_quantum`, whether or not a cut-over
-  defers it, the command SHALL give a second signature of tier
-  `post_quantum_dual` to the strength judgment only when its key is the
+- Under every rule, the command SHALL give a second signature whose tier is
+  above the tag signature's to the strength judgment only when its key is the
   companion the enrollment records for the mapped principal. Without that
   entry the set is judged without the second signature. The tag or commit
   signature is not affected. A key that the allowed-signers file lists through
-  a principal pattern or a shared line therefore gives no principal
-  post-quantum credit.
+  a principal pattern or a shared line therefore gives no principal more
+  strength.
+- The command SHALL give the strength judgment every second signature whose
+  key type the rule does not accept, so that it yields `weak_algorithm`.
 - The command SHALL choose the rule in force as the kind rule for the approval
   kind when the policy has one, and the default rule otherwise.
 - The command SHALL grade by the [grade machine](../objects/signature-grade-machine.md)
@@ -296,7 +297,7 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 | FR-097-AC-5 | A tag signed by a key whose enrollment entry records the verified key type yields `signed_valid`; the same key enrolled with another key type yields `key_type_mismatch`, never `signed_untrusted` or `signed_bad`. | Test |
 | FR-097-AC-6 | A tag signed by a key enrolled as `companion` yields `role_mismatch`; so does a second signature made by the principal's `primary` key on a tag that another listed key signed (the tag signer's own key is `second_signature_bad`, FR-098-AC-5). A key whose entry names another principal than the mapped one yields `role_mismatch`, and so does a second signature by a key the allowed-signers file lists for the principal when the principal's enrolled companion is a different key. | Test |
 | FR-097-AC-7 | An `ecdsa` signature under a rule whose accepted list omits `ecdsa` yields `weak_algorithm`, not `signed_untrusted` or `signed_bad`, and `type_accepted` false. | Test |
-| FR-097-AC-8 | Under minimum tier `classical_384`, a tag signed by an `ed25519` or `ed25519_sk` key alone yields `below_policy`, and the same tag with a valid `mldsa44_ed25519` second signature yields `signed_valid` with `tier` `post_quantum_dual`. | Test |
+| FR-097-AC-8 | Under minimum tier `classical_384`, a tag signed by an `ed25519` or `ed25519_sk` key alone yields `below_policy`, and the same tag with a valid `mldsa44_ed25519` second signature by the principal's enrolled companion yields `signed_valid` with `tier` `post_quantum_dual`. | Test |
 | FR-097-AC-9 | With `require_post_quantum` true in the rule that applies and a cut-over in the policy, a set with no post-quantum signature graded at an instant before the cut-over yields `signed_valid` with `post_quantum_deferred` true and `status_after_cut_over` `post_quantum_missing`; at the cut-over and after it yields `post_quantum_missing`; with no cut-over it yields `post_quantum_missing`. | Test |
 | FR-097-AC-10 | Before the cut-over, a key type outside the accepted list still yields `weak_algorithm` and a set below the minimum tier still yields `below_policy`: a cut-over defers only the post-quantum requirement. | Test |
 | FR-097-AC-11 | The grading function, given the same observations, rule, cut-over and instant, returns the same status on every call and never consults a clock; an SSH tag whose tagger date is before the cut-over and a tag whose date is after it get the same status at one evaluation instant. | Test |
@@ -308,7 +309,7 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 | FR-097-AC-17 | A `signature-verify` request with `approval_kind` `risk_rating` is graded under that kind rule; an unknown `approval_kind` yields `signature_verify_request_invalid`; `rating-acceptance` sends `risk_rating`. | Test |
 | FR-097-AC-18 | The signature verification how-to states that Rekor time is P-256 evidence that does not survive a P-256 break, that gitsign approvals grade `classical_256`, how a cut-over defers only the post-quantum requirement, and that whoever can change the trust source can delete the policy and enrollment, so the trust source must be a reviewed revision and never the change under review. | Inspection |
 | FR-097-AC-19 | With no policy file, a tag and a commit signed by a fictional `rsa` key that the allowed-signers file names yield `weak_algorithm`, so an approval that passed before grading existed no longer passes. | Test |
-| FR-097-AC-21 | Under a rule that sets `require_post_quantum`, with or without a cut-over, a valid `mldsa44_ed25519` second signature by a key the enrollment does not record as the principal's companion yields `post_quantum_missing` (or `below_policy` under a `classical_384` minimum), or `signed_valid` with `post_quantum_deferred` true and that status after the cut-over; the same signature by the enrolled companion yields `signed_valid`; a rule without `require_post_quantum` counts the unenrolled one. | Test |
+| FR-097-AC-21 | A valid second signature above the tag signature's tier, by a key the enrollment does not record as the principal's companion, raises nothing: under a `classical_384` minimum without `require_post_quantum` an `ecdsa384_sk` or `mldsa44_ed25519` one yields `below_policy` with `tier` `classical_256`; under `require_post_quantum`, with or without a cut-over, the `mldsa44_ed25519` one yields `post_quantum_missing` (or `below_policy` under a `classical_384` minimum), or `signed_valid` with `post_quantum_deferred` true and that status after the cut-over; the enrolled companion's yields `signed_valid`; one of a key type the rule does not accept yields `weak_algorithm`. | Test |
 
 ## Dependencies
 

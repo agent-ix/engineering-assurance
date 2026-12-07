@@ -45,9 +45,9 @@ always `classical_256`.
   they are reached. An SSH signature enters the judgment with its verified
   key type; a gitsign primary enters with the fixed tier `classical_256`, to
   which the accepted list does not apply.
-- Under a rule that sets `require_post_quantum`, a second signature of tier
-  `post_quantum_dual` enters the judgment only when its key is the enrolled
-  companion of the mapped principal (FR-097).
+- A second signature above the primary's tier enters the judgment only when its
+  key is the enrolled companion of the mapped principal, or when the rule does
+  not accept its key type (FR-097).
 - The evaluation instant only decides whether `require_post_quantum` applies.
   Accepted lists and minimum tiers apply whatever the instant.
 - A log time used as the evaluation instant of a gitsign approval is signed by

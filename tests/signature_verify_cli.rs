@@ -3127,15 +3127,15 @@ fn a_composite_second_signature_makes_a_post_quantum_dual_set() {
     write_policy("classical_384", false);
     let result = status(&fixture, "single", "tag");
     assert_eq!(result["status"], "below_policy", "{result}");
+    // Without an enrolled companion the second key raises nothing.
     let result = status(&fixture, "dual", "tag");
-    assert_eq!(result["status"], "signed_valid", "{result}");
-    assert_eq!(result["grading"]["tier"], "post_quantum_dual");
+    assert_eq!(result["status"], "below_policy", "{result}");
+    assert_eq!(result["grading"]["tier"], "classical_256");
     assert_eq!(result["grading"]["second_signature"], "verified");
     assert_eq!(
         result["grading"]["signatures"][1]["key_type"],
         "mldsa44_ed25519"
     );
-    // Without an enrolled companion a post-quantum rule gets no credit.
     write_policy("classical_256", true);
     let result = status(&fixture, "dual", "tag");
     assert_eq!(result["status"], "post_quantum_missing", "{result}");
@@ -3147,8 +3147,8 @@ fn a_composite_second_signature_makes_a_post_quantum_dual_set() {
                 ("q", "companion", "mldsa44_ed25519", "software"),
             ],
         );
-        for require in [false, true] {
-            write_policy("classical_256", require);
+        for (minimum, require) in [("classical_384", false), ("classical_256", true)] {
+            write_policy(minimum, require);
             let result = status(&fixture, "dual", "tag");
             assert_eq!(result["status"], "signed_valid", "{class}: {result}");
             assert_eq!(result["grading"]["tier"], "post_quantum_dual");

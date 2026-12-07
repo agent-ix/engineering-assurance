@@ -143,7 +143,9 @@ passphrase.
 - They SHALL run that `ssh-keygen` with a null standard input, in a private
   directory, with no environment but `PATH` (its absolute entries), `HOME` and
   `SSH_AUTH_SOCK`; with the terminal also `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`
-  and `DISPLAY`; without it, `SSH_ASKPASS_REQUIRE=never`.
+  and `DISPLAY`; without it, `SSH_ASKPASS=/dev/null` and
+  `SSH_ASKPASS_REQUIRE=force`, so a key that needs a prompt fails at once and
+  nothing reads the terminal.
 - They SHALL NOT open the companion key file, pass a passphrase, or put the key
   path or the child's output in a result or an error.
 - When they have written the tag, they SHALL verify the second signature of the
@@ -176,14 +178,14 @@ passphrase.
 | FR-098-AC-3 | A carrier that is not the final line, is repeated, differs in key case from `Second-Signature: `, has white space, bad padding or a non-base64 character, or exceeds 16384 characters yields `second_signature_bad` and starts no `ssh-keygen` for it. | Test |
 | FR-098-AC-4 | A second signature by a key the allowed-signers file does not list for the principal yields `second_signature_bad` with an `ssh-keygen` that reads every entry, and `unverifiable` with reason `unsupported_key_type` with one that cannot read the companion's entry. | Test |
 | FR-098-AC-5 | A second signature made by the tag signature's own key yields `second_signature_bad`. | Test |
-| FR-098-AC-6 | A gitsign tag whose message carries a valid second signature by the registry principal's `mldsa44_ed25519` key yields `tier` `post_quantum_dual`; a carrier added to the message after gitsign signed the tag fails gitsign verification, so the result is not `approved`. | Test (live, ignored by default) |
+| FR-098-AC-6 | A gitsign tag whose message carries a valid second signature by the registry principal's enrolled `mldsa44_ed25519` companion yields `tier` `post_quantum_dual`; a carrier added to the message after gitsign signed the tag fails gitsign verification, so the result is not `approved`. | Test (live, ignored by default) |
 | FR-098-AC-7 | A commit whose message holds a `Second-Signature` line is graded on its own signature alone and reports `grading.second_signature` `absent`. | Test |
 | FR-098-AC-8 | When the second signature cannot be made, or the written tag's second signature does not verify, `approval-tag` deletes only the tag it wrote and fails with `approval_tag_second_signature_failed`; `release` does the same with `release_second_signature_failed`. | Test |
 | FR-098-AC-9 | Static inspection shows that the carrier is checked only against its format, rewrapped and passed to `ssh-keygen`, with no signature decoding (CON-2). | Inspection |
 | FR-098-AC-10 | A second-signature run that exits 0 but prints no success record, or two, yields `unverifiable` with reason `unrecognized_output`, never `second_signature_bad` or `signed_valid`. | Test |
 | FR-098-AC-11 | A tag created by `approval-tag` with `second_signature_key` has a tagger line equal byte for byte to the one in the payload its second signature covers. | Test |
 | FR-098-AC-12 | A tag of the same name that another writer creates while the command runs, or puts in place of the written one, is still there with its own object id after the command fails. | Test |
-| FR-098-AC-13 | The companion `ssh-keygen` sees a null standard input and only the listed environment. With a `gesture`, an askpass program answers a passphrase-protected key and the tag is created; without one, askpass is not run and the command fails. No output holds the passphrase or the key path. | Test |
+| FR-098-AC-13 | The companion `ssh-keygen` sees a null standard input and only the listed environment. With a `gesture`, an askpass program answers a passphrase-protected key and the tag is created. Without one, from a terminal or not, nothing prompts, the caller's askpass is not run and the command fails at once, within 60 seconds; an agent-held key signs. No output holds the passphrase or the key path. | Test |
 | FR-098-AC-14 | A message that does not end in LF yields no second-signed payload and no carrier. | Test |
 | FR-098-AC-15 | At creation, a second signature by the tag key, and a signing key for which `find-principals` prints two principals (the first entry holding it names both), each fail with the code in Outputs and leave no tag. | Test |
 
