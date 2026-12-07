@@ -12,11 +12,11 @@ use std::{
     time::Duration,
 };
 
-use crate::release_input_host::ArtifactSubject;
+use crate::{package_tree_host::inspect_package_tree, release_input_host::ArtifactSubject};
 use engineering_assurance::{
     assurance_package::{
         MAX_PACKAGE_MANIFEST_BYTES, MAX_PACKAGE_MEMBER_BYTES, MAX_PACKAGE_SIGNATURE_BYTES,
-        PackageTreeStage, inspect_package_tree,
+        PackageTreeStage,
     },
     attestation_signing::{
         BundleVerifier, ExpectedSubject, SigstoreBundleVerifier, SigstoreSigner, StatementV1,

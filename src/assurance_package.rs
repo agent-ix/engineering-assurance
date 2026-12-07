@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Bounded filesystem validation for frozen release assurance packages.
+//! Bounded inventory validation for frozen release assurance packages.
 //!
 //! This module validates exact member bytes against the shared FR-096
-//! manifest. It does not authenticate producers or confer human approval;
-//! those checks belong to the verifier and decision layers.
+//! manifest. It reads no filesystem: a host adapter walks the package tree,
+//! reports each entry and supplies a reader for each file. It does not
+//! authenticate producers or confer human approval; those checks belong to the
+//! verifier and decision layers.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     io::Read,
-    path::{Path, PathBuf},
 };
 
 use ix_trace_rs::implements;
@@ -34,7 +34,7 @@ pub const MAX_PACKAGE_MANIFEST_BYTES: u64 = 1_048_576;
 /// Maximum detached bundle size retained in memory.
 pub const MAX_PACKAGE_SIGNATURE_BYTES: u64 = 16_777_216;
 
-/// Filesystem population expected while sealing or verifying a package.
+/// Package population expected while sealing or verifying a package.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PackageTreeStage {
     /// The immutable handoff is present; the manifest and detached signature
@@ -125,112 +125,178 @@ impl PackageTreeError {
     }
 }
 
-/// Compare every regular file in root with the exact paths and digests in the
-/// shared manifest, rejecting links, special files, omitted members, and
-/// unlisted files.
+/// What the host observed at one path below the package root, without
+/// following a symbolic link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackageEntryKind {
+    /// A real directory.
+    Directory,
+    /// A regular file of the given length.
+    RegularFile {
+        /// Length the host observed before reading.
+        byte_length: u64,
+    },
+    /// A symbolic link or any other special file.
+    LinkOrSpecial,
+}
+
+/// One inspection of a package tree against its manifest, fed one entry at a
+/// time by the host that walks the tree.
 ///
 /// For Handoff, the manifest and detached-signature files must be absent.
 /// For Sealed, the canonical manifest must match manifest and the
 /// detached-signature file must contain nonempty bytes. Signature
 /// authentication remains a separate check.
-///
-/// # Errors
-///
-/// Returns a stable typed error when the declared inventory, exact bytes, or
-/// filesystem shape cannot be established within the fixed limits.
-#[implements("FR-099-AC-7")]
-pub fn inspect_package_tree(
-    root: &Path,
-    manifest: &PackageManifest,
+#[derive(Debug)]
+pub struct PackageTreeInspector<'manifest> {
+    manifest: &'manifest PackageManifest,
     stage: PackageTreeStage,
-) -> Result<PackageTreeInspection, PackageTreeError> {
-    validate_package_manifest(manifest).map_err(|_| PackageTreeError::ContractInvalid)?;
-    if !is_safe_package_member_path(&manifest.manifest_path)
-        || !is_safe_package_member_path(&manifest.detached_signature_path)
-        || manifest
+    expected: BTreeMap<&'manifest str, (&'manifest str, u64)>,
+    observed: BTreeSet<String>,
+    total: u64,
+    manifest_digest: String,
+}
+
+impl<'manifest> PackageTreeInspector<'manifest> {
+    /// Start an inspection of the declared inventory.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a manifest that the shared contract refuses or that declares an
+    /// unsafe path.
+    #[implements("FR-099-AC-7")]
+    pub fn new(
+        manifest: &'manifest PackageManifest,
+        stage: PackageTreeStage,
+    ) -> Result<Self, PackageTreeError> {
+        validate_package_manifest(manifest).map_err(|_| PackageTreeError::ContractInvalid)?;
+        if !is_safe_package_member_path(&manifest.manifest_path)
+            || !is_safe_package_member_path(&manifest.detached_signature_path)
+            || manifest
+                .members
+                .iter()
+                .any(|member| !is_safe_package_member_path(&member.path))
+        {
+            return Err(PackageTreeError::PathInvalid);
+        }
+        let expected = manifest
             .members
             .iter()
-            .any(|member| !is_safe_package_member_path(&member.path))
-    {
-        return Err(PackageTreeError::PathInvalid);
-    }
-    let metadata = fs::symlink_metadata(root).map_err(|_| PackageTreeError::RootInvalid)?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(PackageTreeError::RootInvalid);
-    }
-
-    let expected: BTreeMap<&str, (&str, u64)> = manifest
-        .members
-        .iter()
-        .map(|member| {
-            (
-                member.path.as_str(),
-                (member.digest.as_str(), member.byte_length),
-            )
+            .map(|member| {
+                (
+                    member.path.as_str(),
+                    (member.digest.as_str(), member.byte_length),
+                )
+            })
+            .collect();
+        Ok(Self {
+            manifest,
+            stage,
+            expected,
+            observed: BTreeSet::new(),
+            total: 0,
+            manifest_digest: String::new(),
         })
-        .collect();
-    let mut observed = BTreeSet::new();
-    let mut stack = vec![PathBuf::new()];
-    let mut total = 0_u64;
-    let mut files = 0_usize;
-    let mut manifest_digest = String::new();
-
-    while let Some(relative_directory) = stack.pop() {
-        let directory = root.join(&relative_directory);
-        let entries = fs::read_dir(&directory).map_err(|_| PackageTreeError::ReadFailed)?;
-        for entry in entries {
-            let entry = entry.map_err(|_| PackageTreeError::ReadFailed)?;
-            let path = entry.path();
-            let relative = path
-                .strip_prefix(root)
-                .map_err(|_| PackageTreeError::PathInvalid)?;
-            let relative_name = relative
-                .to_str()
-                .ok_or(PackageTreeError::PathInvalid)?
-                .replace(std::path::MAIN_SEPARATOR, "/");
-            if !is_safe_package_member_path(&relative_name) {
-                return Err(PackageTreeError::PathInvalid);
-            }
-            let metadata = fs::symlink_metadata(&path).map_err(|_| PackageTreeError::ReadFailed)?;
-            if metadata.file_type().is_symlink() {
-                return Err(PackageTreeError::FileKindInvalid);
-            }
-            if metadata.is_dir() {
-                stack.push(PathBuf::from(relative));
-                continue;
-            }
-            if !metadata.is_file() {
-                return Err(PackageTreeError::FileKindInvalid);
-            }
-            files = files
-                .checked_add(1)
-                .ok_or(PackageTreeError::PopulationTooLarge)?;
-            if files > MAX_PACKAGE_FILES {
-                return Err(PackageTreeError::PopulationTooLarge);
-            }
-            if !observed.insert(relative_name.clone()) {
-                return Err(PackageTreeError::PathCollision);
-            }
-            let size = metadata.len();
-            if size > MAX_PACKAGE_MEMBER_BYTES {
-                return Err(PackageTreeError::MemberTooLarge);
-            }
-            total = total
-                .checked_add(size)
-                .ok_or(PackageTreeError::PackageTooLarge)?;
-            if total > MAX_PACKAGE_TOTAL_BYTES {
-                return Err(PackageTreeError::PackageTooLarge);
-            }
-
-            if let Some(digest) =
-                verify_member_bytes(&path, &relative_name, size, manifest, stage, &expected)?
-            {
-                manifest_digest = digest;
-            }
-        }
     }
 
-    finish_package_tree(manifest, stage, observed, total, manifest_digest)
+    /// Check one entry. `path` is relative to the package root with `/`
+    /// separators. `open` is called only for a regular file whose bytes the
+    /// inventory needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns a stable typed error for an unsafe path, a link or special file,
+    /// an unlisted or mismatched file, a bound violation or a failed read.
+    #[implements("FR-099-AC-7")]
+    pub fn inspect_entry<R: Read>(
+        &mut self,
+        path: &str,
+        kind: PackageEntryKind,
+        open: impl FnOnce() -> std::io::Result<R>,
+    ) -> Result<(), PackageTreeError> {
+        if !is_safe_package_member_path(path) {
+            return Err(PackageTreeError::PathInvalid);
+        }
+        let size = match kind {
+            PackageEntryKind::Directory => return Ok(()),
+            PackageEntryKind::LinkOrSpecial => return Err(PackageTreeError::FileKindInvalid),
+            PackageEntryKind::RegularFile { byte_length } => byte_length,
+        };
+        if self.observed.len() >= MAX_PACKAGE_FILES {
+            return Err(PackageTreeError::PopulationTooLarge);
+        }
+        if !self.observed.insert(path.to_owned()) {
+            return Err(PackageTreeError::PathCollision);
+        }
+        if size > MAX_PACKAGE_MEMBER_BYTES {
+            return Err(PackageTreeError::MemberTooLarge);
+        }
+        self.total = self
+            .total
+            .checked_add(size)
+            .ok_or(PackageTreeError::PackageTooLarge)?;
+        if self.total > MAX_PACKAGE_TOTAL_BYTES {
+            return Err(PackageTreeError::PackageTooLarge);
+        }
+        self.verify_member_bytes(path, size, open)
+    }
+
+    fn verify_member_bytes<R: Read>(
+        &mut self,
+        path: &str,
+        size: u64,
+        open: impl FnOnce() -> std::io::Result<R>,
+    ) -> Result<(), PackageTreeError> {
+        let open = || open().map_err(|_| PackageTreeError::ReadFailed);
+        if path == self.manifest.manifest_path {
+            if self.stage == PackageTreeStage::Handoff {
+                return Err(PackageTreeError::UnlistedFile);
+            }
+            let bytes = read_bounded(open, size, MAX_PACKAGE_MANIFEST_BYTES)?;
+            let canonical = serde_json_canonicalizer::to_vec(self.manifest)
+                .map_err(|_| PackageTreeError::ManifestMismatch)?;
+            if bytes != canonical {
+                return Err(PackageTreeError::ManifestMismatch);
+            }
+            self.manifest_digest = digest_hex(&bytes);
+            return Ok(());
+        }
+        if path == self.manifest.detached_signature_path {
+            if self.stage == PackageTreeStage::Handoff {
+                return Err(PackageTreeError::UnlistedFile);
+            }
+            if size == 0 {
+                return Err(PackageTreeError::SignatureMissing);
+            }
+            let _ = read_bounded(open, size, MAX_PACKAGE_SIGNATURE_BYTES)?;
+            return Ok(());
+        }
+
+        let Some(&(expected_digest, expected_length)) = self.expected.get(path) else {
+            return Err(PackageTreeError::UnlistedFile);
+        };
+        if size != expected_length || digest_reader(open()?, size)? != expected_digest {
+            return Err(PackageTreeError::MemberMismatch);
+        }
+        Ok(())
+    }
+
+    /// Close the inspection after the host has reported every entry.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an omitted member, an unlisted file, or a sealed package without
+    /// its manifest or detached signature.
+    #[implements("FR-099-AC-7")]
+    pub fn finish(self) -> Result<PackageTreeInspection, PackageTreeError> {
+        finish_package_tree(
+            self.manifest,
+            self.stage,
+            self.observed,
+            self.total,
+            self.manifest_digest,
+        )
+    }
 }
 
 #[implements("FR-099-AC-7")]
@@ -276,54 +342,19 @@ fn finish_package_tree(
     })
 }
 
-fn verify_member_bytes(
-    path: &Path,
-    relative_name: &str,
-    size: u64,
-    manifest: &PackageManifest,
-    stage: PackageTreeStage,
-    expected: &BTreeMap<&str, (&str, u64)>,
-) -> Result<Option<String>, PackageTreeError> {
-    if relative_name == manifest.manifest_path {
-        if stage == PackageTreeStage::Handoff {
-            return Err(PackageTreeError::UnlistedFile);
-        }
-        let bytes = read_bounded(path, size, MAX_PACKAGE_MANIFEST_BYTES)?;
-        let canonical = serde_json_canonicalizer::to_vec(manifest)
-            .map_err(|_| PackageTreeError::ManifestMismatch)?;
-        if bytes != canonical {
-            return Err(PackageTreeError::ManifestMismatch);
-        }
-        return Ok(Some(digest_hex(&bytes)));
-    }
-    if relative_name == manifest.detached_signature_path {
-        if stage == PackageTreeStage::Handoff {
-            return Err(PackageTreeError::UnlistedFile);
-        }
-        if size == 0 {
-            return Err(PackageTreeError::SignatureMissing);
-        }
-        let _ = read_bounded(path, size, MAX_PACKAGE_SIGNATURE_BYTES)?;
-        return Ok(None);
-    }
-
-    let Some((expected_digest, expected_length)) = expected.get(relative_name) else {
-        return Err(PackageTreeError::UnlistedFile);
-    };
-    if size != *expected_length || digest_file(path, size)? != *expected_digest {
-        return Err(PackageTreeError::MemberMismatch);
-    }
-    Ok(None)
-}
-
-fn read_bounded(path: &Path, declared: u64, maximum: u64) -> Result<Vec<u8>, PackageTreeError> {
+fn read_bounded<R: Read>(
+    open: impl FnOnce() -> Result<R, PackageTreeError>,
+    declared: u64,
+    maximum: u64,
+) -> Result<Vec<u8>, PackageTreeError> {
     if declared > maximum {
         return Err(PackageTreeError::MemberTooLarge);
     }
     let capacity = usize::try_from(declared).map_err(|_| PackageTreeError::MemberTooLarge)?;
-    let file = fs::File::open(path).map_err(|_| PackageTreeError::ReadFailed)?;
+    let reader = open()?;
     let mut bytes = Vec::with_capacity(capacity);
-    file.take(declared.saturating_add(1))
+    reader
+        .take(declared.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|_| PackageTreeError::ReadFailed)?;
     if u64::try_from(bytes.len()).ok() != Some(declared) {
@@ -332,12 +363,8 @@ fn read_bounded(path: &Path, declared: u64, maximum: u64) -> Result<Vec<u8>, Pac
     Ok(bytes)
 }
 
-fn digest_file(path: &Path, declared: u64) -> Result<String, PackageTreeError> {
-    if declared > MAX_PACKAGE_MEMBER_BYTES {
-        return Err(PackageTreeError::MemberTooLarge);
-    }
-    let file = fs::File::open(path).map_err(|_| PackageTreeError::ReadFailed)?;
-    let mut bounded = file.take(declared.saturating_add(1));
+fn digest_reader(reader: impl Read, declared: u64) -> Result<String, PackageTreeError> {
+    let mut bounded = reader.take(declared.saturating_add(1));
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024];
     let mut read = 0_u64;
@@ -378,17 +405,14 @@ fn digest_hex_from_digest(digest: impl AsRef<[u8]>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
-
     use ix_trace_rs::trace;
     use serde_json::json;
 
     use super::*;
 
-    fn fixture(root: &Path) -> PackageManifest {
-        fs::create_dir_all(root.join("evidence")).expect("fixture directory");
-        let bytes = b"fictional evidence";
-        fs::write(root.join("evidence/run.json"), bytes).expect("fixture evidence");
+    const BYTES: &[u8] = b"fictional evidence";
+
+    fn manifest() -> PackageManifest {
         serde_json::from_value(json!({
             "protocol": "engineering-assurance.package-manifest/v1",
             "version": 1,
@@ -397,8 +421,8 @@ mod tests {
             "members": [{
                 "path": "evidence/run.json",
                 "kind": "evidence",
-                "byteLength": bytes.len(),
-                "digest": digest_hex(bytes)
+                "byteLength": BYTES.len(),
+                "digest": digest_hex(BYTES)
             }],
             "detachedSignaturePath": "manifest.sigstore.json",
             "manifestPath": "manifest.json",
@@ -418,52 +442,69 @@ mod tests {
         .expect("fixture manifest")
     }
 
-    #[test]
-    #[trace("FR-099-AC-7")]
-    fn accepts_exact_handoff_and_sealed_member_populations() {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let manifest = fixture(directory.path());
-        let handoff = inspect_package_tree(directory.path(), &manifest, PackageTreeStage::Handoff)
-            .expect("exact handoff accepted");
-        assert_eq!(handoff.member_count, 1);
-
-        let canonical = serde_json_canonicalizer::to_vec(&manifest).expect("canonical manifest");
-        fs::write(directory.path().join("manifest.json"), canonical).expect("manifest file");
-        fs::write(
-            directory.path().join("manifest.sigstore.json"),
-            b"fictional detached bundle",
-        )
-        .expect("signature file");
-        let sealed = inspect_package_tree(directory.path(), &manifest, PackageTreeStage::Sealed)
-            .expect("exact sealed package accepted");
-        assert_eq!(sealed.member_count, 1);
-        assert_eq!(sealed.observed_paths.len(), 3);
+    fn file(bytes: &[u8]) -> PackageEntryKind {
+        PackageEntryKind::RegularFile {
+            byte_length: bytes.len() as u64,
+        }
     }
 
     #[test]
     #[trace("FR-099-AC-7")]
-    fn rejects_unlisted_files_changed_bytes_and_links() {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let manifest = fixture(directory.path());
-        fs::write(directory.path().join("extra.txt"), b"extra").expect("extra member");
+    fn judges_reported_entries_against_the_manifest() {
+        let manifest = manifest();
+        let inspector =
+            || PackageTreeInspector::new(&manifest, PackageTreeStage::Handoff).expect("inventory");
+        let mut exact = inspector();
+        exact
+            .inspect_entry("evidence", PackageEntryKind::Directory, || Ok(BYTES))
+            .expect("directory accepted");
+        exact
+            .inspect_entry("evidence/run.json", file(BYTES), || Ok(BYTES))
+            .expect("member accepted");
         assert_eq!(
-            inspect_package_tree(directory.path(), &manifest, PackageTreeStage::Handoff),
-            Err(PackageTreeError::UnlistedFile)
+            exact.inspect_entry("evidence/run.json", file(BYTES), || Ok(BYTES)),
+            Err(PackageTreeError::PathCollision)
         );
-        fs::remove_file(directory.path().join("extra.txt")).expect("remove extra");
-        fs::write(directory.path().join("evidence/run.json"), b"changed").expect("change member");
-        assert_eq!(
-            inspect_package_tree(directory.path(), &manifest, PackageTreeStage::Handoff),
-            Err(PackageTreeError::MemberMismatch)
-        );
-        fs::remove_file(directory.path().join("evidence/run.json")).expect("remove evidence");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("/etc/passwd", directory.path().join("link"))
-            .expect("symlink fixture");
-        #[cfg(unix)]
-        assert_eq!(
-            inspect_package_tree(directory.path(), &manifest, PackageTreeStage::Handoff),
-            Err(PackageTreeError::FileKindInvalid)
-        );
+
+        for (path, kind, bytes, refusal) in [
+            (
+                "../escape",
+                file(BYTES),
+                BYTES,
+                PackageTreeError::PathInvalid,
+            ),
+            (
+                "evidence/run.json",
+                PackageEntryKind::LinkOrSpecial,
+                BYTES,
+                PackageTreeError::FileKindInvalid,
+            ),
+            (
+                "extra.txt",
+                file(BYTES),
+                BYTES,
+                PackageTreeError::UnlistedFile,
+            ),
+            (
+                "evidence/run.json",
+                file(BYTES),
+                b"fictional evidencf".as_slice(),
+                PackageTreeError::MemberMismatch,
+            ),
+            // The reader returns fewer bytes than the host reported.
+            (
+                "evidence/run.json",
+                file(BYTES),
+                b"short".as_slice(),
+                PackageTreeError::ReadFailed,
+            ),
+        ] {
+            assert_eq!(
+                inspector().inspect_entry(path, kind, || Ok(bytes)),
+                Err(refusal),
+                "{path}"
+            );
+        }
+        assert_eq!(inspector().finish(), Err(PackageTreeError::MemberMismatch));
     }
 }
