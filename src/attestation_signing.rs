@@ -680,6 +680,8 @@ pub struct AuthenticatedRunClaims {
     pub source_repository_identifier: Option<String>,
     /// The server's identifier of the source repository's owner.
     pub source_repository_owner_identifier: Option<String>,
+    /// `public`, `private` or `internal`, as the repository was when it signed.
+    pub source_repository_visibility_at_signing: Option<String>,
 }
 
 /// Policy for the caller of a trusted reusable release workflow.
@@ -834,6 +836,9 @@ impl BundleVerifier for SigstoreBundleVerifier {
                 source_repository_identifier: claims.source_repository_identifier.clone(),
                 source_repository_owner_identifier: claims
                     .source_repository_owner_identifier
+                    .clone(),
+                source_repository_visibility_at_signing: claims
+                    .source_repository_visibility_at_signing
                     .clone(),
             }
         }))

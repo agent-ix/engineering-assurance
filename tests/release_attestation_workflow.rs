@@ -1184,8 +1184,8 @@ fn write_preflight_fixture(handoff: &Path, protected: &Path) -> Value {
     fs::write(handoff.join("package/archive.tar.gz"), b"archive").expect("archive fixture");
     fs::write(protected.join("trust-root.json"), b"{}").expect("protected trust root");
     let policy = serde_json::json!({
-        "protocol": "engineering-assurance.assurance-package-verify-request/v1",
-        "version": 1,
+        "protocol": "engineering-assurance.assurance-package-verify-request/v2",
+        "version": 2,
         "operation": "verify",
         "package_root": "/protected/package",
         "verify": {
@@ -1207,7 +1207,8 @@ fn write_preflight_fixture(handoff: &Path, protected: &Path) -> Value {
             }],
             "signed_statements": [{
                 "id": "build", "payloadPath": "evidence/build.json", "bundlePath": "evidence/build.sigstore.json",
-                "subjectKind": "commit", "expectedSubject": "deadbeef",
+                "predicateType": "https://slsa.dev/provenance/v1",
+                "subject": {"fixed": {"kind": "commit", "value": "deadbeef"}},
                 "signer": {
                     "repository": "example/repo", "workflow_path": ".github/workflows/build.yml",
                     "references": ["refs/tags/v1.2.3"], "issuer": "https://token.actions.githubusercontent.com",

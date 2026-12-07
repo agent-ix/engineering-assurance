@@ -11,10 +11,11 @@ use std::{
 
 use engineering_assurance::{
     assurance_package::request::{
-        ExpectedRelease, ExpectedSoftwareSubject, MemberDeclaration, PreparePayload,
+        ExpectedRelease, ExpectedSoftwareSubject, FixedSubject, MemberDeclaration, PreparePayload,
         PrepareRequest, ReleaseVerifyRequest, RequestError, SignedStatement, SignedSubjectKind,
-        SignerPolicy, Transparency, VerifyPayload, VerifyRequest, decode_prepare_request,
-        decode_release_verify_request, decode_verify_request,
+        SignerPolicy, StatementSubject, Transparency, VerifyPayload, VerifyRequest,
+        VerifyStatement, decode_prepare_request, decode_release_verify_request,
+        decode_verify_request,
     },
     release_assurance_contracts::{
         AttemptKind, ContentReference, EVIDENCE_SET_PROTOCOL, EvidenceSetManifest,
@@ -55,6 +56,30 @@ fn statement() -> SignedStatement {
         expected_source_revision: None,
         expected_run_invocation_uri: None,
         signer: signer("example/widget", ".github/workflows/build.yml"),
+    }
+}
+
+fn verify_statement() -> VerifyStatement {
+    VerifyStatement {
+        id: "build".to_owned(),
+        payload_path: "evidence/build.json".to_owned(),
+        bundle_path: "evidence/build.sigstore.json".to_owned(),
+        predicate_type: "https://slsa.dev/provenance/v1".to_owned(),
+        subject: StatementSubject::Fixed(FixedSubject {
+            kind: SignedSubjectKind::Commit,
+            value: "a".repeat(40),
+        }),
+        expected_source_revision: None,
+        expected_run_invocation_uri: None,
+        signer: signer("example/widget", ".github/workflows/build.yml"),
+    }
+}
+
+/// The verify statement bound to the `widget` software subject.
+fn bound_statement() -> VerifyStatement {
+    VerifyStatement {
+        subject: StatementSubject::SoftwareSubjects(vec!["widget".to_owned()]),
+        ..verify_statement()
     }
 }
 
@@ -117,7 +142,7 @@ fn verify_request(package_root: PathBuf) -> VerifyRequest {
                 artifact_name: "widget.tar.gz".to_owned(),
                 digest: "a".repeat(64),
             }],
-            signed_statements: vec![statement()],
+            signed_statements: vec![verify_statement()],
             required_statement_ids: vec!["build".to_owned()],
         },
     )
@@ -157,7 +182,7 @@ fn refused_variants(valid: &Value) -> Vec<(String, Value)> {
     for (member, replacement) in [
         ("protocol", json!(SHARED_PROTOCOL)),
         ("protocol", json!("example.other-request/v1")),
-        ("version", json!(2)),
+        ("version", json!(if valid["version"] == 1 { 2 } else { 1 })),
         ("operation", json!("seal")),
     ] {
         let mut changed = valid.clone();
@@ -212,13 +237,13 @@ fn verify_request_type_decoder_and_schema_agree() {
     let request = verify_request(PathBuf::from("/fictional/package"));
     let encoded = serde_json::to_vec(&request).expect("encode");
     let value: Value = serde_json::from_slice(&encoded).expect("JSON");
-    let schema = validator("assurance-package-verify-request-v1.schema.json");
+    let schema = validator("assurance-package-verify-request-v2.schema.json");
 
     assert_eq!(
         value["protocol"],
-        "engineering-assurance.assurance-package-verify-request/v1"
+        "engineering-assurance.assurance-package-verify-request/v2"
     );
-    assert_eq!(value["version"], 1);
+    assert_eq!(value["version"], 2);
     assert_eq!(decode_verify_request(&encoded), Ok(request));
     assert!(schema.is_valid(&value));
     for (name, changed) in refused_variants(&value) {
@@ -229,10 +254,126 @@ fn verify_request_type_decoder_and_schema_agree() {
 }
 
 #[test]
+#[trace("FR-099-AC-19")]
+fn a_verify_statement_takes_a_predicate_type_and_exactly_one_subject_form() {
+    let mut request = verify_request(PathBuf::from("/fictional/package"));
+    request.verify.signed_statements = vec![bound_statement()];
+    let encoded = serde_json::to_vec(&request).expect("encode");
+    let value: Value = serde_json::from_slice(&encoded).expect("JSON");
+    let schema = validator("assurance-package-verify-request-v2.schema.json");
+    let statement = "/verify/signed_statements/0";
+    assert_eq!(
+        value.pointer(&format!("{statement}/subject")),
+        Some(&json!({"softwareSubjects": ["widget"]}))
+    );
+    assert_eq!(decode_verify_request(&encoded), Ok(request));
+    assert!(schema.is_valid(&value));
+
+    let fixed = json!({"kind": "sha256", "value": "a".repeat(64)});
+    let refused = [
+        ("neither form", json!({})),
+        (
+            "both forms",
+            json!({"fixed": fixed, "softwareSubjects": ["widget"]}),
+        ),
+        ("unknown form", json!({"releaseCommit": true})),
+        ("bare string", json!("a".repeat(64))),
+        (
+            "unknown fixed field",
+            json!({"fixed": {"kind": "sha256", "value": "a", "unexpected": true}}),
+        ),
+    ];
+    let mut variants: Vec<(&str, Value)> = refused
+        .into_iter()
+        .map(|(name, subject)| {
+            let mut changed = value.clone();
+            changed.pointer_mut(statement).expect("statement")["subject"] = subject;
+            (name, changed)
+        })
+        .collect();
+    for member in ["subject", "predicateType"] {
+        let mut changed = value.clone();
+        changed
+            .pointer_mut(statement)
+            .and_then(Value::as_object_mut)
+            .expect("statement")
+            .remove(member);
+        variants.push((member, changed));
+    }
+    let mut version_1 = value.clone();
+    version_1["protocol"] = json!("engineering-assurance.assurance-package-verify-request/v1");
+    version_1["version"] = json!(1);
+    variants.push(("version 1", version_1));
+    for (name, changed) in variants {
+        let bytes = serde_json::to_vec(&changed).expect("encode variant");
+        assert!(decode_verify_request(&bytes).is_err(), "decoder: {name}");
+        assert!(!schema.is_valid(&changed), "schema: {name}");
+    }
+
+    let text = String::from_utf8(encoded).expect("UTF-8");
+    let repeated = text.replace(
+        r#""softwareSubjects":["widget"]"#,
+        r#""softwareSubjects":["widget"],"softwareSubjects":["widget"]"#,
+    );
+    assert_ne!(repeated, text);
+    assert_eq!(
+        decode_verify_request(repeated.as_bytes()),
+        Err(RequestError::Malformed)
+    );
+}
+
+#[test]
+#[trace("FR-099-AC-21", "FR-099-AC-22")]
+fn verify_command_refuses_an_unpinned_or_unresolvable_binding() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    fs::create_dir_all(root.join("package")).expect("package directory");
+    let path = root.join("verify.json");
+    let code = |statement: VerifyStatement| {
+        let mut request = verify_request(root.join("package"));
+        request.verify.signed_statements = vec![statement];
+        fs::write(&path, serde_json::to_vec(&request).expect("encode")).expect("request");
+        error_code(&run("verify", &path))
+    };
+    let pinned = VerifyStatement {
+        expected_source_revision: Some("a".repeat(40)),
+        expected_run_invocation_uri: Some(
+            "https://git.example.test/example/widget/actions/runs/41/attempts/1".to_owned(),
+        ),
+        ..bound_statement()
+    };
+
+    // The empty package has no manifest: the request itself was accepted.
+    assert_eq!(code(pinned.clone()), "assurance_package_invalid");
+    // A fixed subject needs no run pins.
+    assert_eq!(code(verify_statement()), "assurance_package_invalid");
+    for unpinned in [
+        VerifyStatement {
+            expected_source_revision: None,
+            ..pinned.clone()
+        },
+        VerifyStatement {
+            expected_run_invocation_uri: None,
+            ..pinned.clone()
+        },
+        bound_statement(),
+    ] {
+        assert_eq!(code(unpinned), "assurance_package_request_invalid");
+    }
+    assert_eq!(
+        code(VerifyStatement {
+            subject: StatementSubject::SoftwareSubjects(vec!["gadget".to_owned()]),
+            ..pinned
+        }),
+        "assurance_package_request_invalid"
+    );
+}
+
+#[test]
 #[trace("FR-099-AC-10")]
 fn decoder_names_why_a_request_was_refused() {
     let mut request = verify_request(PathBuf::from("/fictional/package"));
-    request.version = 2;
+    request.version = 1;
     let other_version = serde_json::to_vec(&request).expect("encode");
     assert_eq!(
         decode_verify_request(&other_version),
@@ -375,7 +516,7 @@ fn command_accepts_a_verify_request_built_from_the_public_type() {
 }
 
 #[test]
-#[trace("FR-099-AC-9", "FR-099-AC-11")]
+#[trace("FR-099-AC-9", "FR-099-AC-11", "FR-099-AC-21")]
 fn release_preflight_accepts_a_policy_built_from_the_public_type() {
     let workspace = tempfile::tempdir().expect("workspace");
     let root = workspace.path();
@@ -419,19 +560,44 @@ fn release_preflight_accepts_a_policy_built_from_the_public_type() {
     )
     .expect("prepare result");
 
-    let preflight = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args(["assurance-package", "release-preflight", "--handoff-dir"])
-        .arg(&handoff)
-        .arg("--protected-base")
-        .arg(&base)
-        .arg("--output")
-        .arg(&output)
-        .args(["--artifact-name", "handoff", "--policy-path", "policy.json"])
-        .args(["--tooling-tag", "v1.2.3"])
-        .env_remove("GITHUB_OUTPUT")
-        .output()
-        .expect("CLI starts");
+    let run_preflight = || {
+        Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["assurance-package", "release-preflight", "--handoff-dir"])
+            .arg(&handoff)
+            .arg("--protected-base")
+            .arg(&base)
+            .arg("--output")
+            .arg(&output)
+            .args(["--artifact-name", "handoff", "--policy-path", "policy.json"])
+            .args(["--tooling-tag", "v1.2.3"])
+            .env_remove("GITHUB_OUTPUT")
+            .output()
+            .expect("CLI starts")
+    };
+    let write_policy = |statement: VerifyStatement| {
+        let mut changed = policy.clone();
+        changed.verify.signed_statements = vec![statement];
+        fs::write(
+            base.join("policy.json"),
+            serde_json::to_vec(&changed).expect("encode"),
+        )
+        .expect("policy");
+    };
 
+    // A binding to a subject the policy does not list is refused.
+    write_policy(VerifyStatement {
+        subject: StatementSubject::SoftwareSubjects(vec!["gadget".to_owned()]),
+        ..bound_statement()
+    });
+    assert_eq!(
+        error_code(&run_preflight()),
+        "assurance_package_trust_policy_invalid"
+    );
+    assert!(!output.exists());
+
+    // A policy binds a subject without naming the run: release-seal adds it.
+    write_policy(bound_statement());
+    let preflight = run_preflight();
     assert!(preflight.status.success(), "{preflight:?}");
     assert_eq!(
         fs::read(output.join("assurance-package-verify-policy.json")).expect("forwarded policy"),
@@ -468,7 +634,7 @@ fn documented_request_examples_are_valid_requests() {
     ))
     .expect("documented prepare request");
     decode_verify_request(&find(
-        "engineering-assurance.assurance-package-verify-request/v1",
+        "engineering-assurance.assurance-package-verify-request/v2",
     ))
     .expect("documented verify policy");
 }
