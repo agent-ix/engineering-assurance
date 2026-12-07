@@ -230,7 +230,7 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-043-CON-1 | An entry SHALL carry exactly the FR-041 status and signature verdict that `approval-verify` yields for the same tag, request and trust input. | Safety | Test |
+| FR-043-CON-1 | An entry SHALL carry exactly the FR-041 status and signature verdict that `approval-verify` yields for the same tag, request and trust input, apart from the FR-097 evaluation instant of a signature graded at the host clock. | Safety | Test |
 | FR-043-CON-2 | The command SHALL contain no signature, certificate, trailer-parsing or approval-decision code of its own, and no rule of FR-036, FR-037, FR-040 or FR-041 restated. | Architecture | Inspection |
 | FR-043-CON-3 | A result SHALL NOT omit an annotated tag that names the record or could name it: such a tag is an entry or an `unreadable` item unless `truncated` is true. | Safety | Test |
 
@@ -245,7 +245,7 @@ throwaway keys generated in the test.
 | FR-043-AC-1 | Two validly signed approvals of one record, one with meaning `approved` and a later one with meaning `revoked`, are both listed oldest first by `claimed_at`, each `approved` with its approver, meaning and signing time, whatever the order the tags were created or named in. | Test |
 | FR-043-AC-2 | A tag with a bad signature, a tag signed by an unmapped key, a tag with a different digest and a tag without `Signed-off-meaning`, all naming the record, are listed with `signed_bad`, `untrusted_signer`, `wrong_record` and `meaning_missing`, and none is dropped. | Test |
 | FR-043-AC-3 | Tags naming a different record are excluded; lightweight tags and annotated tags without an `Approved-Record-Id` trailer are not listed. | Test |
-| FR-043-AC-4 | Each entry equals the `approval-verify` result for the same tag, request and trust input, less `protocol`, `record_id`, `record_digest`, `trust` and `generated_at`, and plus `claimed_at` and `object`; its `ea_version`, `ea_source_revision` and `generated_at_source` match the `approval-verify` result, while `generated_at` matches the enclosing trail result. | Test |
+| FR-043-AC-4 | Each entry equals the `approval-verify` result for the same tag, request and trust input, less `protocol`, `record_id`, `record_digest`, `trust`, `generated_at` and `signature.grading.evaluated_at`, and plus `claimed_at` and `object`; its `ea_version`, `ea_source_revision` and `generated_at_source` match the `approval-verify` result, while `generated_at` matches the enclosing trail result. | Test |
 | FR-043-AC-5 | Entries are ordered by `claimed_at` ascending; entries without a readable tagger date follow, ordered by tag name in byte order, as do equal times; `claimed_at` is reported on entries of every status. | Test |
 | FR-043-AC-6 | More than 10000 refs under `refs/tags` yields `truncated` true with `truncation` `tag_limit` and `considered` 10000; a trail within the bound yields `truncated` false and no `truncation`. | Test |
 | FR-043-AC-7 | A tag named `--help`, one named like a revision expression and one with characters such as `'`, `"`, `$` and `;` are listed correctly, executed nothing and altered no other entry. | Test |

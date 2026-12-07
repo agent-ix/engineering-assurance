@@ -180,6 +180,8 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   signature from the one success record of FR-095, and of an SSH commit
   signature from the one complete success record in git's `%GG` output whose
   principal is the mapped principal and whose fingerprint equals `%GF`.
+- The observed key type SHALL be the one that principal-bound success record
+  names.
 - The command SHALL report `unverifiable` with reason `key_type_unobserved`
   when an SSH primary yields no such record or more than one.
 - The command SHALL take a gitsign signature's tier as `classical_256`.
