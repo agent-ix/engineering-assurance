@@ -832,12 +832,24 @@ fn audit_full_feature_direct_signature_dependencies() {
 
 fn audit_pure_signature_classifier() {
     let signature_dependencies = direct_dependencies_for(&["signature-verify"]);
-    for module in ["src/signature_verify.rs", "src/signature_grade.rs"] {
-        audit_pure_signature_module(module, &signature_dependencies);
+    // Serialization, shared Signet observations and the compile-time-only
+    // requirement markers of the ix-trace-rs proc-macro crate.
+    let observations: &[&str] = &["serde", "ix_signet", "ix_trace_rs"];
+    for (module, roots) in [
+        ("src/signature_verify.rs", observations),
+        ("src/signature_grade.rs", observations),
+        // The second-signature carrier is text handling alone.
+        ("src/second_signature.rs", &["ix_trace_rs"]),
+    ] {
+        audit_pure_signature_module(module, &signature_dependencies, roots);
     }
 }
 
-fn audit_pure_signature_module(module: &str, signature_dependencies: &BTreeSet<String>) {
+fn audit_pure_signature_module(
+    module: &str,
+    signature_dependencies: &BTreeSet<String>,
+    roots: &[&str],
+) {
     let pure_source = repository_source(module);
     let pure_syntax = syn::parse_file(&pure_source).expect("classifier parses");
     let mut pure_audit = SignatureVerifierAudit {
@@ -851,13 +863,11 @@ fn audit_pure_signature_module(module: &str, signature_dependencies: &BTreeSet<S
     assert_import_roots_are_known(&pure_audit.imported_roots, &pure_audit.dependency_roots);
     assert_eq!(
         pure_audit.external_roots,
-        BTreeSet::from([
-            "serde".to_owned(),
-            "ix_signet".to_owned(),
-            // Compile-time-only requirement markers; ix-trace-rs is a proc-macro crate.
-            "ix_trace_rs".to_owned(),
-        ]),
-        "the classifier imports serialization and shared Signet observations without a direct cryptographic implementation"
+        roots
+            .iter()
+            .map(|root| (*root).to_owned())
+            .collect::<BTreeSet<_>>(),
+        "{module} imports no direct cryptographic implementation"
     );
     assert!(
         !pure_audit.direct_process_api,
@@ -944,7 +954,13 @@ fn audit_signature_adapter_delegation() {
     );
     assert_eq!(
         adapter_audit.cms_branch_functions,
-        BTreeSet::from(["commit_verdict".to_owned(), "tag_verdict".to_owned()]),
+        BTreeSet::from([
+            "commit_verdict".to_owned(),
+            "tag_verdict".to_owned(),
+            // Chooses where a written tag's second principal comes from; it
+            // calls no gitsign, as the call list above shows.
+            "written_second_verifies".to_owned(),
+        ]),
         "the gitsign call sites must be restricted to explicit CMS branches"
     );
     assert_eq!(
