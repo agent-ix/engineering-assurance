@@ -53,6 +53,7 @@
 //! | `private-git-store` | `producer_execution::private_git_store` | `producer-execution`, `record-sink`, `attestation-verify` | |
 //! | `record-sink` | `record_sink`, `release_attestation_record` | | `serde`, `serde_json`, `serde_json_canonicalizer`, `thiserror` |
 //! | `release` | `release` | `approval-verify` | `serde` |
+//! | `release-assurance-contracts` | `release_assurance_contracts` | | `ix-trace-rs`, `serde`, `serde_json`, `serde_json_canonicalizer`, `sha2`, `time`, `thiserror` |
 //! | `release-history` | `release_history` | | |
 //! | `receipt` | `receipt`, `tag_receipt` | `attestation-verify`, `change-record` | `serde`, `serde_json`, `serde_json_canonicalizer`, `time`, `thiserror` |
 //! | `scope-footprint` | `scope_footprint` | `content-rights` | `serde`, `thiserror` |
@@ -132,6 +133,8 @@ pub mod receipt_record;
 pub mod record_sink;
 #[cfg(feature = "release")]
 pub mod release;
+#[cfg(feature = "release-assurance-contracts")]
+pub mod release_assurance_contracts;
 #[cfg(feature = "record-sink")]
 pub mod release_attestation_record;
 #[cfg(feature = "release-history")]
