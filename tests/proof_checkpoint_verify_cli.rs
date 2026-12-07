@@ -15,6 +15,11 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/unread_signer.rs"]
+mod unread_signer;
+
+use unread_signer::add_unread_entry;
+
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const CERTIFICATE_IDENTITY: &str = "alice@example.test";
 const OIDC_ISSUER: &str = "https://issuer.example.test";
@@ -768,4 +773,34 @@ fn tc_1032_malformed_expected_object_id_is_rejected_before_git() {
     assert_eq!(output.status.code(), Some(2));
     let error: Value = serde_json::from_slice(&output.stdout).expect("machine error stdout");
     assert_eq!(error["code"], "proof_checkpoint_verify_request_invalid");
+}
+
+#[test]
+#[trace("FR-036-AC-23")]
+fn a_failed_check_never_verifies_a_checkpoint_whether_bad_or_unverifiable() {
+    let fixture = fixture();
+    let signed_id = signed_tag(&fixture, "signed", &checkpoint_message(&[]));
+    let altered = format!("{}\n", git(&fixture, &["cat-file", "tag", &signed_id])).replace(
+        "Proof-Record-Id: record-42",
+        "Proof-Record-Id: record-altered",
+    );
+    let bad_id = git_input(
+        &fixture,
+        &["hash-object", "-t", "tag", "-w", "--stdin"],
+        Some(altered.as_bytes()),
+    );
+    git(&fixture, &["update-ref", "refs/tags/bad", &bad_id]);
+
+    let bad = result(run_request(&request(&fixture, "bad", &bad_id)));
+    assert_eq!(bad["status"], "signed_bad", "{bad}");
+    add_unread_entry(&fixture.allowed());
+    let unread = result(run_request(&request(&fixture, "bad", &bad_id)));
+    assert_eq!(unread["status"], "unverifiable", "{unread}");
+    assert_eq!(
+        unread["signature"]["reason"], "unsupported_key_type",
+        "{unread}"
+    );
+    for output in [bad, unread] {
+        assert!(output["signer"].is_null(), "{output}");
+    }
 }

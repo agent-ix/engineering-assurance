@@ -17,6 +17,10 @@ use serde_json::{Value, json};
 
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
+#[path = "support/unread_signer.rs"]
+mod unread_signer;
+
+use unread_signer::{UNREAD_ENTRY, add_unread_entry};
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -2192,4 +2196,187 @@ fn shared_observation_retains_ea_tag_payload_limits() {
         result["authenticator"]["key_fingerprint"],
         fixture.fingerprint("a")
     );
+}
+
+/// A commit and an annotated tag signed by `key`, each altered after signing.
+fn altered_objects(fixture: &Fixture, key: &str) -> [(String, &'static str); 2] {
+    let message = format!("signed by {key}");
+    let commit = signed_commit(fixture, key, &message);
+    let commit = rewrite(fixture, "commit", &commit, |object| {
+        object.replace(&message, "altered")
+    });
+    let tag = format!("v-{key}");
+    signed_tag(fixture, key, &tag);
+    let tag = rewrite(fixture, "tag", &tag, |object| {
+        object.replace("tag message", "altered message")
+    });
+    [(commit, "commit"), (tag, "tag")]
+}
+
+fn assert_unsupported_key_type(result: &Value) {
+    assert_eq!(result["status"], "unverifiable", "{result}");
+    assert_eq!(result["reason"], "unsupported_key_type", "{result}");
+    assert!(result.get("signer").is_none(), "{result}");
+}
+
+#[test]
+#[trace("FR-036-AC-17", "FR-036-AC-20")]
+fn an_unread_trusted_entry_makes_every_failed_check_unverifiable() {
+    let fixture = fixture();
+    let by_listed = altered_objects(&fixture, "a");
+    let by_unlisted = altered_objects(&fixture, "b");
+    let readable = fs::read_to_string(fixture.allowed()).expect("allowed signers");
+    for (revision, kind) in by_listed.iter().chain(&by_unlisted) {
+        assert_eq!(status(&fixture, revision, kind)["status"], "signed_bad");
+    }
+    // Before or after the readable entry, whoever made the signature.
+    for allowed in [
+        format!("{readable}{UNREAD_ENTRY}"),
+        format!("{UNREAD_ENTRY}{readable}"),
+    ] {
+        fs::write(fixture.allowed(), allowed).expect("allowed signers");
+        for (revision, kind) in by_listed.iter().chain(&by_unlisted) {
+            assert_unsupported_key_type(&status(&fixture, revision, kind));
+        }
+    }
+}
+
+#[test]
+#[trace("FR-036-AC-19")]
+fn an_unread_trusted_entry_changes_no_other_outcome() {
+    let fixture = fixture();
+    let unsigned = plain_commit(&fixture, "unsigned");
+    let valid = signed_commit(&fixture, "a", "signed by a");
+    let untrusted = signed_commit(&fixture, "b", "signed by b");
+    signed_tag(&fixture, "a", "v-valid");
+    signed_tag(&fixture, "b", "v-untrusted");
+    add_unread_entry(&fixture.allowed());
+    for (revision, kind, expected) in [
+        (valid.as_str(), "commit", "signed_valid"),
+        (untrusted.as_str(), "commit", "signed_untrusted"),
+        (unsigned.as_str(), "commit", "unsigned"),
+        ("v-valid", "tag", "signed_valid"),
+        ("v-untrusted", "tag", "signed_untrusted"),
+    ] {
+        let result = status(&fixture, revision, kind);
+        assert_eq!(result["status"], expected, "{revision}: {result}");
+    }
+}
+
+#[test]
+#[trace("FR-036-AC-21")]
+fn every_entry_shape_is_read_and_an_entry_without_a_readable_key_is_not() {
+    let fixture = fixture();
+    let altered = altered_objects(&fixture, "a");
+    let public = fs::read_to_string(fixture.public("a")).expect("public key");
+    let key = public.trim_end();
+    let verdicts = |allowed: &str| {
+        fs::write(fixture.allowed(), allowed).expect("allowed signers");
+        altered
+            .clone()
+            .map(|(revision, kind)| status(&fixture, &revision, kind))
+    };
+    for entry in [
+        format!("signer@example.invalid {key}"),
+        format!("\"A Signer,other@example.invalid\" {key}"),
+        format!("signer@example.invalid namespaces=\"git\" {key}"),
+        format!("signer@example.invalid namespaces=\"git\",valid-after=\"20200101\" {key}"),
+        format!("signer@example.invalid cert-authority {key}"),
+        format!("signer@example.invalid {key} a trailing comment"),
+        format!("# comment\n\n   \n\tsigner@example.invalid\t{key}"),
+    ] {
+        for result in verdicts(&format!("{entry}\n")) {
+            assert_eq!(result["status"], "signed_bad", "{entry}: {result}");
+        }
+    }
+    for entry in [
+        UNREAD_ENTRY.trim_end().to_owned(),
+        "signer@example.invalid not-a-key".to_owned(),
+        "signer@example.invalid ssh-ed25519 not-base64".to_owned(),
+        "signer@example.invalid".to_owned(),
+    ] {
+        for result in verdicts(&format!("signer@example.invalid {key}\n{entry}\n")) {
+            assert_unsupported_key_type(&result);
+        }
+    }
+}
+
+/// Written to the handle, not `eprintln!`, so libtest shows it on a pass.
+fn unavailable(what: &str) {
+    writeln!(
+        std::io::stderr(),
+        "UNAVAILABLE: {what}. Nothing was verified."
+    )
+    .expect("stderr");
+}
+
+/// Signs with a composite post-quantum key. The `ssh-keygen` `PATH` selects must
+/// implement the type; another on `PATH` that does not read the key stands for
+/// the incapable tool.
+#[test]
+#[trace("FR-036-AC-3", "FR-036-AC-22")]
+fn a_tool_without_the_key_type_reports_unverifiable_and_a_capable_one_decides() {
+    const KEY_TYPE: &str = "mldsa44-ed25519";
+    let fixture = fixture();
+    let key = fixture.root().join("q");
+    let generated = Command::new("ssh-keygen")
+        .args(["-q", "-t", KEY_TYPE, "-N", "", "-C", "q", "-f"])
+        .arg(&key)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ssh-keygen must start");
+    if !generated.status.success() {
+        let refusal = format!("unknown key type {KEY_TYPE}");
+        assert!(
+            String::from_utf8_lossy(&generated.stderr)
+                .lines()
+                .any(|line| line == refusal),
+            "{generated:?}"
+        );
+        unavailable("put an ssh-keygen with mldsa44-ed25519 first on PATH");
+        return;
+    }
+    let public = fs::read_to_string(fixture.public("q")).expect("public key");
+    fs::write(
+        fixture.allowed(),
+        format!("signer@example.invalid {public}"),
+    )
+    .expect("allowed signers");
+    let commit = signed_commit(&fixture, "q", "signed by q");
+    signed_tag(&fixture, "q", "v-good");
+    let good = [(commit, "commit"), ("v-good".to_owned(), "tag")];
+    let altered = altered_objects(&fixture, "q");
+    for (revision, kind) in &good {
+        let result = status(&fixture, revision, kind);
+        assert_eq!(result["status"], "signed_valid", "{result}");
+    }
+    for (revision, kind) in &altered {
+        let result = status(&fixture, revision, kind);
+        assert_eq!(result["status"], "signed_bad", "{result}");
+    }
+
+    let search = env::var_os("PATH").expect("PATH");
+    let incapable = env::split_paths(&search)
+        .map(|directory| directory.join("ssh-keygen"))
+        .filter(|tool| tool.is_file())
+        .find(|tool| {
+            !Command::new(tool)
+                .args(["-l", "-f"])
+                .arg(fixture.public("q"))
+                .stdin(Stdio::null())
+                .output()
+                .expect("ssh-keygen must start")
+                .status
+                .success()
+        });
+    let Some(incapable) = incapable else {
+        unavailable("no ssh-keygen on PATH lacks mldsa44-ed25519");
+        return;
+    };
+    let path = path_with(&fixture, "incapable-bin", &["git"]);
+    symlink(incapable, path.join("ssh-keygen")).expect("symlink");
+    for (revision, kind) in good.iter().chain(&altered) {
+        let result = verdict_with(&request(&fixture, revision, kind), Some(&path));
+        assert_unsupported_key_type(&result);
+    }
 }

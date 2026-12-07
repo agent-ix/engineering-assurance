@@ -17,6 +17,11 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/unread_signer.rs"]
+mod unread_signer;
+
+use unread_signer::add_unread_entry;
+
 struct Fixture {
     root: tempfile::TempDir,
 }
@@ -381,4 +386,46 @@ fn uncommitted_rating_file_has_exact_reason() {
     let (output, result) = acceptance(&fixture);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(result["results"][0]["reason"], "not_committed", "{result}");
+}
+
+#[test]
+#[trace("FR-036-AC-23")]
+fn a_failed_check_never_accepts_a_rating_whether_bad_or_unverifiable() {
+    let fixture = fixture();
+    rating_file(&fixture);
+    commit_rating(&fixture, true);
+    let object = git(&fixture.repo(), &["cat-file", "commit", "HEAD"]).replace(
+        "Accept feature risk rating",
+        "Accept another feature risk rating",
+    );
+    let altered = fixture.root.path().join("altered-commit");
+    fs::write(&altered, object).expect("altered commit");
+    let id = git(
+        &fixture.repo(),
+        &[
+            "hash-object",
+            "-t",
+            "commit",
+            "-w",
+            altered.to_str().expect("path is UTF-8"),
+        ],
+    );
+    git(
+        &fixture.repo(),
+        &["update-ref", "refs/heads/main", id.trim()],
+    );
+
+    let bad = verify_head(&fixture);
+    assert_eq!(bad["status"], "signed_bad", "{bad}");
+    let (output, result) = acceptance(&fixture);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(result["results"][0]["reason"], "signature_bad", "{result}");
+
+    add_unread_entry(&fixture.allowed_signers());
+    let unread = verify_head(&fixture);
+    assert_eq!(unread["reason"], "unsupported_key_type", "{unread}");
+    let (output, result) = acceptance(&fixture);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_ne!(result["results"][0]["status"], "accepted", "{result}");
+    assert_eq!(result["results"][0]["reason"], "unverifiable", "{result}");
 }

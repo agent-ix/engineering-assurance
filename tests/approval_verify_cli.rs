@@ -22,6 +22,10 @@ use std::collections::BTreeMap;
 
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
+#[path = "support/unread_signer.rs"]
+mod unread_signer;
+
+use unread_signer::add_unread_entry;
 
 const RECORD_ID: &str = "change-record-17";
 const DIGEST: &str = "sha256:0123456789abcdef";
@@ -1571,4 +1575,25 @@ fn a_tag_signed_by_a_composite_post_quantum_key_is_approved() {
         approved["signature"]["authenticator"]["declared"],
         "software"
     );
+}
+
+#[test]
+#[trace("FR-036-AC-23")]
+fn a_failed_check_is_not_approved_whether_bad_or_unverifiable() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v-tampered", &good_message());
+    rewrite_tag(&fixture, "v-tampered", |o| {
+        o.replace("reviewed", "released")
+    });
+    let bad = status(&fixture, "v-tampered");
+    assert_eq!(bad["status"], "signed_bad", "{bad}");
+    add_unread_entry(&fixture.allowed());
+    let unread = status(&fixture, "v-tampered");
+    assert_eq!(unread["status"], "unverifiable", "{unread}");
+    assert_eq!(unread["reason"], "unsupported_key_type", "{unread}");
+    for result in [bad, unread] {
+        for member in ["approver", "meaning", "signature_kind"] {
+            assert!(result.get(member).is_none(), "{member}: {result}");
+        }
+    }
 }

@@ -10,7 +10,8 @@
 use std::path::PathBuf;
 
 use engineering_assurance::signature_verify::{
-    Mapping, Reason, Status as SignatureStatus, TargetKind, Verdict, classify_tag, trailer_values,
+    Mapping, Reason, Status as SignatureStatus, TargetKind, TrustedKeys, Verdict, classify_tag,
+    trailer_values,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -140,8 +141,12 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
         }
     };
     let Some(loaded) = loaded else {
-        let verdict =
-            classify_tag(&engineering_assurance::signature_verify::TagObservation::Lightweight);
+        // A lightweight tag runs no signature check, so the entry reads are
+        // never asked for.
+        let verdict = classify_tag(
+            &engineering_assurance::signature_verify::TagObservation::Lightweight,
+            || TrustedKeys::RunUnobserved,
+        );
         return encode_result(
             &request,
             None,

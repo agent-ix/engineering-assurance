@@ -12,7 +12,8 @@
 //! `git log --format=%G?%x00%GF%x00%GS`, `git verify-tag`, `git
 //! interpret-trailers --parse` and, for a tag, `ssh-keygen -Y find-principals`
 //! (git accepted it) or `ssh-keygen -Y check-novalidate` (git rejected it),
-//! through the shared process host. It reads exit statuses
+//! and, after a failed check, `ssh-keygen -l` on the trusted entries, through
+//! the shared process host. It reads exit statuses
 //! and fixed signals only, hands them to the pure classifier, and never writes
 //! to the repository.
 
@@ -22,7 +23,7 @@ use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use engineering_assurance::signature_verify::{
@@ -30,9 +31,10 @@ use engineering_assurance::signature_verify::{
     GitGrade, GitsignIdentity, GitsignTrust, IDENTITY_REGISTRY_PROTOCOL, IdentityRegistry,
     PrincipalLookup, Probe, Reason, RegistryEntry, Run, SignatureFormat, SignatureKind, SignedAt,
     SplitTag, SshCheck, SshVerificationObservation, Status, TagObservation, TargetKind,
-    TrustSourceAddress, Verdict, classify_commit, classify_gitsign, classify_tag,
+    TrustSourceAddress, TrustedKeys, Verdict, classify_commit, classify_gitsign, classify_tag,
     commit_signature_format, config_sets_gitsign_key, is_plain_revision, is_ssh_sha256_fingerprint,
-    object_message, signed_off_meaning, split_tag_object, tagger_signed_at, trailer_values,
+    object_message, read_trusted_keys, signed_off_meaning, split_tag_object, tagger_signed_at,
+    trailer_values,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
@@ -1035,7 +1037,9 @@ impl Git<'_> {
             Some(SignatureFormat::Other) => None,
             Some(SignatureFormat::Ssh) | None => Some(self.grade(id)?),
         };
-        Ok(classify_commit(&CommitObservation { format, git }))
+        Ok(classify_commit(&CommitObservation { format, git }, || {
+            self.trusted_keys()
+        }))
     }
 
     /// Delegates a CMS-signed object to `gitsign`; `target` is the commit id or
@@ -1309,7 +1313,9 @@ impl Git<'_> {
         };
         match self.load(revision) {
             Ok(Some(loaded)) => self.verify_loaded(loaded),
-            Ok(None) => without_message(classify_tag(&TagObservation::Lightweight)),
+            Ok(None) => without_message(classify_tag(&TagObservation::Lightweight, || {
+                self.trusted_keys()
+            })),
             Err(reason) => without_message(Verdict::unverifiable(kind, reason)),
         }
     }
@@ -1409,7 +1415,7 @@ impl Git<'_> {
             Some(split) => self.annotated_tag(id, split)?,
             None => TagObservation::NoSignature,
         };
-        let verdict = classify_tag(&observation);
+        let verdict = classify_tag(&observation, || self.trusted_keys());
         // FR-084: only an accepted SSH tag signature can evidence a gesture.
         let principal = verdict.signer.as_ref().and_then(|s| s.principal.as_deref());
         Ok(match (verdict.status, split, principal) {
@@ -1518,6 +1524,23 @@ impl Git<'_> {
             verify_accepted,
             check,
             principal,
+        })
+    }
+
+    /// Asks the selected `ssh-keygen` to read the entries of the run's
+    /// allowed-signers file. The reads share one wall-clock limit and are given
+    /// nothing from the signature or the signed object.
+    #[implements("FR-036-AC-20", "FR-036-AC-22")]
+    fn trusted_keys(&self) -> TrustedKeys {
+        let (Ok(allowed_signers), Ok(directory)) = (
+            std::fs::read_to_string(&self.allowed_signers),
+            tempfile::tempdir(),
+        ) else {
+            return TrustedKeys::RunUnobserved;
+        };
+        let deadline = Instant::now() + PROCESS_TIMEOUT;
+        read_trusted_keys(&allowed_signers, |entry| {
+            read_entry(directory.path(), entry, deadline)
         })
     }
 
@@ -1756,6 +1779,36 @@ fn ssh_check(signature: &[u8], payload: &[u8]) -> Result<SshCheck, Reason> {
         Err(ProcessError::Unavailable { .. }) => Ok(SshCheck::NotStarted),
         Err(error) => Err(mechanics_reason(&error, Reason::UnrecognizedOutput)),
     }
+}
+
+/// One `ssh-keygen -l` run over `entry` as a public key file in `directory`,
+/// within what is left of `deadline`.
+#[implements("FR-036-AC-18", "FR-036-AC-21")]
+fn read_entry(directory: &Path, entry: &str, deadline: Instant) -> Run {
+    let timeout = deadline.saturating_duration_since(Instant::now());
+    if timeout.is_zero() {
+        return Run::TimedOut;
+    }
+    let path = directory.join("entry");
+    if std::fs::write(&path, format!("{entry}\n")).is_err() {
+        return Run::Unobserved;
+    }
+    let arguments = [OsStr::new("-l"), OsStr::new("-f"), path.as_os_str()];
+    observed(
+        &resolve_program("ssh-keygen").and_then(|(executable, search)| {
+            process_host::run_configured(
+                executable.as_os_str(),
+                &arguments,
+                Some(directory),
+                &[(OsStr::new("PATH"), search.as_os_str())],
+                &[],
+                ProcessLimits {
+                    timeout,
+                    max_output_bytes: MAX_OUTPUT_BYTES,
+                },
+            )
+        }),
+    )
 }
 
 #[cfg(test)]
