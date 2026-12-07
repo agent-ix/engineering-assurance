@@ -820,7 +820,7 @@ fn assert_workflow_inputs_and_permissions(workflow: &Value) {
                 "default": ""
             },
             "assurance_package_policy_path": {
-                "description": "Protected-base path containing the expected engineering-assurance.assurance-package-verify-request/v1 document.",
+                "description": "Protected-base path containing the expected engineering-assurance.assurance-package-verify-request/v2 document.",
                 "required": false,
                 "type": "string",
                 "default": ""
@@ -885,6 +885,10 @@ fn assert_verify_job(workflow: &Value) {
         .iter()
         .position(|step| step["name"] == "Verify the signed release tag against protected policy")
         .expect("release-verify check exists");
+    let openssh_install = verify_steps
+        .iter()
+        .position(|step| step["name"] == "Install verified OpenSSH 10.6p2")
+        .expect("verified OpenSSH is installed before release verification");
     let release_check_run = verify_steps[release_check]["run"]
         .as_str()
         .expect("release verification script");
@@ -895,7 +899,11 @@ fn assert_verify_job(workflow: &Value) {
         .iter()
         .position(|step| step["name"] == "Verify exact merged-commit approval roles")
         .expect("protected role-verification step exists");
-    assert!(tag_check < release_check && release_check < role_source_check);
+    assert!(
+        tag_check < openssh_install
+            && openssh_install < release_check
+            && release_check < role_source_check
+    );
     let missing_store = verify_steps
         .iter()
         .position(|step| step["name"] == "Refuse an empty retained release evidence artifact")
@@ -924,6 +932,33 @@ fn assert_verify_job(workflow: &Value) {
         if let Some(run) = step["run"].as_str() {
             assert!(!run.contains("${{"), "run values use env for expressions");
         }
+    }
+}
+
+#[trace("FR-067-AC-13")]
+#[test]
+fn release_verification_uses_authenticated_openssh_10_6p2() {
+    let workflow = reusable_workflow();
+    let verify_steps = workflow["jobs"]["verify"]["steps"]
+        .as_array()
+        .expect("verify steps");
+    let install = verify_steps
+        .iter()
+        .find(|step| step["name"] == "Install verified OpenSSH 10.6p2")
+        .expect("OpenSSH install step");
+    let script = install["run"].as_str().expect("OpenSSH install script");
+    for required in [
+        "openssh-10.6p2.tar.gz",
+        "openssh-10.6p2.tar.gz.asc",
+        "gpg --verify openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz",
+        "7168B983815A5EEF59A4ADFD2A3F414E736060BA",
+        "OpenSSH_10.6p2",
+        "$GITHUB_PATH",
+    ] {
+        assert!(
+            script.contains(required),
+            "OpenSSH install script omits {required}"
+        );
     }
 }
 
@@ -968,6 +1003,7 @@ fn assert_attest_job(workflow: &Value) {
     );
 }
 
+#[allow(clippy::too_many_lines)]
 fn assert_package_job(workflow: &Value) {
     let package = &workflow["jobs"]["package"];
     assert_eq!(package["needs"], "verify");
@@ -1339,6 +1375,10 @@ fn step_script(workflow: &Value, job: &str, name: &str) -> String {
 }
 
 #[cfg(unix)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "requires Linux process containment for producer-execute"
+)]
 #[trace("FR-066-AC-3", "FR-066-AC-6")]
 #[test]
 fn sbom_step_hands_on_syfts_document_through_the_executor_byte_for_byte() {
@@ -1530,7 +1570,7 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
         // listing stands for a tarball that was replaced after signing.
         shell("tar -czf syft_1.57.1_linux_amd64.tar.gz syft");
         shell(&format!(
-            "printf '%s  syft_1.57.1_linux_amd64.tar.gz\\n' \"$({listed_content} | sha256sum | cut -d' ' -f1)\" > syft_1.57.1_checksums.txt"
+            "printf '%s  syft_1.57.1_linux_amd64.tar.gz\\n' \"$({listed_content} | shasum -a 256 | cut -d' ' -f1)\" > syft_1.57.1_checksums.txt"
         ));
         write_executable(
             &bin.join("gh"),

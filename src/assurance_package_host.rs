@@ -267,6 +267,7 @@ pub(crate) struct ReleaseHandoffRequest<'a> {
 /// workflow. The policy file is the protected-base request copied by the
 /// caller's verification job; package identity is derived from workflow inputs.
 #[implements("FR-070-AC-19", "FR-099-AC-13", "FR-099-AC-16", "FR-099-AC-21")]
+#[allow(clippy::too_many_lines)]
 pub(crate) fn seal_release_handoff(
     input: &ReleaseHandoffRequest<'_>,
 ) -> Result<String, AssurancePackageError> {

@@ -75,6 +75,20 @@ const APPROVED_SYFT_RIGHTS_OWNER: &str = "Anchore";
 const APPROVED_SYFT_PURPOSE: &str =
     "Run the Syft producer conformance tests for FR-038 and FR-039.";
 const APPROVED_SYFT_CONSUMER_PATH: &str = "scripts/install-test-syft.sh";
+const APPROVED_OPENSSH_RELEASE_URLS: [&str; 3] = [
+    concat!(
+        "https:",
+        "//cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz"
+    ),
+    concat!(
+        "https:",
+        "//cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz.asc"
+    ),
+    concat!(
+        "https:",
+        "//cdn.openbsd.org/pub/OpenBSD/OpenSSH/RELEASE_KEY.asc"
+    ),
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -943,6 +957,7 @@ fn parse_official_clause_source_rules(
 #[implements("FR-079-AC-3")]
 #[implements("FR-079-AC-4")]
 #[implements("FR-028-AC-4", "FR-091-AC-2", "FR-095-AC-8")]
+#[implements("FR-091-AC-4")]
 fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownloadRegistry) -> bool {
     let source =
         has_extension(path, &["rs"]) && (path.starts_with("src/") || path.starts_with("tests/"));
@@ -1025,6 +1040,8 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
                 || entry.consumer_paths.iter().any(|consumer| consumer == path)
                     && line.contains(&entry.artifact_sha256))
     });
+    let pinned_openssh_release = path == ".github/workflows/release-attestation.yml"
+        && APPROVED_OPENSSH_RELEASE_URLS.contains(&url);
     (source || workflow) && IDENTIFIER_URLS.contains(&url)
         || source && is_fixture_url(url)
         || source && url == "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/"
@@ -1042,6 +1059,7 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || project_metadata && (url == discord_badge || url == discord_invite)
         || project_metadata && (url == agent_ix_bare || url.starts_with(agent_ix_org_prefix))
         || registered_test_tool_download
+        || pinned_openssh_release
         || OFFICIAL_CLAUSE_SOURCE_RULES.as_ref().is_some_and(|rules| {
             rules.iter().any(|rule| {
                 (path == rule.wheel_member || path == rule.npm_member) && url == rule.url

@@ -770,6 +770,10 @@ fn tc_359_a_signed_tag_whose_message_cannot_be_read_is_listed_as_unreadable() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "requires creating a non-UTF-8 Git ref; macOS filesystem APIs reject it"
+)]
 #[trace("FR-043-AC-14")]
 fn tc_363_a_tag_with_a_non_utf8_name_is_listed_escaped() {
     use std::os::unix::ffi::OsStrExt;

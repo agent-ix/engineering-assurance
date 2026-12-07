@@ -37,6 +37,11 @@ pub struct Sha256Digest(String);
 
 impl Sha256Digest {
     /// Parses the canonical lowercase hexadecimal representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContractErrorCode::DigestInvalid`] unless `value` is exactly
+    /// 64 lowercase hexadecimal characters.
     #[implements("FR-096-AC-2")]
     pub fn parse(value: String) -> Result<Self, ContractError> {
         if value.len() == 64
@@ -51,6 +56,7 @@ impl Sha256Digest {
     }
 
     /// Returns the canonical lowercase hexadecimal digest.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -148,7 +154,7 @@ pub struct EvidenceItem {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct EvidenceSetManifest {
-    /// Must equal EVIDENCE_SET_PROTOCOL.
+    /// Must equal `EVIDENCE_SET_PROTOCOL`.
     pub protocol: String,
     /// Owned schema version, currently 1.
     pub version: u32,
@@ -198,7 +204,7 @@ pub enum DecisionOutcome {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HumanDecision {
-    /// Must equal DECISION_PROTOCOL.
+    /// Must equal `DECISION_PROTOCOL`.
     pub protocol: String,
     /// Owned schema version, currently 1.
     pub version: u32,
@@ -272,7 +278,7 @@ pub enum AttemptKind {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct VerificationAttempt {
-    /// Must equal VERIFICATION_ATTEMPT_PROTOCOL.
+    /// Must equal `VERIFICATION_ATTEMPT_PROTOCOL`.
     pub protocol: String,
     /// Owned schema version, currently 1.
     pub version: u32,
@@ -315,7 +321,7 @@ pub struct PackageMember {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PackageManifest {
-    /// Must equal PACKAGE_MANIFEST_PROTOCOL.
+    /// Must equal `PACKAGE_MANIFEST_PROTOCOL`.
     pub protocol: String,
     /// Owned schema version, currently 1.
     pub version: u32,
@@ -440,7 +446,7 @@ pub enum VerificationOutcome {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct VerificationReceipt {
-    /// Must equal VERIFICATION_RECEIPT_PROTOCOL.
+    /// Must equal `VERIFICATION_RECEIPT_PROTOCOL`.
     pub protocol: String,
     /// Owned schema version, currently 1.
     pub version: u32,
@@ -608,6 +614,11 @@ impl ContractError {
 }
 
 /// Deserializes and validates a frozen evidence set.
+///
+/// # Errors
+///
+/// Returns the stable contract error for malformed JSON, an unsupported
+/// protocol, or an inconsistent evidence set.
 #[implements("FR-096-AC-1", "FR-096-AC-2")]
 pub fn decode_evidence_set(bytes: &[u8]) -> Result<EvidenceSetManifest, ContractError> {
     deserialize_contract(bytes).and_then(|manifest| {
@@ -617,6 +628,11 @@ pub fn decode_evidence_set(bytes: &[u8]) -> Result<EvidenceSetManifest, Contract
 }
 
 /// Deserializes and validates a decision against the exact supplied evidence set.
+///
+/// # Errors
+///
+/// Returns the stable contract error for malformed JSON or a decision that
+/// does not match the supplied evidence set.
 #[implements("FR-096-AC-3")]
 pub fn decode_human_decision(
     bytes: &[u8],
@@ -629,6 +645,11 @@ pub fn decode_human_decision(
 }
 
 /// Deserializes and validates a final package manifest and its attempt link.
+///
+/// # Errors
+///
+/// Returns the stable contract error for malformed JSON or an invalid package
+/// manifest or attempt link.
 #[implements("FR-096-AC-4", "FR-096-AC-5")]
 pub fn decode_package_manifest(bytes: &[u8]) -> Result<PackageManifest, ContractError> {
     deserialize_contract(bytes).and_then(|manifest| {
@@ -638,6 +659,11 @@ pub fn decode_package_manifest(bytes: &[u8]) -> Result<PackageManifest, Contract
 }
 
 /// Deserializes and validates a verification attempt history entry.
+///
+/// # Errors
+///
+/// Returns the stable contract error for malformed JSON or invalid attempt
+/// history metadata.
 #[implements("FR-096-AC-1", "FR-096-AC-5")]
 pub fn decode_verification_attempt(bytes: &[u8]) -> Result<VerificationAttempt, ContractError> {
     deserialize_contract(bytes).and_then(|attempt| {
@@ -647,6 +673,11 @@ pub fn decode_verification_attempt(bytes: &[u8]) -> Result<VerificationAttempt, 
 }
 
 /// Deserializes and validates a verification receipt and its required checks.
+///
+/// # Errors
+///
+/// Returns the stable contract error for malformed JSON or an inconsistent
+/// verification receipt.
 #[implements("FR-096-AC-6")]
 pub fn decode_verification_receipt(bytes: &[u8]) -> Result<VerificationReceipt, ContractError> {
     deserialize_contract(bytes).and_then(|receipt| {
@@ -656,6 +687,11 @@ pub fn decode_verification_receipt(bytes: &[u8]) -> Result<VerificationReceipt, 
 }
 
 /// Deserializes and validates a package custody plan.
+///
+/// # Errors
+///
+/// Returns the stable contract error for malformed JSON or invalid custody
+/// and publication declarations.
 #[implements("FR-100-AC-1", "FR-100-AC-2")]
 pub fn decode_package_custody_plan(bytes: &[u8]) -> Result<PackageCustodyPlan, ContractError> {
     deserialize_contract(bytes).and_then(|plan| {
@@ -665,6 +701,11 @@ pub fn decode_package_custody_plan(bytes: &[u8]) -> Result<PackageCustodyPlan, C
 }
 
 /// Deserializes and validates a package derivative lineage record.
+///
+/// # Errors
+///
+/// Returns the stable contract error for malformed JSON or invalid derivative
+/// lineage metadata.
 #[implements("FR-100-AC-3")]
 pub fn decode_package_derivative(bytes: &[u8]) -> Result<PackageDerivativeLineage, ContractError> {
     deserialize_contract(bytes).and_then(|derivative| {
@@ -713,6 +754,11 @@ fn validate_digest_values(value: &serde_json::Value) -> Result<(), ContractError
 }
 
 /// Returns the digest of the RFC 8785 canonical frozen evidence-set bytes.
+///
+/// # Errors
+///
+/// Returns the stable contract error if the manifest is invalid or cannot be
+/// canonically serialized.
 #[implements("FR-096-AC-3")]
 pub fn canonical_evidence_set_digest(
     manifest: &EvidenceSetManifest,
@@ -724,6 +770,12 @@ pub fn canonical_evidence_set_digest(
 }
 
 /// Validates protocol, identity uniqueness, and evidence-to-subject/producer joins.
+///
+/// # Errors
+///
+/// Returns the stable contract error for unsupported protocol versions,
+/// malformed fields, duplicate identities, or unresolved and mismatched
+/// references.
 #[implements("FR-096-AC-1", "FR-096-AC-2")]
 pub fn validate_evidence_set(manifest: &EvidenceSetManifest) -> Result<(), ContractError> {
     if manifest.protocol != EVIDENCE_SET_PROTOCOL || manifest.version != 1 {
@@ -790,6 +842,11 @@ pub fn validate_evidence_set(manifest: &EvidenceSetManifest) -> Result<(), Contr
 }
 
 /// Ensures a human decision covers one exact frozen evidence set and subject list.
+///
+/// # Errors
+///
+/// Returns the stable contract error for an invalid decision or when its
+/// evidence-set digest or subject list differs from the supplied set.
 #[implements("FR-096-AC-3")]
 pub fn validate_decision_for_evidence_set(
     decision: &HumanDecision,
@@ -820,6 +877,11 @@ pub fn validate_decision_for_evidence_set(
 }
 
 /// Checks detached-signature exclusions and append-only amendment metadata.
+///
+/// # Errors
+///
+/// Returns the stable contract error for an invalid package manifest or
+/// attempt link.
 #[implements("FR-096-AC-4", "FR-096-AC-5")]
 pub fn validate_package_manifest(manifest: &PackageManifest) -> Result<(), ContractError> {
     if manifest.protocol != PACKAGE_MANIFEST_PROTOCOL || manifest.version != 1 {
@@ -849,6 +911,11 @@ pub fn validate_package_manifest(manifest: &PackageManifest) -> Result<(), Contr
 }
 
 /// Validates identity, protocol, and append-only history metadata for an attempt.
+///
+/// # Errors
+///
+/// Returns the stable contract error for unsupported protocol versions,
+/// malformed fields, or an inconsistent predecessor history.
 #[implements("FR-096-AC-1", "FR-096-AC-5")]
 pub fn validate_verification_attempt(attempt: &VerificationAttempt) -> Result<(), ContractError> {
     if attempt.protocol != VERIFICATION_ATTEMPT_PROTOCOL || attempt.version != 1 {
@@ -889,6 +956,11 @@ pub fn validate_verification_attempt(attempt: &VerificationAttempt) -> Result<()
 
 /// Validates configured custody responsibilities and the explicit publication
 /// allowlist without assigning a retention duration or archive capability.
+///
+/// # Errors
+///
+/// Returns the stable contract error for invalid custody responsibilities,
+/// unsafe or duplicate publication paths, or unresolved historical references.
 #[implements("FR-100-AC-1", "FR-100-AC-2")]
 pub fn validate_package_custody_plan(plan: &PackageCustodyPlan) -> Result<(), ContractError> {
     if plan.protocol != PACKAGE_CUSTODY_PROTOCOL || plan.version != 1 {
@@ -942,6 +1014,11 @@ pub fn validate_package_custody_plan(plan: &PackageCustodyPlan) -> Result<(), Co
 
 /// Validates a separately identified derivative and its required-evidence
 /// withholding disclosure.
+///
+/// # Errors
+///
+/// Returns the stable contract error for invalid derivative identity,
+/// provenance, time, or withheld-evidence declarations.
 #[implements("FR-100-AC-3")]
 pub fn validate_package_derivative(
     derivative: &PackageDerivativeLineage,
@@ -967,6 +1044,7 @@ pub fn validate_package_derivative(
 }
 
 /// Returns the process status assigned to a completed verification outcome.
+#[must_use]
 #[implements("FR-096-AC-6")]
 pub const fn verification_exit_code(outcome: VerificationOutcome) -> u8 {
     match outcome {
@@ -977,6 +1055,12 @@ pub const fn verification_exit_code(outcome: VerificationOutcome) -> u8 {
 }
 
 /// Validates receipt protocol and consistency between the summary and checks.
+///
+/// # Errors
+///
+/// Returns the stable contract error for an unsupported protocol, malformed
+/// receipt, duplicate or unresolved check, code/state mismatch, or outcome
+/// inconsistency.
 #[implements("FR-096-AC-6", "FR-096-AC-8")]
 pub fn validate_verification_receipt(receipt: &VerificationReceipt) -> Result<(), ContractError> {
     if receipt.protocol != VERIFICATION_RECEIPT_PROTOCOL || receipt.version != 1 {
@@ -1029,12 +1113,12 @@ pub fn validate_verification_receipt(receipt: &VerificationReceipt) -> Result<()
     if required_states.is_empty() {
         return Err(ContractError::new(ContractErrorCode::ReferenceUnresolved));
     }
-    let consistent = match (has_negative, has_invalid, receipt.current) {
-        (false, false, VerificationOutcome::Satisfied) => true,
-        (true, false, VerificationOutcome::NegativeOrIncomplete) => true,
-        (_, true, VerificationOutcome::InvalidOrUnavailable) => true,
-        _ => false,
-    };
+    let consistent = matches!(
+        (has_negative, has_invalid, receipt.current),
+        (false, false, VerificationOutcome::Satisfied)
+            | (true, false, VerificationOutcome::NegativeOrIncomplete)
+            | (_, true, VerificationOutcome::InvalidOrUnavailable)
+    );
     if consistent {
         Ok(())
     } else {

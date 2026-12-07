@@ -1362,6 +1362,7 @@ fn run_signature_verify(arguments: &ArgMatches) -> ExitCode {
 }
 
 #[implements("FR-099-AC-1", "FR-070-AC-19")]
+#[allow(clippy::too_many_lines)]
 fn run_assurance_package(arguments: &ArgMatches) -> ExitCode {
     let Some((operation, selected)) = arguments.subcommand() else {
         return emit_error(

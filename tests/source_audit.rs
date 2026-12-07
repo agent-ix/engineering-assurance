@@ -1129,6 +1129,8 @@ fn audit_signature_adapter_delegation() {
             // Digests of the captured allowed-signers and enrollment bytes (FR-037-CON-3).
             "sigstore_verify".to_owned(),
             "tempfile".to_owned(),
+            // Converts the signed tagger timestamp to OpenSSH's verify-time format.
+            "time".to_owned(),
             "thiserror".to_owned(),
         ]),
         "the signature adapter may import no signature or cryptography crate beyond the trust snapshot digests"

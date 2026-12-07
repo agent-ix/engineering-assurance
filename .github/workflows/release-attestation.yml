@@ -33,7 +33,7 @@ on:
         type: string
         default: ""
       assurance_package_policy_path:
-        description: Protected-base path containing the expected engineering-assurance.assurance-package-verify-request/v1 document.
+        description: Protected-base path containing the expected engineering-assurance.assurance-package-verify-request/v2 document.
         required: false
         type: string
         default: ""
@@ -168,6 +168,38 @@ jobs:
           fi
 
 
+      - name: Install verified OpenSSH 10.6p2
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential gnupg libssl-dev zlib1g-dev
+          openssh_root="$RUNNER_TEMP/openssh-10.6p2"
+          export GNUPGHOME="$openssh_root/gnupg"
+          mkdir -p "$openssh_root/source" "$openssh_root/bin"
+          install -d -m 0700 "$GNUPGHOME"
+          cd "$openssh_root/source"
+          curl --fail --location --silent --show-error --remote-name https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz
+          curl --fail --location --silent --show-error --remote-name https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz.asc
+          curl --fail --location --silent --show-error --output RELEASE_KEY.asc https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/RELEASE_KEY.asc
+          fingerprint="$(gpg --show-keys --with-colons RELEASE_KEY.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [[ "$fingerprint" != "7168B983815A5EEF59A4ADFD2A3F414E736060BA" ]]; then
+            echo "::error::openssh_release_key_fingerprint_mismatch"
+            exit 1
+          fi
+          gpg --import RELEASE_KEY.asc
+          gpg --verify openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz
+          tar -xzf openssh-10.6p2.tar.gz
+          cd openssh-10.6p2
+          ./configure --prefix="$openssh_root/install" --without-pam
+          make -j2 ssh ssh-keygen
+          version="$(./ssh -V 2>&1)"
+          if [[ "$version" != OpenSSH_10.6p2* ]]; then
+            echo "::error::openssh_version_mismatch: $version"
+            exit 1
+          fi
+          install -m 0755 ssh-keygen "$openssh_root/bin/ssh-keygen"
+          echo "$openssh_root/bin" >> "$GITHUB_PATH"
 
       - name: Verify the signed release tag against protected policy
         id: release-verify
@@ -331,7 +363,7 @@ jobs:
           fi
           (cd "$RUNNER_TEMP/syft" &&
             awk '$2 == "syft_1.57.1_linux_amd64.tar.gz"' syft_1.57.1_checksums.txt |
-              sha256sum --check --strict --status)
+              shasum -a 256 --check --strict --status)
           tar -xzf "$RUNNER_TEMP/syft/syft_1.57.1_linux_amd64.tar.gz" -C "$RUNNER_TEMP/syft" syft
 
       - name: Generate the Syft CycloneDX SBOM

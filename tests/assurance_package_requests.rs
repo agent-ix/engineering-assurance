@@ -783,6 +783,7 @@ fn documented_release_check_example_is_a_valid_request() {
 
 /// A sealed fictional package whose every file agrees, with signature files
 /// that no verifier accepts. Returns the request that names it.
+#[allow(clippy::too_many_lines)]
 fn unsigned_package(root: &Path) -> VerifyRequest {
     let package = root.join("package");
     for directory in ["evidence", "attestations", "report"] {
