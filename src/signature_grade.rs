@@ -33,9 +33,6 @@ pub const VERIFIER_POLICY_PROTOCOL: &str = "engineering-assurance.verifier-polic
 /// Most bytes a verifier policy file may have: the shared bound.
 pub const MAX_POLICY_BYTES: usize = SharedPolicy::MAX_BYTES;
 
-/// Latest accepted cut-over, 9999-12-31T23:59:59Z in Unix seconds.
-const MAX_CUT_OVER: u64 = 253_402_300_799;
-
 /// Trailer key of the line that carries a second signature (FR-098).
 const SECOND_SIGNATURE_KEY: &[u8] = b"Second-Signature";
 
@@ -164,6 +161,35 @@ struct PolicyWire {
     cut_over: Option<String>,
 }
 
+/// Unix seconds of a `YYYY-MM-DDTHH:MM:SSZ` instant of the years 1970 to 9999;
+/// `None` for any other text, including a date the calendar does not have.
+fn parse_utc(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 20 {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| {
+        bytes[range].iter().try_fold(0_u64, |value, byte| {
+            byte.is_ascii_digit()
+                .then(|| value * 10 + u64::from(byte - b'0'))
+        })
+    };
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // A civil date to days since 1970-01-01, counting years from 1 March.
+    let shifted = year - u64::from(month <= 2);
+    let year_of_era = shifted % 400;
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = shifted / 400 * 146_097 + day_of_era - 719_468;
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    // Writing the instant back refuses every out-of-range field and separator.
+    (format_utc(seconds) == text).then_some(seconds)
+}
+
 /// A decoded verifier policy file that has not been checked yet. Decoding it
 /// refuses unknown and repeated members and every rule the shared checks
 /// refuse; [`VerifierPolicy::try_from_document`] applies the rest.
@@ -219,9 +245,7 @@ impl VerifierPolicy {
         }
     }
 
-    /// Checks a decoded policy file. `sha256` is the digest of its exact bytes
-    /// and `unix_seconds` converts its `YYYY-MM-DDTHH:MM:SSZ` cut-over,
-    /// returning `None` for any other text.
+    /// Checks a decoded policy file. `sha256` is the digest of its exact bytes.
     ///
     /// # Errors
     ///
@@ -230,7 +254,6 @@ impl VerifierPolicy {
     pub fn try_from_document(
         document: PolicyDocument,
         sha256: String,
-        unix_seconds: impl FnOnce(&str) -> Option<u64>,
     ) -> Result<Self, PolicyRefusal> {
         let wire = document.0;
         if wire.protocol != VERIFIER_POLICY_PROTOCOL {
@@ -250,9 +273,7 @@ impl VerifierPolicy {
         let cut_over = match wire.cut_over {
             None => None,
             Some(text) => {
-                let instant = unix_seconds(&text)
-                    .filter(|seconds| *seconds <= MAX_CUT_OVER)
-                    .ok_or(PolicyRefusal::CutOver)?;
+                let instant = parse_utc(&text).ok_or(PolicyRefusal::CutOver)?;
                 if !rules().any(AlgorithmRule::require_post_quantum) {
                     return Err(PolicyRefusal::CutOverWithoutPostQuantum);
                 }

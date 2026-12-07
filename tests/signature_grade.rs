@@ -77,20 +77,10 @@ fn document(default_rule: Value) -> Value {
     document
 }
 
-/// The seconds of the two instants the fixtures write.
-fn unix_seconds(text: &str) -> Option<u64> {
-    match text {
-        CUT_OVER_TEXT => Some(CUT_OVER),
-        "1970-01-01T00:00:00Z" => Some(0),
-        _ => None,
-    }
-}
-
 /// Decodes and checks policy text, as the adapter does with captured bytes.
 fn read_policy(text: &str) -> Result<VerifierPolicy, Option<PolicyRefusal>> {
     let document: PolicyDocument = serde_json::from_str(text).map_err(|_| None)?;
-    VerifierPolicy::try_from_document(document, "sha256:policy".to_owned(), unix_seconds)
-        .map_err(Some)
+    VerifierPolicy::try_from_document(document, "sha256:policy".to_owned()).map_err(Some)
 }
 
 fn policy(value: &Value) -> VerifierPolicy {
@@ -730,4 +720,52 @@ fn the_deferred_report_keeps_a_status_an_earlier_step_decided() {
         grading(&graded)["status_after_cut_over"],
         "second_signature_bad"
     );
+}
+
+#[test]
+#[trace("FR-097-AC-2", "FR-097-AC-9")]
+fn only_a_real_utc_instant_is_a_cut_over() {
+    let mut value = document(rule(&EVERY, "classical_256", true));
+    for text in [
+        "2030-02-30T00:00:00Z",
+        "2029-02-29T00:00:00Z",
+        "2030-13-01T00:00:00Z",
+        "2030-00-01T00:00:00Z",
+        "2030-01-00T00:00:00Z",
+        "2030-01-01T24:00:00Z",
+        "2030-01-01T00:60:00Z",
+        "2030-01-01T00:00:60Z",
+        "1969-12-31T23:59:59Z",
+        "2030-01-01t00:00:00z",
+        "2030-01-01 00:00:00Z",
+        "2030-01-01T00:00:00.0Z",
+        "2030-01-01",
+        "+030-01-01T00:00:00Z",
+        "",
+    ] {
+        value["cut_over"] = json!(text);
+        assert_eq!(
+            read_policy(&value.to_string()),
+            Err(Some(PolicyRefusal::CutOver)),
+            "{text}"
+        );
+    }
+    // The instant itself is the first one at which the requirement applies.
+    for (text, seconds) in [
+        ("1970-01-02T00:00:00Z", 86_400),
+        (CUT_OVER_TEXT, CUT_OVER),
+        ("2028-02-29T23:59:59Z", 1_835_481_599),
+        ("9999-12-31T23:59:59Z", 253_402_300_799),
+    ] {
+        value["cut_over"] = json!(text);
+        let policy = policy(&value);
+        let input = tag(record(KeyType::Ed25519, 'a'));
+        let deferred = |instant| {
+            grade_signatures(&input, &policy, None, at(instant))
+                .grading
+                .post_quantum_deferred
+        };
+        assert!(deferred(seconds - 1), "{text}");
+        assert!(!deferred(seconds), "{text}");
+    }
 }

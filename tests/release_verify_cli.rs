@@ -35,6 +35,9 @@ use engineering_assurance::{
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+
+#[path = "support/verifier_marker.rs"]
+mod verifier_marker;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "support/producer_identity.rs"]
@@ -1942,4 +1945,23 @@ fn a_failed_check_is_not_released_whether_bad_or_unverifiable() {
         "{unread}"
     );
     assert_workflow_rejects_release_verdict(&unread);
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    standard(&fixture);
+    let (path, marker) = verifier_marker::verifier_marker(fixture.root());
+    verifier_marker::broken_policies(&fixture.allowed(), || {
+        let output = run_command(
+            "release-verify",
+            request(&fixture, "v1").to_string().as_bytes(),
+            Some(&path),
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "release_verify_allowed_signers_invalid");
+        assert!(!marker.exists());
+    });
 }

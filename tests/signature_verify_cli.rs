@@ -2442,3 +2442,107 @@ fn a_tool_without_the_key_type_reports_unverifiable_and_a_capable_one_decides() 
         assert_unsupported_key_type(&result);
     }
 }
+
+fn policy_path(fixture: &Fixture) -> PathBuf {
+    fixture.root().join("allowed_signers.verifier-policy.json")
+}
+
+/// A verifier policy whose one rule accepts `accepted` at `minimum`.
+fn policy_document(accepted: &[&str], minimum: &str, require_post_quantum: bool) -> Value {
+    json!({
+        "protocol": "engineering-assurance.verifier-policy/v1",
+        "default_rule": {
+            "accepted_key_types": accepted,
+            "minimum_tier": minimum,
+            "require_post_quantum": require_post_quantum,
+        },
+    })
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    signed_commit(&fixture, "a", "signed");
+    let marker = fixture.root().join("verifier-started");
+    let bin = fixture.root().join("policy-shim");
+    fs::create_dir(&bin).expect("bin");
+    fs::write(bin.join("git"), format!("#!/bin/sh\ncase \"$*\" in *verify-commit*|*verify-tag*) /usr/bin/touch '{}' ;; esac\nexec /usr/bin/git \"$@\"\n", marker.display())).expect("shim");
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
+    let refused = |request: Value| {
+        let output = run_with(request.to_string().as_bytes(), Some(&bin));
+        assert_eq!(output.status.code(), Some(2), "{request}: {output:?}");
+        assert_eq!(
+            error_code(&output),
+            "signature_verify_allowed_signers_invalid"
+        );
+        assert!(!marker.exists(), "{request}: a verifier was started");
+    };
+    let absolute = || request(&fixture, "HEAD", "commit");
+    let good = policy_document(&["ed25519"], "classical_256", false);
+    let mut unknown = good.clone();
+    unknown["extra"] = json!(true);
+    let mut oversized = serde_json::to_vec(&good).expect("policy");
+    oversized.resize(65_537, b' ');
+    for bytes in [
+        b"{}".to_vec(),
+        b"{".to_vec(),
+        vec![0xff],
+        unknown.to_string().into_bytes(),
+        policy_document(&["mldsa87_p384"], "classical_256", false)
+            .to_string()
+            .into_bytes(),
+        policy_document(&["rsa"], "classical_256", false)
+            .to_string()
+            .into_bytes(),
+        oversized,
+    ] {
+        fs::write(policy_path(&fixture), bytes).expect("policy");
+        refused(absolute());
+    }
+    fs::set_permissions(policy_path(&fixture), fs::Permissions::from_mode(0o000)).expect("mode");
+    refused(absolute());
+    fs::remove_file(policy_path(&fixture)).expect("remove");
+    symlink("absent", policy_path(&fixture)).expect("dangling link");
+    refused(absolute());
+    fs::remove_file(policy_path(&fixture)).expect("remove");
+    fs::create_dir(policy_path(&fixture)).expect("directory");
+    refused(absolute());
+    fs::remove_dir(policy_path(&fixture)).expect("remove");
+
+    // A committed symlink or directory is not an absent policy.
+    let trust = fixture.repo().join("trust");
+    fs::create_dir(&trust).expect("trust");
+    fs::copy(fixture.allowed(), trust.join("allowed")).expect("signers");
+    fs::write(trust.join("good.json"), good.to_string()).expect("target");
+    let sibling = trust.join("allowed.verifier-policy.json");
+    symlink("good.json", &sibling).expect("symlink");
+    git(&fixture.repo(), None, &["add", "trust"]);
+    git(&fixture.repo(), None, &["commit", "-qm", "linked policy"]);
+    refused(committed_request(
+        &fixture,
+        "HEAD",
+        "commit",
+        "HEAD:trust/allowed",
+    ));
+    fs::remove_file(&sibling).expect("remove");
+    fs::create_dir(&sibling).expect("directory");
+    fs::write(sibling.join("inner"), good.to_string()).expect("inner");
+    git(&fixture.repo(), None, &["add", "-A", "trust"]);
+    git(
+        &fixture.repo(),
+        None,
+        &["commit", "-qm", "directory policy"],
+    );
+    refused(committed_request(
+        &fixture,
+        "HEAD",
+        "commit",
+        "HEAD:trust/allowed",
+    ));
+
+    // With a usable policy the same shim sees the verifier start.
+    fs::write(policy_path(&fixture), good.to_string()).expect("policy");
+    run_with(absolute().to_string().as_bytes(), Some(&bin));
+    assert!(marker.exists());
+}

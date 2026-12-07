@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use engineering_assurance::signature_grade::{MAX_POLICY_BYTES, PolicyDocument, VerifierPolicy};
 use engineering_assurance::signature_verify::{
     AuthenticatorDeclaration, AuthenticatorEnrollment, CommitObservation, EvidencedGesture,
     GitGrade, GitsignIdentity, GitsignTrust, IDENTITY_REGISTRY_PROTOCOL, IdentityRegistry,
@@ -49,6 +50,8 @@ const RESULT_PROTOCOL: &str = "engineering-assurance.signature-verify-result/v1"
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 /// Largest accepted allowed-signers file in bytes.
 const MAX_ALLOWED_SIGNERS_BYTES: u64 = 1024 * 1024;
+const ENROLLMENT_SUFFIX: &str = ".enrollment.json";
+const POLICY_SUFFIX: &str = ".verifier-policy.json";
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 /// Largest accepted trust source (identity registry) in bytes.
 const MAX_TRUST_SOURCE_BYTES: u64 = 1024 * 1024;
@@ -471,11 +474,12 @@ pub(crate) fn capture_allowed_signers(
     repository: &Path,
     source: &AllowedSignersSource,
 ) -> Result<AllowedSignersSnapshot, CaptureFailure> {
-    let (bytes, commit, enrollment_bytes) = match source {
+    let (bytes, commit, enrollment_bytes, policy_bytes) = match source {
         AllowedSignersSource::File(path) => (
             read_allowed_signers(path).ok_or(CaptureFailure::Invalid)?,
             None,
-            read_optional_enrollment(&enrollment_path(path))?,
+            read_optional_sibling(&sibling_path(path, ENROLLMENT_SUFFIX))?,
+            read_optional_sibling(&sibling_path(path, POLICY_SUFFIX))?,
         ),
         AllowedSignersSource::Committed(address) => {
             let git = Git {
@@ -490,17 +494,9 @@ pub(crate) fn capture_allowed_signers(
                         RegistryFailure::Invalid => CaptureFailure::Invalid,
                         RegistryFailure::Git(reason) => CaptureFailure::Git(reason),
                     })?;
-            let enrollment_path = format!("{}.enrollment.json", address.path());
-            let enrollment_bytes = git
-                .read_optional_trust_blob(&commit, &enrollment_path)
-                .map_err(|failure| match failure {
-                    RegistryFailure::Invalid | RegistryFailure::Git(Reason::UnrecognizedOutput) => {
-                        CaptureFailure::Invalid
-                    }
-                    RegistryFailure::Git(reason) => CaptureFailure::Git(reason),
-                })?
-                .map(String::into_bytes);
-            (content.into_bytes(), Some(commit), enrollment_bytes)
+            let enrollment = git.read_committed_sibling(&commit, address, ENROLLMENT_SUFFIX)?;
+            let policy = git.read_committed_sibling(&commit, address, POLICY_SUFFIX)?;
+            (content.into_bytes(), Some(commit), enrollment, policy)
         }
     };
     let directory = tempfile::tempdir().map_err(|_| CaptureFailure::Invalid)?;
@@ -512,9 +508,26 @@ pub(crate) fn capture_allowed_signers(
         .as_deref()
         .map(|bytes| capture_enrollment(bytes, &sha256))
         .transpose()?;
+    let policy = policy_bytes
+        .as_deref()
+        .map(capture_policy)
+        .transpose()?
+        .unwrap_or_else(VerifierPolicy::built_in);
+    // The captured files sit beside the private one, so that a child command
+    // given that path reads this same snapshot.
+    for (suffix, captured) in [
+        (ENROLLMENT_SUFFIX, enrollment_bytes),
+        (POLICY_SUFFIX, policy_bytes),
+    ] {
+        if let Some(captured) = captured {
+            std::fs::write(sibling_path(&path, suffix), captured)
+                .map_err(|_| CaptureFailure::Invalid)?;
+        }
+    }
     Ok(AllowedSignersSnapshot {
         trusted_keys: OnceCell::new(),
         enrollment,
+        policy,
         sha256,
         commit,
         _directory: directory,
@@ -536,15 +549,31 @@ fn capture_enrollment(
     Ok((document, format!("sha256:{}", digest.to_hex())))
 }
 
-#[implements("FR-095-AC-3", "FR-095-AC-4")]
-fn enrollment_path(path: &Path) -> PathBuf {
+/// Checks the captured policy bytes against the shared size bound and the
+/// closed file format, and digests exactly those bytes.
+#[implements("FR-097-AC-1", "FR-097-AC-2")]
+fn capture_policy(bytes: &[u8]) -> Result<VerifierPolicy, CaptureFailure> {
+    if bytes.len() > MAX_POLICY_BYTES {
+        return Err(CaptureFailure::Invalid);
+    }
+    let document: PolicyDocument =
+        serde_json::from_slice(bytes).map_err(|_| CaptureFailure::Invalid)?;
+    let digest = sigstore_verify::crypto::sha256(bytes);
+    VerifierPolicy::try_from_document(document, format!("sha256:{}", digest.to_hex()))
+        .map_err(|_| CaptureFailure::Invalid)
+}
+
+/// The path of a file beside the allowed-signers file.
+#[implements("FR-095-AC-4", "FR-097-AC-3")]
+fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
     let mut path = path.as_os_str().to_owned();
-    path.push(".enrollment.json");
+    path.push(suffix);
     PathBuf::from(path)
 }
 
-#[implements("FR-095-AC-2", "FR-095-AC-3")]
-fn read_optional_enrollment(path: &Path) -> Result<Option<Vec<u8>>, CaptureFailure> {
+/// The bytes of an optional adjacent file; `None` only when nothing is there.
+#[implements("FR-095-AC-2", "FR-095-AC-3", "FR-097-AC-2")]
+fn read_optional_sibling(path: &Path) -> Result<Option<Vec<u8>>, CaptureFailure> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(CaptureFailure::Invalid),
@@ -645,6 +674,8 @@ pub(crate) fn check_tag(
 /// are given, with the identity of what that file holds.
 pub(crate) struct AllowedSignersSnapshot {
     enrollment: Option<(AuthenticatorEnrollment, String)>,
+    /// The captured verifier policy, or the built-in one when there is none.
+    policy: VerifierPolicy,
     _directory: tempfile::TempDir,
     pub(crate) path: PathBuf,
     sha256: String,
@@ -1245,6 +1276,27 @@ impl Git<'_> {
             .read_optional_trust_blob(&commit, address.path())?
             .ok_or(RegistryFailure::Invalid)?;
         Ok((commit, content))
+    }
+
+    /// An optional blob beside the trust source, at the commit already
+    /// resolved for it; `None` only when the tree has no entry there.
+    #[implements("FR-095-AC-3", "FR-097-AC-2", "FR-097-AC-3")]
+    fn read_committed_sibling(
+        &self,
+        commit: &str,
+        address: &TrustSourceAddress,
+        suffix: &str,
+    ) -> Result<Option<Vec<u8>>, CaptureFailure> {
+        let path = format!("{}{suffix}", address.path());
+        let content =
+            self.read_optional_trust_blob(commit, &path)
+                .map_err(|failure| match failure {
+                    RegistryFailure::Invalid | RegistryFailure::Git(Reason::UnrecognizedOutput) => {
+                        CaptureFailure::Invalid
+                    }
+                    RegistryFailure::Git(reason) => CaptureFailure::Git(reason),
+                })?;
+        Ok(content.map(String::into_bytes))
     }
 
     #[implements("FR-095-AC-3", "FR-095-AC-4")]
@@ -2017,14 +2069,18 @@ mod enrollment_tests {
             }],
         };
         let metadata = serde_json::to_vec(&metadata).expect("metadata");
-        std::fs::write(enrollment_path(&signers), &metadata).expect("metadata");
+        std::fs::write(sibling_path(&signers, ENROLLMENT_SUFFIX), &metadata).expect("metadata");
         let snapshot = capture_allowed_signers(
             directory.path(),
             &AllowedSignersSource::File(signers.clone()),
         )
         .expect("snapshot");
         std::fs::write(&signers, "replacement").expect("replace signers");
-        std::fs::write(enrollment_path(&signers), "invalid replacement").expect("replace metadata");
+        std::fs::write(
+            sibling_path(&signers, ENROLLMENT_SUFFIX),
+            "invalid replacement",
+        )
+        .expect("replace metadata");
         assert_eq!(std::fs::read(&snapshot.path).expect("captured"), original);
         assert_eq!(
             snapshot.enrollment_sha256(),
@@ -2053,17 +2109,17 @@ mod enrollment_tests {
     fn enrollment_absence_is_distinct_from_unreadable_and_dangling_sources() {
         let directory = tempfile::tempdir().expect("directory");
         let path = directory.path().join("metadata");
-        assert_eq!(read_optional_enrollment(&path).expect("absent"), None);
+        assert_eq!(read_optional_sibling(&path).expect("absent"), None);
         std::fs::write(&path, "{}").expect("present");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("mode");
         assert!(matches!(
-            read_optional_enrollment(&path),
+            read_optional_sibling(&path),
             Err(CaptureFailure::Invalid)
         ));
         std::fs::remove_file(&path).expect("remove");
         std::os::unix::fs::symlink("absent", &path).expect("dangling link");
         assert!(matches!(
-            read_optional_enrollment(&path),
+            read_optional_sibling(&path),
             Err(CaptureFailure::Invalid)
         ));
     }

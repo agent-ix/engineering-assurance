@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::signature_verify_host::{
-    AllowedSignersSource, CaptureFailure, GitsignInput, GitsignRequest, LoadedGitsign, LoadedTag,
-    RegistryFailure, capture_allowed_signers, load_gitsign, load_tag_ref, validate_gitsign,
-    verify_loaded_tag,
+    AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, GitsignInput, GitsignRequest,
+    LoadedGitsign, LoadedTag, RegistryFailure, capture_allowed_signers, load_gitsign, load_tag_ref,
+    validate_gitsign, verify_loaded_tag,
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.proof-checkpoint-verify-request/v1";
@@ -80,6 +80,8 @@ pub(crate) enum ProofCheckpointError {
     Unreadable,
     #[error("proof-checkpoint-verify request is not an exact valid request")]
     Invalid,
+    #[error("proof-checkpoint-verify allowed-signers source is not usable")]
+    AllowedSigners,
     #[error("proof-checkpoint-verify gitsign member must not carry a principal")]
     GitsignPrincipal,
     #[error("proof-checkpoint-verify identity registry is not a usable committed registry")]
@@ -93,6 +95,7 @@ impl ProofCheckpointError {
         match self {
             Self::Unreadable => "proof_checkpoint_verify_request_unreadable",
             Self::Invalid => "proof_checkpoint_verify_request_invalid",
+            Self::AllowedSigners => "proof_checkpoint_verify_allowed_signers_invalid",
             Self::GitsignPrincipal => "proof_checkpoint_verify_gitsign_principal_refused",
             Self::IdentityRegistry => "proof_checkpoint_verify_identity_registry_invalid",
             Self::Encoding => "proof_checkpoint_verify_result_encoding_failed",
@@ -121,6 +124,24 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
     let allowed_source = AllowedSignersSource::parse(&request.allowed_signers)
         .ok_or(ProofCheckpointError::Invalid)?;
     let tag_name = normalized_tag_name(&request.tag).ok_or(ProofCheckpointError::Invalid)?;
+
+    // Captured before git is started on the tag, so that an unusable trust
+    // source is refused whatever the tag turns out to be (FR-097-AC-2).
+    let allowed_signers = match capture_allowed_signers(&request.repository, &allowed_source) {
+        Ok(snapshot) => snapshot,
+        Err(CaptureFailure::Invalid) => return Err(ProofCheckpointError::AllowedSigners),
+        Err(CaptureFailure::Git(reason)) => {
+            return encode_result(
+                &request,
+                None,
+                empty_checkpoint("missing"),
+                "unverifiable",
+                None,
+                trust_value(&request, None),
+                unverifiable_signature(reason),
+            );
+        }
+    };
 
     let loaded = match load_tag_ref(
         &request.repository,
@@ -178,7 +199,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
         object_id,
         checkpoint,
         gitsign_input,
-        &allowed_source,
+        &allowed_signers,
     )
 }
 
@@ -188,23 +209,8 @@ fn execute_checked_tag(
     object_id: String,
     checkpoint: Value,
     gitsign_input: Option<GitsignInput>,
-    allowed_source: &AllowedSignersSource,
+    allowed_signers: &AllowedSignersSnapshot,
 ) -> Result<Vec<u8>, ProofCheckpointError> {
-    let allowed_signers = match capture_allowed_signers(&request.repository, allowed_source) {
-        Ok(snapshot) => snapshot,
-        Err(CaptureFailure::Invalid) => return Err(ProofCheckpointError::Invalid),
-        Err(CaptureFailure::Git(reason)) => {
-            return encode_result(
-                request,
-                Some(object_id),
-                checkpoint,
-                "unverifiable",
-                None,
-                trust_value(request, None),
-                unverifiable_signature(reason),
-            );
-        }
-    };
     let gitsign = match gitsign_input
         .map(|input| load_gitsign(&request.repository, input))
         .transpose()
@@ -225,7 +231,7 @@ fn execute_checked_tag(
     };
     let checked = verify_loaded_tag(
         &request.repository,
-        &allowed_signers,
+        allowed_signers,
         gitsign.as_ref(),
         loaded,
     );

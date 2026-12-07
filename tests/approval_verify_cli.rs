@@ -18,6 +18,9 @@ use engineering_assurance::approval_gate::{
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+
+#[path = "support/verifier_marker.rs"]
+mod verifier_marker;
 use std::collections::BTreeMap;
 
 #[path = "support/producer_identity.rs"]
@@ -1587,4 +1590,23 @@ fn a_failed_check_is_not_approved_whether_bad_or_unverifiable() {
             assert!(result.get(member).is_none(), "{member}: {result}");
         }
     }
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v1", &good_message());
+    let (path, marker) = verifier_marker::verifier_marker(fixture.root());
+    verifier_marker::broken_policies(&fixture.allowed(), || {
+        let output = run_command(
+            "approval-verify",
+            request(&fixture, "v1").to_string().as_bytes(),
+            Some(&path),
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "approval_verify_allowed_signers_invalid");
+        assert!(!marker.exists());
+    });
 }

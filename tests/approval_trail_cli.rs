@@ -16,6 +16,9 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/verifier_marker.rs"]
+mod verifier_marker;
+
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
 #[path = "support/unread_signer.rs"]
@@ -1246,4 +1249,34 @@ fn a_failed_check_is_listed_and_approves_nothing_whether_bad_or_unverifiable() {
         entry(&unread, "v-tampered")["reason"],
         "unsupported_key_type"
     );
+}
+
+#[test]
+#[trace("FR-097-AC-2")]
+fn a_broken_policy_refuses_before_any_verifier() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v1", &good("reviewed"), "1700000000 +0000");
+    let (path, marker) = verifier_marker::verifier_marker(fixture.root());
+    let body = request(&fixture).to_string();
+    verifier_marker::broken_policies(&fixture.allowed(), || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["approval-trail", "--request", "-"])
+            .env("PATH", &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the Cargo-built CLI must start");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(body.as_bytes())
+            .expect("request");
+        let output = child.wait_with_output().expect("output");
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "approval_trail_allowed_signers_invalid");
+        assert!(!marker.exists());
+    });
 }
