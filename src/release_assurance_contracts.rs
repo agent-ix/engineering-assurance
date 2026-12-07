@@ -25,6 +25,10 @@ pub const DECISION_PROTOCOL: &str = "engineering-assurance.decision/v1";
 pub const PACKAGE_MANIFEST_PROTOCOL: &str = "engineering-assurance.package-manifest/v1";
 /// Verification-receipt protocol discriminator.
 pub const VERIFICATION_RECEIPT_PROTOCOL: &str = "engineering-assurance.verification-receipt/v1";
+/// Package custody and publication declaration protocol.
+pub const PACKAGE_CUSTODY_PROTOCOL: &str = "engineering-assurance.package-custody/v1";
+/// Redacted package derivative lineage protocol.
+pub const PACKAGE_DERIVATIVE_PROTOCOL: &str = "engineering-assurance.package-derivative/v1";
 
 /// A lowercase SHA-256 digest encoded as exactly 64 hexadecimal characters.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -421,6 +425,81 @@ pub struct VerificationReceipt {
     pub verified_at: String,
 }
 
+/// Whether an explicitly inventoried package artifact may be published openly
+/// or is restricted to an access-controlled destination.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicationVisibility {
+    /// Artifact is approved for public distribution.
+    Public,
+    /// Artifact is available only through an access-controlled destination.
+    Controlled,
+}
+
+/// One explicitly inventoried package artifact and its publication boundary.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PublicationInventoryEntry {
+    /// Exact package-relative path.
+    pub path: String,
+    /// Required audience boundary for publication.
+    pub visibility: PublicationVisibility,
+    /// Original bytes from which this separately stored derivative was made.
+    pub derivative_of: Option<ContentReference>,
+}
+
+/// Configured custody responsibilities and explicit publication inventory.
+///
+/// This declaration does not choose a universal retention period or claim that
+/// the configured destination supports package-sized objects.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PackageCustodyPlan {
+    /// Must equal [`PACKAGE_CUSTODY_PROTOCOL`].
+    pub protocol: String,
+    /// Owned schema version, currently 1.
+    pub version: u32,
+    /// Team or role accountable for the retained record.
+    pub record_owner: String,
+    /// Caller-owned retention policy identifier; absent means no policy was
+    /// supplied and establishes no duration.
+    pub retention_policy_reference: Option<String>,
+    /// Configured destination identifier or URI; backend semantics are owned
+    /// by the selected archive provider.
+    pub archive_destination: String,
+    /// Role or team responsible for retrieving retained objects.
+    pub retrieval_responsibility: String,
+    /// Role or team responsible for recovery and restore procedures.
+    pub recovery_responsibility: String,
+    /// Exact publication allowlist. An empty list means publish no members.
+    pub publication_inventory: Vec<PublicationInventoryEntry>,
+    /// Exact retained verification receipts and trust material references.
+    pub historical_verification_references: Vec<ContentReference>,
+}
+
+/// Lineage record for a separately identified transformed or redacted package
+/// derivative. It references the original and never rewrites its bytes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PackageDerivativeLineage {
+    /// Must equal [`PACKAGE_DERIVATIVE_PROTOCOL`].
+    pub protocol: String,
+    /// Owned schema version, currently 1.
+    pub version: u32,
+    /// New identity for this derivative.
+    pub derivative_id: String,
+    /// Exact original object reference and digest.
+    pub source: ContentReference,
+    /// Declared transformation, such as a redaction profile identifier.
+    pub transformation: String,
+    /// Actor responsible for producing the derivative.
+    pub actor: String,
+    /// RFC 3339 transformation time.
+    pub occurred_at: String,
+    /// Required evidence withheld from this derivative, if any.
+    pub withheld_required_evidence: Vec<String>,
+}
+
 /// Stable validation error codes.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum ContractErrorCode {
@@ -460,6 +539,9 @@ pub enum ContractErrorCode {
     /// A package path duplicates or collides with an excluded path.
     #[error("package_path_conflict")]
     PackagePathConflict,
+    /// A publication path is not a safe package-relative path.
+    #[error("package_path_invalid")]
+    PackagePathInvalid,
     /// Amendment record lacks a reason, actor, or time.
     #[error("package_history_incomplete")]
     PackageHistoryIncomplete,
@@ -527,6 +609,24 @@ pub fn decode_verification_receipt(bytes: &[u8]) -> Result<VerificationReceipt, 
     deserialize_contract(bytes).and_then(|receipt| {
         validate_verification_receipt(&receipt)?;
         Ok(receipt)
+    })
+}
+
+/// Deserializes and validates a package custody plan.
+#[implements("FR-100-AC-1", "FR-100-AC-2")]
+pub fn decode_package_custody_plan(bytes: &[u8]) -> Result<PackageCustodyPlan, ContractError> {
+    deserialize_contract(bytes).and_then(|plan| {
+        validate_package_custody_plan(&plan)?;
+        Ok(plan)
+    })
+}
+
+/// Deserializes and validates a package derivative lineage record.
+#[implements("FR-100-AC-3")]
+pub fn decode_package_derivative(bytes: &[u8]) -> Result<PackageDerivativeLineage, ContractError> {
+    deserialize_contract(bytes).and_then(|derivative| {
+        validate_package_derivative(&derivative)?;
+        Ok(derivative)
     })
 }
 
@@ -742,6 +842,83 @@ pub fn validate_verification_attempt(attempt: &VerificationAttempt) -> Result<()
             ContractErrorCode::PackageHistoryIncomplete,
         )),
     }
+}
+
+/// Validates configured custody responsibilities and the explicit publication
+/// allowlist without assigning a retention duration or archive capability.
+#[implements("FR-100-AC-1", "FR-100-AC-2")]
+pub fn validate_package_custody_plan(plan: &PackageCustodyPlan) -> Result<(), ContractError> {
+    if plan.protocol != PACKAGE_CUSTODY_PROTOCOL || plan.version != 1 {
+        return Err(ContractError::new(ContractErrorCode::VersionUnsupported));
+    }
+    if empty(&plan.record_owner)
+        || empty(&plan.archive_destination)
+        || empty(&plan.retrieval_responsibility)
+        || empty(&plan.recovery_responsibility)
+        || plan
+            .retention_policy_reference
+            .as_deref()
+            .is_some_and(empty)
+    {
+        return Err(ContractError::new(ContractErrorCode::FieldEmpty));
+    }
+    let mut publication_paths = BTreeSet::new();
+    for item in &plan.publication_inventory {
+        if !crate::package_membership::is_safe_package_member_path(&item.path) {
+            return Err(ContractError::new(ContractErrorCode::PackagePathInvalid));
+        }
+        if !publication_paths.insert(item.path.as_str()) {
+            return Err(ContractError::new(ContractErrorCode::PackagePathConflict));
+        }
+        if item
+            .derivative_of
+            .as_ref()
+            .is_some_and(|source| empty(&source.id) || empty(&source.path))
+        {
+            return Err(ContractError::new(ContractErrorCode::ReferenceUnresolved));
+        }
+    }
+    if plan.historical_verification_references.is_empty() {
+        return Err(ContractError::new(ContractErrorCode::ReferenceUnresolved));
+    }
+    let historical_ids = plan
+        .historical_verification_references
+        .iter()
+        .map(|reference| reference.id.clone())
+        .collect::<Vec<_>>();
+    unique_non_empty(&historical_ids)?;
+    for reference in &plan.historical_verification_references {
+        if empty(&reference.id) || empty(&reference.path) {
+            return Err(ContractError::new(ContractErrorCode::ReferenceUnresolved));
+        }
+    }
+    Ok(())
+}
+
+/// Validates a separately identified derivative and its required-evidence
+/// withholding disclosure.
+#[implements("FR-100-AC-3")]
+pub fn validate_package_derivative(
+    derivative: &PackageDerivativeLineage,
+) -> Result<(), ContractError> {
+    if derivative.protocol != PACKAGE_DERIVATIVE_PROTOCOL || derivative.version != 1 {
+        return Err(ContractError::new(ContractErrorCode::VersionUnsupported));
+    }
+    if empty(&derivative.derivative_id)
+        || empty(&derivative.source.id)
+        || empty(&derivative.source.path)
+        || empty(&derivative.transformation)
+        || empty(&derivative.actor)
+    {
+        return Err(ContractError::new(ContractErrorCode::FieldEmpty));
+    }
+    if derivative.derivative_id == derivative.source.id {
+        return Err(ContractError::new(ContractErrorCode::IdentityConflict));
+    }
+    if OffsetDateTime::parse(&derivative.occurred_at, &Rfc3339).is_err() {
+        return Err(ContractError::new(ContractErrorCode::TimestampInvalid));
+    }
+    unique_non_empty(&derivative.withheld_required_evidence)
 }
 
 /// Returns the process status assigned to a completed verification outcome.
