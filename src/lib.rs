@@ -54,6 +54,7 @@
 //! | `record-sink` | `record_sink`, `release_attestation_record` | | `serde`, `serde_json`, `serde_json_canonicalizer`, `thiserror` |
 //! | `release` | `release` | `approval-verify` | `serde` |
 //! | `release-assurance-contracts` | `release_assurance_contracts` | | `ix-trace-rs`, `serde`, `serde_json`, `serde_json_canonicalizer`, `sha2`, `time`, `thiserror` |
+//! | `release-assurance-package` | `assurance_package` | `package-membership`, `release-assurance-contracts` | `serde_json_canonicalizer`, `sha2`, `thiserror` |
 //! | `release-history` | `release_history` | | |
 //! | `receipt` | `receipt`, `tag_receipt` | `attestation-verify`, `change-record` | `serde`, `serde_json`, `serde_json_canonicalizer`, `time`, `thiserror` |
 //! | `scope-footprint` | `scope_footprint` | `content-rights` | `serde`, `thiserror` |
@@ -83,6 +84,8 @@ pub mod approval_tag;
 pub mod approval_trail;
 #[cfg(feature = "approval-verify")]
 pub mod approval_verify;
+#[cfg(feature = "release-assurance-package")]
+pub mod assurance_package;
 #[cfg(feature = "atomic-publish")]
 pub mod atomic_publish;
 #[cfg(any(feature = "attestation-signing", feature = "attestation-verify"))]

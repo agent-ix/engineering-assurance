@@ -271,6 +271,8 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-096](./functional/FR-096-release-assurance-package-contracts.md) — define
   frozen evidence, separated human decisions, detached package binding, and
   historical/current verification contracts.
+- [FR-097](./functional/FR-097-assurance-package-operations.md) — prepare, seal,
+  and independently verify release assurance packages.
 
 ### Non-Functional Requirements
 
