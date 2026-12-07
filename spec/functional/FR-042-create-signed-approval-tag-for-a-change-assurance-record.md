@@ -29,7 +29,9 @@ message by hand is error-prone: the trailers must follow a subject paragraph,
 carry the record id and digest byte for byte, and carry a meaning. The command
 composes the message, and git signs the tag.
 
-The command never signs on anyone's behalf. It runs `git tag -s` and passes no
+The command never signs on anyone's behalf. The one signature it asks for itself
+is the second signature of [FR-098](./FR-098-second-signature-in-the-tag-message.md),
+made by `ssh-keygen` with the key file a request names. It runs `git tag -s` and passes no
 key, program or format, so git signs with the key and the program that the
 caller's own git configuration names: an SSH key (`gpg.format=ssh`) or
 `gitsign` (`gpg.format=x509` with `gpg.x509.program` set; `gitsign` is the x509
@@ -39,8 +41,8 @@ reads `unverifiable` under `approval-verify`). Unless the request names a `gestu
 non-interactive (an agent-held or unlocked key, or a program that needs no
 terminal): the command gives git no terminal and no passphrase prompt can be
 answered. A request that names a `gesture` gives the signer a terminal and a longer deadline instead. It adds no cryptography, never pushes, never writes git configuration,
-and never replaces a tag; the only ref it deletes is the unsigned tag it has
-just written, as the Behavior states. Who may approve, and which meaning suffices, are not decided here.
+and never replaces a tag; the only ref it deletes is a tag this run wrote,
+as the Behavior states. Who may approve, and which meaning suffices, are not decided here.
 
 A record is resolved from a record file the caller names, and its digest is an
 input. The command reads the file only to confirm it is the change-assurance
@@ -67,7 +69,7 @@ or checking a record digest, recognising a stale or wrong digest, deciding who m
   members `protocol`, `repository` (absolute directory path), `tag` (a bare tag
   name that does not start with `refs/`), `revision` (optional, default
   `HEAD`; the commit the tag points to), `record` (absolute path of the record
-  file), `record_id`, `record_digest` and `meaning`, and the optional `gesture` of FR-085 and `second_signature_key` of FR-098. Unknown members are rejected.
+  file), `record_id`, `record_digest` and `meaning`, and the optional `gesture` of FR-085, and `second_signature_key` with `allowed_signers` of FR-098. Unknown members are rejected.
 - `tag` and `revision` follow the revision bounds of FR-036 (non-empty, at most
   256 bytes, not option-like, no whitespace or control character). `record_id` and `record_digest`
   follow the bounds of FR-041, `record_digest` is further `sha256:` followed by 64
@@ -87,7 +89,7 @@ or checking a record digest, recognising a stale or wrong digest, deciding who m
   tag points to), `record_id`, `record_digest` (as requested) and `meaning`.
 - The tag message is a subject paragraph, then the trailers
   `Approved-Record-Id`, `Approved-Record-Digest` and `Signed-off-meaning`, in
-  that order, with the names FR-041 and FR-037 fix. A request with a `gesture` adds the fourth trailer FR-085 defines.
+  that order, with the names FR-041 and FR-037 fix. A request with a `gesture` adds the fourth trailer FR-085 defines, and one with `second_signature_key` adds the FR-098 carrier as the last line.
 - A request that is refused writes the `engineering-assurance.error/v1` machine
   error for capability `approval-tag` to stdout and its message to stderr, exits
   with status 2, and leaves the repository without the tag. The codes are
@@ -144,13 +146,17 @@ or checking a record digest, recognising a stale or wrong digest, deciding who m
   result, for a tag object without such a block.
 - The command SHALL remove a tag it wrote that is unsigned, or whose creation
   failed after the ref update, with `git update-ref -d refs/tags/<name> <id>`
-  naming the id it read (compare-and-delete), and SHALL delete no other ref.
+  naming the id of the object this run wrote (compare-and-delete), and SHALL
+  delete no other ref. It knows that object by its payload: the target, name,
+  tagger line and message this run composed.
 - The command SHALL report a failure to prepare its message file as
   `approval_tag_local_io_failed`.
 - The command SHALL run only `git rev-parse`, `git check-ref-format`,
-  `git config --get`, `git tag`, `git cat-file tag` and `git update-ref -d` of
-  the ref it wrote, and SHALL NOT run `git push`, `git config`
-  with a write, or any other program itself.
+  `git config --get`, `git var`, `git tag`, `git cat-file tag` and
+  `git update-ref -d` of the ref it wrote, and SHALL NOT run `git push`,
+  `git config` with a write, or any other program itself, except that a request
+  with `second_signature_key` runs the `ssh-keygen` runs of FR-098 and the git
+  reads of its allowed-signers source.
 - The command SHALL find `git` only in the absolute entries of `PATH`, never in
   the repository, and SHALL give git that same cut `PATH`, so the signing program
   git starts is found there only.
@@ -171,7 +177,7 @@ or checking a record digest, recognising a stale or wrong digest, deciding who m
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-042-CON-1 | The command SHALL create a signature only through `git tag -s` under the caller's git configuration, and never pushes, writes git configuration, replaces a tag or deletes any ref except the one tag ref this run just wrote and found unsigned or failed. | Safety | Test |
+| FR-042-CON-1 | The command SHALL create the tag signature only through `git tag -s` under the caller's git configuration, and any second signature only through FR-098. It never pushes, writes git configuration, replaces a tag or deletes any ref except a tag ref naming the object this run wrote. | Safety | Test |
 | FR-042-CON-2 | The command SHALL contain no cryptography, no signature or certificate code and no digest computation or check. | Architecture | Inspection |
 
 ## Acceptance Criteria
@@ -185,7 +191,7 @@ use real signatures from throwaway keys generated in the test.
 | --- | --- | --- |
 | FR-042-AC-1 | With `gpg.format=ssh` and a throwaway `user.signingkey`, a request creates an annotated tag that `approval-verify` reports as `approved` for the same record id and the requested `record_digest`, which appears verbatim in the tag, with `approver` equal to the allowed-signers principal of that key, `meaning` equal to the requested meaning and `signature_kind` `ssh`; the command prints one `created` JSON line at exit 0. | Test |
 | FR-042-AC-2 | With `gpg.format=x509` and a stand-in signing program, the created tag is reported `approved` by `approval-verify` with the FR-040 stand-in `gitsign` accepting the identity, `signature_kind` `gitsign` and `approver` equal to the `principal` of the identity-registry entry (FR-040) for the accepted identity and issuer; the stand-in signing program was started by git with the configured settings. | Test |
-| FR-042-AC-3 | The tag message is a subject paragraph followed by exactly `Approved-Record-Id`, `Approved-Record-Digest` and `Signed-off-meaning` trailers in that order, and the trailer reader of FR-037 reads back the record id, the digest and the meaning exactly. | Test |
+| FR-042-AC-3 | The tag message is a subject paragraph followed by exactly `Approved-Record-Id`, `Approved-Record-Digest` and `Signed-off-meaning` trailers in that order (then the FR-098 carrier when a second signature was requested), and the trailer reader of FR-037 reads back the record id, the digest and the meaning exactly. | Test |
 | FR-042-AC-4 | A request with no `meaning`, an empty one, one with a leading or trailing space, a control character or over 256 bytes writes `approval_tag_request_invalid`, exits 2 and writes no tag, and a created tag carries the requested meaning and no other `Signed-off-meaning`. | Test |
 | FR-042-AC-5 | The tag is signed by the key the repository's git configuration names and by no other: with two keys, switching `user.signingkey` changes the signer, and a run with a configured remote leaves the remote without the tag, the configuration files unchanged and no ref other than the new tag changed. | Test |
 | FR-042-AC-6 | With `gpg.format` unset, `openpgp`, `ssh` without `user.signingkey`, or `x509` without `gpg.x509.program`, the command writes `approval_tag_signing_unconfigured`, its message names `gpg.format`, `user.signingkey` or `gpg.x509.program` respectively, exits 2 and writes no tag. | Test |
@@ -195,7 +201,7 @@ use real signatures from throwaway keys generated in the test.
 | FR-042-AC-10 | A relative `PATH` entry holding a `git` or a signing program inside the repository is never run, and with only relative entries the command writes `approval_tag_git_unavailable` and no tag. | Test |
 | FR-042-AC-11 | A signing program that exits nonzero, and an SSH signer that fails while git still exits 0 (a missing key file, a passphrase-protected key with no agent), each yield `approval_tag_create_failed` at exit 2 with the tag ref absent afterwards and no other ref changed. | Test |
 | FR-042-AC-12 | The signing decision is exercised for every combination of `gpg.format`, `user.signingkey` and `gpg.ssh.defaultKeyCommand` without starting a program, and the message composition and meaning check are pure. | Test |
-| FR-042-AC-13 | Static inspection shows no cryptography, signature, certificate or digest code in the approval-tag modules, only the git subcommands the Behavior lists, and no `-f`, `-u` or push (CON-1, CON-2). | Inspection |
+| FR-042-AC-13 | Static inspection shows no cryptography, signature decoding, certificate or digest code in the approval-tag modules, only the program runs the Behavior lists, and no `-f`, `-u` or push (CON-1, CON-2). | Inspection |
 
 ## Dependencies
 

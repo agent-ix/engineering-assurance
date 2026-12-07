@@ -66,7 +66,7 @@ because of its log time loses that protection in a P-256 break. Engineering
 Assurance stores no log checkpoint and has no other evidence of when an entry
 was made. A receiver that wants approvals to survive a P-256 break requires
 post-quantum with no cut-over, which a gitsign approval meets only with the
-second signature of FR-098.
+second signature of FR-098 by an enrolled companion.
 
 The policy and the enrollment are optional files beside the allowed-signers
 source. Whoever can change that trust source can delete them, and later runs
@@ -124,9 +124,8 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   [SignatureGrade](../objects/signature-grade.md): `second_signature_bad`,
   `key_type_mismatch`, `role_mismatch`, `second_signature_missing`,
   `weak_algorithm`, `below_policy` and `post_quantum_missing`, and the
-  `unverifiable` reasons `key_type_unobserved` and
-  `second_signature_unsupported`. A second-signature check that cannot complete
-  gives `unverifiable` with the FR-036 reason it reached.
+  `unverifiable` reason `key_type_unobserved`. A second-signature check that
+  cannot complete gives `unverifiable` with the FR-036 reason it reached.
 - A verdict with a SignatureGrade status keeps `signer`, `certificate`,
   `key_fingerprint`, `verified_commit_id` and `signed_off_meaning` as the
   `signed_valid` verdict would have carried them, and carries no `gesture` and no
@@ -163,12 +162,16 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   `release-verify` the committed source `<base_commit>:<allowed_signers_path>`
   (FR-067), so that the policy and the enrollment are captured with the
   allowed-signers bytes.
-- A command that does not run the second-signature check of FR-098 SHALL report
-  `unverifiable` with reason `second_signature_unsupported`, and
-  `grading.second_signature` `unverifiable`, for a signature it would otherwise
-  grade whose target is an annotated tag whose message holds a line with the
-  trailer key `Second-Signature`, compared ASCII case-insensitively, in any
-  position and any number of times.
+- Every command that grades an annotated tag SHALL run the second-signature
+  check of FR-098.
+- Under a rule that sets `require_post_quantum`, whether or not a cut-over
+  defers it, the command SHALL give a second signature of tier
+  `post_quantum_dual` to the strength judgment only when its key is the
+  companion the enrollment records for the mapped principal. Without that
+  entry the set is judged without the second signature. The tag or commit
+  signature is not affected. A key that the allowed-signers file lists through
+  a principal pattern or a shared line therefore gives no principal
+  post-quantum credit.
 - The command SHALL choose the rule in force as the kind rule for the approval
   kind when the policy has one, and the default rule otherwise.
 - The command SHALL grade by the [grade machine](../objects/signature-grade-machine.md)
@@ -267,8 +270,8 @@ verifies or accepts anything, and none counts as `unsigned` or `signed_bad`.
 | post_quantum_missing | proof checkpoint | `status` `post_quantum_missing`; no accepted signer; never `verified` |
 | post_quantum_missing | feature risk rating | `not_accepted` with reason `post_quantum_missing` |
 
-The `unverifiable` reasons `key_type_unobserved` and
-`second_signature_unsupported` reach every consumer as the existing
+The `unverifiable` reason `key_type_unobserved`, and every reason a
+second-signature check reaches, reach every consumer as the existing
 `unverifiable` status does. A `signed_valid` verdict whose grading
 deferred the post-quantum requirement is accepted as `signed_valid` by every
 consumer, and its `status_after_cut_over` is reported but decides nothing.
@@ -291,7 +294,7 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 | FR-097-AC-3 | A `<rev>:<path>` source reads the policy blob at the commit it resolved once; editing the worktree file or moving the branch afterwards changes neither the grade nor `policy_sha256`. | Test |
 | FR-097-AC-4 | With a policy whose `release` kind rule requires post-quantum and whose default rule does not, one tag signed by an `ed25519` or `ed25519_sk` key yields `approved` from `approval-verify` with `grading.rule` `configured_default` and `post_quantum_missing` from `release-verify`'s approval with `grading.rule` `release`; the `release` result takes nothing from the default rule. | Test |
 | FR-097-AC-5 | A tag signed by a key whose enrollment entry records the verified key type yields `signed_valid`; the same key enrolled with another key type yields `key_type_mismatch`, never `signed_untrusted` or `signed_bad`. | Test |
-| FR-097-AC-6 | A tag signed by a key enrolled as `companion` yields `role_mismatch`; a second signature made by the principal's `primary` key yields `role_mismatch`. A key whose entry names another principal than the mapped one yields `role_mismatch`, and so does a second signature by a key the allowed-signers file lists for the principal when the principal's enrolled companion is a different key. | Test |
+| FR-097-AC-6 | A tag signed by a key enrolled as `companion` yields `role_mismatch`; so does a second signature made by the principal's `primary` key on a tag that another listed key signed (the tag signer's own key is `second_signature_bad`, FR-098-AC-5). A key whose entry names another principal than the mapped one yields `role_mismatch`, and so does a second signature by a key the allowed-signers file lists for the principal when the principal's enrolled companion is a different key. | Test |
 | FR-097-AC-7 | An `ecdsa` signature under a rule whose accepted list omits `ecdsa` yields `weak_algorithm`, not `signed_untrusted` or `signed_bad`, and `type_accepted` false. | Test |
 | FR-097-AC-8 | Under minimum tier `classical_384`, a tag signed by an `ed25519` or `ed25519_sk` key alone yields `below_policy`, and the same tag with a valid `mldsa44_ed25519` second signature yields `signed_valid` with `tier` `post_quantum_dual`. | Test |
 | FR-097-AC-9 | With `require_post_quantum` true in the rule that applies and a cut-over in the policy, a set with no post-quantum signature graded at an instant before the cut-over yields `signed_valid` with `post_quantum_deferred` true and `status_after_cut_over` `post_quantum_missing`; at the cut-over and after it yields `post_quantum_missing`; with no cut-over it yields `post_quantum_missing`. | Test |
@@ -305,7 +308,7 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 | FR-097-AC-17 | A `signature-verify` request with `approval_kind` `risk_rating` is graded under that kind rule; an unknown `approval_kind` yields `signature_verify_request_invalid`; `rating-acceptance` sends `risk_rating`. | Test |
 | FR-097-AC-18 | The signature verification how-to states that Rekor time is P-256 evidence that does not survive a P-256 break, that gitsign approvals grade `classical_256`, how a cut-over defers only the post-quantum requirement, and that whoever can change the trust source can delete the policy and enrollment, so the trust source must be a reviewed revision and never the change under review. | Inspection |
 | FR-097-AC-19 | With no policy file, a tag and a commit signed by a fictional `rsa` key that the allowed-signers file names yield `weak_algorithm`, so an approval that passed before grading existed no longer passes. | Test |
-| FR-097-AC-20 | A tag whose message holds a `Second-Signature` line in any letter case, in any position or more than once yields `unverifiable` with reason `second_signature_unsupported` and `grading.second_signature` `unverifiable`, never `signed_valid`, from a command that does not run the FR-098 check; a commit whose message holds the same line is graded alone. | Test |
+| FR-097-AC-21 | Under a rule that sets `require_post_quantum`, with or without a cut-over, a valid `mldsa44_ed25519` second signature by a key the enrollment does not record as the principal's companion yields `post_quantum_missing` (or `below_policy` under a `classical_384` minimum), or `signed_valid` with `post_quantum_deferred` true and that status after the cut-over; the same signature by the enrolled companion yields `signed_valid`; a rule without `require_post_quantum` counts the unenrolled one. | Test |
 
 ## Dependencies
 

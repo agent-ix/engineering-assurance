@@ -61,6 +61,10 @@ passphrase.
 - For signing: the optional `approval-tag` request member `second_signature_key`
   and the `release` option `--second-signature-key`, each an absolute path to a
   key file that `ssh-keygen -Y sign -f` accepts.
+- The `approval-tag` request member `allowed_signers`, an allowed-signers source
+  as FR-036 defines it, required with `second_signature_key` and refused without
+  it. `release` uses the `.engineering-assurance/allowed_signers` file of its
+  worktree. This is the file the new second signature is checked against.
 
 ## Outputs
 
@@ -102,6 +106,11 @@ passphrase.
 - The command SHALL report `unverifiable` with reason `ssh_keygen_not_started`,
   `timeout` or `output_exceeded` when the run cannot start, reaches its limit or
   passes its capture bound.
+- The command SHALL report `unverifiable` with reason `unrecognized_output` when
+  the run ends without an exit status.
+- The command SHALL pass no `verify-time` to that run, so validity windows of
+  allowed-signers entries are judged at the clock of the run, as for the run
+  that reads the key type of the tag signature.
 - The command SHALL report `second_signature_bad` when the second signature's
   fingerprint equals the tag signature's.
 - The command SHALL look for a carrier only in an annotated tag.
@@ -109,28 +118,47 @@ passphrase.
   tagged commit.
 - The command SHALL NOT parse the signature bytes, decode the value or check
   its content beyond the format rules above.
-- `approval-tag` with `second_signature_key`, and `release` with
-  `--second-signature-key`, SHALL fix the tagger line before signing: they read
-  the committer name and email from git's configuration, sample the time once
-  as Unix seconds, and set `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and
-  `GIT_COMMITTER_DATE` (as `@<epoch> +0000`) in one environment used for every
-  later git run of the command.
+- `approval-tag` and `release` SHALL fix the tagger line before they write the
+  tag: they take the committer identity as git itself resolves it (`git var
+  GIT_COMMITTER_IDENT`, once) and set `GIT_COMMITTER_NAME`,
+  `GIT_COMMITTER_EMAIL` and `GIT_COMMITTER_DATE` in one environment used for
+  every later git run of the command that writes or reads the tag. With
+  `second_signature_key` or `--second-signature-key` the date is the time the
+  command sampled once, as `@<epoch> +0000`.
 - They SHALL take the tagger line of the second-signed payload as `tagger `
   followed by the output of `git var GIT_COMMITTER_IDENT` run in that
   environment, without its line end, so the payload holds the identity exactly
   as git formats it for the tag.
+- The second-signed payload and the carrier SHALL be built only from a message
+  that ends in LF; any other message is refused.
 - They SHALL compose the message, build the second-signed payload from the
   target object id, its object type, the tag name, that tagger line and that
   message, sign it with `ssh-keygen -Y sign -n engineering-assurance-second-signature -f <key>`,
   append the carrier line, and then create the tag with `git tag -s` and the
   message stored verbatim, so the tag signature is made last.
 - They SHALL give that `ssh-keygen` the terminal only when the request names a
-  `gesture` (FR-085) or the command is `release`; otherwise the key must sign
-  without a prompt.
-- When they have written the tag, they SHALL verify its second signature against
-  the caller's allowed-signers file as above.
+  `gesture` (FR-085) or the command is `release` (with a controlling terminal),
+  with a 300 second limit; otherwise the key must sign without a prompt, within
+  60 seconds.
+- They SHALL run that `ssh-keygen` with a null standard input, in a private
+  directory, with no environment but `PATH` (its absolute entries), `HOME` and
+  `SSH_AUTH_SOCK`; with the terminal also `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`
+  and `DISPLAY`; without it, `SSH_ASKPASS_REQUIRE=never`.
+- They SHALL NOT open the companion key file, pass a passphrase, or put the key
+  path or the child's output in a result or an error.
+- When they have written the tag, they SHALL verify the second signature of the
+  written object against the allowed-signers source above, as above.
+- For an SSH tag signature the principal SHALL be the one `ssh-keygen -Y
+  find-principals` gives for the tag signature, and its fingerprint the one a
+  principal-bound `ssh-keygen -Y verify -n git` run records; for a gitsign tag
+  the principal SHALL be the one `find-principals` gives for the second
+  signature. Anything but exactly one principal fails the check.
+- The command SHALL fail the check when the two fingerprints are equal.
 - When that verification fails, they SHALL delete the tag they just wrote and
   fail with the code in Outputs.
+- A command SHALL delete a tag ref only by the object id of the tag this run
+  wrote. When `git tag -s` fails, it SHALL delete the ref only when the
+  payload of the object it names equals the payload this run composed.
 
 ## Constraints
 
@@ -154,6 +182,10 @@ passphrase.
 | FR-098-AC-9 | Static inspection shows that the carrier is checked only against its format, rewrapped and passed to `ssh-keygen`, with no signature decoding (CON-2). | Inspection |
 | FR-098-AC-10 | A second-signature run that exits 0 but prints no success record, or two, yields `unverifiable` with reason `unrecognized_output`, never `second_signature_bad` or `signed_valid`. | Test |
 | FR-098-AC-11 | A tag created by `approval-tag` with `second_signature_key` has a tagger line equal byte for byte to the one in the payload its second signature covers. | Test |
+| FR-098-AC-12 | A tag of the same name that another writer creates while the command runs, or puts in place of the written one, is still there with its own object id after the command fails. | Test |
+| FR-098-AC-13 | The companion `ssh-keygen` sees a null standard input and only the listed environment. With a `gesture`, an askpass program answers a passphrase-protected key and the tag is created; without one, askpass is not run and the command fails. No output holds the passphrase or the key path. | Test |
+| FR-098-AC-14 | A message that does not end in LF yields no second-signed payload and no carrier. | Test |
+| FR-098-AC-15 | At creation, a second signature by the tag key, and a signing key that the allowed-signers source gives two principals, each fail with the code in Outputs and leave no tag. | Test |
 
 ## Dependencies
 

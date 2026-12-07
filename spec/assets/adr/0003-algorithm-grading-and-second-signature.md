@@ -88,7 +88,7 @@ other key type.
     certificate chain uses. It enters the judgment as a fixed tier, so the
     accepted key-type list does not apply to it; a minimum tier or a
     post-quantum rule does, and a gitsign approval meets a post-quantum rule
-    only with the second signature.
+    only with the second signature of an enrolled companion.
 12. **The second signature lives in the tag message.** It is the final message
     line `Second-Signature: <base64>`, made in its own namespace over the tag
     payload without that line, before git signs the tag. The payload includes
@@ -100,9 +100,12 @@ other key type.
 13. **Who the second signer is.** The second signature is verified against the
     caller's allowed-signers bytes for the principal mapped from the tag
     signature. An enrolled companion makes the second signature mandatory on
-    every annotated tag of that principal. A gitsign approver needs only an
-    allowed-signers line for the second key; enrolling it, which also pins it,
-    needs a primary entry for that principal, as enrollment version 2 requires.
+    every annotated tag of that principal. Under a rule that requires
+    post-quantum, only the enrolled companion's post-quantum signature counts,
+    so a key listed through a principal pattern or a shared line gives no
+    principal that credit. Otherwise an allowed-signers line is enough for a
+    second key. Enrolling it, which also pins it, needs a primary entry for that
+    principal, as enrollment version 2 requires, gitsign approvers included.
 14. **Enrollment version 2 only.** EA reads version 2 and refuses version 1. EA
     writes no enrollment; the repository's maintainers write it beside the
     allowed-signers file, from the approvers' public enrollments, after
