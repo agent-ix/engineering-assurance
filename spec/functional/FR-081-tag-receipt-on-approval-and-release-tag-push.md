@@ -47,7 +47,10 @@ and stores it, as one Sigstore bundle per line exactly as [FR-076](./FR-076-rece
 `refs/notes/assurance-tag-receipts`. This is a different ref from `refs/notes/assurance-receipts` of
 [FR-076](./FR-076-receipt-storage-in-git-notes.md), so a change receipt and a tag receipt never share a note. A tag whose
 name matches no prefix ends the run successfully with no receipt. A tag name that is not valid UTF-8 fails the run with `tag_receipt_ref_name_invalid`. The job that
-signs executes no code from the repository and no agent ([NFR-011](../non-functional/NFR-011-signing-jobs-run-no-agent.md));
+signs executes no code from the repository and no agent ([NFR-011](../non-functional/NFR-011-signing-jobs-run-no-agent.md)).
+Before it runs, a separate job with `contents: read` and no signing identity checks out the exact triggering tag as data
+and verifies the tag's plugin manifest versions. The signing job receives only the trusted CLI artifact and the tag
+metadata read from the bare repository; it does not check out the tag. A failed manifest check prevents signing;
 a tag receipt has no private form and no sink: it holds only data already
 present in the repository and is written to the note and nowhere else. A public repository signs through the public
 transparency log after the leak check below passes; a private repository signs only through the platform's private
@@ -128,6 +131,9 @@ change receipt of FR-074, and the release attestation (FR-066, FR-067), which th
 - The tag receipt workflow SHALL fail with `tag_receipt_leak_check_refused` and write no receipt when the leak check refuses.
 - The tag receipt workflow SHALL fail with `tag_receipt_signing_unavailable` and write no receipt when the signer is unavailable.
 - The tag receipt workflow SHALL NOT use the public log for a private repository.
+- The tag receipt workflow SHALL verify the triggering tag's plugin manifest versions in a `contents: read` job without a signing identity before signing.
+- The tag manifest validation job SHALL check out the triggering tag only as data.
+- The tag receipt signing job SHALL NOT check out tag-controlled source.
 - The tag receipt workflow SHALL fail with `tag_receipt_policy_invalid` when the `tag_receipts` member breaks its closed schema.
 - The tag receipt workflow SHALL fail with `tag_receipt_ref_name_invalid` when the tag name is not valid UTF-8.
 - The tag receipt verifier SHALL return `untrusted_signer` unless the signer matches a `receipt_writer` entry with `source_ref_prefix` and the certificate source ref equals the statement `ref`.
@@ -153,7 +159,7 @@ change receipt of FR-074, and the release attestation (FR-066, FR-067), which th
 | FR-081-AC-7 | A change receipt note under `refs/notes/assurance-receipts` is not read as a tag receipt and a tag receipt entry is not accepted by the change receipt verifier of FR-078; no tag receipt note appears under `refs/notes/assurance-receipts`. | Test |
 | FR-081-AC-8 | A tag receipt signed through the workflow from a tag push `refs/tags/<name>` verifies against a `receipt_writer` entry with `source_ref_prefix`; the same signature checked against an entry with only `source_ref`, a certificate source ref differing from the statement `ref`, a pull request ref, another source repository, or a trigger event other than `push` yields `untrusted_signer`. | Test |
 | FR-081-AC-9 | A receipt with a changed byte yields `signature_invalid`; one with an extra predicate member yields `predicate_invalid`; one whose `tag_object` differs from the subject digest, or that sits on a commit other than its `commit`, yields `wrong_subject`. | Test |
-| FR-081-AC-10 | A public repository fixture whose tag trailer references a private ticket team fails the run with `tag_receipt_leak_check_refused` and writes no note; the signing job runs no repository file and no agent step. | Test |
+| FR-081-AC-10 | A public repository fixture whose tag trailer references a private ticket team fails the run with `tag_receipt_leak_check_refused` and writes no note; plugin manifest versions are checked against the triggering tag in a job with `contents: read` and no signing identity, while the signing job checks out no tag-controlled source and runs no repository file or agent step. | Test |
 | FR-081-AC-11 | With the signer unavailable, a private-repository fixture fails with `tag_receipt_signing_unavailable`, writes no receipt and makes no public-log call; each note line is one Sigstore bundle as in FR-076, and no FR-074 `receipt_*` code is produced for a tag receipt. | Test |
 
 ## Dependencies

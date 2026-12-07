@@ -29,7 +29,9 @@ Tracked by Linear EA-97. This requirement describes the Engineering Assurance re
 | `.github/workflows/change-receipt.yml` | `workflow_call`, input `commit` (string) | `gates` | `contents: read` | The repository's gates from the receipt policy ([FR-075](./FR-075-push-to-main-receipt-workflow.md)); nothing else |
 | same | same | `record` | `contents: read`, `id-token: write` | Engineering Assurance tooling only; no repository code |
 | same | same | `notes` | `contents: write` | Engineering Assurance tooling only: fetch, merge and push the notes ref ([FR-076](./FR-076-receipt-storage-in-git-notes.md)) |
-| `.github/workflows/tag-receipt.yml` | `workflow_call`, input `tag` (string) | `record` | `contents: read`, `id-token: write` | Engineering Assurance tooling only; no repository code: reads the receipt policy and the tag object, signs the tag receipt ([FR-081](./FR-081-tag-receipt-on-approval-and-release-tag-push.md)) |
+| `.github/workflows/tag-receipt.yml` | `workflow_call`, input `tag` (string) | `build` | `contents: read` | Checks out the default branch and builds the trusted Engineering Assurance tag-receipt CLI; uploads the CLI as an artifact |
+| same | same | `validate-tag` | `contents: read` | Checks out the exact triggering tag as data and verifies both plugin manifest versions; no signing identity |
+| same | same | `record` | `contents: read`, `id-token: write` | Engineering Assurance tooling only; no repository code: reads the receipt policy and the tag object, signs the tag receipt ([FR-081](./FR-081-tag-receipt-on-approval-and-release-tag-push.md)) |
 | same | same | `notes` | `contents: write` | Engineering Assurance tooling only: fetch, merge and push the notes ref `refs/notes/assurance-tag-receipts` |
 | `.github/workflows/tag-receipt-push.yml` | `push` of tags (`tags: ['**']`; the policy prefixes are applied inside the reusable workflow) | `receipt` | calls `tag-receipt.yml` with `contents: write`, `id-token: write` | the reusable workflow |
 

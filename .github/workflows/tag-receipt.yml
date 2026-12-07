@@ -48,27 +48,11 @@ jobs:
           path: source/target/release/engineering-assurance
           if-no-files-found: error
 
-  record:
-    needs: build
+  validate-tag:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      id-token: write
     steps:
-      - name: Check the tag input against the trigger
-        shell: bash
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-          TRIGGER_TAG: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != "push" || "$REF_TYPE" != "tag" || "$INPUT_TAG" != "$TRIGGER_TAG" ]]; then
-            echo "::error::tag_receipt_input_mismatch"
-            exit 1
-          fi
-
       - name: Check out the exact release tag as data
         uses: actions/checkout@v4
         with:
@@ -95,6 +79,27 @@ jobs:
               exit 1
             fi
           done
+
+  record:
+    needs: [build, validate-tag]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check the tag input against the trigger
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          TRIGGER_TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "push" || "$REF_TYPE" != "tag" || "$INPUT_TAG" != "$TRIGGER_TAG" ]]; then
+            echo "::error::tag_receipt_input_mismatch"
+            exit 1
+          fi
 
       - name: Download the checked-out-source CLI
         uses: actions/download-artifact@v4
