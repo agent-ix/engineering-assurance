@@ -80,6 +80,9 @@ Out of scope: the git-signature `approval-verify` command of
 
 - The statement verifier SHALL return `verified` only for a statement with a valid signature.
 - The statement verifier SHALL bind a DSSE bundle to the bytes it is given only when they are its payload, through a subject digest of that statement.
+- Under either transparency requirement the statement verifier SHALL require a certificate chain to the trusted root that is valid at a signed time, and a valid signature over the given bytes.
+- Where a signer policy requires `public_log`, the statement verifier SHALL return `signature_invalid` for a bundle without a verified transparency-log entry or without a verified signed certificate timestamp.
+- Where a signer policy requires `timestamp_only`, the statement verifier SHALL require neither a transparency-log entry nor a signed certificate timestamp, which the GitHub Sigstore instance does not issue.
 - The statement verifier SHALL return `verified` only for a signing identity that matches a listed entry on every member.
 - The statement verifier SHALL return `untrusted_signer` for a valid signature by an identity the policy does not list.
 - The statement verifier SHALL return `untrusted_signer` for a listed workflow signed at a ref other than the listed ref.
@@ -161,6 +164,8 @@ Out of scope: the git-signature `approval-verify` command of
 | FR-064-AC-23 | After the Git private-store round trip, the exact RFC 8785 approval-statement bytes, signature-bundle string, and verified final publish outcome are returned unchanged; the verifier accepts a published fixture statement and rejects a one-byte change. | Test |
 | FR-064-AC-24 | Changing a well-formed stored outcome field or its bundle after signing makes the private-store read `unverifiable` with reason `input_unreadable`, even when the changed outcome remains structurally valid. | Test |
 | FR-064-AC-25 | Publishing a correctly payload-bound receipt signature whose authenticated workflow identity differs from the protected `ReceiptWriter` policy is refused before the public record or log is written. | Test |
+| FR-064-AC-32 | Under `timestamp_only` a bundle without a log entry and with a certificate that has no signed certificate timestamp passes the signature checks; an altered signature or payload, a missing or altered signed time, a root that did not issue the certificate, an unlisted signer or issuer and another subject are refused. | Test |
+| FR-064-AC-33 | Under `public_log` a bundle without a log entry, or whose signed certificate timestamp the trusted root cannot verify, yields `signature_invalid`; a logged bundle with a verified timestamp verifies, and refuses the same alterations, signers and subjects. | Test |
 
 ## Dependencies
 
