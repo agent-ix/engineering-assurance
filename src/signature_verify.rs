@@ -14,7 +14,7 @@
 //! text. The binary's git adapter runs the programs and builds the
 //! observation.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -667,8 +667,9 @@ pub enum TagObservation {
     },
 }
 
-/// Most `ssh-keygen` runs the entry reads of one verdict may take.
-pub const MAX_ENTRY_READ_RUNS: usize = 512;
+/// Most `ssh-keygen` runs one reading of the trusted entries may take: one per
+/// distinct candidate key.
+pub const MAX_ENTRY_READ_RUNS: usize = 4096;
 
 /// Whether the selected `ssh-keygen` reads the trusted allowed-signers
 /// entries, which is asked only after a failed signature check. Each variant is
@@ -685,51 +686,57 @@ pub enum TrustedKeys {
     LimitReached,
     /// A read exceeded its capture bound.
     OutputBoundPassed,
-    /// A read ended in no observable exit status.
-    RunUnobserved,
+    /// A read could not be prepared, or ended in no observable exit status.
+    ReadUnobserved,
 }
 
 /// Asks, through `run`, whether every entry of the allowed-signers bytes is
 /// read.
 ///
-/// `run` is given one suffix of an entry line, to be read as a public key file.
-/// The line is not parsed: an entry is read when any suffix that starts at a
-/// field boundary is, which skips its principals and options. Blank and comment
-/// lines are not entries, a repeated line is read once, and the first unread
-/// entry ends the reading. Nothing but the allowed-signers bytes reaches `run`.
+/// `run` is given the contents of a public key file: a key type and a key, taken
+/// from an entry as a field that begins with `AAAA` (as every base64 OpenSSH
+/// public key does) and the field before it. Principals, options and comments
+/// are left out, and nothing but the allowed-signers bytes reaches `run`. An
+/// entry is read when one of its candidates is; an entry with none is not.
+/// Blank and comment lines are not entries, each distinct candidate is run once
+/// however many entries hold it, and the first unread entry ends the reading.
 #[must_use]
 #[implements("FR-036-AC-18", "FR-036-AC-20", "FR-036-AC-21")]
 pub fn read_trusted_keys(allowed_signers: &str, mut run: impl FnMut(&str) -> Run) -> TrustedKeys {
-    const SEPARATORS: [char; 2] = [' ', '\t'];
-    let mut seen = BTreeSet::new();
-    let mut runs = 0;
+    let mut answers = BTreeMap::new();
     for line in allowed_signers.split('\n') {
-        let entry = line.trim_start_matches(SEPARATORS);
-        if entry.trim().is_empty() || entry.starts_with('#') || !seen.insert(entry) {
+        let entry = line.trim();
+        if entry.is_empty() || entry.starts_with('#') {
             continue;
         }
-        let later_fields = entry
-            .match_indices(SEPARATORS)
-            .map(|(at, separator)| &entry[at + separator.len()..])
-            .filter(|suffix| !suffix.is_empty() && !suffix.starts_with(SEPARATORS));
+        let fields = entry.split_ascii_whitespace();
+        let candidates = fields
+            .clone()
+            .zip(fields.skip(1))
+            .filter(|(_, key)| key.starts_with("AAAA"));
         let mut read = false;
-        for suffix in std::iter::once(entry).chain(later_fields) {
-            if runs == MAX_ENTRY_READ_RUNS {
-                return TrustedKeys::LimitReached;
-            }
-            runs += 1;
-            match run(suffix) {
-                Run::Exit(0) => {
-                    read = true;
-                    break;
+        for candidate in candidates {
+            read = if let Some(&answer) = answers.get(&candidate) {
+                answer
+            } else {
+                if answers.len() == MAX_ENTRY_READ_RUNS {
+                    return TrustedKeys::LimitReached;
                 }
-                Run::Exit(_) => {}
-                Run::NotStarted => return TrustedKeys::KeygenNotStarted,
-                Run::TimedOut => return TrustedKeys::LimitReached,
-                Run::CutShort => return TrustedKeys::OutputBoundPassed,
-                Run::Signaled | Run::Unobserved | Run::SnapshotChanged => {
-                    return TrustedKeys::RunUnobserved;
-                }
+                let (key_type, key) = candidate;
+                let answer = match run(&format!("{key_type} {key}\n")) {
+                    Run::Exit(status) => status == 0,
+                    Run::NotStarted => return TrustedKeys::KeygenNotStarted,
+                    Run::TimedOut => return TrustedKeys::LimitReached,
+                    Run::CutShort => return TrustedKeys::OutputBoundPassed,
+                    Run::Signaled | Run::Unobserved | Run::SnapshotChanged => {
+                        return TrustedKeys::ReadUnobserved;
+                    }
+                };
+                answers.insert(candidate, answer);
+                answer
+            };
+            if read {
+                break;
             }
         }
         if !read {
@@ -750,7 +757,7 @@ fn failed_check(bad: Verdict, trusted_keys: TrustedKeys) -> Verdict {
         TrustedKeys::KeygenNotStarted => Reason::SshKeygenNotStarted,
         TrustedKeys::LimitReached => Reason::Timeout,
         TrustedKeys::OutputBoundPassed => Reason::OutputExceeded,
-        TrustedKeys::RunUnobserved => Reason::UnrecognizedOutput,
+        TrustedKeys::ReadUnobserved => Reason::UnrecognizedOutput,
     };
     Verdict::unverifiable(bad.kind, reason)
 }

@@ -145,7 +145,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
         // never asked for.
         let verdict = classify_tag(
             &engineering_assurance::signature_verify::TagObservation::Lightweight,
-            || TrustedKeys::RunUnobserved,
+            || TrustedKeys::ReadUnobserved,
         );
         return encode_result(
             &request,

@@ -18,6 +18,7 @@
 //! to the repository.
 
 use std::{
+    cell::OnceCell,
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fs::File,
@@ -512,6 +513,7 @@ pub(crate) fn capture_allowed_signers(
         .map(|bytes| capture_enrollment(bytes, &sha256))
         .transpose()?;
     Ok(AllowedSignersSnapshot {
+        trusted_keys: OnceCell::new(),
         enrollment,
         sha256,
         commit,
@@ -647,9 +649,20 @@ pub(crate) struct AllowedSignersSnapshot {
     pub(crate) path: PathBuf,
     sha256: String,
     commit: Option<String>,
+    /// Whether `ssh-keygen` reads the entries, once a failed check has asked.
+    trusted_keys: OnceCell<TrustedKeys>,
 }
 
 impl AllowedSignersSnapshot {
+    /// Whether every entry of these bytes is read, asked through `run` once:
+    /// every failed check of a command shares one reading and its limits.
+    #[implements("FR-036-AC-25")]
+    fn trusted_keys(&self, run: impl FnMut(&Path, Duration) -> Run) -> TrustedKeys {
+        *self
+            .trusted_keys
+            .get_or_init(|| read_snapshot_keys(&self.path, run))
+    }
+
     /// Digest of the optional captured enrollment bytes.
     pub(crate) fn enrollment_sha256(&self) -> Option<&str> {
         self.enrollment.as_ref().map(|(_, digest)| digest.as_str())
@@ -1527,20 +1540,11 @@ impl Git<'_> {
         })
     }
 
-    /// Asks the selected `ssh-keygen` to read the entries of the run's
-    /// allowed-signers file. The reads share one wall-clock limit and are given
-    /// nothing from the signature or the signed object.
-    #[implements("FR-036-AC-20", "FR-036-AC-22")]
+    /// Whether the selected `ssh-keygen` reads the entries of the run's trusted
+    /// bytes. A run with no captured bytes has nothing to read them from.
     fn trusted_keys(&self) -> TrustedKeys {
-        let (Ok(allowed_signers), Ok(directory)) = (
-            std::fs::read_to_string(&self.allowed_signers),
-            tempfile::tempdir(),
-        ) else {
-            return TrustedKeys::RunUnobserved;
-        };
-        let deadline = Instant::now() + PROCESS_TIMEOUT;
-        read_trusted_keys(&allowed_signers, |entry| {
-            read_entry(directory.path(), entry, deadline)
+        self.trust.map_or(TrustedKeys::ReadUnobserved, |trust| {
+            trust.trusted_keys(list_key)
         })
     }
 
@@ -1781,25 +1785,44 @@ fn ssh_check(signature: &[u8], payload: &[u8]) -> Result<SshCheck, Reason> {
     }
 }
 
-/// One `ssh-keygen -l` run over `entry` as a public key file in `directory`,
-/// within what is left of `deadline`.
-#[implements("FR-036-AC-18", "FR-036-AC-21")]
-fn read_entry(directory: &Path, entry: &str, deadline: Instant) -> Run {
-    let timeout = deadline.saturating_duration_since(Instant::now());
-    if timeout.is_zero() {
-        return Run::TimedOut;
-    }
-    let path = directory.join("entry");
-    if std::fs::write(&path, format!("{entry}\n")).is_err() {
-        return Run::Unobserved;
-    }
+/// Reads the entries of the allowed-signers file, giving `run` one key file at a
+/// time in a private directory that holds nothing else, with what is left of one
+/// wall-clock limit. Nothing from a signature or a signed object is in reach.
+#[implements("FR-036-AC-18", "FR-036-AC-20")]
+fn read_snapshot_keys(
+    allowed_signers: &Path,
+    mut run: impl FnMut(&Path, Duration) -> Run,
+) -> TrustedKeys {
+    let (Ok(allowed_signers), Ok(directory)) = (
+        std::fs::read_to_string(allowed_signers),
+        tempfile::tempdir(),
+    ) else {
+        return TrustedKeys::ReadUnobserved;
+    };
+    let path = directory.path().join("key");
+    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    read_trusted_keys(&allowed_signers, |key| {
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        if timeout.is_zero() {
+            Run::TimedOut
+        } else if std::fs::write(&path, key).is_err() {
+            Run::Unobserved
+        } else {
+            run(&path, timeout)
+        }
+    })
+}
+
+/// `ssh-keygen -l` on the public key file at `path`, in its directory.
+#[implements("FR-036-AC-22")]
+fn list_key(path: &Path, timeout: Duration) -> Run {
     let arguments = [OsStr::new("-l"), OsStr::new("-f"), path.as_os_str()];
     observed(
         &resolve_program("ssh-keygen").and_then(|(executable, search)| {
             process_host::run_configured(
                 executable.as_os_str(),
                 &arguments,
-                Some(directory),
+                path.parent(),
                 &[(OsStr::new("PATH"), search.as_os_str())],
                 &[],
                 ProcessLimits {
@@ -1913,6 +1936,60 @@ mod enrollment_tests {
     };
     use ix_trace_rs::trace;
     use std::os::unix::fs::PermissionsExt;
+
+    /// The file names and the key file of one entry read.
+    fn read_input(path: &Path) -> (Vec<OsString>, String) {
+        let directory = path.parent().expect("directory");
+        let names = std::fs::read_dir(directory)
+            .expect("read directory")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        (names, std::fs::read_to_string(path).expect("key file"))
+    }
+
+    #[test]
+    #[trace("FR-036-AC-20", "FR-036-AC-25")]
+    fn entry_reads_get_only_trusted_keys_and_run_once_for_a_snapshot() {
+        let directory = tempfile::tempdir().expect("directory");
+        let signers = directory.path().join("allowed");
+        std::fs::write(
+            &signers,
+            "\"A Signer\" namespaces=\"git\" ssh-ed25519 AAAAfictional1 a comment\n\
+             bob@example.invalid ssh-ed25519 AAAAfictional1\n\
+             carol@example.invalid cert-authority ssh-rsa AAAAfictional2\n",
+        )
+        .expect("signers");
+        let snapshot =
+            capture_allowed_signers(directory.path(), &AllowedSignersSource::File(signers))
+                .expect("snapshot");
+        let mut inputs = Vec::new();
+        let answer = snapshot.trusted_keys(|path, _| {
+            inputs.push(read_input(path));
+            Run::Exit(0)
+        });
+        assert_eq!(answer, TrustedKeys::EveryEntryRead);
+        let only_key = |text: &str| (vec![OsString::from("key")], text.to_owned());
+        assert_eq!(
+            inputs,
+            [
+                only_key("ssh-ed25519 AAAAfictional1\n"),
+                only_key("ssh-rsa AAAAfictional2\n"),
+            ]
+        );
+        // A later failed check of the same command starts no read.
+        let again = snapshot.trusted_keys(|_, _| panic!("the entries were read twice"));
+        assert_eq!(again, answer);
+    }
+
+    #[test]
+    #[trace("FR-036-AC-18")]
+    fn a_reading_that_cannot_be_prepared_is_unobserved() {
+        let directory = tempfile::tempdir().expect("directory");
+        let answer = read_snapshot_keys(&directory.path().join("absent"), |_, _| {
+            panic!("nothing can be read")
+        });
+        assert_eq!(answer, TrustedKeys::ReadUnobserved);
+    }
 
     #[test]
     #[trace("FR-095-AC-4", "FR-095-AC-2")]

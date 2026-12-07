@@ -2301,19 +2301,11 @@ fn every_entry_shape_is_read_and_an_entry_without_a_readable_key_is_not() {
     }
 }
 
-/// Written to the handle, not `eprintln!`, so libtest shows it on a pass.
-fn unavailable(what: &str) {
-    writeln!(
-        std::io::stderr(),
-        "UNAVAILABLE: {what}. Nothing was verified."
-    )
-    .expect("stderr");
-}
-
 /// Signs with a composite post-quantum key. The `ssh-keygen` `PATH` selects must
 /// implement the type; another on `PATH` that does not read the key stands for
 /// the incapable tool.
 #[test]
+#[ignore = "needs an ssh-keygen with mldsa44-ed25519 first on PATH and one without it later; run with --include-ignored"]
 #[trace("FR-036-AC-3", "FR-036-AC-22")]
 fn a_tool_without_the_key_type_reports_unverifiable_and_a_capable_one_decides() {
     const KEY_TYPE: &str = "mldsa44-ed25519";
@@ -2325,17 +2317,10 @@ fn a_tool_without_the_key_type_reports_unverifiable_and_a_capable_one_decides() 
         .stdin(Stdio::null())
         .output()
         .expect("ssh-keygen must start");
-    if !generated.status.success() {
-        let refusal = format!("unknown key type {KEY_TYPE}");
-        assert!(
-            String::from_utf8_lossy(&generated.stderr)
-                .lines()
-                .any(|line| line == refusal),
-            "{generated:?}"
-        );
-        unavailable("put an ssh-keygen with mldsa44-ed25519 first on PATH");
-        return;
-    }
+    assert!(
+        generated.status.success(),
+        "the ssh-keygen first on PATH must implement {KEY_TYPE}: {generated:?}"
+    );
     let public = fs::read_to_string(fixture.public("q")).expect("public key");
     fs::write(
         fixture.allowed(),
@@ -2368,11 +2353,8 @@ fn a_tool_without_the_key_type_reports_unverifiable_and_a_capable_one_decides() 
                 .expect("ssh-keygen must start")
                 .status
                 .success()
-        });
-    let Some(incapable) = incapable else {
-        unavailable("no ssh-keygen on PATH lacks mldsa44-ed25519");
-        return;
-    };
+        })
+        .expect("an ssh-keygen on PATH without mldsa44-ed25519");
     let path = path_with(&fixture, "incapable-bin", &["git"]);
     symlink(incapable, path.join("ssh-keygen")).expect("symlink");
     for (revision, kind) in good.iter().chain(&altered) {

@@ -840,35 +840,39 @@ fn entry_reads_that_cannot_complete_never_make_a_check_bad() {
         ),
         (
             Run::Signaled,
-            TrustedKeys::RunUnobserved,
+            TrustedKeys::ReadUnobserved,
             Reason::UnrecognizedOutput,
         ),
         (
             Run::Unobserved,
-            TrustedKeys::RunUnobserved,
+            TrustedKeys::ReadUnobserved,
             Reason::UnrecognizedOutput,
         ),
     ] {
-        assert_eq!(read_trusted_keys("alice key\n", |_| run), guard, "{run:?}");
+        assert_eq!(
+            read_trusted_keys("alice type AAAAkey\n", |_| run),
+            guard,
+            "{run:?}"
+        );
         for verdict in failed_checks(guard) {
             assert_eq!(verdict.status, Status::Unverifiable, "{run:?}");
             assert_eq!(verdict.reason, Some(reason), "{run:?}");
         }
     }
 
-    let entries = |count: usize| {
+    let keys = |count: usize| {
         (0..count)
-            .map(|n| n.to_string())
+            .map(|n| format!("alice type AAAA{n}"))
             .collect::<Vec<_>>()
             .join("\n")
     };
     let read_all = |allowed: &str| read_trusted_keys(allowed, |_| Run::Exit(0));
     assert_eq!(
-        read_all(&entries(MAX_ENTRY_READ_RUNS)),
+        read_all(&keys(MAX_ENTRY_READ_RUNS)),
         TrustedKeys::EveryEntryRead
     );
     assert_eq!(
-        read_all(&entries(MAX_ENTRY_READ_RUNS + 1)),
+        read_all(&keys(MAX_ENTRY_READ_RUNS + 1)),
         TrustedKeys::LimitReached
     );
 }
@@ -918,57 +922,52 @@ fn only_a_failed_check_asks_for_the_entry_reads() {
     }
 }
 
-/// What `read_trusted_keys` asks to have read when only a suffix starting with
-/// `key-` is readable, and the answer.
+/// What `read_trusted_keys` asks to have read when only a key beginning
+/// `AAAAread` is readable, and the answer.
 fn recorded_reads(allowed_signers: &str) -> (Vec<String>, TrustedKeys) {
     let mut reads = Vec::new();
-    let answer = read_trusted_keys(allowed_signers, |suffix| {
-        reads.push(suffix.to_owned());
-        Run::Exit(if suffix.starts_with("key-") { 0 } else { 255 })
+    let answer = read_trusted_keys(allowed_signers, |key| {
+        reads.push(key.to_owned());
+        Run::Exit(if key.contains(" AAAAread") { 0 } else { 255 })
     });
     (reads, answer)
 }
 
 #[test]
-#[trace("FR-036-AC-20")]
-fn the_entry_reads_depend_on_the_allowed_signers_bytes_alone() {
-    let allowed = "alice key-a\nghost unknown\n";
-    let mut seen = Vec::new();
-    for fingerprint in ["SHA256:one", "SHA256:another"] {
-        let verdict = classify_commit(&commit('B', false, Some(fingerprint)), || {
-            let (reads, answer) = recorded_reads(allowed);
-            seen.push(reads);
-            answer
-        });
-        assert_eq!(verdict.reason, Some(Reason::UnsupportedKeyType));
-    }
-    assert_eq!(seen.len(), 2);
-    assert_eq!(seen[0], seen[1]);
-}
-
-#[test]
 #[trace("FR-036-AC-21")]
-fn each_entry_is_read_by_its_field_suffixes_until_one_is_unread() {
+fn each_distinct_candidate_key_is_read_until_an_entry_is_unread() {
     let (reads, answer) = recorded_reads(
-        "# comment\n\n \t\r\n  # indented comment\n\"A B\"  opt\tkey-a note\n\
-         \"A B\"  opt\tkey-a note\nalice key-b\n",
+        "# comment\n\n \t\r\n  # indented comment\n\"A B\"  opt\ttype AAAAread1 a note\r\n\
+         bob type AAAAread1\n\"x AAAAprincipal\" type AAAAread2\n",
     );
     assert_eq!(answer, TrustedKeys::EveryEntryRead);
     assert_eq!(
         reads,
         [
-            "\"A B\"  opt\tkey-a note",
-            "B\"  opt\tkey-a note",
-            "opt\tkey-a note",
-            "key-a note",
-            "alice key-b",
-            "key-b",
+            "type AAAAread1\n",
+            "\"x AAAAprincipal\"\n",
+            "type AAAAread2\n",
         ]
     );
 
-    let (reads, answer) = recorded_reads("ghost unknown\nalice key-a\n");
+    let (reads, answer) = recorded_reads("ghost type AAAAother\nalice type AAAAread1\n");
     assert_eq!(answer, TrustedKeys::EntryUnread);
-    assert_eq!(reads, ["ghost unknown", "unknown"]);
+    assert_eq!(reads, ["type AAAAother\n"]);
+
+    for no_key in ["alice", "alice type not-a-key", "AAAAalone"] {
+        let (reads, answer) = recorded_reads(no_key);
+        assert_eq!(answer, TrustedKeys::EntryUnread, "{no_key}");
+        assert!(reads.is_empty(), "{no_key}");
+    }
+
+    // The limit counts distinct keys, not entries.
+    let many = (0..=MAX_ENTRY_READ_RUNS)
+        .map(|n| format!("signer-{n} type AAAAread1"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (reads, answer) = recorded_reads(&many);
+    assert_eq!(answer, TrustedKeys::EveryEntryRead);
+    assert_eq!(reads.len(), 1);
 
     for no_entry in ["", "\n", "# only a comment\n"] {
         let (reads, answer) = recorded_reads(no_entry);
