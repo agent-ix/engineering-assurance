@@ -46,6 +46,11 @@ A valid package signature SHALL NOT imply human approval.
 ## Behavior
 
 - The command SHALL reject requests with unknown fields, mismatched operation discriminators, oversized inputs, or missing required declarations.
+- The `assurance_package` library module SHALL declare the prepare request as `engineering-assurance.assurance-package-prepare-request/v1`, version 1, and the verify request as `engineering-assurance.assurance-package-verify-request/v1`, version 1.
+- Engineering Assurance SHALL publish one JSON schema for each of those two requests in `engineering_assurance/schemas`.
+- The command SHALL deserialize prepare requests, verify requests, and the release verify policy as those library types.
+- The command SHALL refuse a prepare or verify request whose protocol or version is not the declared one, or whose version is absent.
+- The seal request SHALL keep the `engineering-assurance.assurance-package-request/v1` protocol. It is written by the sealing caller, not by a release producer, and is not a published contract.
 - Preparation SHALL verify the evidence-set digest, required signed statement population, producer identities, and explicit member inventory before rendering.
 - Preparation SHALL invoke only the explicitly selected installed renderer whose executable digest matches the request, with fixed arguments, bounded execution, and release credentials removed.
 - Preparation SHALL verify that report outputs bind the declared input evidence.
@@ -81,6 +86,10 @@ A valid package signature SHALL NOT imply human approval.
 | FR-099-AC-6 | Valid signatures do not alter producer-reported negative outcomes or imply human approval; offline receipts distinguish historical and not-repeated live checks and apply exit classes 0/1/2. | Test |
 | FR-099-AC-7 | Package inspection rejects traversal, symlinks, special files, omitted or unlisted members, duplicate declared paths, byte mismatches, and declared size or total bounds violations. | Test |
 | FR-099-AC-8 | The operational adapter has no Quoin crate dependency and invokes report rendering only through the installed executable boundary. | Inspection |
+| FR-099-AC-9 | The `assurance_package` library module exports typed prepare and verify requests with the declared protocol names and version 1, each has a published JSON schema that accepts what the type serializes, and the command reads those same types for both operations and for the release verify policy. | Test |
+| FR-099-AC-10 | A prepare or verify request with another protocol, another version, no version, or an unknown field at any level is refused by the library decoder, by the published schema, and by the command with a stable error. The shared `assurance-package-request/v1` protocol is not accepted for prepare or verify. | Test |
+| FR-099-AC-11 | A request built only through the public library types is accepted by the command: the command gets past request decoding to its package or trust checks, and release preflight accepts such a verify request as its policy file. | Test |
+| FR-099-AC-12 | Usage documentation gives the preparation payload, the release handoff directory layout, and the content of the file named by `assurance_package_policy_path`. | Inspection |
 
 ## Dependencies
 
