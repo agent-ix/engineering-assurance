@@ -395,9 +395,12 @@ in `expected_subjects` or matches more than one, two expected subjects share its
 - The signing certificate names the run attempt. A re-run must re-run the signing
   job: after "Re-run failed jobs", a signature from the earlier attempt is
   refused.
-- If the calling repository is public, `actions/attest` signs with the public
-  Sigstore instance. Set `transparency` to `public_log` on those statements. The
-  command does not know a repository's visibility, so it does not enforce this.
+- If the repository whose run signs is public, set `transparency` to `public_log`
+  on its statements; `actions/attest` then signs with the public Sigstore instance.
+  A `timestamp_only` statement whose certificate says the repository was public
+  when it signed is refused as untrusted. A certificate that says nothing about
+  visibility is not constrained. The package and release-context signatures are
+  not producer statements, so this does not apply to them.
 
 ### Trusted root
 
@@ -416,9 +419,9 @@ gh attestation trusted-root | jq -s -c '{
 ```
 
 A merged root widens trust. A signer with `timestamp_only` is then accepted from
-a certificate of either instance. The repository, workflow, reference and issuer
-are still required. `public_log` requires a public log entry, which only the
-public instance makes.
+a certificate of either instance, except a producer statement from a public
+repository. The repository, workflow, reference and issuer are still required.
+`public_log` requires a public log entry, which only the public instance makes.
 
 ### Moving from a version 1 policy
 

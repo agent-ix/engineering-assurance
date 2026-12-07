@@ -1545,7 +1545,7 @@ fn classify_producer_statements(
         (
             CheckState::Failed,
             VerificationCheckCode::TrustUntrusted,
-            "One or more original statements have a valid signature from a workflow outside the caller-selected trust policy."
+            "One or more original statements have a valid signature that the caller-selected trust policy does not accept: another workflow signed it, or a public repository signed without the public log."
                 .to_owned(),
         )
     } else if flags.unavailable {
@@ -1741,7 +1741,7 @@ fn verify_producer_statements(
     })
 }
 
-#[implements("FR-099-AC-2", "FR-099-AC-5")]
+#[implements("FR-099-AC-2", "FR-099-AC-5", "FR-099-AC-24")]
 fn verify_one_producer_statement(
     root: &Path,
     members: &[PackageMember],
@@ -1788,11 +1788,17 @@ fn verify_one_producer_statement(
     match verification {
         Ok(_) => {
             flags.wrong_subject = !statement_covers(&payload, statement);
-            if statement.expected_source_revision.is_some()
-                || statement.expected_run_invocation_uri.is_some()
-            {
+            let pinned = statement.expected_source_revision.is_some()
+                || statement.expected_run_invocation_uri.is_some();
+            // A public repository can log its signature publicly, so its
+            // producer statements may not skip the log.
+            let unlogged = statement.signer.transparency == Transparency::TimestampOnly;
+            if pinned || unlogged {
                 match verifier.verify_with_run_claims(&payload, bundle, &policy) {
                     Ok(Some(claims)) => {
+                        flags.untrusted = unlogged
+                            && claims.source_repository_visibility_at_signing.as_deref()
+                                == Some("public");
                         if statement.expected_source_revision.is_some_and(|expected| {
                             claims.source_repository_digest.as_deref() != Some(expected)
                         }) || statement
@@ -1804,7 +1810,7 @@ fn verify_one_producer_statement(
                             flags.wrong_subject = true;
                         }
                     }
-                    Ok(None) => flags.unavailable = true,
+                    Ok(None) => flags.unavailable = pinned,
                     Err(VerificationFailure::UntrustedSigner) => flags.untrusted = true,
                     Err(_) => flags.invalid = true,
                 }
@@ -3101,6 +3107,9 @@ mod tests {
         claims.run_invocation_uri = Some(format!("{repository}/actions/runs/41/attempts/2"));
         claims.source_repository_identifier = Some("1001".to_owned());
         claims.source_repository_owner_identifier = Some("2002".to_owned());
+        // A public repository: the manifest and context signatures are
+        // `timestamp_only` and stay accepted.
+        claims.source_repository_visibility_at_signing = Some("public".to_owned());
         claims
     }
 
@@ -3439,7 +3448,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-099-AC-15")]
+    #[trace("FR-099-AC-15", "FR-099-AC-24")]
     fn release_check_enforces_expectations_and_pins_and_returns_certificate_claims() {
         let workspace = tempfile::tempdir().expect("temporary release workspace");
         let output = sealed_release(workspace.path(), "v1.0.0", "commit-one");
@@ -4612,5 +4621,75 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// Accepts every signature and reports one source repository visibility.
+    struct VisibilityVerifier(Option<&'static str>);
+
+    impl BundleVerifier for VisibilityVerifier {
+        fn verify(
+            &self,
+            _payload: &[u8],
+            _bundle_json: &str,
+            _policy: &WorkflowIdentityPolicy,
+        ) -> Result<(), VerificationFailure> {
+            Ok(())
+        }
+
+        fn verify_with_run_claims(
+            &self,
+            _payload: &[u8],
+            _bundle_json: &str,
+            _policy: &WorkflowIdentityPolicy,
+        ) -> Result<Option<AuthenticatedRunClaims>, VerificationFailure> {
+            Ok(Some(AuthenticatedRunClaims {
+                source_repository_visibility_at_signing: self.0.map(str::to_owned),
+                ..AuthenticatedRunClaims::default()
+            }))
+        }
+    }
+
+    #[test]
+    #[trace("FR-099-AC-24")]
+    fn a_public_repository_producer_statement_needs_the_public_log() {
+        let digest = "c".repeat(64);
+        let statement = |transparency| {
+            let mut statement = bound_statement(&["linux"]);
+            statement.signer.transparency = transparency;
+            statement
+        };
+        let subjects = [ExpectedSoftwareSubject {
+            digest: digest.clone(),
+            ..software_subject("linux", "widget-linux.tar.gz")
+        }];
+        let state = |transparency, verifier: &dyn BundleVerifier| {
+            let statements = [statement(transparency)];
+            let resolved = resolve_statement_subjects(&statements, &subjects).expect("resolved");
+            check_statement(&resolved, PROVENANCE, &[&digest], verifier)
+        };
+
+        assert_eq!(
+            state(
+                Transparency::TimestampOnly,
+                &VisibilityVerifier(Some("public"))
+            ),
+            CheckState::Failed
+        );
+        assert_eq!(
+            state(Transparency::PublicLog, &VisibilityVerifier(Some("public"))),
+            CheckState::Satisfied
+        );
+        for claim in [Some("private"), Some("internal"), None] {
+            assert_eq!(
+                state(Transparency::TimestampOnly, &VisibilityVerifier(claim)),
+                CheckState::Satisfied,
+                "{claim:?}"
+            );
+        }
+        // A verifier that exposes no claims has none to constrain.
+        assert_eq!(
+            state(Transparency::TimestampOnly, &AcceptingVerifier),
+            CheckState::Satisfied
+        );
     }
 }
