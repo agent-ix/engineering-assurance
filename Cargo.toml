@@ -267,6 +267,11 @@ path = "tests/release.rs"
 required-features = ["release"]
 
 [[test]]
+name = "release_assurance_contracts"
+path = "tests/release_assurance_contracts.rs"
+required-features = ["release-assurance-contracts"]
+
+[[test]]
 name = "release_history"
 path = "tests/release_history.rs"
 required-features = ["release-history"]
@@ -421,6 +426,16 @@ integrator-package = [
   "dep:serde",
   "dep:serde_json",
   "dep:serde_json_canonicalizer",
+  "dep:thiserror",
+]
+# FR-096: closed, versioned release assurance contract types. This pure
+# contract feature owns data shapes and local consistency checks only; signing,
+# filesystem access, report generation, and verification adapters stay outside.
+release-assurance-contracts = [
+  "dep:ix-trace-rs",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:time",
   "dep:thiserror",
 ]
 producer-execution = [
@@ -662,6 +677,7 @@ full = [
   "record-sink",
   "change-record",
   "release",
+  "release-assurance-contracts",
   "release-history",
   "receipt",
   "receipt-record",
