@@ -1253,6 +1253,55 @@ struct ProducerVerificationFlags {
     unavailable: bool,
 }
 
+#[implements("FR-096-AC-8", "FR-099-AC-5")]
+fn classify_producer_statements(
+    flags: &ProducerVerificationFlags,
+    population_complete: bool,
+    statement_count: usize,
+) -> (CheckState, VerificationCheckCode, String) {
+    if flags.invalid || flags.wrong_subject {
+        (
+            CheckState::Invalid,
+            if flags.wrong_subject {
+                VerificationCheckCode::SubjectMismatch
+            } else {
+                VerificationCheckCode::PackageIntegrityFailure
+            },
+            "One or more original producer statements failed signature or subject verification."
+                .to_owned(),
+        )
+    } else if flags.untrusted {
+        (
+            CheckState::Failed,
+            VerificationCheckCode::TrustUntrusted,
+            "One or more original statements have a valid signature from a workflow outside the caller-selected trust policy."
+                .to_owned(),
+        )
+    } else if flags.unavailable {
+        (
+            CheckState::Unavailable,
+            VerificationCheckCode::VerificationUnavailable,
+            "The selected verifier did not expose authenticated run or source-revision claims required by the request."
+                .to_owned(),
+        )
+    } else if !population_complete {
+        (
+            CheckState::Incomplete,
+            VerificationCheckCode::EvidenceIncomplete,
+            "The selected signed statements do not cover the caller-declared required statement population."
+                .to_owned(),
+        )
+    } else {
+        (
+            CheckState::Satisfied,
+            VerificationCheckCode::TrustEstablished,
+            format!(
+                "All {statement_count} selected original producer statements verify against their independently supplied signer policies.",
+            ),
+        )
+    }
+}
+
 #[implements("FR-099-AC-2", "FR-099-AC-5")]
 fn verify_producer_statements(
     root: &Path,
@@ -1298,48 +1347,8 @@ fn verify_producer_statements(
     }
     let required_set: BTreeSet<_> = required_ids.iter().map(String::as_str).collect();
     let population_complete = required_set.len() == required_ids.len() && required_set == ids;
-    let (state, code, message) = if flags.invalid || flags.wrong_subject {
-        (
-            CheckState::Invalid,
-            if flags.wrong_subject {
-                VerificationCheckCode::SubjectMismatch
-            } else {
-                VerificationCheckCode::PackageIntegrityFailure
-            },
-            "One or more original producer statements failed signature or subject verification."
-                .to_owned(),
-        )
-    } else if flags.untrusted {
-        (
-            CheckState::Failed,
-            VerificationCheckCode::TrustUntrusted,
-            "One or more original statements have a valid signature from a workflow outside the caller-selected trust policy."
-                .to_owned(),
-        )
-    } else if flags.unavailable {
-        (
-            CheckState::Unavailable,
-            VerificationCheckCode::VerificationUnavailable,
-            "The selected verifier did not expose authenticated run or source-revision claims required by the request."
-                .to_owned(),
-        )
-    } else if !population_complete {
-        (
-            CheckState::Incomplete,
-            VerificationCheckCode::EvidenceIncomplete,
-            "The selected signed statements do not cover the caller-declared required statement population."
-                .to_owned(),
-        )
-    } else {
-        (
-            CheckState::Satisfied,
-            VerificationCheckCode::TrustUntrusted,
-            format!(
-                "All {} selected original producer statements verify against their independently supplied signer policies.",
-                statements.len()
-            ),
-        )
-    };
+    let (state, code, message) =
+        classify_producer_statements(&flags, population_complete, statements.len());
     Ok(ProducerAttestationCheck {
         state,
         code,
@@ -1682,6 +1691,46 @@ struct PackageTrustChecks {
     package_signature: VerificationCheck,
 }
 
+#[implements("FR-096-AC-8", "FR-099-AC-5")]
+fn package_signature_check(
+    result: Result<(), VerificationFailure>,
+    signature_path: &str,
+) -> VerificationCheck {
+    let paths = || vec![signature_path.to_owned()];
+    match result {
+        Ok(()) => check(
+            "package_signature",
+            VerificationCheckCode::TrustEstablished,
+            CheckState::Satisfied,
+            "The detached Sigstore statement authenticates the canonical package manifest digest and selected workflow identity."
+                .to_owned(),
+            paths(),
+        ),
+        Err(VerificationFailure::UntrustedSigner) => check(
+            "package_signature",
+            VerificationCheckCode::TrustUntrusted,
+            CheckState::Failed,
+            "The signature is valid, but its signer does not satisfy the caller-selected trust policy."
+                .to_owned(),
+            paths(),
+        ),
+        Err(VerificationFailure::WrongSubject) => check(
+            "package_signature",
+            VerificationCheckCode::SubjectMismatch,
+            CheckState::Invalid,
+            "The signed package statement names a different manifest digest.".to_owned(),
+            paths(),
+        ),
+        Err(error) => check(
+            "package_signature",
+            VerificationCheckCode::PackageIntegrityFailure,
+            CheckState::Invalid,
+            format!("Detached package attestation verification failed: {}", error.as_str()),
+            paths(),
+        ),
+    }
+}
+
 #[implements("FR-099-AC-5")]
 fn verify_package_trust(
     root: &Path,
@@ -1727,38 +1776,10 @@ fn verify_package_trust(
             value: &manifest_sha256,
         },
     );
-    let package_signature = match signature_result {
-        Ok(_) => check(
-            "package_signature",
-            VerificationCheckCode::TrustUntrusted,
-            CheckState::Satisfied,
-            "The detached Sigstore statement authenticates the canonical package manifest digest and selected workflow identity."
-                .to_owned(),
-            vec![manifest.detached_signature_path.clone()],
-        ),
-        Err(VerificationFailure::UntrustedSigner) => check(
-            "package_signature",
-            VerificationCheckCode::TrustUntrusted,
-            CheckState::Failed,
-            "The signature is valid, but its signer does not satisfy the caller-selected trust policy."
-                .to_owned(),
-            vec![manifest.detached_signature_path.clone()],
-        ),
-        Err(VerificationFailure::WrongSubject) => check(
-            "package_signature",
-            VerificationCheckCode::SubjectMismatch,
-            CheckState::Invalid,
-            "The signed package statement names a different manifest digest.".to_owned(),
-            vec![manifest.detached_signature_path.clone()],
-        ),
-        Err(error) => check(
-            "package_signature",
-            VerificationCheckCode::PackageIntegrityFailure,
-            CheckState::Invalid,
-            format!("Detached package attestation verification failed: {}", error.as_str()),
-            vec![manifest.detached_signature_path.clone()],
-        ),
-    };
+    let package_signature = package_signature_check(
+        signature_result.map(|_| ()),
+        &manifest.detached_signature_path,
+    );
     Ok(PackageTrustChecks {
         producer: producer_attestations,
         trust_policy: format!(
@@ -1774,7 +1795,7 @@ fn verify_package_trust(
     })
 }
 
-#[implements("FR-099-AC-6")]
+#[implements("FR-096-AC-8", "FR-099-AC-6")]
 fn assemble_verification_checks(
     data: &VerificationData,
     trust: &PackageTrustChecks,
@@ -1795,7 +1816,7 @@ fn assemble_verification_checks(
         ),
         check(
             "frozen_evidence_set",
-            VerificationCheckCode::SubjectMismatch,
+            VerificationCheckCode::SubjectVerified,
             CheckState::Satisfied,
             format!(
                 "Evidence-set digest {} matches the package and caller expectation.",
@@ -1805,7 +1826,11 @@ fn assemble_verification_checks(
         ),
         check(
             "report_consistency",
-            VerificationCheckCode::EvidenceIncomplete,
+            if report.complete {
+                VerificationCheckCode::EvidenceComplete
+            } else {
+                VerificationCheckCode::EvidenceIncomplete
+            },
             if report.complete {
                 CheckState::Satisfied
             } else {
@@ -1816,14 +1841,18 @@ fn assemble_verification_checks(
         ),
         check(
             "factual_outcomes",
-            VerificationCheckCode::FactsFailed,
+            if report.fact_state == CheckState::Satisfied {
+                VerificationCheckCode::FactsPassed
+            } else {
+                VerificationCheckCode::FactsFailed
+            },
             report.fact_state,
             report.fact_message.clone(),
             report.fact_paths.clone(),
         ),
         check(
             "subject_identity",
-            VerificationCheckCode::SubjectMismatch,
+            VerificationCheckCode::SubjectVerified,
             CheckState::Satisfied,
             "Every frozen subject matches the caller-supplied identity and exact digest."
                 .to_owned(),
@@ -1838,7 +1867,7 @@ fn assemble_verification_checks(
         ),
         check(
             "trust_policy",
-            VerificationCheckCode::TrustUntrusted,
+            VerificationCheckCode::TrustEstablished,
             CheckState::Satisfied,
             trust.trust_policy.clone(),
             Vec::new(),
@@ -2860,7 +2889,7 @@ mod tests {
             ),
             check(
                 "package_signature",
-                VerificationCheckCode::TrustUntrusted,
+                VerificationCheckCode::TrustEstablished,
                 CheckState::Satisfied,
                 "The package signature is valid.".to_owned(),
                 Vec::new(),
@@ -2884,6 +2913,139 @@ mod tests {
             classify_required_checks(&integrity_failure, &required),
             VerificationOutcome::InvalidOrUnavailable
         );
+    }
+
+    #[test]
+    #[trace("FR-096-AC-8")]
+    fn every_emitted_check_code_agrees_with_its_state() {
+        let mut emitted = Vec::new();
+        for bits in 0_u8..32 {
+            let flags = ProducerVerificationFlags {
+                untrusted: bits & 1 != 0,
+                invalid: bits & 2 != 0,
+                wrong_subject: bits & 4 != 0,
+                unavailable: bits & 8 != 0,
+            };
+            let (state, code, message) = classify_producer_statements(&flags, bits & 16 != 0, 1);
+            emitted.push(check(
+                "producer_attestations",
+                code,
+                state,
+                message,
+                Vec::new(),
+            ));
+        }
+        // The early return for a request that selects no statements.
+        let none = verify_producer_statements(Path::new("."), &[], &[], &[], &AcceptingVerifier)
+            .expect("empty selection result");
+        emitted.push(check(
+            "producer_attestations",
+            none.code,
+            none.state,
+            none.message,
+            none.paths,
+        ));
+        for result in [
+            Ok(()),
+            Err(VerificationFailure::InvalidSignature),
+            Err(VerificationFailure::UntrustedSigner),
+            Err(VerificationFailure::WrongSubject),
+            Err(VerificationFailure::InvalidStatement),
+        ] {
+            emitted.push(package_signature_check(result, "manifest.sigstore.json"));
+        }
+        for complete in [true, false] {
+            for fact_state in [
+                CheckState::Satisfied,
+                CheckState::Failed,
+                CheckState::Incomplete,
+            ] {
+                emitted.extend(assembled_checks(complete, fact_state));
+            }
+        }
+
+        for check in &emitted {
+            assert_eq!(
+                check.code.reports_success(),
+                check.state == CheckState::Satisfied,
+                "{check:?}"
+            );
+        }
+        for check in assembled_checks(true, CheckState::Satisfied) {
+            let expected = match check.check_id.as_str() {
+                "package_inventory" => VerificationCheckCode::PackageIntegrityVerified,
+                "frozen_evidence_set" | "subject_identity" => {
+                    VerificationCheckCode::SubjectVerified
+                }
+                "report_consistency" => VerificationCheckCode::EvidenceComplete,
+                "factual_outcomes" => VerificationCheckCode::FactsPassed,
+                "producer_attestations" | "trust_policy" | "package_signature" => {
+                    VerificationCheckCode::TrustEstablished
+                }
+                "human_decision" => VerificationCheckCode::DecisionInvalid,
+                "live_status" => VerificationCheckCode::VerificationUnavailable,
+                other => panic!("unexpected check {other}"),
+            };
+            assert_eq!(check.code, expected, "{}", check.check_id);
+        }
+    }
+
+    /// The assembled receipt checks for a package whose signatures verify.
+    fn assembled_checks(complete: bool, fact_state: CheckState) -> Vec<VerificationCheck> {
+        let digest = Sha256Digest::parse("a".repeat(64)).expect("fixture digest");
+        let (state, code, message) =
+            classify_producer_statements(&ProducerVerificationFlags::default(), true, 1);
+        let data = VerificationData {
+            manifest: PackageManifest {
+                protocol: "engineering-assurance.package-manifest/v1".to_owned(),
+                version: 1,
+                package_id: "fixture-package".to_owned(),
+                evidence_set_digest: digest.clone(),
+                members: Vec::new(),
+                detached_signature_path: "manifest.sigstore.json".to_owned(),
+                manifest_path: "manifest.json".to_owned(),
+                attempt: serde_json::from_value(json!({
+                    "protocol": "engineering-assurance.verification-attempt/v1",
+                    "version": 1,
+                    "attemptId": "fixture-attempt",
+                    "packageId": "fixture-package",
+                    "kind": "initial",
+                    "predecessor": null,
+                    "reason": null,
+                    "actor": "fixture-workflow",
+                    "occurredAt": "2026-12-06T00:00:00Z",
+                    "predecessorReceipt": null
+                }))
+                .expect("fixture attempt"),
+            },
+            inspection: engineering_assurance::assurance_package::PackageTreeInspection {
+                member_count: 0,
+                byte_count: 0,
+                manifest_sha256: "a".repeat(64),
+                observed_paths: Vec::new(),
+            },
+            evidence_digest: digest,
+            historical: None,
+            report: ReportCheck {
+                complete,
+                message: "Fixture report consistency.".to_owned(),
+                paths: Vec::new(),
+                fact_state,
+                fact_message: "Fixture facts.".to_owned(),
+                fact_paths: Vec::new(),
+            },
+        };
+        let trust = PackageTrustChecks {
+            producer: ProducerAttestationCheck {
+                state,
+                code,
+                message,
+                paths: Vec::new(),
+            },
+            trust_policy: "Fixture trust policy.".to_owned(),
+            package_signature: package_signature_check(Ok(()), "manifest.sigstore.json"),
+        };
+        assemble_verification_checks(&data, &trust, "evidence-set.json")
     }
 
     #[test]
