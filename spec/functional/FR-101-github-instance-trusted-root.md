@@ -61,7 +61,7 @@ file are not covered.
 | FR-101-AC-6 | Each command that can use the GitHub instance maps the failure to the code this requirement names. | Inspection |
 | FR-101-AC-7 | The live repository yields a root with a certificate authority and a timestamp authority valid at the time of the run. | Test (live, ignored by default) |
 | FR-101-AC-8 | With the root unobtainable, `receipt-verify` reports `trust_root_unreadable`, and `receipt-note` storing over an existing note reports `github_trust_root_unavailable` and not a note conflict. | Test |
-| FR-101-AC-9 | `receipt-missing` loads no verification setup when no commit has a receipt note; with notes present it loads the setup once, and a root that cannot be obtained then ends the command with `github_trust_root_unavailable`. | Test |
+| FR-101-AC-9 | For a history without receipt notes `receipt-missing` loads no verification setup; for a history with notes it loads the setup once, and an unobtainable root ends the command with `github_trust_root_unavailable`. | Test |
 
 ## Dependencies
 
