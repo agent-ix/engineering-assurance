@@ -52,7 +52,7 @@ definition and never a rejected-tier type. EA refuses a document in which a
 principal lacks a `primary` entry or has two, has two `companion` entries, has a
 `companion` of any key type but `mldsa44_ed25519`, or has a `primary` declared
 `macos_se_biometric` or `windows_hello_tpm` with no `companion`.
-Documents are at most 1 MiB and contain at most 4096 unique fingerprint entries.
+Documents are at most 1 MiB and contain one to 4096 unique fingerprint entries.
 Unknown fields, wrong types/protocol (version 1 included), invalid values, duplicate
 fingerprints and a broken per-principal rule refuse.
 

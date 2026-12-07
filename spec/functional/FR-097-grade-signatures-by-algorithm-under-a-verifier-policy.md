@@ -79,6 +79,13 @@ outside the repository being verified. It SHALL NOT give a revision of the
 branch or change it is verifying, because the author of that change could then
 remove the policy and the enrollment it is graded under.
 
+The one exception is the `release` command, which verifies the tag it just made
+against the allowed-signers file of its own worktree. Its clean-tree check does
+not list ignored files, so an ignored policy or enrollment file beside that
+file can be read although no commit holds it. This cannot make a refused
+signature pass the built-in policy: that policy is the floor, and a valid policy
+or enrollment file only adds refusals to it.
+
 The per-signature key of a gitsign signature is P-256 whatever its certificate
 chain uses, so every gitsign signature has tier `classical_256`. These
 algorithms are fixed by the public Sigstore service and gitsign, and
@@ -106,7 +113,10 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
 - The evaluation instant: the command's one host-clock sample, the instant its
   `generated_at` reports, except that `approval-verify` (also when the trail or
   `release-verify` runs it) uses `integratedTime` of a gitsign tag whose log
-  entry FR-041 verifies.
+  entry FR-041 verifies. A command that grades in a child process uses the
+  child's sample: `rating-acceptance` runs one `signature-verify` child for each
+  rating, each child samples its own clock, and the ratings of one run can
+  therefore fall on both sides of a cut-over.
 
 ## Outputs
 
@@ -114,8 +124,16 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   [SignatureGrade](../objects/signature-grade.md): `second_signature_bad`,
   `key_type_mismatch`, `role_mismatch`, `second_signature_missing`,
   `weak_algorithm`, `below_policy` and `post_quantum_missing`, and the
-  `unverifiable` reason `key_type_unobserved`. A second-signature check that
-  cannot complete gives `unverifiable` with the FR-036 reason it reached.
+  `unverifiable` reasons `key_type_unobserved` and
+  `second_signature_unsupported`. A second-signature check that cannot complete
+  gives `unverifiable` with the FR-036 reason it reached.
+- A verdict with a SignatureGrade status keeps `signer`, `certificate`,
+  `key_fingerprint`, `verified_commit_id` and `signed_off_meaning` as the
+  `signed_valid` verdict would have carried them, and carries no `gesture` and no
+  `authenticator`.
+- An `unverifiable` verdict that grading reached carries no `signer` and no
+  `authenticator`. It keeps `gesture` when its reason is `key_type_unobserved`
+  (FR-084, FR-095).
 - Every verdict that grading reached carries the member `grading`, the
   [SignatureGrading](../objects/signature-grading.md) object. Other verdicts
   carry none.
@@ -139,6 +157,18 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   `release_verify_allowed_signers_invalid`,
   `proof_checkpoint_verify_allowed_signers_invalid` or
   `rating_acceptance_allowed_signers_invalid` for its command.
+- A symlink or a directory at the policy path of a committed source SHALL be
+  refused as above and SHALL NOT count as an absent policy.
+- `attestation-verify` and the release attestation workflow SHALL give
+  `release-verify` the committed source `<base_commit>:<allowed_signers_path>`
+  (FR-067), so that the policy and the enrollment are captured with the
+  allowed-signers bytes.
+- A command that does not run the second-signature check of FR-098 SHALL report
+  `unverifiable` with reason `second_signature_unsupported`, and
+  `grading.second_signature` `unverifiable`, for a signature it would otherwise
+  grade whose target is an annotated tag whose message holds a line with the
+  trailer key `Second-Signature`, compared ASCII case-insensitively, in any
+  position and any number of times.
 - The command SHALL choose the rule in force as the kind rule for the approval
   kind when the policy has one, and the default rule otherwise.
 - The command SHALL grade by the [grade machine](../objects/signature-grade-machine.md)
@@ -234,8 +264,9 @@ verifies or accepts anything, and none counts as `unsigned` or `signed_bad`.
 | post_quantum_missing | proof checkpoint | `status` `post_quantum_missing`; no accepted signer; never `verified` |
 | post_quantum_missing | feature risk rating | `not_accepted` with reason `post_quantum_missing` |
 
-The `unverifiable` reason `key_type_unobserved` reaches every consumer as the
-existing `unverifiable` status does. A `signed_valid` verdict whose grading
+The `unverifiable` reasons `key_type_unobserved` and
+`second_signature_unsupported` reach every consumer as the existing
+`unverifiable` status does. A `signed_valid` verdict whose grading
 deferred the post-quantum requirement is accepted as `signed_valid` by every
 consumer, and its `status_after_cut_over` is reported but decides nothing.
 
@@ -252,18 +283,18 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-097-AC-1 | With no policy file, an SSH tag signed by an `ed25519` key and a commit signed by an `ed25519_sk` key each yield `signed_valid` with `grading.rule` `built_in_default`, `policy_source` `built_in` and `tier` `classical_256`; a valid policy file gives `policy_source` `file` and `policy_sha256` equal to an independent SHA-256 of its bytes. | Test |
+| FR-097-AC-1 | With no policy file, an SSH tag signed by an `ed25519` key and a commit signed by an `ed25519` or `ed25519_sk` key each yield `signed_valid` with `grading.rule` `built_in_default`, `policy_source` `built_in` and `tier` `classical_256`; a valid policy file gives `policy_source` `file` and `policy_sha256` equal to an independent SHA-256 of its bytes. | Test |
 | FR-097-AC-2 | A policy file that has an unknown or duplicate member, a wrong protocol, an empty or repeated accepted list, `rsa`, `dsa` or `mldsa87_p384` in a list, minimum tier `post_quantum_dual`, no accepted type at or above the minimum, `require_post_quantum` without `mldsa44_ed25519`, two kind rules for one kind, an unknown kind, a malformed cut-over, a cut-over with no post-quantum rule, more than 65536 bytes, or that is a directory or committed symlink, yields the command's `allowed_signers_invalid` error named in the Behavior, for each of the six commands, and starts no verifier. | Test |
 | FR-097-AC-3 | A `<rev>:<path>` source reads the policy blob at the commit it resolved once; editing the worktree file or moving the branch afterwards changes neither the grade nor `policy_sha256`. | Test |
-| FR-097-AC-4 | With a policy whose `release` kind rule requires post-quantum and whose default rule does not, one `ed25519_sk`-signed tag yields `approved` from `approval-verify` with `grading.rule` `configured_default` and `post_quantum_missing` from `release-verify`'s approval with `grading.rule` `release`; the `release` result takes nothing from the default rule. | Test |
+| FR-097-AC-4 | With a policy whose `release` kind rule requires post-quantum and whose default rule does not, one tag signed by an `ed25519` or `ed25519_sk` key yields `approved` from `approval-verify` with `grading.rule` `configured_default` and `post_quantum_missing` from `release-verify`'s approval with `grading.rule` `release`; the `release` result takes nothing from the default rule. | Test |
 | FR-097-AC-5 | A tag signed by a key whose enrollment entry records the observed key type yields `signed_valid`; the same key enrolled with another key type yields `key_type_mismatch`, never `signed_untrusted` or `signed_bad`. | Test |
 | FR-097-AC-6 | A tag signed by a key enrolled as `companion` yields `role_mismatch`; a second signature made by the principal's `primary` key yields `role_mismatch`. A key whose entry names another principal than the mapped one yields `role_mismatch`, and so does a second signature by a key the allowed-signers file lists for the principal when the principal's enrolled companion is a different key. | Test |
 | FR-097-AC-7 | An `ecdsa` signature under a rule whose accepted list omits `ecdsa` yields `weak_algorithm`, not `signed_untrusted` or `signed_bad`, and `type_accepted` false. | Test |
-| FR-097-AC-8 | Under minimum tier `classical_384`, an `ed25519_sk` tag alone yields `below_policy`, and the same tag with a valid `mldsa44_ed25519` second signature yields `signed_valid` with `tier` `post_quantum_dual`. | Test |
+| FR-097-AC-8 | Under minimum tier `classical_384`, a tag signed by an `ed25519` or `ed25519_sk` key alone yields `below_policy`, and the same tag with a valid `mldsa44_ed25519` second signature yields `signed_valid` with `tier` `post_quantum_dual`. | Test |
 | FR-097-AC-9 | With `require_post_quantum` true in the rule that applies and a cut-over in the policy, a set with no post-quantum signature graded at an instant before the cut-over yields `signed_valid` with `post_quantum_deferred` true and `status_after_cut_over` `post_quantum_missing`; at the cut-over and after it yields `post_quantum_missing`; with no cut-over it yields `post_quantum_missing`. | Test |
 | FR-097-AC-10 | Before the cut-over, a key type outside the accepted list still yields `weak_algorithm` and a set below the minimum tier still yields `below_policy`: a cut-over defers only the post-quantum requirement. | Test |
 | FR-097-AC-11 | The grading function, given the same observations, rule, cut-over and instant, returns the same status on every call and never consults a clock; an SSH tag whose tagger date is before the cut-over and a tag whose date is after it get the same status at one evaluation instant. | Test |
-| FR-097-AC-12 | A gitsign tag yields `tier` `classical_256` and no `key_type`; under minimum tier `classical_384` it yields `below_policy`; an accepted list that omits every type does not make it `weak_algorithm`. | Test |
+| FR-097-AC-12 | A gitsign tag yields `tier` `classical_256` and no `key_type`; under minimum tier `classical_384` it yields `below_policy`; an accepted list that holds only `mldsa44_ed25519` does not make it `weak_algorithm`. | Test |
 | FR-097-AC-13 | Against a genuine gitsign tag with a verified log entry and a policy whose cut-over is after its `integratedTime`, `approval-verify` yields `approved` with `evaluated_at` equal to `trusted_at`, `evaluated_at_source` `transparency_log` and `post_quantum_deferred` true; with the cut-over before that time it yields `post_quantum_missing`; a tag whose entry does not verify is graded at the host clock. A missing live tag or service is recorded as not executed. | Test (live, ignored by default) |
 | FR-097-AC-14 | An SSH primary whose verification yields no success record, or two, yields `unverifiable` with reason `key_type_unobserved` and never `signed_valid`. | Test |
 | FR-097-AC-15 | `signed_untrusted`, `signed_bad`, `unsigned`, `unverifiable` and a `signed_valid` gitsign verdict with signer `unmapped` carry no `grading` member and keep their status under every policy. | Test |
@@ -271,6 +302,7 @@ consumer, and its `status_after_cut_over` is reported but decides nothing.
 | FR-097-AC-17 | A `signature-verify` request with `approval_kind` `risk_rating` is graded under that kind rule; an unknown `approval_kind` yields `signature_verify_request_invalid`; `rating-acceptance` sends `risk_rating`. | Test |
 | FR-097-AC-18 | The signature verification how-to states that Rekor time is P-256 evidence that does not survive a P-256 break, that gitsign approvals grade `classical_256`, how a cut-over defers only the post-quantum requirement, and that whoever can change the trust source can delete the policy and enrollment, so the trust source must be a reviewed revision and never the change under review. | Inspection |
 | FR-097-AC-19 | With no policy file, a tag and a commit signed by a fictional `rsa` key that the allowed-signers file names yield `weak_algorithm`, so an approval that passed before grading existed no longer passes. | Test |
+| FR-097-AC-20 | A tag whose message holds a `Second-Signature` line in any letter case, in any position or more than once yields `unverifiable` with reason `second_signature_unsupported` and `grading.second_signature` `unverifiable`, never `signed_valid`, from a command that does not run the FR-098 check; a commit whose message holds the same line is graded alone. | Test |
 
 ## Dependencies
 

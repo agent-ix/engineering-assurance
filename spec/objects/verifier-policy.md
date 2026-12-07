@@ -41,11 +41,12 @@ approval it is checking.
 - `protocol`: exactly `engineering-assurance.verifier-policy/v1`
 - `default_rule`: the rule for a signature graded with no kind, or with a kind
   that has no kind rule
-- `kind_rules`: at most one per approval kind
+- `kind_rules`: at most one per approval kind; the member may be left out
 - `cut_over`: a UTC instant `YYYY-MM-DDTHH:MM:SSZ`, year 1970 to 9999, which EA
   converts to Unix seconds for the shared cut-over step. It may only postpone
   `require_post_quantum`; every other part of every rule applies at once.
-  Present only when some rule sets `require_post_quantum`
+  Present only when some rule sets `require_post_quantum`. The member is left
+  out or is a string, never `null`
 - Every rule obeys the AlgorithmRule field rules
 - Built-in policy: the shared built-in default rule of the signature
   dependency, used unchanged (all key types except `rsa` and `dsa`, minimum tier

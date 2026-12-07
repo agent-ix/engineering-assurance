@@ -103,6 +103,7 @@ Values that an outside party can influence (tag and branch names, commit message
 - The `verify` job SHALL NOT install Quoin as `latest` or use a caller-built Quoin binary.
 - Each caller SHALL pass an explicit `record_path`.
 - The reusable workflow SHALL read the `allowed_signers_path` from the protected base branch, never from the tagged tree.
+- The reusable workflow SHALL fetch the protected-base commit into the source checkout and pass `release-verify` the committed trust source `<base_commit>:<allowed_signers_path>`, without writing a copy of that file or of any file beside it.
 - The release attestation workflow SHALL extract Syft only after Anchore's signed checksum file verifies and names the downloaded tarball's SHA-256.
 
 ## Acceptance Criteria

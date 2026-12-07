@@ -40,6 +40,7 @@ The verification summary names the tag in its resource and the release commit as
 
 - The release attestation workflow SHALL run `release-verify` for the tag before writing any statement.
 - The release attestation workflow SHALL read the allowed-signers file from the protected base branch.
+- The release attestation workflow and `attestation-verify` SHALL give `release-verify` the committed trust source `<base_commit>:<allowed_signers_path>`, never a copy of the file, so that the enrollment and the verifier policy beside it are captured under FR-095 and FR-097.
 - The release attestation workflow SHALL write nothing when `release-verify` reports a status other than `released`.
 - The release attestation workflow SHALL select the statements whose `merged_commit` equals the commit the tag peels to.
 - The release attestation workflow SHALL report `not_retained` and write no failure for a repository whose resolved sink is `none`, without reading the pull request or the private store.
@@ -67,6 +68,7 @@ The verification summary names the tag in its resource and the release commit as
 | FR-067-AC-9 | A fixture tag moved to another commit after attestation makes the verification of the set fail, and a satisfied role evaluation with no signed tag yields no statement. | Test |
 | FR-067-AC-11 | For a repository on sink `none`, `release-roles` reports `not_retained` without a pull request lookup or a store read, and the role step passes `not_retained` on; for a repository on any other sink with no private store token it still fails with `release_roles_source_unavailable`. | Test |
 | FR-067-AC-10 | Static inspection shows no code path of the release module reads an approval statement and that the role step is in the attestation workflow code (FR-065-AC-5). | Inspection |
+| FR-067-AC-12 | A verifier policy committed beside the allowed-signers file at the protected base commit decides the `release-verify` result that `attestation-verify` and the workflow act on; a policy there that is a symlink or a directory is an error and never counts as absent. | Test |
 
 ## Dependencies
 

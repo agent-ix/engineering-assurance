@@ -51,12 +51,14 @@ unchanged.
 - `evaluated_at_source`: `host_clock`, or `transparency_log` when an approval
   result used the verified log time of a gitsign tag
 - `post_quantum_deferred`: true exactly when the shared cut-over step postponed
-  the rule's post-quantum requirement because `evaluated_at` came first
+  the rule's post-quantum requirement because `evaluated_at` came first,
+  whichever step of the grade machine decided the status
 - `status_after_cut_over`: present exactly when `post_quantum_deferred` is true;
-  the status the same signatures would get with the requirement applied
+  the status the same signatures would get with the requirement applied. When a
+  step before the strength judgment decided the status, it is that same status
 - `tier`: the highest tier among the valid signatures of the set; absent only
   on an `unverifiable` verdict whose primary key type was not observed
 - `second_signature`: `absent` (no carrier, or a commit), `verified`, `bad` or
-  `unverifiable`
+  `unverifiable`, which includes a carrier that no check read
 - `signatures`: the tag or commit signature first, with role `primary`, then
-  the second signature when the tag carries one
+  the second signature when a check read one
