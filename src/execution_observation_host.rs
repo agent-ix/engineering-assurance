@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::github_trust_root_host::{TrustRootError, VerifierFor};
 use crate::receipt_host;
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.execution-observation-verify-request/v1";
@@ -53,6 +54,7 @@ enum Refusal {
     SignatureInvalid,
     UntrustedSigner,
     RunClaimsInvalid,
+    TrustRootUnavailable,
 }
 
 impl Refusal {
@@ -66,6 +68,7 @@ impl Refusal {
             Self::SignatureInvalid => "signature_invalid",
             Self::UntrustedSigner => "untrusted_signer",
             Self::RunClaimsInvalid => "run_claims_invalid",
+            Self::TrustRootUnavailable => "github_trust_root_unavailable",
         }
     }
 }
@@ -110,8 +113,6 @@ impl ExecutionObservationError {
         }
     }
 }
-
-type VerifierFor<'a> = dyn Fn(TransparencyRequirement) -> Option<Box<dyn BundleVerifier>> + 'a;
 
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ExecutionObservationError> {
     execute_with(bytes, OsStr::new("gh"), &|transparency| {
@@ -165,7 +166,7 @@ fn validate_request(request: &Request) -> Result<(), ExecutionObservationError> 
     Ok(())
 }
 
-#[implements("FR-092-AC-2", "FR-092-AC-3")]
+#[implements("FR-092-AC-2", "FR-092-AC-3", "FR-101-AC-4")]
 fn verify(
     request: &Request,
     gh: &OsStr,
@@ -194,7 +195,14 @@ fn verify(
     }
     require_subjects(&request.subject_path, &statement.subject)?;
 
-    let verifier = verifier_for(transparency).ok_or(Refusal::PolicyUnavailable)?;
+    // The result line has no room for the cause, which goes to standard error.
+    let verifier = verifier_for(transparency).map_err(|error| {
+        eprintln!("{error}");
+        match error {
+            TrustRootError::GitHub(_) => Refusal::TrustRootUnavailable,
+            TrustRootError::Production => Refusal::PolicyUnavailable,
+        }
+    })?;
     let mut refusal = Refusal::UntrustedSigner;
     for policy in &policies {
         match verifier.verify_with_run_claims(payload, &bundle, policy) {
@@ -499,7 +507,7 @@ mod tests {
         let transparency_seen = Cell::new(false);
         let line = execute_with(request, gh.as_os_str(), &|transparency| {
             transparency_seen.set(transparency == TransparencyRequirement::PublicLog);
-            Some(Box::new(verifier.clone()))
+            Ok(Box::new(verifier.clone()))
         })
         .expect("a well-formed request always yields a result");
         serde_json::from_slice(&line).expect("result JSON")
@@ -512,6 +520,21 @@ mod tests {
             outcome: Ok(()),
             claims: Some(claims()),
         }
+    }
+
+    #[trace("FR-101-AC-4")]
+    #[test]
+    fn an_unobtainable_github_root_is_its_own_refusal_reason() {
+        let fixture = Fixture::new("execution_observer");
+        let line = execute_with(
+            &fixture.request(PREDICATE_TYPE, 1),
+            fixture.gh(true).as_os_str(),
+            &|_| Err(TrustRootError::GitHub("fixture outage".to_owned())),
+        )
+        .expect("a well-formed request always yields a result");
+        let result: Value = serde_json::from_slice(&line).expect("result JSON");
+        assert_eq!(result["status"], "refused");
+        assert_eq!(result["reason"], "github_trust_root_unavailable");
     }
 
     #[trace("FR-092-AC-1", "FR-092-AC-4")]

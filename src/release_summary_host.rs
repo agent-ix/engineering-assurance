@@ -30,7 +30,10 @@ use serde_json::Value;
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::{attestation_verify_host::sha256_canonical_bytes, receipt_host};
+use crate::{
+    attestation_verify_host::sha256_canonical_bytes, github_trust_root_host::TrustRootError,
+    receipt_host,
+};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-summary-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-summary-result/v1";
@@ -81,6 +84,8 @@ pub(crate) enum ReleaseSummaryError {
     Signing,
     #[error("the signed release summary could not be written")]
     Output,
+    #[error(transparent)]
+    TrustRoot(TrustRootError),
 }
 
 impl ReleaseSummaryError {
@@ -90,6 +95,7 @@ impl ReleaseSummaryError {
             Self::Input => "release_summary_input_unverified",
             Self::Signing => "release_summary_signing_failed",
             Self::Output => "release_summary_output_failed",
+            Self::TrustRoot(error) => error.code(),
         }
     }
 }
@@ -109,7 +115,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseSummaryError> {
         ),
     };
     let verifier =
-        receipt_host::sigstore_verifier(transparency).ok_or(ReleaseSummaryError::Input)?;
+        receipt_host::sigstore_verifier(transparency).map_err(ReleaseSummaryError::TrustRoot)?;
     summarize(&request, transparency, &verifier, sign)
 }
 

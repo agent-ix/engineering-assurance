@@ -29,6 +29,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
+    github_trust_root_host::TrustRootError,
     process_host::{self, ProcessLimits},
     receipt_host,
     release_roles_host::{self, ReleaseRolesError, RoleOutcome, RoleSources},
@@ -124,6 +125,8 @@ pub(crate) enum AttestationVerifyError {
     Statement,
     #[error("attestation-verify result cannot be encoded")]
     Encoding,
+    #[error(transparent)]
+    TrustRoot(TrustRootError),
 }
 
 impl AttestationVerifyError {
@@ -138,6 +141,7 @@ impl AttestationVerifyError {
             Self::Release => "release_not_verified",
             Self::Statement => "attestation_set_invalid",
             Self::Encoding => "attestation_verify_result_encoding_failed",
+            Self::TrustRoot(error) => error.code(),
         }
     }
 }
@@ -194,7 +198,7 @@ pub(crate) fn execute_with(
         approval_source,
     );
     let verifier =
-        (sources.verifier_for)(policies.transparency).ok_or(AttestationVerifyError::Policy)?;
+        (sources.verifier_for)(policies.transparency).map_err(AttestationVerifyError::TrustRoot)?;
     verify_release_attestation_set(
         verifier.as_ref(),
         &policies.signer,

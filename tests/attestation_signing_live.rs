@@ -149,17 +149,25 @@ fn verifies_a_real_approval_statement_bundle_against_its_commit_object() {
         fs::read(variable("EA_APPROVAL_COMMIT_OBJECT_PATH")).expect("raw commit object");
     let commit_sha256 = git_object_sha256(&commit_object);
     let (transparency, root) = if variable("EA_APPROVAL_TRANSPARENCY") == "timestamp_only" {
+        let config = sigstore_verify::trust_root::TufConfig::github().without_cache();
         (
             TransparencyRequirement::TimestampOnly,
-            sigstore_verify::trust_root::SIGSTORE_GITHUB_TRUSTED_ROOT,
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime")
+                .block_on(sigstore_verify::trust_root::TrustedRoot::from_tuf(config))
+                .expect("GitHub trusted root"),
         )
     } else {
         (
             TransparencyRequirement::PublicLog,
-            sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT,
+            sigstore_verify::trust_root::TrustedRoot::from_json(
+                sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT,
+            )
+            .expect("root parses"),
         )
     };
-    let root = sigstore_verify::trust_root::TrustedRoot::from_json(root).expect("root parses");
     let verifier = SigstoreBundleVerifier::new(&root).expect("verifier builds");
     let policy = WorkflowIdentityPolicy {
         repository: variable("EA_APPROVAL_SIGNER_REPOSITORY"),

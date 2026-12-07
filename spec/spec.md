@@ -280,6 +280,8 @@ same canonical bundle and do not redefine these responsibilities.
   and independently verify release assurance packages.
 - [FR-100](./functional/FR-100-assurance-package-custody-and-publication.md) —
   declare package custody, explicit publication, and derivative lineage.
+- [FR-101](./functional/FR-101-github-instance-trusted-root.md) — obtain the
+  GitHub-instance trusted root through TUF at run time and fail closed.
 
 ### Non-Functional Requirements
 

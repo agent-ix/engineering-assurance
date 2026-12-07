@@ -192,6 +192,36 @@ mod receipts {
     }
 
     #[test]
+    #[trace("FR-101-AC-4")]
+    fn an_unobtainable_github_root_ends_the_trail_with_its_own_code() {
+        let setup = setup();
+        receipted_tag(&setup, "approve-one", RECORD);
+        trail(&setup, RECORD);
+        let root = setup.directory.path();
+        let request = json!({
+            "protocol": REQUEST_PROTOCOL,
+            "repository": setup.repo.display().to_string(),
+            "record_id": RECORD,
+            "record_digest": "d-1",
+            "allowed_signers": root.join("allowed_signers").display().to_string(),
+            "tag_receipts": {
+                "workflow_identities": root.join("workflow-identities.json").display().to_string(),
+                "receipt_policy": root.join("receipt-policy.json").display().to_string(),
+            },
+        });
+        let error = execute_with(
+            request.to_string().as_bytes(),
+            Format::Json,
+            Duration::from_secs(60),
+            &ProductionVerifiers::with_github_root(
+                crate::github_trust_root_host::tests::unreachable_source,
+            ),
+        )
+        .expect_err("no trail without the root");
+        assert_eq!(error.code(), "github_trust_root_unavailable");
+    }
+
+    #[test]
     #[trace("FR-043-AC-20")]
     fn a_deleted_tag_is_a_missing_tag_entry_never_approved() {
         let setup = setup();

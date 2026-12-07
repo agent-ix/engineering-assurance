@@ -22,7 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::{process_host, process_host::ProcessLimits, receipt_host};
+use crate::{
+    github_trust_root_host::TrustRootError, process_host, process_host::ProcessLimits, receipt_host,
+};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-evidence-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-evidence-verify-result/v1";
@@ -73,6 +75,8 @@ pub(crate) enum ReleaseEvidenceError {
     Output,
     #[error("release evidence verification result cannot be encoded")]
     Encoding,
+    #[error(transparent)]
+    TrustRoot(TrustRootError),
 }
 
 impl ReleaseEvidenceError {
@@ -85,6 +89,7 @@ impl ReleaseEvidenceError {
             Self::BindingInvalid => "execution_provenance_binding_invalid",
             Self::Output => "execution_provenance_output_failed",
             Self::Encoding => "release_evidence_result_encoding_failed",
+            Self::TrustRoot(error) => error.code(),
         }
     }
 }
@@ -122,8 +127,8 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseEvidenceError> {
     if subjects.is_empty() || subjects.len() > 4096 || !subject_set_is_unique(&subjects) {
         return Err(ReleaseEvidenceError::BindingInvalid);
     }
-    let verifier =
-        receipt_host::sigstore_verifier(policy.transparency).ok_or(ReleaseEvidenceError::Policy)?;
+    let verifier = receipt_host::sigstore_verifier(policy.transparency)
+        .map_err(ReleaseEvidenceError::TrustRoot)?;
     verify_execution_provenance(&bundle, &subjects, &request.commit, &policy, &verifier)
         .map_err(map_verification_failure)?;
 
