@@ -2508,7 +2508,7 @@ pub(crate) mod enrollment_tests {
                 None,
                 Some(TagParts {
                     object: VERIFIED_TAG,
-                    message: b"approve\n",
+                    payload: b"tag approval\n\napprove\n",
                 }),
             );
             serde_json::to_value(verdict).expect("verdict")
@@ -2597,7 +2597,7 @@ pub(crate) mod enrollment_tests {
                 None,
                 Some(TagParts {
                     object: VERIFIED_TAG,
-                    message: b"approve\n",
+                    payload: b"tag approval\n\napprove\n",
                 }),
             );
             serde_json::to_value(verdict).expect("verdict")
