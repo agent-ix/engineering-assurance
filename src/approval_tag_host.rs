@@ -432,6 +432,9 @@ impl SecondSigner {
     }
 }
 
+/// Environment variables of a git run, held as owned values.
+type Variables = Vec<(&'static str, String)>;
+
 /// The committer variables that make git write exactly the tagger line `ident`
 /// (`Name <email> seconds zone`, as `git var` prints it).
 fn committer_variables(ident: &str) -> Option<[(&'static str, String); 3]> {
@@ -703,10 +706,7 @@ impl Git<'_> {
     /// The tagger line git will write, as git itself resolves the committer
     /// identity, and the environment that keeps it so. With `sampled`, the date
     /// is the one time sampled here, in UTC.
-    fn fixed_tagger(
-        &self,
-        sampled: bool,
-    ) -> Result<(Vec<(&'static str, String)>, String), ApprovalTagError> {
+    fn fixed_tagger(&self, sampled: bool) -> Result<(Variables, String), ApprovalTagError> {
         let arguments = ["var", "GIT_COMMITTER_IDENT"].map(OsStr::new);
         let mut environment = Vec::new();
         if sampled {

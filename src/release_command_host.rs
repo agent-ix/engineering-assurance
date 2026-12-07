@@ -247,18 +247,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
         }
     };
     if options.push {
-        let refspec = format!("refs/tags/{tag}:refs/tags/{tag}");
-        let pushed = git
-            .run(&[
-                os("push"),
-                os("--no-follow-tags"),
-                os("origin"),
-                os(&refspec),
-            ])
-            .map_err(git_failed)?;
-        if !pushed.status.success() {
-            return Err(ReleaseError::PushFailed);
-        }
+        push_tag(&git, tag)?;
     }
 
     let mut line = serde_json::to_vec(&json!({
@@ -274,6 +263,24 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     .map_err(|_| ReleaseError::Encoding)?;
     line.push(b'\n');
     Ok(line)
+}
+
+/// Pushes the tag and nothing else.
+fn push_tag(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
+    let refspec = format!("refs/tags/{tag}:refs/tags/{tag}");
+    let pushed = git
+        .run(&[
+            os("push"),
+            os("--no-follow-tags"),
+            os("origin"),
+            os(&refspec),
+        ])
+        .map_err(git_failed)?;
+    if pushed.status.success() {
+        Ok(())
+    } else {
+        Err(ReleaseError::PushFailed)
+    }
 }
 
 fn second_failed(error: ApprovalTagError) -> ReleaseError {
