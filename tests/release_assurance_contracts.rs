@@ -701,3 +701,71 @@ fn tc_007_derivative_lineage_preserves_source_and_discloses_withheld_evidence() 
         ContractErrorCode::IdentityConflict
     );
 }
+
+#[test]
+#[trace("FR-096-AC-8")]
+fn receipt_validation_rejects_a_check_code_that_contradicts_its_state() {
+    use VerificationCheckCode as Code;
+    let receipt = |code, state, current| VerificationReceipt {
+        protocol: VERIFICATION_RECEIPT_PROTOCOL.to_owned(),
+        version: 1,
+        package_id: "pkg-001".to_owned(),
+        manifest_digest: digest(),
+        historical: None,
+        current,
+        checks: vec![VerificationCheck {
+            check_id: "check-001".to_owned(),
+            code,
+            state,
+            message: "Fixture check".to_owned(),
+            paths: vec![],
+        }],
+        required_check_ids: vec!["check-001".to_owned()],
+        verified_at: "2026-12-06T14:00:00Z".to_owned(),
+    };
+    let success = [
+        (Code::PackageIntegrityVerified, "package_integrity_verified"),
+        (Code::EvidenceComplete, "evidence_complete"),
+        (Code::FactsPassed, "facts_passed"),
+        (Code::SubjectVerified, "subject_verified"),
+        (Code::TrustPolicyLoaded, "trust_policy_loaded"),
+        (Code::TrustEstablished, "trust_established"),
+    ];
+    let other = [
+        Code::EvidenceIncomplete,
+        Code::FactsFailed,
+        Code::PolicyRejected,
+        Code::DecisionInvalid,
+        Code::SubjectMismatch,
+        Code::PackageIntegrityFailure,
+        Code::TrustUntrusted,
+        Code::VerificationUnavailable,
+    ];
+    for (code, wire) in success {
+        assert_eq!(serde_json::to_value(code).expect("code serializes"), wire);
+        let satisfied = receipt(code, CheckState::Satisfied, VerificationOutcome::Satisfied);
+        assert!(validate_verification_receipt(&satisfied).is_ok(), "{wire}");
+        let failed = receipt(
+            code,
+            CheckState::Failed,
+            VerificationOutcome::NegativeOrIncomplete,
+        );
+        assert_eq!(
+            validate_verification_receipt(&failed)
+                .expect_err("a success code cannot report a failure")
+                .code,
+            ContractErrorCode::CheckCodeStateMismatch
+        );
+    }
+    for code in other {
+        let satisfied = receipt(code, CheckState::Satisfied, VerificationOutcome::Satisfied);
+        let bytes = serde_json::to_vec(&satisfied).expect("receipt serializes");
+        assert_eq!(
+            decode_verification_receipt(&bytes)
+                .expect_err("a negative code cannot report success")
+                .code,
+            ContractErrorCode::CheckCodeStateMismatch,
+            "{code:?}"
+        );
+    }
+}

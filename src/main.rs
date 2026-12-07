@@ -26,6 +26,7 @@ mod package_archive;
 mod package_audit_host;
 mod package_host;
 mod package_install;
+mod package_tree_host;
 mod process_host;
 mod producer_execute_host;
 mod producer_identity;

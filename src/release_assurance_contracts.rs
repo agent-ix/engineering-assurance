@@ -353,24 +353,59 @@ pub enum CheckState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VerificationCheckCode {
+    /// Required evidence population is complete.
+    EvidenceComplete,
     /// Required evidence population is incomplete.
     EvidenceIncomplete,
+    /// No factual verification result is negative or skipped.
+    FactsPassed,
     /// One or more factual verification results are negative.
     FactsFailed,
     /// Selected policy evaluation did not accept the evidence.
     PolicyRejected,
     /// A human decision is absent, stale, invalid, or unauthenticated.
     DecisionInvalid,
+    /// Evidence binds the exact software subject.
+    SubjectVerified,
     /// Evidence does not bind the exact software subject.
     SubjectMismatch,
     /// Package inventory and member bytes match.
     PackageIntegrityVerified,
     /// Package inventory or member bytes fail integrity checks.
     PackageIntegrityFailure,
+    /// The caller-selected trust policy loaded. It authenticates nothing.
+    TrustPolicyLoaded,
+    /// A signature satisfied the caller-selected trust policy.
+    TrustEstablished,
     /// Signer or trust policy does not establish required trust.
     TrustUntrusted,
     /// Required verification could not be completed.
     VerificationUnavailable,
+}
+
+impl VerificationCheckCode {
+    /// Whether this code states that its condition was established. Such a code
+    /// accompanies [`CheckState::Satisfied`] and no other state.
+    #[must_use]
+    #[implements("FR-096-AC-8")]
+    pub const fn reports_success(self) -> bool {
+        match self {
+            Self::EvidenceComplete
+            | Self::FactsPassed
+            | Self::SubjectVerified
+            | Self::PackageIntegrityVerified
+            | Self::TrustPolicyLoaded
+            | Self::TrustEstablished => true,
+            Self::EvidenceIncomplete
+            | Self::FactsFailed
+            | Self::PolicyRejected
+            | Self::DecisionInvalid
+            | Self::SubjectMismatch
+            | Self::PackageIntegrityFailure
+            | Self::TrustUntrusted
+            | Self::VerificationUnavailable => false,
+        }
+    }
 }
 
 /// One stable, typed verification finding.
@@ -553,6 +588,9 @@ pub enum ContractErrorCode {
     /// Receipt summary does not match its detailed checks.
     #[error("verification_receipt_outcome_mismatch")]
     ReceiptOutcomeMismatch,
+    /// A check carries a code that contradicts its state.
+    #[error("verification_check_code_state_mismatch")]
+    CheckCodeStateMismatch,
 }
 
 /// Typed contract validation error.
@@ -939,7 +977,7 @@ pub const fn verification_exit_code(outcome: VerificationOutcome) -> u8 {
 }
 
 /// Validates receipt protocol and consistency between the summary and checks.
-#[implements("FR-096-AC-6")]
+#[implements("FR-096-AC-6", "FR-096-AC-8")]
 pub fn validate_verification_receipt(receipt: &VerificationReceipt) -> Result<(), ContractError> {
     if receipt.protocol != VERIFICATION_RECEIPT_PROTOCOL || receipt.version != 1 {
         return Err(ContractError::new(ContractErrorCode::VersionUnsupported));
@@ -955,6 +993,11 @@ pub fn validate_verification_receipt(receipt: &VerificationReceipt) -> Result<()
     for check in &receipt.checks {
         if empty(&check.check_id) || empty(&check.message) {
             return Err(ContractError::new(ContractErrorCode::FieldEmpty));
+        }
+        if check.code.reports_success() != (check.state == CheckState::Satisfied) {
+            return Err(ContractError::new(
+                ContractErrorCode::CheckCodeStateMismatch,
+            ));
         }
         if check_states
             .insert(check.check_id.as_str(), check.state)

@@ -23,6 +23,12 @@ relationships:
 Engineering Assurance shall create and verify every statement and record signature through Sigstore signing and
 verification libraries and in-toto statement types.
 
+The Engineering Assurance crate shall depend directly on no signature, certificate, key or message-authentication
+cryptography other than the delegates `sigstore-sign`, `sigstore-verify`, `sigstore-types`, `cms` and `der`.
+
+Where the Engineering Assurance crate depends directly on `sha2`, it shall use that dependency only to compute SHA-256
+content digests, and never to create, verify or derive a signature, key or message authentication code.
+
 ## Scope
 
 - Applies to: the approval statement of FR-058, its verification (FR-064), the signature member of the public
@@ -33,7 +39,8 @@ verification libraries and in-toto statement types.
 ## Rationale
 
 Signature and certificate rules are security-critical and already specified by the delegated libraries. Own code would
-add an unreviewed implementation. A keyless signature uploaded to a public log discloses the signing repository and
+add an unreviewed implementation. A content digest names bytes so that two parties can compare them; it authenticates
+nobody, so computing one in process with `sha2` leaves every signature decision with the delegates. A keyless signature uploaded to a public log discloses the signing repository and
 workflow, so the upload is part of publishing and is gated like it. The git-signature path keeps its own delegation under FR-036 and FR-040.
 
 ## Measurement and Evaluation
@@ -55,6 +62,7 @@ every signature checks the third.
 | --- | --- | --- |
 | NFR-010-AC-1 | On a public-log publish, the sink obtains the public-form signature through its injected `Signer` only after the [FR-057](../functional/FR-057-fail-closed-pre-publish-leak-check.md) check passes; a refused record does not invoke the public signing method. | Test |
 | NFR-010-AC-2 | Source inspection finds no signature, certificate or hash-based signing primitive in the sink modules. | Test |
+| NFR-010-AC-3 | The direct dependencies of the full feature graph hold no signature, certificate, key or message-authentication cryptography other than the named delegates; `sha2` is the one other cryptographic crate admitted, and source inspection finds every reference to it in `src/` to be the `Digest` trait or a `Sha256::new` or `Sha256::digest` content-digest call. | Test |
 
 The required `ix-trace-rs` dependency is a compile-time procedural macro for
 trace and implements markers; it expands annotated items unchanged and adds no

@@ -228,6 +228,10 @@ const NFR_010_ALLOWED_DIRECT_DELEGATES: [&str; 5] = [
     "sigstore-verify",
 ];
 
+/// Content digests only (NFR-010-AC-3); `audit_digest_only_use` holds the
+/// source to that.
+const NFR_010_DIGEST_DEPENDENCY: &str = "sha2";
+
 fn signature_or_crypto_dependency_violations(
     direct_dependencies: &BTreeSet<String>,
 ) -> BTreeSet<String> {
@@ -277,10 +281,227 @@ fn signature_or_crypto_dependency_violations(
             ]
             .iter()
             .any(|marker| normalized == *marker || normalized.starts_with(&format!("{marker}-")));
-            (is_delegate_namespace || is_crypto_primitive) && !allowed_delegates.contains(*name)
+            (is_delegate_namespace || is_crypto_primitive)
+                && !allowed_delegates.contains(*name)
+                && *name != NFR_010_DIGEST_DEPENDENCY
         })
         .cloned()
         .collect()
+}
+
+/// Whether a `use` tree starts at the `sha2` crate itself.
+fn imports_from_digest_crate(tree: &UseTree) -> bool {
+    match tree {
+        UseTree::Path(path) => path.ident == "sha2",
+        UseTree::Name(name) => name.ident == "sha2",
+        UseTree::Rename(rename) => rename.ident == "sha2",
+        UseTree::Group(group) => group.items.iter().any(imports_from_digest_crate),
+        UseTree::Glob(_) => false,
+    }
+}
+
+/// Whether a `use` tree names an admitted digest item through any prefix.
+fn names_digest_item(tree: &UseTree) -> bool {
+    let digest_item = |ident: &syn::Ident| ident == "Digest" || ident == "Sha256";
+    match tree {
+        UseTree::Path(path) => names_digest_item(&path.tree),
+        UseTree::Name(name) => digest_item(&name.ident),
+        UseTree::Rename(rename) => digest_item(&rename.ident),
+        UseTree::Group(group) => group.items.iter().any(names_digest_item),
+        UseTree::Glob(_) => false,
+    }
+}
+
+#[derive(Default)]
+struct DigestCrateImports {
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for DigestCrateImports {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.found |= imports_from_digest_crate(&item.tree);
+    }
+}
+
+/// Every reference to the digest crate that is not a content digest: anything
+/// but importing `sha2::Digest` or `sha2::Sha256` and calling `Sha256::new` or
+/// `Sha256::digest`. In particular the hash type may not parameterise another
+/// type, which is how it would reach a signature or MAC construction, and no
+/// visibility may re-export it past the file that was inspected.
+#[derive(Default)]
+struct DigestUse {
+    imports_digest_crate: bool,
+    violations: Vec<String>,
+}
+
+impl DigestUse {
+    fn of(source: &str) -> Vec<String> {
+        let syntax = syn::parse_file(source).expect("audited source parses");
+        let mut imports = DigestCrateImports::default();
+        imports.visit_file(&syntax);
+        let mut audit = Self {
+            imports_digest_crate: imports.found,
+            violations: Vec::new(),
+        };
+        audit.visit_file(&syntax);
+        audit.violations
+    }
+
+    fn import(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
+        let under_digest_crate = prefix.first().is_some_and(|root| root == "sha2");
+        match tree {
+            UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.import(&path.tree, prefix);
+                prefix.pop();
+            }
+            UseTree::Group(group) => {
+                for item in &group.items {
+                    self.import(item, prefix);
+                }
+            }
+            UseTree::Name(name) => {
+                let admitted =
+                    *prefix == ["sha2"] && (name.ident == "Digest" || name.ident == "Sha256");
+                if (under_digest_crate && !admitted) || (prefix.is_empty() && name.ident == "sha2")
+                {
+                    self.violations
+                        .push(format!("use {prefix:?} {}", name.ident));
+                }
+            }
+            UseTree::Rename(rename) => {
+                if under_digest_crate || rename.ident == "sha2" {
+                    self.violations
+                        .push(format!("renamed import of {}", rename.ident));
+                }
+            }
+            UseTree::Glob(_) => {
+                if under_digest_crate {
+                    self.violations.push("glob import of sha2".to_owned());
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for DigestUse {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        let exported = !matches!(item.vis, syn::Visibility::Inherited);
+        if exported
+            && (imports_from_digest_crate(&item.tree)
+                || (self.imports_digest_crate && names_digest_item(&item.tree)))
+        {
+            self.violations.push("re-export of sha2".to_owned());
+        }
+        self.import(&item.tree, &mut Vec::new());
+    }
+
+    fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
+        if item.ident == "sha2" {
+            self.violations.push("extern crate sha2".to_owned());
+        }
+    }
+
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let segments = path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect::<Vec<_>>();
+        let names = segments.iter().map(String::as_str).collect::<Vec<_>>();
+        let hash_path = match names.as_slice() {
+            ["sha2", rest @ ..] => Some(rest),
+            ["Sha256", ..] if self.imports_digest_crate => Some(names.as_slice()),
+            _ => None,
+        };
+        if hash_path.is_some_and(|rest| !matches!(rest, ["Sha256", "new" | "digest"])) {
+            self.violations.push(segments.join("::"));
+        }
+        syn::visit::visit_path(self, path);
+    }
+
+    fn visit_macro(&mut self, value: &'ast syn::Macro) {
+        // A digest call may be a macro argument, as in `format!`.
+        let arguments = value.parse_body_with(
+            syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+        );
+        if let Ok(arguments) = arguments {
+            for argument in &arguments {
+                self.visit_expr(argument);
+            }
+        }
+        syn::visit::visit_macro(self, value);
+    }
+}
+
+fn audit_digest_only_use() {
+    let mut sources = Vec::new();
+    rust_files(&repository_root().join("src"), &mut sources);
+    for path in sources {
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        assert_eq!(
+            DigestUse::of(&source),
+            Vec::<String>::new(),
+            "{} uses sha2 for something other than a content digest",
+            path.display()
+        );
+    }
+}
+
+#[test]
+#[trace("NFR-010-AC-3")]
+fn tc_653_sha2_is_admitted_for_content_digests_only() {
+    audit_digest_only_use();
+
+    let digest = BTreeSet::from(["sha2".to_owned()]);
+    assert_eq!(
+        signature_or_crypto_dependency_violations(&digest),
+        BTreeSet::new()
+    );
+    let signing = [
+        "ed25519-dalek",
+        "ecdsa",
+        "hmac",
+        "p256",
+        "ring",
+        "rsa",
+        "sha1",
+        "sha2-asm",
+        "signature",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .collect::<BTreeSet<_>>();
+    assert_eq!(signature_or_crypto_dependency_violations(&signing), signing);
+
+    let admitted = "use sha2::{Digest, Sha256};\nfn f(b: &[u8]) { let _ = Sha256::new(); let _ = format!(\"{:x}\", sha2::Sha256::digest(b)); }";
+    assert_eq!(DigestUse::of(admitted), Vec::<String>::new());
+    // Neither the text "sha256" nor another `Sha256` is the digest crate.
+    let unrelated = "// sha2\nuse local::Sha256; pub use local::Digest; fn f(sha256: Sha256) -> &'static str { \"sha2::Sha512\" }";
+    assert_eq!(DigestUse::of(unrelated), Vec::<String>::new());
+    for refused in [
+        "pub use sha2::Sha256;",
+        "pub(crate) use sha2::{Digest, Sha256};",
+        "pub(super) use sha2::Digest;",
+        "pub use {sha2::Sha256};",
+        "mod inner { pub(crate) use sha2::Sha256; }",
+        "use sha2::Sha256; pub(crate) use self::Sha256 as Hash;",
+        "fn f(k: Hmac<Sha256>) {} use sha2::Sha256;",
+        "use sha2::Sha512;",
+        "use sha2::*;",
+        "use sha2 as hashing;",
+        "use sha2::Sha256 as Hash;",
+        "use sha2::{self};",
+        "extern crate sha2;",
+        "use sha2::Sha256; fn f(k: Hmac<Sha256>) {}",
+        "use sha2::Sha256; fn f() { let _ = SigningKey::<Sha256>::new(); }",
+        "fn f() { verify::<sha2::Sha256>(); }",
+        "use sha2::Sha256; fn f(b: &[u8]) { let _ = Sha256::new_with_prefix(b); }",
+        "fn f() { let _ = format!(\"{:x}\", sha2::Sha512::digest(b\"\")); }",
+    ] {
+        assert!(!DigestUse::of(refused).is_empty(), "admitted: {refused}");
+    }
 }
 
 #[derive(Default)]
