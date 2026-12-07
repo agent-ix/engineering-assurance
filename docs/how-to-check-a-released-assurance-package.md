@@ -46,6 +46,11 @@ gh attestation trusted-root \
 
 Get it over a channel you trust, not from the release you are checking.
 
+This root is all `verify-release` needs. `verify` also checks the producer
+statements, and any signed by the public Sigstore instance need a
+[merged root](how-to-prepare-a-release-assurance-package.md#trusted-root), which
+widens which instance can vouch for a `timestamp_only` signer.
+
 ## Write the request
 
 Take the expected values from your own records, never from the downloaded files.
@@ -119,6 +124,10 @@ Otherwise it exits 2 with one of these codes:
 | `assurance_package_expected_identity_mismatch` | A digest or an expected value does not match. |
 | `assurance_package_trust_policy_invalid` | A signature, signer or certificate claim is not accepted. |
 
+`verify-release` does not check producer statements or their subject bindings.
+It trusts that the release workflow checked them, as the signed receipt records.
+To check them yourself, run `verify`.
+
 ## Check the archive's members
 
 `verify-release` checks the archive as one file. To check what is inside it,
@@ -126,4 +135,5 @@ unpack it into an empty directory and run
 `engineering-assurance assurance-package verify` with a
 [verify request](how-to-prepare-a-release-assurance-package.md#verify-a-sealed-package-yourself)
 whose `expected_manifest_sha256` is `context.manifest_sha256` from the line that
-`verify-release` printed.
+`verify-release` printed. That section also says where the other expected values
+come from.

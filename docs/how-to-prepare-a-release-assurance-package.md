@@ -15,7 +15,7 @@ files:
 | Request | `protocol` | `version` | Schema | Rust type |
 | --- | --- | --- | --- | --- |
 | Prepare | `engineering-assurance.assurance-package-prepare-request/v1` | `1` | [prepare schema](../engineering_assurance/schemas/assurance-package-prepare-request-v1.schema.json) | `PrepareRequest` |
-| Verify | `engineering-assurance.assurance-package-verify-request/v1` | `1` | [verify schema](../engineering_assurance/schemas/assurance-package-verify-request-v1.schema.json) | `VerifyRequest` |
+| Verify | `engineering-assurance.assurance-package-verify-request/v2` | `2` | [verify schema](../engineering_assurance/schemas/assurance-package-verify-request-v2.schema.json) | `VerifyRequest` |
 
 The types are in `engineering_assurance::assurance_package::request`, under the
 crate feature `release-assurance-package`. `PrepareRequest::new` and
@@ -26,8 +26,13 @@ unknown field is refused. A request is at most 1 MiB.
 
 Field names differ by object, so copy them exactly. The request envelope, the
 `verify` object and every `signer` object use `snake_case`. The `prepare` object,
-its members, `attempt`, each signed statement and each expected subject use
-`camelCase`.
+its members, `attempt`, each signed statement and its `subject`, and each
+expected subject use `camelCase`.
+
+A signed statement is written differently in the two requests. The prepare
+request, written after the build, gives `subjectKind` and `expectedSubject`. The
+verify request gives `predicateType` and `subject`, described under
+[Statement subjects](#statement-subjects).
 
 ## Preparation payload
 
@@ -114,6 +119,9 @@ engineering-assurance assurance-package prepare --request prepare-request.json
 `subjectKind` is `commit`, `tree` or `sha256`. `transparency` is `public_log` or
 `timestamp_only`. A statement may also set `expectedSourceRevision` and
 `expectedRunInvocationUri`, which the signing certificate must then claim.
+
+Where an example shows `<provenance predicate type>`, write the `predicateType`
+string of the attestation your build signs, copied from its payload.
 
 Where an example shows `<GitHub Actions issuer>`, write the `iss` value of a
 GitHub Actions OIDC token: the HTTPS origin of the host
@@ -264,8 +272,8 @@ signed.
 
 ```json
 {
-  "protocol": "engineering-assurance.assurance-package-verify-request/v1",
-  "version": 1,
+  "protocol": "engineering-assurance.assurance-package-verify-request/v2",
+  "version": 2,
   "operation": "verify",
   "package_root": "/replaced/by/release-seal",
   "verify": {
@@ -296,8 +304,8 @@ signed.
         "id": "build",
         "payloadPath": "attestations/build.json",
         "bundlePath": "attestations/build.sigstore.json",
-        "subjectKind": "sha256",
-        "expectedSubject": "3333333333333333333333333333333333333333333333333333333333333333",
+        "predicateType": "<provenance predicate type>",
+        "subject": {"softwareSubjects": ["widget"]},
         "signer": {
           "repository": "example/widget",
           "workflow_path": ".github/workflows/build.yml",
@@ -339,21 +347,110 @@ release run, so write any string, or null for the optional ones:
 | `signed_statements[].expectedRunInvocationUri` | This release run and attempt |
 
 All other fields are used as written and must match the release, including each
-statement's `expectedSubject` and each subject's `name` and `version`. Expect to
-update the policy on the protected base branch for each release. A statement can
-only name a subject that is known when you commit the policy.
+subject's `name` and `version`, each statement's `predicateType`, and a `fixed`
+subject. Update the policy on the protected base branch for a release that
+changes any of them, such as a signer reference that names the release tag.
 
 Two more things follow:
 
 - the evidence set records the release commit as each subject's
   `sourceRevision`;
 - each producer statement is signed in the same workflow run and attempt as the
-  release, and names the `expectedSubject` written in the policy.
+  release.
+
+### Statement subjects
+
+Each verify statement has a `predicateType`, which the signed statement must
+carry exactly, and a `subject` in one of two forms.
+
+| Form | Use it when | The statement must name |
+| --- | --- | --- |
+| `{"fixed": {"kind": "commit", "value": "<digest>"}}` | The digest is known when you commit the policy. `kind` is `commit`, `tree` or `sha256`. | That digest |
+| `{"softwareSubjects": ["widget"]}` | The digest exists only after the build. Each entry is a `subjectId` in `expected_subjects`. | The SHA-256 of every listed subject |
+
+Subjects are compared by digest, not by name. A statement may name other files
+too, so one attestation over `release-artifacts/**` satisfies a list of any of
+its files. Write one entry for each attestation the release needs: the predicate
+type keeps an SBOM or test-result attestation from passing as provenance.
+
+In the release workflow the bound digest is the one the `verify` job computes
+from the release artifact bytes. The subject's `artifactName` selects the file.
+
+A binding shows that the policy's signer, in this run and attempt, signed a
+statement naming the bytes being released. It does not show how the bytes were
+made: the signer chooses them, where with a `fixed` subject the policy author
+does.
+
+The policy is refused when a list is empty or repeats an entry, an entry is not
+in `expected_subjects` or matches more than one, two expected subjects share its
+`artifactName`, or a `predicateType` or `fixed` value is empty.
+
+### Sign the statements before the handoff
+
+- Sign in a job of the calling run that finishes before this workflow is called,
+  and put the statement and its bundle in the package. `payloadPath` holds the
+  exact bytes of the bundle's DSSE payload.
+- The attestations this workflow makes over the release artifacts are made after
+  the package is sealed, so they cannot be in it.
+- The signing certificate names the run attempt. A re-run must re-run the signing
+  job: after "Re-run failed jobs", a signature from the earlier attempt is
+  refused.
+- If the repository whose run signs is public, set `transparency` to `public_log`
+  on its statements; `actions/attest` then signs with the public Sigstore instance.
+  A `timestamp_only` statement whose certificate says the repository was public
+  when it signed is refused as untrusted. A certificate that says nothing about
+  visibility is not constrained. The package and release-context signatures are
+  not producer statements, so this does not apply to them.
+
+### Trusted root
+
+`trusted_root_path` is one file, used for the package signature and for every
+producer statement. The package signature comes from GitHub's Sigstore instance.
+When a producer statement comes from the public instance, merge both:
+
+```sh
+gh attestation trusted-root | jq -s -c '{
+  mediaType: .[0].mediaType,
+  tlogs: (map(.tlogs // []) | add),
+  certificateAuthorities: (map(.certificateAuthorities // []) | add),
+  ctlogs: (map(.ctlogs // []) | add),
+  timestampAuthorities: (map(.timestampAuthorities // []) | add)
+}' > trusted-root.json
+```
+
+A merged root widens trust. A signer with `timestamp_only` is then accepted from
+a certificate of either instance, except a producer statement from a public
+repository. The repository, workflow, reference and issuer are still required.
+`public_log` requires a public log entry, which only the public instance makes.
+
+### Moving from a version 1 policy
+
+Releases of Engineering Assurance up to v0.16.0 read a version 1 policy, and
+later ones read only version 2. Change `ea_tooling_tag`, the workflow reference
+and the policy in one commit. A mismatch is refused by `release-preflight`.
 
 ## Verify a sealed package yourself
 
 Write the same verify request with the real expected values and an absolute
-`package_root`, then run:
+`package_root`. Take them from outside the package:
+
+1. Run [`verify-release`](how-to-check-a-released-assurance-package.md). It
+   authenticates the manifest digest, the commit, the run invocation URI and the
+   policy digest.
+2. Take the statements from the protected policy file, after checking that its
+   SHA-256 is that policy digest.
+3. Set each expected subject's `digest` to the hash of the artifact you hold.
+   A digest copied out of the package only checks the package against itself.
+4. Set `expectedSourceRevision` to the commit and `expectedRunInvocationUri` to
+   the run invocation URI. A `softwareSubjects` statement without both is
+   refused.
+
+A release sealed by v0.16.0 or earlier pins a version 1 policy, which later
+versions refuse. Check it with the tooling that sealed it, or, after checking the
+policy's hash, rewrite its statements in the `fixed` form with their
+`predicateType`.
+
+Then run:
 
 ```sh
 engineering-assurance assurance-package verify --request verify-request.json

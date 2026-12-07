@@ -1,14 +1,14 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:agent-ix:engineering-assurance:assurance-package-verify-request:v1",
-  "title": "Engineering Assurance assurance-package verify request v1",
+  "$id": "urn:agent-ix:engineering-assurance:assurance-package-verify-request:v2",
+  "title": "Engineering Assurance assurance-package verify request v2",
   "description": "The request read by assurance-package verify, and the protected policy file named by the release workflow's assurance_package_policy_path. This schema states shape, protocol and version; the command also checks paths, digests, signer rules and the package contents.",
   "type": "object",
   "additionalProperties": false,
   "required": ["protocol", "version", "operation", "package_root", "verify"],
   "properties": {
-    "protocol": {"const": "engineering-assurance.assurance-package-verify-request/v1"},
-    "version": {"const": 1},
+    "protocol": {"const": "engineering-assurance.assurance-package-verify-request/v2"},
+    "version": {"const": 2},
     "operation": {"const": "verify"},
     "package_root": {"type": "string"},
     "verify": {"$ref": "#/definitions/verify"}
@@ -50,16 +50,41 @@
     "signedStatement": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "payloadPath", "bundlePath", "subjectKind", "expectedSubject", "signer"],
+      "required": ["id", "payloadPath", "bundlePath", "predicateType", "subject", "signer"],
       "properties": {
         "id": {"type": "string"},
         "payloadPath": {"type": "string"},
         "bundlePath": {"type": "string"},
-        "subjectKind": {"enum": ["commit", "tree", "sha256"]},
-        "expectedSubject": {"type": "string"},
+        "predicateType": {"type": "string"},
+        "subject": {"$ref": "#/definitions/statementSubject"},
         "expectedSourceRevision": {"type": ["string", "null"]},
         "expectedRunInvocationUri": {"type": ["string", "null"]},
         "signer": {"$ref": "#/definitions/signer"}
+      }
+    },
+    "statementSubject": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fixed"],
+          "properties": {"fixed": {"$ref": "#/definitions/fixedSubject"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["softwareSubjects"],
+          "properties": {"softwareSubjects": {"type": "array", "items": {"type": "string"}}}
+        }
+      ]
+    },
+    "fixedSubject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": {"enum": ["commit", "tree", "sha256"]},
+        "value": {"type": "string"}
       }
     },
     "signer": {

@@ -12,7 +12,8 @@
 //! Field names are part of the contract and differ by object. The request
 //! envelope, [`VerifyPayload`] and [`SignerPolicy`] use `snake_case`.
 //! [`PreparePayload`], [`MemberDeclaration`], [`SignedStatement`],
-//! [`ExpectedSoftwareSubject`] and [`VerificationAttempt`] use `camelCase`.
+//! [`VerifyStatement`], [`StatementSubject`], [`ExpectedSoftwareSubject`] and
+//! [`VerificationAttempt`] use `camelCase`.
 //! A [`ReleaseVerifyRequest`] is `snake_case` throughout.
 
 use std::path::PathBuf;
@@ -28,11 +29,13 @@ pub const PREPARE_REQUEST_PROTOCOL: &str =
     "engineering-assurance.assurance-package-prepare-request/v1";
 /// Verify-request protocol discriminator.
 pub const VERIFY_REQUEST_PROTOCOL: &str =
-    "engineering-assurance.assurance-package-verify-request/v1";
+    "engineering-assurance.assurance-package-verify-request/v2";
+/// Schema version of a verify request.
+pub const VERIFY_REQUEST_VERSION: u32 = 2;
 /// Release-verify-request protocol discriminator.
 pub const RELEASE_VERIFY_REQUEST_PROTOCOL: &str =
     "engineering-assurance.assurance-package-release-verify-request/v1";
-/// Schema version of every request.
+/// Schema version of a prepare or release-verify request.
 pub const REQUEST_VERSION: u32 = 1;
 /// Maximum encoded size of one request.
 pub const MAX_REQUEST_BYTES: u64 = 1_048_576;
@@ -105,7 +108,7 @@ impl PrepareRequest {
 pub struct VerifyRequest {
     /// Must equal [`VERIFY_REQUEST_PROTOCOL`].
     pub protocol: String,
-    /// Must equal [`REQUEST_VERSION`].
+    /// Must equal [`VERIFY_REQUEST_VERSION`].
     pub version: u32,
     /// Always `verify`.
     pub operation: VerifyOperation,
@@ -122,7 +125,7 @@ impl VerifyRequest {
     pub fn new(package_root: PathBuf, verify: VerifyPayload) -> Self {
         Self {
             protocol: VERIFY_REQUEST_PROTOCOL.to_owned(),
-            version: REQUEST_VERSION,
+            version: VERIFY_REQUEST_VERSION,
             operation: VerifyOperation::Verify,
             package_root,
             verify,
@@ -264,7 +267,7 @@ pub struct VerifyPayload {
     /// Every software subject the evidence set must name.
     pub expected_subjects: Vec<ExpectedSoftwareSubject>,
     /// Original producer statements to verify again.
-    pub signed_statements: Vec<SignedStatement>,
+    pub signed_statements: Vec<VerifyStatement>,
     /// Identifiers that `signed_statements` must cover exactly.
     pub required_statement_ids: Vec<String>,
 }
@@ -291,6 +294,55 @@ pub struct SignedStatement {
     pub expected_run_invocation_uri: Option<String>,
     /// Workflow identity that must have signed the statement.
     pub signer: SignerPolicy,
+}
+
+/// One signed statement a [`VerifyRequest`] expects, and who must have signed
+/// it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct VerifyStatement {
+    /// Identifier, unique within the request.
+    pub id: String,
+    /// Package-relative path of the statement bytes.
+    pub payload_path: String,
+    /// Package-relative path of the Sigstore bundle.
+    pub bundle_path: String,
+    /// The in-toto `predicateType` the statement must carry.
+    pub predicate_type: String,
+    /// The subjects the statement must name.
+    pub subject: StatementSubject,
+    /// Source revision the signing certificate must claim. Required for a
+    /// [`StatementSubject::SoftwareSubjects`] statement.
+    #[serde(default)]
+    pub expected_source_revision: Option<String>,
+    /// Run invocation URI the signing certificate must claim. Required for a
+    /// [`StatementSubject::SoftwareSubjects`] statement.
+    #[serde(default)]
+    pub expected_run_invocation_uri: Option<String>,
+    /// Workflow identity that must have signed the statement.
+    pub signer: SignerPolicy,
+}
+
+/// How a [`VerifyStatement`] states its expected subjects. Exactly one form is
+/// written, as `{"fixed": {...}}` or `{"softwareSubjects": [...]}`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StatementSubject {
+    /// A subject known when the request is written.
+    Fixed(FixedSubject),
+    /// `subjectId` values of [`VerifyPayload::expected_subjects`]. The
+    /// statement must name the SHA-256 digest of every one.
+    SoftwareSubjects(Vec<String>),
+}
+
+/// A subject written into the request.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixedSubject {
+    /// How the statement names its subject.
+    pub kind: SignedSubjectKind,
+    /// The digest the statement must name.
+    pub value: String,
 }
 
 /// Form of a statement subject.
@@ -357,7 +409,10 @@ pub struct ExpectedSoftwareSubject {
 #[implements("FR-099-AC-9", "FR-099-AC-10")]
 pub fn decode_prepare_request(bytes: &[u8]) -> Result<PrepareRequest, RequestError> {
     let request: PrepareRequest = decode(bytes)?;
-    require_version(&request.protocol, PREPARE_REQUEST_PROTOCOL, request.version)?;
+    require_version(
+        (&request.protocol, request.version),
+        (PREPARE_REQUEST_PROTOCOL, REQUEST_VERSION),
+    )?;
     Ok(request)
 }
 
@@ -369,7 +424,10 @@ pub fn decode_prepare_request(bytes: &[u8]) -> Result<PrepareRequest, RequestErr
 #[implements("FR-099-AC-9", "FR-099-AC-10")]
 pub fn decode_verify_request(bytes: &[u8]) -> Result<VerifyRequest, RequestError> {
     let request: VerifyRequest = decode(bytes)?;
-    require_version(&request.protocol, VERIFY_REQUEST_PROTOCOL, request.version)?;
+    require_version(
+        (&request.protocol, request.version),
+        (VERIFY_REQUEST_PROTOCOL, VERIFY_REQUEST_VERSION),
+    )?;
     Ok(request)
 }
 
@@ -383,9 +441,8 @@ pub fn decode_verify_request(bytes: &[u8]) -> Result<VerifyRequest, RequestError
 pub fn decode_release_verify_request(bytes: &[u8]) -> Result<ReleaseVerifyRequest, RequestError> {
     let request: ReleaseVerifyRequest = decode(bytes)?;
     require_version(
-        &request.protocol,
-        RELEASE_VERIFY_REQUEST_PROTOCOL,
-        request.version,
+        (&request.protocol, request.version),
+        (RELEASE_VERIFY_REQUEST_PROTOCOL, REQUEST_VERSION),
     )?;
     if request.expected.run_id.is_some() != request.expected.run_attempt.is_some() {
         return Err(RequestError::Malformed);
@@ -402,8 +459,8 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, RequestError> {
 }
 
 #[implements("FR-099-AC-10")]
-fn require_version(protocol: &str, expected: &str, version: u32) -> Result<(), RequestError> {
-    if protocol == expected && version == REQUEST_VERSION {
+fn require_version(declared: (&str, u32), expected: (&str, u32)) -> Result<(), RequestError> {
+    if declared == expected {
         Ok(())
     } else {
         Err(RequestError::VersionUnsupported)
