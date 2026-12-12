@@ -31,7 +31,10 @@ fn reusable_workflow() -> Value {
 fn assert_test_result_handoff_wiring(workflow: &Value, export: &Value, script: &str) {
     assert_eq!(export["env"]["EVIDENCE_DIR"], "release-evidence");
     assert_eq!(export["env"]["RELEASE_ARTIFACTS_DIR"], "release-artifacts");
-    assert!(script.contains("--subject \"$subject_path\""));
+    assert!(script.contains("--arg exporter_subject_path \"$exporter_subject\""));
+    assert!(script.contains("exporter_subject_path:$exporter_subject_path"));
+    assert!(script.contains("--subject \"$exporter_subject\""));
+    assert!(script.contains("--slurpfile subject \"$exporter_subject\""));
     assert!(script.contains("--evidence-dir \"$EVIDENCE_DIR\""));
     assert!(script.contains("--output \"$TEST_RESULT_OUTPUT\""));
     assert!(script.contains("release-evidence-verify --request"));
@@ -61,6 +64,26 @@ fn assert_test_result_handoff_wiring(workflow: &Value, export: &Value, script: &
         attest_test_result["with"]["predicate-path"],
         "attestation-inputs/test-result.json"
     );
+}
+
+#[cfg(unix)]
+const EXPORTER_SUBJECT_FIXTURE: &str = "fixture-export-subject.json";
+
+#[cfg(unix)]
+fn write_exporter_subject_fixture(runner_temp: &Path, bytes: &[u8], commit: &str) -> Value {
+    use sha2::{Digest, Sha256};
+
+    let subject = serde_json::json!([{
+        "name": "release.tar.gz",
+        "digest": {"sha256": format!("{:x}", Sha256::digest(bytes))},
+        "annotations": {"revision": commit}
+    }]);
+    fs::write(
+        runner_temp.join(EXPORTER_SUBJECT_FIXTURE),
+        subject.to_string(),
+    )
+    .expect("fixture verifier output");
+    subject
 }
 
 fn initialize_release_source(source: &Path) -> String {
@@ -104,13 +127,52 @@ fn install_fake_provenance_verifier(runner_temp: &Path) {
         "#!/bin/bash\nset -euo pipefail\nif [ \"$1\" = artifact-subjects ]; then exec '{}' \"$@\"; fi\n",
         env!("CARGO_BIN_EXE_engineering-assurance")
     );
-    let fake = "[ \"$1\" = release-evidence-verify ]\n[ \"$2\" = --request ]\nrequest=$3\nbundle=$(jq -r .bundle_path <<<\"$request\")\noutput=$(jq -r .verified_bundle_path <<<\"$request\")\ncp -- \"$bundle\" \"$output\"\nprintf '%s\\n' '{\"protocol\":\"engineering-assurance.release-evidence-verify-result/v1\",\"status\":\"verified\"}'\n";
-    fs::write(&verifier, real + fake).expect("fake EA provenance verifier");
+    let fake = format!(
+        "[ \"$1\" = release-evidence-verify ]\n[ \"$2\" = --request ]\nEA_PROVENANCE_FIXTURE_REQUEST=\"$3\" '{}' --exact tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting --test-threads=4 >&2\ncat -- \"$RUNNER_TEMP/fixture-provenance-result.json\"\n",
+        std::env::current_exe()
+            .expect("workflow test executable")
+            .display()
+    );
+    fs::write(&verifier, real + &fake).expect("fake EA provenance verifier");
     let mut permissions = fs::metadata(&verifier)
         .expect("fake verifier metadata")
         .permissions();
     permissions.set_mode(0o755);
     fs::set_permissions(&verifier, permissions).expect("make fake verifier executable");
+}
+
+#[cfg(unix)]
+fn emit_provenance_fixture(request: &str) {
+    let request: Value = serde_json::from_str(request).expect("workflow verifier request");
+    let path = |key: &str| Path::new(request[key].as_str().expect("verifier request path"));
+    let runner_temp =
+        std::path::PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("runner temp"));
+    let subject_output = path("exporter_subject_path");
+    let bundle_output = path("verified_bundle_path");
+    assert!(
+        !subject_output.exists(),
+        "workflow requested a fresh subject output"
+    );
+    assert!(
+        !bundle_output.exists(),
+        "workflow requested a fresh bundle output"
+    );
+    let status =
+        std::env::var("EA_PROVENANCE_FIXTURE_STATUS").unwrap_or_else(|_| "verified".into());
+    if status == "verified" {
+        fs::copy(runner_temp.join(EXPORTER_SUBJECT_FIXTURE), subject_output)
+            .expect("emit exporter subject at the requested path");
+        fs::copy(path("bundle_path"), bundle_output).expect("emit verified bundle");
+    }
+    fs::write(
+        runner_temp.join("fixture-provenance-result.json"),
+        serde_json::json!({
+            "protocol": "engineering-assurance.release-evidence-verify-result/v1",
+            "status": status
+        })
+        .to_string(),
+    )
+    .expect("verifier fixture response");
 }
 
 #[cfg(unix)]
@@ -517,10 +579,11 @@ fn nonempty_invalid_evidence_is_refused_before_the_role_source_failure() {
     fs::create_dir_all(&workspace).expect("workflow workspace");
     fs::create_dir_all(&runner_temp).expect("runner temp directory");
     fs::create_dir_all(&artifacts).expect("release artifact directory");
-    initialize_release_source(&workspace.join("source"));
+    let commit = initialize_release_source(&workspace.join("source"));
     install_fake_provenance_verifier(&runner_temp);
-    fs::write(artifacts.join("release.tar.gz"), b"release artifact")
-        .expect("release artifact fixture");
+    let artifact_bytes = b"release artifact";
+    write_exporter_subject_fixture(&runner_temp, artifact_bytes, &commit);
+    fs::write(artifacts.join("release.tar.gz"), artifact_bytes).expect("release artifact fixture");
     fs::create_dir_all(evidence.join("runs/suite")).expect("non-empty invalid evidence directory");
     fs::write(evidence.join("bindings.json"), b"{").expect("invalid non-empty evidence fixture");
     fs::write(
@@ -577,7 +640,13 @@ fn nonempty_invalid_evidence_is_refused_before_the_role_source_failure() {
         "{arguments}"
     );
     assert!(arguments.contains("--evidence-dir\n"), "{arguments}");
-    assert!(arguments.contains("--subject\n"), "{arguments}");
+    assert!(
+        arguments.contains(&format!(
+            "--subject\n{}\n",
+            runner_temp.join("quoin-export-subject.json").display()
+        )),
+        "{arguments}"
+    );
     assert!(arguments.contains("--output\n"), "{arguments}");
     let subject_path = runner_temp.join("release-artifact-subject.json");
     let subject: Value = serde_json::from_slice(
@@ -603,6 +672,11 @@ fn nonempty_invalid_evidence_is_refused_before_the_role_source_failure() {
 fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting() {
     use std::os::unix::fs::PermissionsExt;
 
+    if let Ok(request) = std::env::var("EA_PROVENANCE_FIXTURE_REQUEST") {
+        emit_provenance_fixture(&request);
+        return;
+    }
+
     let workflow = reusable_workflow();
     let verify_steps = workflow["jobs"]["verify"]["steps"]
         .as_array()
@@ -624,7 +698,9 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
     fs::create_dir_all(&artifacts).expect("release artifact directory");
     let commit = initialize_release_source(&workspace.join("source"));
     install_fake_provenance_verifier(&runner_temp);
-    fs::write(artifacts.join("release.tar.gz"), b"fixture release").expect("release artifact");
+    let artifact_bytes = b"fixture release";
+    let subject = write_exporter_subject_fixture(&runner_temp, artifact_bytes, &commit);
+    fs::write(artifacts.join("release.tar.gz"), artifact_bytes).expect("release artifact");
     fs::create_dir_all(evidence.join("runs/suite")).expect("evidence run directory");
     fs::write(evidence.join("bindings.json"), "{}\n").expect("valid evidence bindings");
     let provenance_bundle = b"fixture signed execution provenance bundle";
@@ -634,9 +710,16 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
     )
     .expect("source-signed provenance bundle");
 
-    let expected = r#"{"_type":"https://in-toto.io/Statement/v1","predicateType":"https://in-toto.io/attestation/test-result/v0.1","subject":[{"name":"release.tar.gz","digest":{"sha256":"d2d6e318f1a072f52024a0106e41569293204d8eefa047f2584d35e8cc261e76"}}],"predicate":{"result":"FAILED","failedTests":[{"name":"retained-check","result":"FAILED"}]}}"#;
+    let statement = serde_json::json!({
+        "_type": "https://in-toto.io/Statement/v1",
+        "predicateType": "https://in-toto.io/attestation/test-result/v0.1",
+        "subject": subject,
+        "predicate": {
+            "result": "FAILED", "failedTests": [{"name": "retained-check", "result": "FAILED"}]
+        }
+    });
     let fixture_result = root.path().join("fixture-test-result.json");
-    fs::write(&fixture_result, expected.as_bytes()).expect("Quoin result fixture");
+    fs::write(&fixture_result, statement.to_string()).expect("Quoin result fixture");
     let fake_quoin = root.path().join("quoin");
     let captured_provenance = root.path().join("captured-provenance.dsse.json");
     fs::write(
@@ -674,7 +757,26 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let statement: Value = serde_json::from_str(expected).expect("fixture statement");
+    assert_eq!(
+        fs::read(runner_temp.join("quoin-export-subject.json")).expect("verifier supplied subject"),
+        fs::read(runner_temp.join(EXPORTER_SUBJECT_FIXTURE)).expect("fixture subject source")
+    );
+    let raw_subject_bytes =
+        fs::read(runner_temp.join("release-artifact-subject.json")).expect("raw computed subjects");
+    assert_eq!(
+        fs::read(workspace.join("attestation-inputs/release-artifact-subjects.json"))
+            .expect("package sealing input"),
+        raw_subject_bytes
+    );
+    let raw_subject: Value =
+        serde_json::from_slice(&raw_subject_bytes).expect("raw computed subjects are JSON");
+    assert_eq!(
+        raw_subject,
+        serde_json::json!([{
+            "name": statement["subject"][0]["name"],
+            "digest": statement["subject"][0]["digest"]
+        }])
+    );
     let predicate: Value = serde_json::from_slice(
         &fs::read(workspace.join("attestation-inputs/test-result.json"))
             .expect("attestation input exists"),
@@ -692,7 +794,7 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
 }
 
 #[cfg(unix)]
-#[trace("FR-069-AC-4", "FR-070-AC-19")]
+#[trace("FR-069-AC-2", "FR-069-AC-4", "FR-070-AC-19")]
 #[test]
 fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
     use std::os::unix::fs::PermissionsExt;
@@ -711,7 +813,12 @@ fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
         .expect("Quoin exporter step exists");
     let script = export["run"].as_str().expect("export script");
 
-    for mode in ["missing", "mismatched-subject"] {
+    for mode in [
+        "missing",
+        "mismatched-subject",
+        "mismatched-revision",
+        "refused-provenance",
+    ] {
         let root = tempfile::tempdir().expect("temporary workflow root");
         let workspace = root.path().join("workspace");
         let runner_temp = root.path().join("runner-temp");
@@ -720,9 +827,11 @@ fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
         fs::create_dir_all(&workspace).expect("workflow workspace");
         fs::create_dir_all(&runner_temp).expect("runner temp directory");
         fs::create_dir_all(&artifacts).expect("release artifact directory");
-        initialize_release_source(&workspace.join("source"));
+        let commit = initialize_release_source(&workspace.join("source"));
         install_fake_provenance_verifier(&runner_temp);
-        fs::write(artifacts.join("release.tar.gz"), b"fixture release").expect("release artifact");
+        let artifact_bytes = b"fixture release";
+        let mut subject = write_exporter_subject_fixture(&runner_temp, artifact_bytes, &commit);
+        fs::write(artifacts.join("release.tar.gz"), artifact_bytes).expect("release artifact");
         fs::create_dir_all(evidence.join("runs/suite")).expect("evidence run directory");
         fs::write(evidence.join("bindings.json"), "{}\n").expect("evidence bindings");
         fs::write(
@@ -732,15 +841,21 @@ fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
         .expect("source-signed provenance bundle");
 
         let fixture_result = root.path().join("fixture-test-result.json");
+        match mode {
+            "mismatched-subject" => {
+                subject[0]["digest"]["sha256"] = Value::from("f".repeat(64));
+            }
+            "mismatched-revision" => {
+                subject[0]["annotations"]["revision"] = Value::from("f".repeat(40));
+            }
+            _ => {}
+        }
         fs::write(
             &fixture_result,
             serde_json::json!({
                 "_type": "https://in-toto.io/Statement/v1",
                 "predicateType": "https://in-toto.io/attestation/test-result/v0.1",
-                "subject": [{
-                    "name": "release.tar.gz",
-                    "digest": {"sha256": "not-the-workflow-computed-digest"}
-                }],
+                "subject": subject,
                 "predicate": {"result": "FAILED", "failedTests": []}
             })
             .to_string(),
@@ -750,9 +865,10 @@ fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
         let fake_quoin = root.path().join("quoin");
         let quoin_script = match mode {
             "missing" => "#!/bin/sh\nexit 0\n".to_owned(),
-            "mismatched-subject" => {
+            "mismatched-subject" | "mismatched-revision" => {
                 "#!/bin/sh\ncp -- \"$FIXTURE_TEST_RESULT\" \"$TEST_RESULT_OUTPUT\"\n".to_owned()
             }
+            "refused-provenance" => "#!/bin/sh\nexit 99\n".to_owned(),
             _ => unreachable!("mode is listed above"),
         };
         fs::write(&fake_quoin, quoin_script).expect("fake Quoin exporter");
@@ -762,12 +878,17 @@ fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
         permissions.set_mode(0o755);
         fs::set_permissions(&fake_quoin, permissions).expect("make fake Quoin executable");
 
+        let verified = mode != "refused-provenance";
         let output = Command::new("bash")
             .args(["-euo", "pipefail", "-c", script])
             .current_dir(&workspace)
             .env("RUNNER_TEMP", &runner_temp)
             .env("GITHUB_WORKSPACE", &workspace)
             .env("GITHUB_REPOSITORY", "fictional/product")
+            .env(
+                "EA_PROVENANCE_FIXTURE_STATUS",
+                if verified { "verified" } else { "refused" },
+            )
             .env("EA_TOOLING_TAG", "v0.11.1")
             .env("INPUT_TAG", "v1.2.3")
             .env("BASE_BRANCH", "main")
@@ -784,10 +905,18 @@ fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(
-            rendered.contains("test_result_export_invalid"),
-            "{mode}: {rendered}"
-        );
+        let expected_error = if verified {
+            "test_result_export_invalid"
+        } else {
+            "execution_provenance_invalid"
+        };
+        assert!(rendered.contains(expected_error), "{mode}: {rendered}");
+        for name in [
+            "quoin-export-subject.json",
+            "verified-execution-provenance.dsse.json",
+        ] {
+            assert_eq!(runner_temp.join(name).exists(), verified, "{mode}: {name}");
+        }
         assert!(
             !workspace
                 .join("attestation-inputs/test-result.json")
