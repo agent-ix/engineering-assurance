@@ -1075,19 +1075,21 @@ fn release_verification_uses_authenticated_openssh_10_6p2() {
         .iter()
         .find(|step| step["name"] == "Install verified OpenSSH 10.6p2")
         .expect("OpenSSH install step");
-    let script = install["run"].as_str().expect("OpenSSH install script");
+    let mut script = install["run"].as_str().expect("OpenSSH install script");
     for required in [
-        "openssh-10.6p2.tar.gz",
-        "openssh-10.6p2.tar.gz.asc",
-        "gpg --verify openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz",
-        "7168B983815A5EEF59A4ADFD2A3F414E736060BA",
+        "export GNUPGHOME=\"$openssh_root/gnupg\"",
+        "gpg --no-options --batch --import RELEASE_KEY.asc",
+        "gpg --no-options --batch --export '7168B983815A5EEF59A4ADFD2A3F414E736060BA!' > \"$openssh_root/pinned-release.gpg\"",
+        "test -s \"$openssh_root/pinned-release.gpg\"",
+        "gpgv --keyring \"$openssh_root/pinned-release.gpg\" openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz",
+        "tar -xzf openssh-10.6p2.tar.gz",
         "OpenSSH_10.6p2",
         "$GITHUB_PATH",
     ] {
-        assert!(
-            script.contains(required),
-            "OpenSSH install script omits {required}"
-        );
+        let (_, remainder) = script
+            .split_once(required)
+            .unwrap_or_else(|| panic!("OpenSSH install script omits or misorders {required}"));
+        script = remainder;
     }
 }
 
