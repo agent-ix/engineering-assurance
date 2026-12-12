@@ -22,7 +22,8 @@ The `verify` job has read-only repository permission and no signing permission. 
 ## Behavior
 
 - The release attestation workflow SHALL run the export in its `verify` job and not in the `attest` job.
-- The release attestation workflow SHALL supply the artifact files and their SHA-256 digests as the subject of the export.
+- The release attestation workflow SHALL supply artifact names, SHA-256 digests, and the verified signed-tag revision as the subject of the export.
+- The verifier SHALL derive each export subject's `annotations.revision` after it verifies the provenance and its subject and revision bindings. It SHALL preserve the unannotated subject list used by the release package.
 - The release-evidence verifier SHALL authenticate the DSSE envelope's source workflow identity under the configured trust policy before passing the exact envelope to Quoin.
 - The release-evidence verifier SHALL bind authenticated producer evidence to the signed-tag revision and the subject computed by the workflow.
 - The release-evidence verifier SHALL pass the source-signed provenance unchanged to the Quoin exporter in accordance with FR-185.
@@ -45,7 +46,7 @@ The `verify` job has read-only repository permission and no signing permission. 
 | FR-069-AC-1 | With authenticated provenance and a matching workflow-computed subject, an integration test confirms that EA passes through and signs a Quoin `FAILED` result unchanged, without evaluating or reclassifying run evidence. | Test |
 | FR-069-AC-2 | An absent required provenance envelope, missing or unreadable export, mismatched subject, or producer identity that is invalid, untrusted, or not authorized for the selected signed tag stops attestation and produces no release statement. | Test |
 | FR-069-AC-3 | Static inspection shows the workflow and the statement builder call no Quoin evidence command that reads git or the network. | Inspection |
-| FR-069-AC-4 | The export runs in the `verify` job, with the evidence store taken from the `evidence_artifact` input and the subject computed by the workflow; the `attest` job runs no Quoin command, and a caller-built export is not accepted. | Test |
+| FR-069-AC-4 | The export runs in the `verify` job with the evidence store from `evidence_artifact` and the verifier's revision-annotated subject. The verifier preserves the raw subject list, and the workflow requires the exported subject to equal the annotated subject. The `attest` job runs no Quoin command and accepts no caller-built export. | Test |
 | FR-069-AC-5 | A boundary test confirms the verifier authenticates and transports provenance unchanged, while the Quoin exporter alone evaluates run-record presence and integrity under [Quoin FR-185](ix://agent-ix/quoin/FR-185) and [Quoin FR-186](ix://agent-ix/quoin/FR-186). | Test |
 | FR-069-AC-6 | The verifier passes the source-workflow-signed provenance unchanged to Quoin; a change that invalidates producer authentication is rejected before attestation. | Test |
 

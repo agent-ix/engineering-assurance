@@ -7,7 +7,7 @@
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
@@ -49,6 +49,19 @@ struct Request {
     bundle_path: PathBuf,
     subject_path: PathBuf,
     verified_bundle_path: PathBuf,
+    exporter_subject_path: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct ExporterSubject<'a> {
+    #[serde(flatten)]
+    subject: &'a SubjectV1,
+    annotations: ExporterSubjectAnnotations<'a>,
+}
+
+#[derive(Serialize)]
+struct ExporterSubjectAnnotations<'a> {
+    revision: &'a str,
 }
 
 #[derive(Serialize)]
@@ -71,7 +84,7 @@ pub(crate) enum ReleaseEvidenceError {
     UntrustedSigner,
     #[error("execution provenance does not bind the release commit and subjects")]
     BindingInvalid,
-    #[error("verified execution provenance could not be retained unchanged")]
+    #[error("verified release evidence output could not be retained")]
     Output,
     #[error("release evidence verification result cannot be encoded")]
     Encoding,
@@ -105,8 +118,9 @@ enum ProvenanceFailure {
 }
 
 /// Authenticate the exact source-signed bundle, then retain its original bytes
-/// for the Quoin exporter.
-#[implements("FR-069-AC-2", "FR-069-AC-5", "FR-069-AC-6")]
+/// for the Quoin exporter, together with its revision-annotated subject view
+/// when requested.
+#[implements("FR-069-AC-2", "FR-069-AC-4", "FR-069-AC-5", "FR-069-AC-6")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseEvidenceError> {
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(ReleaseEvidenceError::Request);
@@ -129,12 +143,9 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseEvidenceError> {
     }
     let verifier = receipt_host::sigstore_verifier(policy.transparency)
         .map_err(ReleaseEvidenceError::TrustRoot)?;
-    verify_execution_provenance(&bundle, &subjects, &request.commit, &policy, &verifier)
-        .map_err(map_verification_failure)?;
-
-    retain_verified_bundle(&request.verified_bundle_path, &bundle)
-        .map_err(|_| ReleaseEvidenceError::Output)?;
-    encode_result(request.commit, subjects.len())
+    let result = encode_result(request.commit.clone(), subjects.len())?;
+    verify_and_retain(&request, &bundle, &subjects, &policy, &verifier)?;
+    Ok(result)
 }
 
 fn validate_request(request: &Request) -> Result<(), ReleaseEvidenceError> {
@@ -153,6 +164,12 @@ fn validate_request(request: &Request) -> Result<(), ReleaseEvidenceError> {
         || request.bundle_path == request.verified_bundle_path
         || request.bundle_path == request.subject_path
         || request.subject_path == request.verified_bundle_path
+        || request.exporter_subject_path.as_ref().is_some_and(|path| {
+            !path.is_absolute()
+                || path == &request.bundle_path
+                || path == &request.subject_path
+                || path == &request.verified_bundle_path
+        })
     {
         return Err(ReleaseEvidenceError::Request);
     }
@@ -272,6 +289,49 @@ fn verify_execution_provenance(
         })
 }
 
+#[implements("FR-069-AC-2", "FR-069-AC-4", "FR-069-AC-5", "FR-069-AC-6")]
+fn verify_and_retain(
+    request: &Request,
+    bundle: &[u8],
+    subjects: &[SubjectV1],
+    policy: &engineering_assurance::attestation_signing::WorkflowIdentityPolicy,
+    verifier: &dyn BundleVerifier,
+) -> Result<(), ReleaseEvidenceError> {
+    verify_execution_provenance(bundle, subjects, &request.commit, policy, verifier)
+        .map_err(map_verification_failure)?;
+
+    let verified_bundle = stage_output(&request.verified_bundle_path, bundle)?;
+    let exporter_subject = request
+        .exporter_subject_path
+        .as_ref()
+        .map(|path| {
+            let annotated: Vec<_> = subjects
+                .iter()
+                .map(|subject| ExporterSubject {
+                    subject,
+                    annotations: ExporterSubjectAnnotations {
+                        revision: &request.commit,
+                    },
+                })
+                .collect();
+            let bytes =
+                serde_json::to_vec(&annotated).map_err(|_| ReleaseEvidenceError::Encoding)?;
+            stage_output(path, &bytes).map(|file| (path, file))
+        })
+        .transpose()?;
+
+    verified_bundle
+        .persist_noclobber(&request.verified_bundle_path)
+        .map_err(|_| ReleaseEvidenceError::Output)?;
+    if let Some((path, file)) = exporter_subject
+        && file.persist_noclobber(path).is_err()
+    {
+        let _ = fs::remove_file(&request.verified_bundle_path);
+        return Err(ReleaseEvidenceError::Output);
+    }
+    Ok(())
+}
+
 fn same_subject_set(actual: &[SubjectV1], expected: &[SubjectV1]) -> bool {
     actual.len() == expected.len()
         && subject_set_is_unique(actual)
@@ -334,10 +394,18 @@ fn read_bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, ()> {
     Ok(bytes)
 }
 
-fn retain_verified_bundle(path: &Path, bundle: &[u8]) -> Result<(), std::io::Error> {
-    let mut output = OpenOptions::new().write(true).create_new(true).open(path)?;
-    output.write_all(bundle)?;
-    output.sync_all()
+fn stage_output(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<tempfile::NamedTempFile, ReleaseEvidenceError> {
+    let parent = path.parent().ok_or(ReleaseEvidenceError::Output)?;
+    let mut output =
+        tempfile::NamedTempFile::new_in(parent).map_err(|_| ReleaseEvidenceError::Output)?;
+    output
+        .write_all(bytes)
+        .and_then(|()| output.as_file().sync_all())
+        .map_err(|_| ReleaseEvidenceError::Output)?;
+    Ok(output)
 }
 
 fn encode_result(commit: String, subjects: usize) -> Result<Vec<u8>, ReleaseEvidenceError> {
@@ -442,6 +510,24 @@ mod tests {
         }
     }
 
+    fn output_request(directory: &Path) -> Request {
+        serde_json::from_value(serde_json::json!({
+            "protocol": REQUEST_PROTOCOL,
+            "repository": directory,
+            "github_repository": "fictional/product",
+            "base_branch": "main",
+            "signer_repository": "agent-ix/engineering-assurance",
+            "signer_workflow_path": ".github/workflows/release-attestation.yml",
+            "signer_ref": "refs/tags/v1.2.3",
+            "tag": "v1.2.3",
+            "commit": COMMIT,
+            "bundle_path": directory.join("source.dsse.json"),
+            "subject_path": directory.join("raw-subjects.json"),
+            "verified_bundle_path": directory.join("verified.dsse.json")
+        }))
+        .expect("legacy request without exporter output parses")
+    }
+
     #[trace("FR-069-AC-2")]
     #[test]
     fn release_provenance_requires_the_exact_tag_to_peel_to_the_requested_commit() {
@@ -483,9 +569,75 @@ mod tests {
         ));
     }
 
-    #[trace("FR-069-AC-5", "FR-069-AC-6")]
+    #[trace("FR-069-AC-4", "FR-069-AC-5", "FR-069-AC-6")]
     #[test]
     fn execution_provenance_is_authenticated_and_transported_byte_for_byte() {
+        let expected = vec![
+            subject("release.tar.gz", &"a".repeat(64)),
+            subject("manifest.json", &"b".repeat(64)),
+        ];
+        let payload = fixture_statement(expected.iter().rev().cloned().collect(), COMMIT);
+        let bundle = fixture_bundle(&payload);
+        let verifier = FixtureVerifier {
+            accepted_payload: payload,
+            accepted_signer: true,
+        };
+
+        let directory = tempfile::tempdir().expect("verified output directory");
+        let mut request = output_request(directory.path());
+        assert!(request.exporter_subject_path.is_none());
+        verify_and_retain(&request, &bundle, &expected, &signer(), &verifier)
+            .expect("legacy request retains the bundle with no exporter output");
+        assert_eq!(
+            fs::read(&request.verified_bundle_path).expect("legacy bundle output"),
+            bundle
+        );
+        request.verified_bundle_path = directory.path().join("bundle-for-export.dsse.json");
+        let export_path = directory.path().join("export-subjects.json");
+        request.exporter_subject_path = Some(export_path.clone());
+        let raw = serde_json::to_vec_pretty(&expected).expect("raw subjects serialize");
+        fs::write(&request.subject_path, &raw).expect("write raw subject input");
+
+        verify_and_retain(&request, &bundle, &expected, &signer(), &verifier)
+            .expect("trusted and bound provenance verifies");
+        assert_eq!(
+            fs::read(&request.verified_bundle_path).expect("retained bundle is readable"),
+            bundle
+        );
+        assert_eq!(
+            fs::read(&request.subject_path).expect("raw subjects are still readable"),
+            raw
+        );
+        let annotated: Value =
+            serde_json::from_slice(&fs::read(export_path).expect("annotated output exists"))
+                .expect("exporter subject JSON");
+        assert_eq!(
+            annotated,
+            serde_json::json!([
+                {"name": "release.tar.gz", "digest": {"sha256": "a".repeat(64)}, "annotations": {"revision": COMMIT}},
+                {"name": "manifest.json", "digest": {"sha256": "b".repeat(64)}, "annotations": {"revision": COMMIT}}
+            ])
+        );
+    }
+
+    #[trace("FR-069-AC-4", "FR-069-AC-6")]
+    #[test]
+    fn exporter_output_collision_leaves_existing_files_unchanged() {
+        let directory = tempfile::tempdir().expect("verified output directory");
+        let mut request = output_request(directory.path());
+        for path in [
+            request.bundle_path.clone(),
+            request.subject_path.clone(),
+            request.verified_bundle_path.clone(),
+        ] {
+            request.exporter_subject_path = Some(path);
+            assert!(matches!(
+                validate_request(&request),
+                Err(ReleaseEvidenceError::Request)
+            ));
+        }
+        let export_path = directory.path().join("export-subjects.json");
+        request.exporter_subject_path = Some(export_path.clone());
         let expected = vec![subject("release.tar.gz", &"a".repeat(64))];
         let payload = fixture_statement(expected.clone(), COMMIT);
         let bundle = fixture_bundle(&payload);
@@ -494,19 +646,15 @@ mod tests {
             accepted_signer: true,
         };
 
-        verify_execution_provenance(&bundle, &expected, COMMIT, &signer(), &verifier)
-            .expect("trusted and bound provenance verifies");
-        let directory = tempfile::tempdir().expect("verified output directory");
-        let retained = directory.path().join("verified.dsse.json");
-        retain_verified_bundle(&retained, &bundle).expect("write original verified bundle");
+        fs::write(&export_path, b"existing exporter output").expect("occupied output");
+        assert!(matches!(
+            verify_and_retain(&request, &bundle, &expected, &signer(), &verifier),
+            Err(ReleaseEvidenceError::Output)
+        ));
+        assert!(!request.verified_bundle_path.exists());
         assert_eq!(
-            fs::read(&retained).expect("retained bundle is readable"),
-            bundle,
-            "the boundary forwards the authenticated bundle byte for byte"
-        );
-        assert!(
-            retain_verified_bundle(&retained, b"replacement").is_err(),
-            "verified output cannot overwrite an existing path"
+            fs::read(export_path).expect("existing exporter output"),
+            b"existing exporter output"
         );
     }
 
@@ -540,32 +688,25 @@ mod tests {
         );
 
         let wrong_subject = vec![subject("other.tar.gz", &"a".repeat(64))];
-        assert_eq!(
-            verify_execution_provenance(
-                &bundle,
-                &wrong_subject,
-                COMMIT,
-                &signer(),
-                &FixtureVerifier {
-                    accepted_payload: payload.clone(),
-                    accepted_signer: true,
-                }
-            ),
-            Err(ProvenanceFailure::Binding)
-        );
-        assert_eq!(
-            verify_execution_provenance(
-                &bundle,
-                &expected,
-                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                &signer(),
-                &FixtureVerifier {
-                    accepted_payload: payload,
-                    accepted_signer: true,
-                }
-            ),
-            Err(ProvenanceFailure::Binding)
-        );
+        let directory = tempfile::tempdir().expect("verified output directory");
+        let mut request = output_request(directory.path());
+        let export_path = directory.path().join("export-subjects.json");
+        request.exporter_subject_path = Some(export_path.clone());
+        let verifier = FixtureVerifier {
+            accepted_payload: payload,
+            accepted_signer: true,
+        };
+        assert!(matches!(
+            verify_and_retain(&request, &bundle, &wrong_subject, &signer(), &verifier),
+            Err(ReleaseEvidenceError::BindingInvalid)
+        ));
+        request.commit = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned();
+        assert!(matches!(
+            verify_and_retain(&request, &bundle, &expected, &signer(), &verifier),
+            Err(ReleaseEvidenceError::BindingInvalid)
+        ));
+        assert!(!export_path.exists());
+        assert!(!request.verified_bundle_path.exists());
     }
 
     /// The retained release evidence of one real tag run, named by the

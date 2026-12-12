@@ -284,6 +284,7 @@ jobs:
           error_path="$RUNNER_TEMP/quoin-test-result.stderr"
           release_commit="$(git -C source rev-parse --verify "refs/tags/${INPUT_TAG}^{commit}")"
           verified_provenance="$RUNNER_TEMP/verified-execution-provenance.dsse.json"
+          exporter_subject="$RUNNER_TEMP/quoin-export-subject.json"
           provenance_request="$(jq -n \
             --arg repository "$GITHUB_WORKSPACE/source" \
             --arg github_repository "$GITHUB_REPOSITORY" \
@@ -296,7 +297,8 @@ jobs:
             --arg bundle_path "$GITHUB_WORKSPACE/$EVIDENCE_DIR/execution-provenance.dsse.json" \
             --arg subject_path "$subject_path" \
             --arg verified_bundle_path "$verified_provenance" \
-            '{protocol:"engineering-assurance.release-evidence-verify-request/v1",repository:$repository,github_repository:$github_repository,base_branch:$base_branch,signer_repository:$signer_repository,signer_workflow_path:$signer_workflow_path,signer_ref:$signer_ref,tag:$tag,commit:$commit,bundle_path:$bundle_path,subject_path:$subject_path,verified_bundle_path:$verified_bundle_path}')"
+            --arg exporter_subject_path "$exporter_subject" \
+            '{protocol:"engineering-assurance.release-evidence-verify-request/v1",repository:$repository,github_repository:$github_repository,base_branch:$base_branch,signer_repository:$signer_repository,signer_workflow_path:$signer_workflow_path,signer_ref:$signer_ref,tag:$tag,commit:$commit,bundle_path:$bundle_path,subject_path:$subject_path,verified_bundle_path:$verified_bundle_path,exporter_subject_path:$exporter_subject_path}')"
           provenance_result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-evidence-verify --request "$provenance_request")"
           provenance_status="$(jq -r '.status // "unknown"' <<<"$provenance_result")"
           if [[ "$provenance_status" != "verified" ]]; then
@@ -305,7 +307,7 @@ jobs:
           fi
 
           if "$QUOIN_CLI" evidence export-test-result \
-            --subject "$subject_path" \
+            --subject "$exporter_subject" \
             --output "$TEST_RESULT_OUTPUT" \
             --evidence-dir "$EVIDENCE_DIR" \
             --execution-provenance "$verified_provenance" \
@@ -323,7 +325,7 @@ jobs:
 
           if ! jq -n -e \
             --slurpfile result "$TEST_RESULT_OUTPUT" \
-            --slurpfile subject "$subject_path" \
+            --slurpfile subject "$exporter_subject" \
             '($result | length) == 1 and ($result[0]
               | ._type == "https://in-toto.io/Statement/v1"
               and .predicateType == "https://in-toto.io/attestation/test-result/v0.1"
