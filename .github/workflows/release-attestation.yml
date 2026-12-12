@@ -182,13 +182,11 @@ jobs:
           curl --fail --location --silent --show-error --remote-name https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz
           curl --fail --location --silent --show-error --remote-name https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz.asc
           curl --fail --location --silent --show-error --output RELEASE_KEY.asc https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/RELEASE_KEY.asc
-          fingerprint="$(gpg --show-keys --with-colons RELEASE_KEY.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
-          if [[ "$fingerprint" != "7168B983815A5EEF59A4ADFD2A3F414E736060BA" ]]; then
-            echo "::error::openssh_release_key_fingerprint_mismatch"
-            exit 1
-          fi
-          gpg --import RELEASE_KEY.asc
-          gpg --verify openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz
+          # The upstream bundle contains several keys. Trust only the pinned primary key.
+          gpg --no-options --batch --import RELEASE_KEY.asc
+          gpg --no-options --batch --export '7168B983815A5EEF59A4ADFD2A3F414E736060BA!' > "$openssh_root/pinned-release.gpg"
+          test -s "$openssh_root/pinned-release.gpg"
+          gpgv --keyring "$openssh_root/pinned-release.gpg" openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz
           tar -xzf openssh-10.6p2.tar.gz
           cd openssh-10.6p2
           ./configure --prefix="$openssh_root/install" --without-pam
