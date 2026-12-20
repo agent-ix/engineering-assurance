@@ -126,7 +126,7 @@ fn guided_single_and_dual_verify_without_path_tool_or_repo_hook() {
     let tool = OpenSsh::new(&selected).expect("selected fixture");
     for (dual, carrier) in [(false, ""), (true, "Second-Signature: BBBB\n")] {
         let fixture = Fixture::new().expect("repository fixture");
-        let request = fixture.request(MEANING).expect("valid request");
+        let mut request = fixture.request(MEANING).expect("valid request");
         let hooks = request.repository.join("hooks");
         fs::create_dir(&hooks).expect("hook directory");
         symlink(&selected, hooks.join("reference-transaction")).expect("hook executable");
@@ -154,8 +154,9 @@ fn guided_single_and_dual_verify_without_path_tool_or_repo_hook() {
             git(&request.repository, &["cat-file", "tag", &created.object]).as_bytes(),
             expected,
         );
-        let line = live_verdict(&request, &created, &tool).expect("ordinary approval verifier");
-        let result: Value = serde_json::from_slice(&line).expect("approval result");
+        let verdict = live_verdict(&request, &created, &tool).expect("ordinary approval verifier");
+        assert_eq!(verdict.exit, ExitCode::SUCCESS);
+        let result: Value = serde_json::from_slice(&verdict.line).expect("approval result");
         assert_eq!(result["tag_object_id"], created.object);
         assert_eq!(result["approver"], PRINCIPAL);
         assert_eq!(result["status"], "approved");
@@ -164,6 +165,17 @@ fn guided_single_and_dual_verify_without_path_tool_or_repo_hook() {
             result["signature"]["gesture"],
             json!({"evidenced": "device_touch"})
         );
+
+        request.record_id = "another-record".into();
+        let verdict = live_verdict(&request, &created, &tool).expect("completed failed check");
+        assert_eq!(verdict.exit, ExitCode::from(2));
+        let result: Value = serde_json::from_slice(&verdict.line).expect("failed public verdict");
+        assert_eq!(
+            result["protocol"],
+            "engineering-assurance.approval-verify-result/v1"
+        );
+        assert_eq!(result["tag_object_id"], created.object);
+        assert_eq!(result["status"], "wrong_record");
     }
 }
 

@@ -93,8 +93,12 @@ enum GuidedError {
         "Supply --request with a readable request file and gesture device_touch. The selected verifier directory supplies trust and Signet selects the keys."
     )]
     Request,
+    #[error("Select an existing Signet home by absolute path with --signet-home.")]
+    Home,
+    #[error("Select an available OpenSSH executable by absolute path with --signet-keygen.")]
+    Keygen,
     #[error(
-        "Select an independently provisioned Signet verifier enrollment directory with --verifier-policy-dir."
+        "Select an independently provisioned Signet verifier enrollment directory by absolute path with --verifier-policy-dir."
     )]
     Receiver,
     #[error("Signet cancelled the guided approval.")]
@@ -105,10 +109,6 @@ enum GuidedError {
         "Git could not create and confirm the guided tag ref. Check the repository and whether another writer took the tag name."
     )]
     Publication,
-    #[error(
-        "The ordinary approval verifier did not confirm the created object, enrolled approver and both device-touch fields."
-    )]
-    LiveVerdict,
     #[error("Could not prepare the guided approval or its result.")]
     LocalIo,
 }
@@ -120,21 +120,27 @@ impl GuidedError {
             Self::Signet(_) => "approval_tag_signet_refused",
             Self::Terminal => "approval_tag_guided_terminal_required",
             Self::Request => "approval_tag_guided_request_invalid",
+            Self::Home => "approval_tag_guided_home_required",
+            Self::Keygen => "approval_tag_guided_keygen_required",
             Self::Receiver => "approval_tag_guided_receiver_required",
             Self::Cancelled => "approval_tag_guided_cancelled",
             Self::Verification => "approval_tag_guided_verification_failed",
             Self::Publication => "approval_tag_guided_publication_failed",
-            Self::LiveVerdict => "approval_tag_guided_live_verdict_failed",
             Self::LocalIo => "approval_tag_guided_local_io_failed",
         }
     }
 }
 
+struct Completion {
+    line: Vec<u8>,
+    exit: ExitCode,
+}
+
 pub(crate) fn run(arguments: &ArgMatches, verifier_dir: &Path) -> ExitCode {
     let check_touch = arguments.get_flag("check-device-touch");
     match run_guided(arguments, verifier_dir, check_touch) {
-        Ok(line) => match ix_cli_kit::streams::write_primary_stdout(&line) {
-            Ok(()) => ExitCode::SUCCESS,
+        Ok(completed) => match ix_cli_kit::streams::write_primary_stdout(&completed.line) {
+            Ok(()) => completed.exit,
             Err(error) => emit_error(
                 APPROVAL_TAG_CAPABILITY,
                 "approval_tag_guided_output_failed",
@@ -142,7 +148,7 @@ pub(crate) fn run(arguments: &ArgMatches, verifier_dir: &Path) -> ExitCode {
             ),
         },
         Err(error) => {
-            let message = if check_touch && !matches!(error, GuidedError::LiveVerdict) {
+            let message = if check_touch {
                 format!("FR-086-AC-7 not executed to completion. {error}")
             } else {
                 error.to_string()
@@ -157,7 +163,7 @@ fn run_guided(
     arguments: &ArgMatches,
     verifier_dir: &Path,
     check_touch: bool,
-) -> Result<Vec<u8>, GuidedError> {
+) -> Result<Completion, GuidedError> {
     require_foreground()?;
     let path_override = |id| arguments.get_one::<PathBuf>(id).map(PathBuf::as_path);
     let paths = settings::resolve(Overrides {
@@ -165,16 +171,23 @@ fn run_guided(
         keygen: path_override("signet-keygen"),
         ..Overrides::default()
     })?;
-    // Anchor operator settings in the invocation directory before starting any
-    // Git child in the requested repository.
-    let home = std::path::absolute(paths.home).map_err(|_| GuidedError::LocalIo)?;
+    // A relative selection could resolve inside the target repository.
+    if !paths.home.is_absolute() || !paths.home.is_dir() {
+        return Err(GuidedError::Home);
+    }
+    if !paths.keygen.is_absolute() {
+        return Err(GuidedError::Keygen);
+    }
+    if !verifier_dir.is_absolute() {
+        return Err(GuidedError::Receiver);
+    }
     let verifier_dir = verifier_dir
         .canonicalize()
         .map_err(|_| GuidedError::Receiver)?;
     if !verifier_dir.is_dir() {
         return Err(GuidedError::Receiver);
     }
-    let tool = OpenSsh::new(&paths.keygen)?;
+    let tool = OpenSsh::new(&paths.keygen).map_err(|_| GuidedError::Keygen)?;
     let request;
     let fixture;
     if check_touch {
@@ -190,19 +203,29 @@ fn run_guided(
         request = read_request(name)?;
     }
     let created = guide(&request, &tool, |payload| {
-        sign_git_approval(&home, &verifier_dir, tool.path(), payload)
+        sign_git_approval(&paths.home, &verifier_dir, tool.path(), payload)
     })?;
     if check_touch {
-        let line = live_verdict(&request, &created, &tool)?;
+        let completed = live_verdict(&request, &created, &tool)?;
+        if completed.exit == ExitCode::SUCCESS {
+            eprintln!("FR-086-AC-7 passed.");
+        } else {
+            eprintln!(
+                "FR-086-AC-7 failed (approval_tag_guided_live_verdict_failed). The ordinary approval verifier did not confirm the created object, enrolled approver and both device-touch fields."
+            );
+        }
         eprintln!(
-            "FR-086-AC-7 passed. Selected ssh-keygen: {}. OpenSSH: {}.",
+            "Selected ssh-keygen: {}. OpenSSH: {}.",
             tool.path().display(),
             tool.version()
                 .unwrap_or_else(|_| "version unavailable".into())
         );
-        Ok(line)
+        Ok(completed)
     } else {
-        Ok(request.created(&created.object, &created.target)?)
+        Ok(Completion {
+            line: request.created(&created.object, &created.target)?,
+            exit: ExitCode::SUCCESS,
+        })
     }
 }
 
@@ -341,7 +364,7 @@ fn live_verdict(
     request: &Request,
     created: &Created,
     tool: &OpenSsh,
-) -> Result<Vec<u8>, GuidedError> {
+) -> Result<Completion, GuidedError> {
     let snapshot =
         snapshot_receiver(&created.receiver, tool.path()).map_err(|_| GuidedError::LocalIo)?;
     let reference = format!("refs/tags/{}", request.tag);
@@ -361,10 +384,15 @@ fn live_verdict(
         ProducerIdentity::sample().ok_or(GuidedError::LocalIo)?,
         ApprovalKind::ChangeApproval,
     );
-    if !result.confirms_device_touch(&created.object, created.receiver.principal()) {
-        return Err(GuidedError::LiveVerdict);
-    }
-    approval_verify_host::encode(&result).map_err(|_| GuidedError::LocalIo)
+    let exit = if result.confirms_device_touch(&created.object, created.receiver.principal()) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    };
+    Ok(Completion {
+        line: approval_verify_host::encode(&result).map_err(|_| GuidedError::LocalIo)?,
+        exit,
+    })
 }
 
 struct Fixture {

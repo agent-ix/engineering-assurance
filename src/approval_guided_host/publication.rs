@@ -145,7 +145,18 @@ impl<'a> Publication<'a> {
         if self.capture(&["cat-file", "tag", oid])? != bytes {
             return Err(GuidedError::Publication);
         }
+        self.publish(reference, oid, |transaction| {
+            transaction.expect(b"commit: ok\n").is_ok()
+        })?;
+        Ok(oid.to_owned())
+    }
 
+    fn publish(
+        &self,
+        reference: &str,
+        oid: &str,
+        acknowledged: impl FnOnce(&mut Transaction) -> bool,
+    ) -> Result<(), GuidedError> {
         let mut command = Command::new(&self.executable);
         command
             .args(self.args(&["update-ref", "--stdin"].map(OsStr::new)))
@@ -176,20 +187,31 @@ impl<'a> Publication<'a> {
             return Err(GuidedError::Publication);
         }
         transaction.send("commit\n")?;
-        let confirmed = transaction.expect(b"commit: ok\n").is_ok();
+        let confirmed = acknowledged(&mut transaction);
         drop(transaction);
         if confirmed || self.names_direct(reference, oid) {
-            Ok(oid.to_owned())
+            Ok(())
         } else {
             Err(GuidedError::Publication)
         }
     }
 
     fn names_direct(&self, reference: &str, oid: &str) -> bool {
-        self.is_symbolic(reference).is_ok_and(|symbolic| !symbolic)
-            && self
-                .capture(&["rev-parse", "--verify", "--end-of-options", reference])
-                .is_ok_and(|line| line.strip_suffix(b"\n") == Some(oid.as_bytes()))
+        // The flag and object name come from the same ref enumeration entry.
+        // A symref can report the expected object ID with a different flag.
+        let direct = format!("{reference}\0{oid}\0");
+        let packed = format!("{direct}packed");
+        self.capture(&[
+            "for-each-ref",
+            "--format=%(refname)%00%(objectname)%00%(flag)",
+            "--",
+            reference,
+        ])
+        .is_ok_and(|output| {
+            output
+                .split(|byte| *byte == b'\n')
+                .any(|line| line == direct.as_bytes() || line == packed.as_bytes())
+        })
     }
 
     pub(super) fn initialize_fixture(&self) -> Result<(), GuidedError> {
@@ -290,4 +312,35 @@ fn wait_briefly(child: &mut Child) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    #[test]
+    #[trace("FR-042-AC-15")]
+    fn lost_commit_acknowledgement_requires_the_exact_direct_ref() {
+        let repo = tempfile::tempdir().expect("fixture repo");
+        let git = Publication::new(repo.path()).expect("isolated publication");
+        git.initialize_fixture().expect("initial commit");
+        let head = git.capture(&["rev-parse", "HEAD"]).expect("object ID");
+        let oid = std::str::from_utf8(&head).expect("Git text").trim_end();
+        let acknowledge = |transaction: &mut Transaction| {
+            transaction.expect(b"commit: ok\n").expect("Git committed");
+            false
+        };
+        git.publish("refs/tags/direct", oid, acknowledge)
+            .expect("the direct ref proves the commit");
+        let result = git.publish("refs/tags/symbolic", oid, |transaction| {
+            acknowledge(transaction);
+            git.capture(&["symbolic-ref", "refs/tags/symbolic", "refs/tags/direct"])
+                .expect("another writer replaces the ref");
+            false
+        });
+        assert!(matches!(result, Err(GuidedError::Publication)));
+        assert!(git.is_symbolic("refs/tags/symbolic").expect("symbolic ref"));
+    }
 }
