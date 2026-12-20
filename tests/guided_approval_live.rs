@@ -4,12 +4,13 @@
 //! Foreground boundary checks for the shipped guided approval command.
 
 use std::{
-    fs::OpenOptions,
+    fs::File,
     io::IsTerminal,
     process::{Command, Stdio},
 };
 
 use ix_trace_rs::trace;
+use nix::pty::openpty;
 
 const EA: &str = env!("CARGO_BIN_EXE_engineering-assurance");
 
@@ -17,11 +18,8 @@ const EA: &str = env!("CARGO_BIN_EXE_engineering-assurance");
 #[trace("FR-042-AC-16")]
 fn the_guided_command_refuses_each_redirected_stream() {
     let home = tempfile::tempdir().expect("isolated settings");
-    let tty = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/ptmx")
-        .expect("pseudoterminal device");
+    let terminal = openpty(None, None).expect("pseudoterminal pair");
+    let tty = File::from(terminal.slave);
     assert!(tty.is_terminal());
     for redirect_input in [false, true] {
         let terminal = Stdio::from(tty.try_clone().expect("terminal descriptor"));
@@ -48,10 +46,14 @@ fn the_guided_command_refuses_each_redirected_stream() {
         let diagnostic = String::from_utf8_lossy(&result.stderr);
         assert_eq!(result.status.code(), Some(2), "{diagnostic}");
         assert!(
-            diagnostic.contains("approval_tag_guided_terminal_required")
-                && diagnostic.contains("not executed"),
+            diagnostic.contains("foreground terminal") && diagnostic.contains("not executed"),
             "{diagnostic}"
         );
+        if !redirect_input {
+            let error: serde_json::Value =
+                serde_json::from_slice(&result.stdout).expect("error result");
+            assert_eq!(error["code"], "approval_tag_guided_terminal_required");
+        }
     }
 }
 

@@ -10,15 +10,18 @@
 use std::{
     ffi::OsStr,
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
 use ix_trace_rs::trace;
+use nix::unistd::{getpgrp, tcgetpgrp};
 use serde_json::{Value, json};
 
+#[path = "support/script.rs"]
+mod script;
 #[path = "support/second_signature.rs"]
 mod second;
 
@@ -977,8 +980,8 @@ fn the_signing_run_keeps_its_environment_and_passes_stderr_through() {
     fixture.executable(
         "git",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in *' tag -s '*|'tag -s '*)\n  {{ echo \"stdin=$(/bin/readlink /proc/$$/fd/0)\"; echo \"askpass=$SSH_ASKPASS\"; echo \"require=$SSH_ASKPASS_REQUIRE\"; echo \"display=$DISPLAY\"; echo \"sock=$SSH_AUTH_SOCK\"; }} > '{}'\n  echo STDERR-REACHED-THE-CALLER >&2 ;;\nesac\nexec {} \"$@\"\n",
-            record.display(),
+            "#!/bin/sh\ncase \"$*\" in *' tag -s '*|'tag -s '*)\n  {} >/dev/null\n  echo STDERR-REACHED-THE-CALLER >&2 ;;\nesac\nexec {} \"$@\"\n",
+            pty_helper("probe"),
             which("git").display()
         ),
     );
@@ -1268,37 +1271,121 @@ fn ssh_add_c_confirms_each_signature_and_a_denial_creates_no_tag() {
     );
 }
 
-/// A stand-in `gpg.x509.program` that talks to a person: it records its process
-/// group and the terminal's foreground group, then (unless a `fail` file sits
-/// beside it) writes a prompt to `/dev/tty`, reads one line from it, records the
-/// line and emits a CMS-shaped block. Git feeds it the message on standard
-/// input, which it drains with builtins first.
-const PTY_SIGNER: &str = r#"#!/bin/sh
-d=${0%/*}
-while read -r line || [ -n "$line" ]; do :; done
-read -r stat < /proc/$$/stat
-set -- ${stat##*) }
-echo "$3 $6" > "$d/groups"
-if [ -e "$d/fail" ]; then exit 1; fi
-printf 'enter the code: ' > /dev/tty
-read -r answer < /dev/tty
-echo "$answer" > "$d/answer"
-echo "[GNUPG:] KEY_CONSIDERED AAAA 0" >&2
-echo "[GNUPG:] SIG_CREATED D 1 8 00 1700000000 00 AAAA" >&2
-printf -- '-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----\n'
-"#;
+const PTY_ROLE: &str = "EA_APPROVAL_TAG_PTY_ROLE";
+const PTY_ENTRY: &str = "a_signer_reads_the_terminal_in_the_foreground_and_the_group_is_restored";
+const PTY_ARGUMENTS: [&str; 5] = [
+    "--exact",
+    PTY_ENTRY,
+    "--quiet",
+    "--nocapture",
+    "--test-threads=1",
+];
 
-/// A non-interactive signer that records its inherited process-group boundary.
-const BACKGROUND_PTY_SIGNER: &str = r#"#!/bin/sh
-d=${0%/*}
-while read -r line || [ -n "$line" ]; do :; done
-read -r stat < /proc/$$/stat
-set -- ${stat##*) }
-echo "$3 $6" > "$d/groups"
-echo "[GNUPG:] KEY_CONSIDERED AAAA 0" >&2
-echo "[GNUPG:] SIG_CREATED D 1 8 00 1700000000 00 AAAA" >&2
-printf -- '-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----\n'
-"#;
+fn pty_helper(role: &str) -> String {
+    let executable = std::env::current_exe().expect("test binary");
+    format!(
+        "{PTY_ROLE}={role} {} {}",
+        script::quote(executable.to_str().expect("UTF-8 test binary")),
+        PTY_ARGUMENTS.join(" "),
+    )
+}
+
+fn pty_signer(role: &str) -> String {
+    // Keep libtest's progress stream away from Git's signature and status pipes.
+    format!(
+        "#!/bin/sh\n{} 3>&1 4>&2 >/dev/null 2>&1\n",
+        pty_helper(role)
+    )
+}
+
+fn foreground_group() -> i32 {
+    let tty = fs::File::open("/dev/tty").expect("controlling terminal");
+    tcgetpgrp(tty).expect("foreground group").as_raw()
+}
+
+fn pty_fixture(role: &str) {
+    let root = PathBuf::from(std::env::var_os("HOME").expect("isolated fixture home"));
+    match role {
+        "caller" => {
+            let before = foreground_group();
+            let status = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+                .args(["approval-tag", "--request", "-"])
+                .env_remove(PTY_ROLE)
+                .stdin(fs::File::open(root.join("pty-request.json")).expect("request"))
+                .stdout(fs::File::create(root.join("pty-stdout")).expect("output"))
+                .stderr(fs::File::create(root.join("pty-stderr")).expect("diagnostics"))
+                .status()
+                .expect("approval-tag");
+            let after = foreground_group();
+            let code = status.code().expect("CLI exit code");
+            fs::write(
+                root.join("pty-out"),
+                format!("before={before}\nrc={code}\nafter={after}\n"),
+            )
+            .expect("caller record");
+        }
+        "probe" => {
+            let input = rustix::fs::fstat(std::io::stdin()).expect("stdin");
+            let null = rustix::fs::stat("/dev/null").expect("null device");
+            assert_eq!((input.st_dev, input.st_ino), (null.st_dev, null.st_ino));
+            let mut record = fs::File::create(root.join("git-run")).expect("git run record");
+            writeln!(record, "stdin=/dev/null").expect("stdin record");
+            for (label, name) in [
+                ("askpass", "SSH_ASKPASS"),
+                ("require", "SSH_ASKPASS_REQUIRE"),
+                ("display", "DISPLAY"),
+                ("sock", "SSH_AUTH_SOCK"),
+            ] {
+                writeln!(
+                    record,
+                    "{label}={}",
+                    std::env::var(name).unwrap_or_default()
+                )
+                .expect("environment record");
+            }
+        }
+        "foreground-signer" | "background-signer" => {
+            let bin = root.join("bin");
+            std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).expect("drain tag payload");
+            let (group, foreground) = (getpgrp().as_raw(), foreground_group());
+            fs::write(bin.join("groups"), format!("{group} {foreground}\n"))
+                .expect("signer groups");
+            if bin.join("fail").exists() {
+                std::process::exit(1);
+            }
+            if role == "foreground-signer" {
+                let mut terminal = fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/tty")
+                    .expect("signer's terminal");
+                write!(terminal, "enter the code: ").expect("prompt");
+                let mut answer = String::new();
+                BufReader::new(terminal)
+                    .read_line(&mut answer)
+                    .expect("read answer");
+                fs::write(bin.join("answer"), answer).expect("answer record");
+            }
+            let open = |descriptor| {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(descriptor)
+                    .expect("signer stream")
+            };
+            writeln!(
+                open("/dev/fd/4"),
+                "[GNUPG:] KEY_CONSIDERED AAAA 0\n[GNUPG:] SIG_CREATED D 1 8 00 1700000000 00 AAAA"
+            )
+            .expect("signing status");
+            writeln!(
+                open("/dev/fd/3"),
+                "-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----"
+            )
+            .expect("signature");
+        }
+        _ => panic!("unrecognized PTY fixture role: {role}"),
+    }
+}
 
 /// What one `approval-tag` run under a pseudo-terminal left behind.
 struct PtyRun {
@@ -1338,27 +1425,12 @@ fn approval_tag_under_pty_with_env(
         root.join("pty-stderr"),
     );
     fs::write(&request_file, request.to_string()).expect("request file");
-    let wrapper = root.join("pty-wrapper.sh");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\ntp() {{ read -r s < /proc/$$/stat; set -- ${{s##*) }}; echo \"$6\"; }}\necho \"before=$(tp)\" > '{out}'\n'{cli}' approval-tag --request - < '{request}' > '{stdout}' 2> '{stderr}'\necho \"rc=$?\" >> '{out}'\necho \"after=$(tp)\" >> '{out}'\n",
-            out = out.display(),
-            cli = env!("CARGO_BIN_EXE_engineering-assurance"),
-            request = request_file.display(),
-            stdout = stdout.display(),
-            stderr = stderr.display(),
-        ),
-    )
-    .expect("wrapper");
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("mode");
-    let mut command = Command::new("/usr/bin/script");
+    let executable = std::env::current_exe().expect("test binary");
+    let mut command = script::command(&executable, &PTY_ARGUMENTS.map(OsStr::new));
     command
-        .args(["-q", "-e", "-c"])
-        .arg(&wrapper)
-        .arg("/dev/null")
         .current_dir(fixture.repo())
         .env_clear()
+        .env(PTY_ROLE, "caller")
         .env("PATH", fixture.bin())
         .env("SHELL", "/bin/sh")
         .env("HOME", root)
@@ -1371,10 +1443,8 @@ fn approval_tag_under_pty_with_env(
         command.env(name, value);
     }
     let mut child = command.spawn().expect("script must start");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
+    let mut terminal_input = child.stdin.take().expect("stdin");
+    terminal_input
         .write_all(typed.as_bytes())
         .expect("typed input");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
@@ -1433,9 +1503,13 @@ fn process_group_exists(group: i32) -> bool {
 #[test]
 #[trace("FR-085-AC-2", "FR-085-AC-11")]
 fn a_signer_reads_the_terminal_in_the_foreground_and_the_group_is_restored() {
+    if let Ok(role) = std::env::var(PTY_ROLE) {
+        pty_fixture(&role);
+        return;
+    }
     let fixture = fixture();
     fixture.x509_config();
-    fixture.executable("sign-standin", PTY_SIGNER);
+    fixture.executable("sign-standin", &pty_signer("foreground-signer"));
     let request = gesture_request(&fixture, "approve-17", "oidc_interactive");
     let run = approval_tag_under_pty(&fixture, &request, "typed-by-the-person\n");
     assert_eq!(run.code, 0, "{} / {}", run.stdout, run.stderr);
@@ -1467,7 +1541,7 @@ fn a_signer_reads_the_terminal_in_the_foreground_and_the_group_is_restored() {
 fn the_foreground_group_is_restored_after_a_signer_fails() {
     let fixture = fixture();
     fixture.x509_config();
-    fixture.executable("sign-standin", PTY_SIGNER);
+    fixture.executable("sign-standin", &pty_signer("foreground-signer"));
     fs::write(fixture.bin().join("fail"), "").expect("fail flag");
     let request = gesture_request(&fixture, "approve-17", "oidc_interactive");
     let run = approval_tag_under_pty(&fixture, &request, "unused\n");
@@ -1486,7 +1560,7 @@ fn the_foreground_group_is_restored_after_a_signer_fails() {
 fn without_a_gesture_git_runs_outside_the_terminal_foreground_group() {
     let fixture = fixture();
     fixture.x509_config();
-    fixture.executable("sign-standin", BACKGROUND_PTY_SIGNER);
+    fixture.executable("sign-standin", &pty_signer("background-signer"));
     let request = tag_request(&fixture, "approve-17", "reviewed");
     let run = approval_tag_under_pty(&fixture, &request, "unused\n");
 

@@ -12,6 +12,7 @@
 //! made by `script`, wired to the caller's terminal.
 
 use std::{
+    ffi::OsStr,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -20,6 +21,9 @@ use std::{
 
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+
+#[path = "support/script.rs"]
+mod script;
 
 const CHILD_MARKER: &str = "EA_FIDO_PTY_CHILD";
 const PLAIN_KEY: &str = "EA_FIDO_KEY";
@@ -41,72 +45,6 @@ fn key_from(variable: &str) -> PathBuf {
     path
 }
 
-/// The pseudo-terminal wrapper `script` offers on this host.
-enum Script {
-    /// util-linux: `script -q -e -c '<command line>' /dev/null`.
-    UtilLinux,
-    /// BSD (macOS): `script -q /dev/null <command> <args>...`; the child's exit
-    /// status is `script`'s.
-    #[cfg(target_os = "macos")]
-    Bsd,
-}
-
-/// Finds the usable `script`, or fails early with "not executed" when neither
-/// util-linux's (`--return`, `--command`) nor the macOS system one is present.
-fn require_script() -> Script {
-    let help = Command::new("/usr/bin/script")
-        .arg("--help")
-        .output()
-        .expect("not executed: /usr/bin/script missing; this lane needs util-linux `script` (Linux) or the system `script` (macOS)");
-    let text = String::from_utf8_lossy(&help.stdout);
-    if text.contains("--return") && text.contains("--command") {
-        return Script::UtilLinux;
-    }
-    bsd_script()
-}
-
-/// The macOS system `script`.
-#[cfg(target_os = "macos")]
-fn bsd_script() -> Script {
-    Script::Bsd
-}
-
-/// No usable `script` off macOS: a loud "not executed", never a pass.
-#[cfg(not(target_os = "macos"))]
-fn bsd_script() -> Script {
-    panic!(
-        "not executed: `script` lacks -e/-c; this lane needs util-linux `script` (Linux) or the system `script` (macOS)"
-    )
-}
-
-/// The `script` invocation that runs `exe --exact name ...` under a
-/// pseudo-terminal.
-fn pty_command(script: &Script, exe: &Path, name: &str) -> Command {
-    const FLAGS: [&str; 3] = ["--include-ignored", "--nocapture", "--test-threads=1"];
-    let mut command = Command::new("/usr/bin/script");
-    match script {
-        Script::UtilLinux => {
-            command
-                .args(["-q", "-e", "-c"])
-                .arg(format!(
-                    "'{}' --exact {name} {}",
-                    exe.display(),
-                    FLAGS.join(" ")
-                ))
-                .arg("/dev/null");
-        }
-        #[cfg(target_os = "macos")]
-        Script::Bsd => {
-            command
-                .args(["-q", "/dev/null"])
-                .arg(exe)
-                .args(["--exact", name])
-                .args(FLAGS);
-        }
-    }
-    command
-}
-
 /// Runs `scenario` on the key named by `variable`: directly when this process
 /// is the pseudo-terminal child, otherwise by re-running the calling test under
 /// `script`. The child writes a sentinel file once its scenario has passed, and
@@ -119,25 +57,28 @@ fn on_live_key(variable: &str, scenario: fn(&Path)) {
         fs::write(sentinel, "ok").expect("sentinel");
         return;
     }
-    let script = require_script();
     let name = std::thread::current()
         .name()
         .expect("libtest names the test thread")
         .to_owned();
     let work = tempfile::tempdir().expect("sentinel dir");
     let sentinel = work.path().join("done");
-    let status = pty_command(
-        &script,
-        &std::env::current_exe().expect("test binary"),
+    let arguments = [
+        "--exact",
         &name,
-    )
-    .env(CHILD_MARKER, &sentinel)
-    .env("SHELL", "/bin/sh")
-    .stdin(Stdio::inherit())
-    .stdout(Stdio::inherit())
-    .stderr(Stdio::inherit())
-    .status()
-    .expect("script must start");
+        "--include-ignored",
+        "--nocapture",
+        "--test-threads=1",
+    ]
+    .map(OsStr::new);
+    let status = script::command(&std::env::current_exe().expect("test binary"), &arguments)
+        .env(CHILD_MARKER, &sentinel)
+        .env("SHELL", "/bin/sh")
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .expect("script must start");
     assert!(status.success(), "{name} failed on {variable}: {status}");
     assert!(sentinel.exists(), "{name} ran no scenario on {variable}");
 }
