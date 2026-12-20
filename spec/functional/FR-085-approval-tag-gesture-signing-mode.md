@@ -62,6 +62,9 @@ Out of scope: choosing a key, configuring `ssh-add`, `ssh-agent`, an askpass pro
 
 ## Behavior
 
+This section describes the request-only Git signer. The guided Signet route
+and its terminal requirements are specified in FR-042.
+
 - The command SHALL, when `gesture` is present, ask the FR-019 process host to run git
   in the command's own session, so that `/dev/tty` opens in git and in the signer it
   starts.
@@ -108,8 +111,8 @@ Out of scope: choosing a key, configuring `ssh-add`, `ssh-agent`, an askpass pro
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-085-CON-1 | The command SHALL NOT open a terminal, prompt, read a PIN or run an askpass program itself. | Safety | Inspection |
-| FR-085-CON-2 | The command SHALL still sign only through `git tag -s` and add no cryptography, as FR-042-CON-1 and FR-042-CON-2 require. | Architecture | Inspection |
+| FR-085-CON-1 | The request-only route SHALL NOT open a terminal, prompt, read a PIN or run an askpass program itself. | Safety | Inspection |
+| FR-085-CON-2 | The request-only route SHALL sign through `git tag -s` and add no cryptography. FR-042 defines the separate guided route. | Architecture | Inspection |
 
 ## Acceptance Criteria
 
@@ -132,7 +135,7 @@ test with a throwaway key and an askpass script that records each call.
 | FR-085-AC-11 | With `gesture` present, under a pseudo-terminal, after a run that completes, after one whose stand-in signer exits nonzero and after one that reaches its deadline, the terminal's foreground process group equals the one before the run, and git's process group no longer exists. | Test (pty, stand-in) |
 | FR-085-AC-12 | If the controlling terminal cannot be acquired, the process host fails before executing git or its signer. | Test (process host) |
 | FR-085-AC-13 | If foreground restoration fails after signing, the process host retries restoration and reports the run as failed; the command reports `approval_tag_create_failed` and removes the tag ref written by that run. | Test (process host, pty) |
-| FR-085-AC-9 | Static inspection shows no terminal, prompt, PIN or askpass code in the approval-tag modules (CON-1, CON-2). | Inspection |
+| FR-085-AC-9 | Static inspection shows no terminal, prompt, PIN or askpass code in the request-only approval-tag adapter (CON-1, CON-2). | Inspection |
 
 ## Dependencies
 

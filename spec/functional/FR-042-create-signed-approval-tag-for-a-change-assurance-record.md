@@ -27,9 +27,10 @@ signed annotated git tag in the form that `approval-verify`
 accepts as a person's approval of one change-assurance record. Writing that
 message by hand is error-prone: the trailers must follow a subject paragraph,
 carry the record id and digest byte for byte, and carry a meaning. The command
-composes the message, and git signs the tag.
+composes the message. Git signs the tag on the request-only route. An explicit
+foreground route can sign a `device_touch` approval through Signet.
 
-The command never signs on anyone's behalf. The one signature it asks for itself
+The command never signs on anyone's behalf. On the request-only route the one signature it asks for itself
 is the second signature of [FR-098](./FR-098-second-signature-in-the-tag-message.md),
 made by `ssh-keygen` with the key file a request names. It runs `git tag -s` and passes no
 key, program or format, so git signs with the key and the program that the
@@ -59,9 +60,10 @@ It is caught when the record's owner verifies the approval, which compares the
 claimed digest with the stored bytes and does not approve a mismatch: the tag
 then simply fails to approve.
 
-Out of scope: pushing the tag, choosing or creating a signing key, computing
-or checking a record digest, recognising a stale or wrong digest, deciding who may approve, signing with OpenPGP
-(FR-036 does not verify it), and verifying the tag (FR-041 does).
+Out of scope: pushing the tag, creating a signing key, computing
+or checking a record digest, recognising a stale or wrong digest, deciding who
+may approve and signing with OpenPGP (FR-036 does not verify it). FR-041
+decides whether a verified tag approves a record.
 
 ## Inputs
 
@@ -101,6 +103,10 @@ or checking a record digest, recognising a stale or wrong digest, deciding who m
   `approval_tag_git_failed`, `approval_tag_second_signature_failed` (FR-098) and `approval_tag_result_encoding_failed`.
 
 ## Behavior
+
+The steps below describe the request-only Git signer. The guided route shares
+its record, ref, commit and message checks and follows the guided signing and
+publication rules.
 
 - The command SHALL resolve the record from `record` and `record_id`: the file
   is a regular file of at most 8 MiB holding a JSON object whose
@@ -173,12 +179,38 @@ or checking a record digest, recognising a stale or wrong digest, deciding who m
 - The command SHALL contain no signature, certificate or trailer-parsing code,
   and no cryptography.
 
+### Guided Signet signing
+
+An opt-in CLI build SHALL offer `approval-tag --verifier-policy-dir <directory>
+--request <file>` for an approval with `gesture` equal to `device_touch`.
+The directory identifies an independently provisioned Signet verifier-only
+enrollment. The command SHALL refuse request-supplied signing keys and trust
+overrides on this route. It SHALL require foreground stdin and stdout and
+resolve the Signet home and executable using Signet's settings before running
+repository commands. Explicit local home and executable overrides are optional.
+
+EA SHALL use the ordinary record, ref, commit and message checks and pass
+the exact carrier-free annotated tag payload to Signet. Signet owns
+registration, verifier preflight, identity selection and prompts. Cancellation
+or refusal leaves no tag and never invokes the request-only signer. EA SHALL
+verify the returned tag against the original payload and the pinned verifier
+enrollment before it writes an object. The primary is verified over the exact
+returned SSH-signed payload under `git` with a `device_touch` observation.
+An enrolled companion is verified over the recovered original payload under
+`engineering-assurance-second-signature`. EA refuses unexpected, missing or
+malformed carriers. Both checks bind the enrolled principal, role and public key.
+
+EA SHALL publish the verified bytes at the exact direct tag ref only if that
+ref is absent, including under concurrent creation. A symbolic tag ref,
+including a dangling one, counts as occupied. Guided publication SHALL use
+bounded Git commands with repository hooks and replacement objects disabled.
+
 ## Constraints
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-042-CON-1 | The command SHALL create the tag signature only through `git tag -s` under the caller's git configuration, and any second signature only through FR-098. It never pushes, writes git configuration, replaces a tag or deletes any ref except a tag ref naming the object this run wrote. | Safety | Test |
-| FR-042-CON-2 | The command SHALL contain no cryptography, no signature or certificate code and no digest computation or check. | Architecture | Inspection |
+| FR-042-CON-1 | The command SHALL use the signing and publication rules of the selected route. Neither route pushes, writes configuration in the target repository, replaces a tag or deletes any ref except a tag ref naming the object this run wrote. | Safety | Test |
+| FR-042-CON-2 | The command SHALL implement no cryptography, signature decoding, certificate handling or record digest computation or check. | Architecture | Inspection |
 
 ## Acceptance Criteria
 
@@ -202,6 +234,9 @@ use real signatures from throwaway keys generated in the test.
 | FR-042-AC-11 | A signing program that exits nonzero, and an SSH signer that fails while git still exits 0 (a missing key file, a passphrase-protected key with no agent), each yield `approval_tag_create_failed` at exit 2 with the tag ref absent afterwards and no other ref changed. | Test |
 | FR-042-AC-12 | The signing decision is exercised for every combination of `gpg.format`, `user.signingkey` and `gpg.ssh.defaultKeyCommand` without starting a program, and the message composition and meaning check are pure. | Test |
 | FR-042-AC-13 | Static inspection shows no cryptography, signature decoding, certificate or digest code in the approval-tag modules, only the program runs the Behavior lists, and no `-f`, `-u` or push (CON-1, CON-2). | Inspection |
+| FR-042-AC-14 | The guided command checks the exact original and returned tag bytes and the pinned primary and applicable companion signatures. Invalid bytes, role, trust or gesture, refusal and cancellation leave no tag and never invoke a fallback signer. The request-only interface and gesture behavior are preserved. | Test |
+| FR-042-AC-15 | The guided command creates only the requested direct ref, with the verified object bytes. An existing or concurrent direct or symbolic ref survives, and a configured reference-transaction hook does not run. | Test |
+| FR-042-AC-16 | A guided call with an ineligible request, missing configuration or redirected terminal streams refuses before asking Signet to sign. The selected Signet executable is used throughout the guided signing and verification. | Test |
 
 ## Dependencies
 
