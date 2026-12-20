@@ -1,7 +1,7 @@
 ---
 type: how-to
 title: Test the signing gesture with a FIDO security key
-description: Create three FIDO SSH keys and run the hardware tests that check the gesture a signature evidences.
+description: Check an approval signed by a Signet-registered FIDO key and exercise the raw signature gesture tests.
 ---
 
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
@@ -9,11 +9,57 @@ description: Create three FIDO SSH keys and run the hardware tests that check th
 
 # Test the signing gesture with a FIDO security key
 
-Run the tests that sign with a real FIDO security key and check the gesture
-that Engineering Assurance reports (FR-084-AC-8 and FR-086-AC-7). With an
-environment variable unset, or with no device answering, each test fails with
-a "not executed" message ("not executed: <variable> unset" or
-"not executed: no FIDO device responded") and is never counted as passed.
+## Check a Signet-registered approval
+
+For FR-086-AC-7, use the EA executable built with `guided-approval`, an
+existing Signet-registered YubiKey touch set, and an independently provisioned
+Signet verifier-only enrollment directory for that set. Attach the supported
+device and run in a local foreground terminal:
+
+```sh
+target/debug/engineering-assurance approval-tag --check-device-touch \
+  --verifier-policy-dir /path/to/independent-receiver
+```
+
+The check creates a disposable approval and Signet shows the matching
+registered identity and exact tag. Follow Signet's prompts and touch the
+device when requested. EA verifies both signatures when a companion is
+enrolled. A pass prints the ordinary approval verification result with
+`approved`, the registered approver, the tag object ID, and both the declared
+and evidenced gesture as `device_touch`. Retain the displayed verdict,
+OpenSSH selection and version, EA source revision, and exit status together.
+
+The verifier directory is distinct from Signet's algorithm policy file.
+Signet uses its normal home and OpenSSH settings. Use `--signet-home` or
+`--signet-keygen` to select a different existing home or OpenSSH installation
+for this invocation. If Signet refuses the receiver, check that the selected
+directory was provisioned independently and matches one existing registered
+touch set. If the device or prerequisite is unavailable, the check cannot
+pass. Cancellation leaves no tag.
+
+Build the CLI and the traceable hardware test in an admitted compile-only run
+from the repository root:
+
+```sh
+CARGO_TARGET_DIR="$PWD/target" ix-build run --class block -- \
+  cargo test --locked --features guided-approval,real-tool-tests -j 4 \
+  --test guided_approval_live --no-run
+```
+
+Use the test executable path reported by Cargo to run the registered criterion
+through the test harness. Run this in the foreground terminal:
+
+```sh
+EA_SIGNET_VERIFIER_DIR=/path/to/independent-receiver \
+EA_GUIDED_APPROVAL_TEST=/path/to/guided_approval_live-test-executable \
+  make fido-approval-integration
+```
+
+## Check raw signing gestures
+
+The separate FR-084-AC-8 tests verify the gesture that each raw signature
+evidences. With an environment variable unset or with no device answering,
+the affected test reports that it did not execute and does not pass.
 
 ## Before you start
 
@@ -49,13 +95,10 @@ needs a PIN set for the `verify-required` key.
    make fido-integration
    ```
 
-The four tests run one at a time. The plain key signs twice (once for the
-tag gesture, once for the approval tag), so expect two touches for it.
+The three tests run one at a time.
 
 ## Result
 
-All four tests pass: a touched key reports `device_touch`, the
+All three tests pass when a touched key reports `device_touch`, the
 `verify-required` key with its PIN reports `device_touch_and_pin`, the
-`no-touch-required` key reports `none`, and an approval tag made with the
-gesture `device_touch` is `approved` with `signature.gesture.evidenced` equal
-to `device_touch`.
+`no-touch-required` key reports `none`.

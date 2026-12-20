@@ -78,6 +78,12 @@ passphrase.
 
 ## Behavior
 
+The guided Signet route of FR-042 uses the same carrier format. Its enrolled
+companion signs the carrier-free tag under `engineering-assurance-second-signature`,
+and the primary signs the complete payload including the carrier under `git`.
+The request-supplied key and Git tag creation steps below apply to the
+request-only signer.
+
 - The command SHALL treat a carrier as well formed only when exactly one line
   of the tag message has the trailer key `Second-Signature`, compared ASCII
   case-insensitively, and that line is the final line of the tag payload, is
