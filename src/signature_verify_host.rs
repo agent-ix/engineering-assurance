@@ -206,6 +206,7 @@ pub(crate) fn load_gitsign(
     let git = Git {
         repository,
         allowed_signers: PathBuf::from("/dev/null"),
+        keygen: None,
     };
     let (commit, content) = git.read_trust_source(&input.address)?;
     let registry = parse_registry(&content).ok_or(RegistryFailure::Invalid)?;
@@ -509,6 +510,7 @@ pub(crate) fn capture_allowed_signers(
             let git = Git {
                 repository,
                 allowed_signers: PathBuf::from("/dev/null"),
+                keygen: None,
             };
             let (commit, content) =
                 git.read_trust_source(address)
@@ -521,10 +523,34 @@ pub(crate) fn capture_allowed_signers(
             (content.into_bytes(), Some(commit), enrollment, policy)
         }
     };
+    snapshot_allowed_signers(&bytes, commit, enrollment_bytes, policy_bytes, None)
+}
+
+#[cfg(feature = "guided-approval")]
+pub(crate) fn snapshot_receiver(
+    receiver: &ix_signet::enrollment::PublicEnrollment,
+    keygen: &Path,
+) -> Result<AllowedSignersSnapshot, CaptureFailure> {
+    snapshot_allowed_signers(
+        &receiver.allowed_signers(),
+        None,
+        None,
+        None,
+        Some(keygen.into()),
+    )
+}
+
+fn snapshot_allowed_signers(
+    bytes: &[u8],
+    commit: Option<String>,
+    enrollment_bytes: Option<Vec<u8>>,
+    policy_bytes: Option<Vec<u8>>,
+    keygen: Option<PathBuf>,
+) -> Result<AllowedSignersSnapshot, CaptureFailure> {
     let directory = tempfile::tempdir().map_err(|_| CaptureFailure::Invalid)?;
     let path = directory.path().join("allowed_signers");
-    std::fs::write(&path, &bytes).map_err(|_| CaptureFailure::Invalid)?;
-    let sha256 = sigstore_verify::crypto::sha256(&bytes);
+    std::fs::write(&path, bytes).map_err(|_| CaptureFailure::Invalid)?;
+    let sha256 = sigstore_verify::crypto::sha256(bytes);
     let sha256 = format!("sha256:{}", sha256.to_hex());
     let enrollment = enrollment_bytes
         .as_deref()
@@ -554,6 +580,7 @@ pub(crate) fn capture_allowed_signers(
         commit,
         _directory: directory,
         path,
+        keygen,
     })
 }
 
@@ -700,6 +727,7 @@ pub(crate) fn written_second_verifies(
     let git = Git {
         repository,
         allowed_signers: snapshot.path.clone(),
+        keygen: snapshot.keygen.as_deref(),
     };
     let check = || -> Option<bool> {
         let split = split_tag_object(object)?;
@@ -722,7 +750,7 @@ pub(crate) fn written_second_verifies(
             SignatureFormat::Other => return None,
         };
         let second = git.check_second(signed_payload, value, &principal, || {
-            snapshot.trusted_keys(list_key)
+            snapshot.trusted_keys(|path, timeout| list_key(path, timeout, git.keygen))
         });
         Some(matches!(second, SecondEvidence::Verified(record)
             if Some(&record.fingerprint) != tag_key.as_ref()))
@@ -738,6 +766,8 @@ pub(crate) struct AllowedSignersSnapshot {
     policy: VerifierPolicy,
     _directory: tempfile::TempDir,
     pub(crate) path: PathBuf,
+    /// A guided approval pins the selected executable across every SSH check.
+    keygen: Option<PathBuf>,
     sha256: String,
     commit: Option<String>,
     /// Whether `ssh-keygen` reads the entries, once a failed check has asked.
@@ -837,6 +867,7 @@ pub(crate) fn list_tags(
     let git = Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
+        keygen: None,
     };
     git.require_repository().ok()?;
     let count = format!("--count={}", limit + 1);
@@ -899,6 +930,7 @@ pub(crate) fn load_listed_tag(
     Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
+        keygen: None,
     }
     .load_listed(name)
 }
@@ -914,6 +946,7 @@ pub(crate) fn load_tag_ref(
     Git {
         repository,
         allowed_signers: allowed_signers.to_path_buf(),
+        keygen: None,
     }
     .load(&format!("refs/tags/{name}"))
 }
@@ -924,6 +957,7 @@ pub(crate) fn run_git(repository: &Path, arguments: &[&str]) -> Result<Completed
     Git {
         repository,
         allowed_signers: PathBuf::from("/dev/null"),
+        keygen: None,
     }
     .run(arguments)
 }
@@ -943,6 +977,7 @@ pub(crate) fn verify_loaded_tag(
 struct Git<'a> {
     repository: &'a Path,
     allowed_signers: PathBuf,
+    keygen: Option<&'a Path>,
 }
 
 /// Name of the verifier program for CMS signatures; never taken from input.
@@ -1008,6 +1043,16 @@ pub(crate) fn resolve_program(program: &str) -> Result<(PathBuf, OsString), Proc
         .ok_or_else(unavailable)?;
     let executable = find_executable(program, &search).ok_or_else(unavailable)?;
     Ok((executable, search))
+}
+
+fn ssh_program(selected: Option<&Path>) -> Result<(PathBuf, OsString), ProcessError> {
+    match selected {
+        Some(path) => Ok((
+            path.to_path_buf(),
+            absolute_search_path(&std::env::var_os("PATH").unwrap_or_default()),
+        )),
+        None => resolve_program("ssh-keygen"),
+    }
 }
 
 /// Runs `program` as `gitsign` and the configuration check need it run: found
@@ -1112,6 +1157,7 @@ impl<'a> Verifier<'a> {
             git: Git {
                 repository,
                 allowed_signers: snapshot.path.clone(),
+                keygen: snapshot.keygen.as_deref(),
             },
             snapshot,
             gitsign,
@@ -1442,7 +1488,8 @@ impl<'a> Verifier<'a> {
     /// Whether the selected `ssh-keygen` reads the entries of the run's trusted
     /// bytes.
     fn trusted_keys(&self) -> TrustedKeys {
-        self.snapshot.trusted_keys(list_key)
+        self.snapshot
+            .trusted_keys(|path, timeout| list_key(path, timeout, self.git.keygen))
     }
 }
 
@@ -1781,7 +1828,7 @@ impl Git<'_> {
                 signature_path.as_os_str().to_owned(),
             ]);
             let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
-            let (executable, path) = resolve_program("ssh-keygen").ok()?;
+            let (executable, path) = ssh_program(self.keygen).ok()?;
             let output = process_host::run_configured_stdin(
                 executable.as_os_str(),
                 &arguments,
@@ -1845,7 +1892,7 @@ impl Git<'_> {
             )
         } else {
             (
-                Some(ssh_check(split.signature, split.payload)?),
+                Some(ssh_check(split.signature, split.payload, self.keygen)?),
                 PrincipalLookup::NotRun,
             )
         };
@@ -1904,7 +1951,7 @@ impl Git<'_> {
             self.allowed_signers.as_os_str().to_owned(),
         ]);
         let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
-        let result = resolve_program("ssh-keygen").and_then(|(executable, path)| {
+        let result = ssh_program(self.keygen).and_then(|(executable, path)| {
             process_host::run_configured(
                 executable.as_os_str(),
                 &arguments,
@@ -1971,7 +2018,7 @@ impl Git<'_> {
                 OsStr::new("-s"),
                 signature_path.as_os_str(),
             ];
-            resolve_program("ssh-keygen")
+            ssh_program(self.keygen)
                 .and_then(|(executable, path)| {
                     process_host::run_configured_stdin(
                         executable.as_os_str(),
@@ -2084,11 +2131,16 @@ impl Git<'_> {
     ) -> Result<CompletedProcess, Reason> {
         let mut setting = OsString::from("gpg.ssh.allowedSignersFile=");
         setting.push(self.allowed_signers.as_os_str());
+        let mut ssh_setting = OsString::from("gpg.ssh.program=");
+        ssh_setting.push(
+            self.keygen
+                .map_or(OsStr::new("ssh-keygen"), Path::as_os_str),
+        );
         let mut all: Vec<&OsStr> = vec![
             OsStr::new("-c"),
             &setting,
             OsStr::new("-c"),
-            OsStr::new("gpg.ssh.program=ssh-keygen"),
+            &ssh_setting,
             OsStr::new("-c"),
             OsStr::new("gpg.program=false"),
             OsStr::new("-c"),
@@ -2180,7 +2232,7 @@ const fn limits() -> ProcessLimits {
 
 /// Checks `signature` over `payload` with `ssh-keygen -Y check-novalidate`,
 /// passing both parts unchanged.
-fn ssh_check(signature: &[u8], payload: &[u8]) -> Result<SshCheck, Reason> {
+fn ssh_check(signature: &[u8], payload: &[u8], keygen: Option<&Path>) -> Result<SshCheck, Reason> {
     let directory = tempfile::tempdir().map_err(|_| Reason::UnrecognizedOutput)?;
     let signature_path = directory.path().join("signature");
     let payload_path = directory.path().join("payload");
@@ -2195,7 +2247,7 @@ fn ssh_check(signature: &[u8], payload: &[u8]) -> Result<SshCheck, Reason> {
         OsStr::new("-s"),
         signature_path.as_os_str(),
     ];
-    let result = resolve_program("ssh-keygen").and_then(|(executable, path)| {
+    let result = ssh_program(keygen).and_then(|(executable, path)| {
         process_host::run_configured_stdin(
             executable.as_os_str(),
             &arguments,
@@ -2244,23 +2296,21 @@ fn read_snapshot_keys(
 
 /// `ssh-keygen -l` on the public key file at `path`, in its directory.
 #[implements("FR-036-AC-22")]
-fn list_key(path: &Path, timeout: Duration) -> Run {
+fn list_key(path: &Path, timeout: Duration, keygen: Option<&Path>) -> Run {
     let arguments = [OsStr::new("-l"), OsStr::new("-f"), path.as_os_str()];
-    observed(
-        &resolve_program("ssh-keygen").and_then(|(executable, search)| {
-            process_host::run_configured(
-                executable.as_os_str(),
-                &arguments,
-                path.parent(),
-                &[(OsStr::new("PATH"), search.as_os_str())],
-                &[],
-                ProcessLimits {
-                    timeout,
-                    max_output_bytes: MAX_OUTPUT_BYTES,
-                },
-            )
-        }),
-    )
+    observed(&ssh_program(keygen).and_then(|(executable, search)| {
+        process_host::run_configured(
+            executable.as_os_str(),
+            &arguments,
+            path.parent(),
+            &[(OsStr::new("PATH"), search.as_os_str())],
+            &[],
+            ProcessLimits {
+                timeout,
+                max_output_bytes: MAX_OUTPUT_BYTES,
+            },
+        )
+    }))
 }
 
 #[cfg(test)]

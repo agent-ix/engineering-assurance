@@ -8,6 +8,8 @@
 mod agent_evals_host;
 mod agent_evals_provider;
 mod approval_gate_host;
+#[cfg(feature = "guided-approval")]
+mod approval_guided_host;
 mod approval_rekor;
 mod approval_tag_host;
 mod approval_trail_host;
@@ -446,9 +448,12 @@ fn approval_gate_command() -> Command {
 }
 
 fn approval_tag_command() -> Command {
-    Command::new(APPROVAL_TAG_CAPABILITY)
+    let command = Command::new(APPROVAL_TAG_CAPABILITY)
         .about("Write one signed annotated approval tag for a change-assurance record")
-        .args(request_schema_args("Approval-tag request document"))
+        .args(request_schema_args("Approval-tag request document"));
+    #[cfg(feature = "guided-approval")]
+    let command = approval_guided_host::arguments(command);
+    command
 }
 
 fn release_decision_command() -> Command {
@@ -1695,6 +1700,10 @@ fn run_approval_verify(arguments: &ArgMatches) -> ExitCode {
 }
 
 fn run_approval_tag(arguments: &ArgMatches) -> ExitCode {
+    #[cfg(feature = "guided-approval")]
+    if let Some(directory) = arguments.get_one::<std::path::PathBuf>("verifier-policy-dir") {
+        return approval_guided_host::run(arguments, directory);
+    }
     run_request_schema_line(
         arguments,
         APPROVAL_TAG_CAPABILITY,

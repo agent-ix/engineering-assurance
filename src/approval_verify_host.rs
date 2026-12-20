@@ -297,6 +297,28 @@ pub(crate) struct ResultLine<'a> {
 }
 
 impl<'a> ResultLine<'a> {
+    #[cfg(feature = "guided-approval")]
+    pub(crate) fn confirms_device_touch(&self, object_id: &str, principal: &str) -> bool {
+        use engineering_assurance::approval_verify::DeclaredGesture;
+        use engineering_assurance::signature_verify::EvidencedGesture;
+
+        self.tag_object_id.as_deref() == Some(object_id)
+            && self.assessment.status() == ApprovalStatus::Approved
+            && self
+                .assessment
+                .approval()
+                .is_some_and(|approval| approval.approver == principal)
+            && self
+                .assessment
+                .gesture
+                .is_some_and(|gesture| gesture.declared == DeclaredGesture::DeviceTouch)
+            && self
+                .assessment
+                .signature
+                .gesture
+                .is_some_and(|gesture| gesture.evidenced == EvidencedGesture::DeviceTouch)
+    }
+
     /// Verifies `tag` of `repository` against the record and the trust input.
     #[implements("FR-041-AC-28", "FR-097-AC-4")]
     #[allow(
@@ -623,7 +645,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
     encode(&result)
 }
 
-fn encode(result: &ResultLine<'_>) -> Result<Vec<u8>, ApprovalVerifyError> {
+pub(crate) fn encode(result: &ResultLine<'_>) -> Result<Vec<u8>, ApprovalVerifyError> {
     let mut line = serde_json::to_vec(result).map_err(|_| ApprovalVerifyError::ResultEncoding)?;
     line.push(b'\n');
     Ok(line)

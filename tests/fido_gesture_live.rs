@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Agent-IX
 
 //! Hardware tests of the signing gesture with a real FIDO security key
-//! (FR-084-AC-8, FR-086-AC-7). Each test is ignored in a normal run; `make
+//! (FR-084-AC-8). Each test is ignored in a normal run; `make
 //! fido-integration` runs them with a key plugged in. A key path comes from an
 //! environment variable; when it is unset the test fails with "not executed",
 //! so a missing device is never counted as a pass.
@@ -25,8 +25,6 @@ const CHILD_MARKER: &str = "EA_FIDO_PTY_CHILD";
 const PLAIN_KEY: &str = "EA_FIDO_KEY";
 const VERIFY_REQUIRED_KEY: &str = "EA_FIDO_VERIFY_REQUIRED_KEY";
 const NO_TOUCH_KEY: &str = "EA_FIDO_NO_TOUCH_KEY";
-const RECORD_ID: &str = "change-record-17";
-const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const APPROVER: &str = "alice@example.test";
 
 /// The private key handle named by `variable`, or a loud failure when the
@@ -188,19 +186,6 @@ fn repository(root: &Path, key: &Path) -> (PathBuf, PathBuf) {
 
 /// The JSON line `engineering-assurance <subcommand>` prints for `request`.
 fn cli(subcommand: &str, directory: &Path, global: &Path, request: &Value) -> Value {
-    let (code, value) = cli_raw(subcommand, directory, global, request);
-    assert_eq!(code, Some(0), "{value}");
-    value
-}
-
-/// As [`cli`], returning the exit code and the result line, `null` when the
-/// output is not JSON, without judging either.
-fn cli_raw(
-    subcommand: &str,
-    directory: &Path,
-    global: &Path,
-    request: &Value,
-) -> (Option<i32>, Value) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
         .args([subcommand, "--request", "-"])
         .current_dir(directory)
@@ -218,10 +203,8 @@ fn cli_raw(
         .write_all(request.to_string().as_bytes())
         .expect("request");
     let output = child.wait_with_output().expect("output");
-    (
-        output.status.code(),
-        serde_json::from_slice(&output.stdout).unwrap_or(Value::Null),
-    )
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("result line")
 }
 
 /// Signs a tag with `key`, which asks for a touch, then returns the gesture the
@@ -286,77 +269,6 @@ fn no_touch_required_key_reports_none(key: &Path) {
     assert_eq!(evidenced_gesture(key), json!({"evidenced": "none"}));
 }
 
-fn approval_with_a_touched_key_is_approved_and_evidenced(key: &Path) {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (repo, allowed) = repository(root.path(), key);
-    let global = root.path().join("gitconfig");
-    fs::write(
-        &global,
-        format!(
-            "[user]\n\tname = t\n\temail = t@example.test\n[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = {}\n",
-            key.display()
-        ),
-    )
-    .expect("global config");
-    let record = root.path().join("record.json");
-    fs::write(
-        &record,
-        json!({
-            "schema_version": 2,
-            "record_type": "change_assurance",
-            "record_id": RECORD_ID,
-            "revision": 1,
-            "subject": {"repository": "example", "base_revision": "main"},
-            "review_workflow": {
-                "run_id": "run-1",
-                "decision_event_kind": "change_assurance.review_decided",
-                "signed_approval": {"required": false},
-            },
-        })
-        .to_string(),
-    )
-    .expect("record");
-    println!("Touch the key when it blinks.");
-    let (_, created) = cli_raw(
-        "approval-tag",
-        &repo,
-        &global,
-        &json!({
-            "protocol": "engineering-assurance.approval-tag-request/v1",
-            "repository": repo.display().to_string(),
-            "tag": "approve-17",
-            "record": record.display().to_string(),
-            "record_id": RECORD_ID,
-            "record_digest": DIGEST,
-            "meaning": "reviewed",
-            "gesture": "device_touch",
-        }),
-    );
-    assert!(
-        created["status"] == "created",
-        "not executed: no FIDO device responded; approval-tag: {created}"
-    );
-    let approval = cli(
-        "approval-verify",
-        &repo,
-        &global,
-        &json!({
-            "protocol": "engineering-assurance.approval-verify-request/v1",
-            "repository": repo.display().to_string(),
-            "tag": "approve-17",
-            "record_id": RECORD_ID,
-            "record_digest": DIGEST,
-            "allowed_signers": allowed.display().to_string(),
-        }),
-    );
-    assert_eq!(approval["status"], "approved", "{approval}");
-    assert_eq!(approval["gesture"], json!({"declared": "device_touch"}));
-    assert_eq!(
-        approval["signature"]["gesture"],
-        json!({"evidenced": "device_touch"})
-    );
-}
-
 #[test]
 #[ignore = "needs a FIDO security key and util-linux (Linux) or system (macOS) script; run make fido-integration"]
 #[trace("FR-084-AC-8")]
@@ -379,14 +291,4 @@ fn a_verify_required_fido_key_with_its_pin_reports_device_touch_and_pin() {
 #[trace("FR-084-AC-8")]
 fn a_no_touch_required_fido_key_reports_none() {
     on_live_key(NO_TOUCH_KEY, no_touch_required_key_reports_none);
-}
-
-#[test]
-#[ignore = "needs a FIDO security key and util-linux (Linux) or system (macOS) script; run make fido-integration"]
-#[trace("FR-086-AC-7")]
-fn an_approval_tag_signed_with_a_touched_fido_key_is_evidenced_as_device_touch() {
-    on_live_key(
-        PLAIN_KEY,
-        approval_with_a_touched_key_is_approved_and_evidenced,
-    );
 }

@@ -53,15 +53,15 @@ const PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+pub(crate) struct Request {
     protocol: String,
-    repository: PathBuf,
-    tag: String,
+    pub(crate) repository: PathBuf,
+    pub(crate) tag: String,
     #[serde(default = "head")]
     revision: String,
     record: PathBuf,
-    record_id: String,
-    record_digest: String,
+    pub(crate) record_id: String,
+    pub(crate) record_digest: String,
     meaning: String,
     /// A `null` is refused like any other value that is not one of the three.
     #[serde(default, deserialize_with = "present")]
@@ -234,83 +234,114 @@ impl ApprovalTagError {
 
 /// Runs one request document and returns the result line.
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalTagError> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|_| ApprovalTagError::Unreadable)?;
-    let request: Request = serde_json::from_value(value).map_err(|_| ApprovalTagError::Invalid)?;
-    if request.protocol != REQUEST_PROTOCOL
-        || !request.repository.is_absolute()
-        || !request.record.is_absolute()
-        || !is_plain_revision(&request.tag)
-        || !is_plain_revision(&request.revision)
-        || !is_trailer_record_value(&request.record_id)
-        || !is_record_digest(&request.record_digest)
-        || !is_meaning(&request.meaning)
-    {
-        return Err(ApprovalTagError::Invalid);
-    }
-    let second = match (&request.second_signature_key, &request.allowed_signers) {
-        (None, None) => None,
-        (Some(key), Some(source)) if key.is_absolute() => Some((
-            key,
-            AllowedSignersSource::parse(source).ok_or(ApprovalTagError::Invalid)?,
-        )),
-        _ => return Err(ApprovalTagError::Invalid),
-    };
-    // A name `refs/...` would create `refs/tags/refs/...`, not the tag named.
-    if request.tag.starts_with("refs/") {
-        return Err(ApprovalTagError::TagInvalid);
-    }
-    resolve_record(&request.record, &request.record_id)?;
-    let digest = request.record_digest.as_str();
+    let request = Request::parse(bytes)?;
+    let second = request.second()?;
     let git = Git {
         repository: &request.repository,
     };
-    git.require_repository()?;
-    let full_name = format!("refs/tags/{}", request.tag);
-    if !git.succeeds(&["check-ref-format", &full_name])? {
-        return Err(ApprovalTagError::TagInvalid);
-    }
-    if git.resolve(&full_name)?.is_some() {
-        return Err(ApprovalTagError::TagExists);
-    }
-    // A name that already resolves as a revision (`HEAD`, `@`, `heads/x`) would
-    // not resolve to the new tag for `approval-verify`.
-    if git.resolve(&request.tag)?.is_some() {
-        return Err(ApprovalTagError::TagInvalid);
-    }
-    let target = git
-        .resolve(&format!("{}^{{commit}}", request.revision))?
-        .ok_or(ApprovalTagError::RevisionUnresolved)?;
+    let target = request.prepare(&git)?;
     git.require_signing()?;
     let second = second
-        .map(|(key, source)| SecondSigner::capture(&request.repository, key, &source))
+        .map(|(key, source)| SecondSigner::capture(git.repository, key, &source))
         .transpose()?;
     let tag_object = git.write_tag(
         &request.tag,
         &target,
-        &compose_message(
-            &request.record_id,
-            digest,
-            &request.meaning,
-            request.gesture,
-        ),
+        &request.message(),
         SigningRun::for_gesture(request.gesture),
         second.as_ref(),
     )?;
-    let mut line = serde_json::to_vec(&ResultLine {
-        protocol: RESULT_PROTOCOL,
-        status: "created",
-        tag: &request.tag,
-        tag_object: &tag_object,
-        target: &target,
-        record_id: &request.record_id,
-        record_digest: digest,
-        meaning: &request.meaning,
-        gesture: request.gesture,
-    })
-    .map_err(|_| ApprovalTagError::ResultEncoding)?;
-    line.push(b'\n');
-    Ok(line)
+    request.created(&tag_object, &target)
+}
+
+impl Request {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, ApprovalTagError> {
+        let value: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|_| ApprovalTagError::Unreadable)?;
+        let request: Self = serde_json::from_value(value).map_err(|_| ApprovalTagError::Invalid)?;
+        if request.protocol != REQUEST_PROTOCOL
+            || !request.repository.is_absolute()
+            || !request.record.is_absolute()
+            || !is_plain_revision(&request.tag)
+            || !is_plain_revision(&request.revision)
+            || !is_trailer_record_value(&request.record_id)
+            || !is_record_digest(&request.record_digest)
+            || !is_meaning(&request.meaning)
+        {
+            return Err(ApprovalTagError::Invalid);
+        }
+        Ok(request)
+    }
+
+    fn second(&self) -> Result<Option<(&Path, AllowedSignersSource)>, ApprovalTagError> {
+        match (&self.second_signature_key, &self.allowed_signers) {
+            (None, None) => Ok(None),
+            (Some(key), Some(source)) if key.is_absolute() => Ok(Some((
+                key,
+                AllowedSignersSource::parse(source).ok_or(ApprovalTagError::Invalid)?,
+            ))),
+            _ => Err(ApprovalTagError::Invalid),
+        }
+    }
+
+    #[cfg(feature = "guided-approval")]
+    pub(crate) fn is_guided_touch(&self) -> bool {
+        self.gesture == Some(SigningGesture::DeviceTouch)
+            && self.second_signature_key.is_none()
+            && self.allowed_signers.is_none()
+    }
+
+    pub(crate) fn prepare(&self, git: &Git<'_>) -> Result<String, ApprovalTagError> {
+        // A name `refs/...` would create `refs/tags/refs/...`, not the tag named.
+        if self.tag.starts_with("refs/") {
+            return Err(ApprovalTagError::TagInvalid);
+        }
+        resolve_record(&self.record, &self.record_id)?;
+        git.require_repository()?;
+        let full_name = format!("refs/tags/{}", self.tag);
+        if !git.succeeds(&["check-ref-format", &full_name])? {
+            return Err(ApprovalTagError::TagInvalid);
+        }
+        if git.resolve(&full_name)?.is_some() {
+            return Err(ApprovalTagError::TagExists);
+        }
+        // A resolved bare name would be ambiguous when verifying the new tag.
+        if git.resolve(&self.tag)?.is_some() {
+            return Err(ApprovalTagError::TagInvalid);
+        }
+        git.resolve(&format!("{}^{{commit}}", self.revision))?
+            .ok_or(ApprovalTagError::RevisionUnresolved)
+    }
+
+    pub(crate) fn message(&self) -> String {
+        compose_message(
+            &self.record_id,
+            &self.record_digest,
+            &self.meaning,
+            self.gesture,
+        )
+    }
+
+    pub(crate) fn created(
+        &self,
+        tag_object: &str,
+        target: &str,
+    ) -> Result<Vec<u8>, ApprovalTagError> {
+        let mut line = serde_json::to_vec(&ResultLine {
+            protocol: RESULT_PROTOCOL,
+            status: "created",
+            tag: &self.tag,
+            tag_object,
+            target,
+            record_id: &self.record_id,
+            record_digest: &self.record_digest,
+            meaning: &self.meaning,
+            gesture: self.gesture,
+        })
+        .map_err(|_| ApprovalTagError::ResultEncoding)?;
+        line.push(b'\n');
+        Ok(line)
+    }
 }
 
 /// Checks that `path` is the change-assurance record `record_id`: a regular
@@ -742,7 +773,10 @@ impl Git<'_> {
     /// The tagger line git will write, as git itself resolves the committer
     /// identity, and the environment that keeps it so. With `sampled`, the date
     /// is the one time sampled here, in UTC.
-    fn fixed_tagger(&self, sampled: bool) -> Result<(Variables, String), ApprovalTagError> {
+    pub(crate) fn fixed_tagger(
+        &self,
+        sampled: bool,
+    ) -> Result<(Variables, String), ApprovalTagError> {
         let arguments = ["var", "GIT_COMMITTER_IDENT"].map(OsStr::new);
         let mut environment = Vec::new();
         if sampled {

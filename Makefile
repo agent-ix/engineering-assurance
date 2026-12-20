@@ -1,4 +1,4 @@
-.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration gitsign-integration fido-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
+.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
 
 EVAL_AGENT ?= codex
 EVAL_RUN ?= canary
@@ -30,12 +30,17 @@ gitsign-integration:
 		--test signature_verify_gitsign --test approval_verify_gitsign \
 		-- --include-ignored --test-threads=4
 
-# Needs a FIDO security key and EA_FIDO_KEY, EA_FIDO_VERIFY_REQUIRED_KEY and
+# FR-084-AC-8 needs a FIDO security key and EA_FIDO_KEY, EA_FIDO_VERIFY_REQUIRED_KEY and
 # EA_FIDO_NO_TOUCH_KEY; see docs/how-to-test-with-a-fido-key.md. One thread,
 # because touch prompts must not interleave.
 fido-integration:
 	$(call real_tool_cargo_test,$(CURDIR)/target) --test fido_gesture_live \
 		-- --include-ignored --test-threads=1
+
+# FR-086-AC-7 runs the already built test in the caller's foreground terminal.
+fido-approval-integration:
+	"$(EA_GUIDED_APPROVAL_TEST)" --exact a_registered_touch_approval_matches_the_ordinary_verdict \
+		--ignored --nocapture --test-threads=4
 
 # Needs OpenSSH 10.4 or later first on PATH (mldsa44-ed25519), and later on PATH
 # an ssh-keygen without that key type.

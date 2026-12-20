@@ -222,6 +222,11 @@ path = "tests/fido_gesture_live.rs"
 required-features = ["full"]
 
 [[test]]
+name = "guided_approval_live"
+path = "tests/guided_approval_live.rs"
+required-features = ["guided-approval", "real-tool-tests"]
+
+[[test]]
 name = "approval_gesture_pty"
 path = "tests/approval_gesture_pty.rs"
 required-features = ["producer-execution"]
@@ -430,6 +435,8 @@ default = []
 # Real external-tool tests are compiled only for the explicit `real-tool-tests`
 # lane, where pinned executables and local inputs are required.
 real-tool-tests = []
+# Foreground Signet host. Library consumers and the ordinary CLI need no TUI.
+guided-approval = ["full", "ix-signet/cli", "rustix/event", "rustix/termios"]
 # FR-027: atomic no-replace publish. A filesystem module, so like
 # `producer-execution` it is exempt from the FR-014-AC-4 I/O-freedom audit. The
 # publisher needs `thiserror` and `rustix` (O_NOFOLLOW).
@@ -729,7 +736,7 @@ full = [
 ]
 
 [dependencies]
-ix-signet = { git = "https://github.com/agent-ix/signet", rev = "e46efa48dc2cf44d84b93efa487693e86d348beb", default-features = false, optional = true }
+ix-signet = { git = "https://github.com/agent-ix/signet", rev = "c779b717f650a50857cb8c8d62cff01ef938fd52", default-features = false, optional = true }
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }
 der = { version = "0.7", optional = true }
