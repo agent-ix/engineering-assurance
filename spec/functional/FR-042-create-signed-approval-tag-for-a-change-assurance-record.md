@@ -85,7 +85,8 @@ decides whether a verified tag approves a record.
 
 ## Outputs
 
-- On success, one line of JSON on stdout and exit status 0: `protocol` equal to
+- On successful tag creation from a request, the final stdout line is JSON
+  and the exit status is 0. The line has `protocol` equal to
   `engineering-assurance.approval-tag-result/v1`, `status` equal to `created`,
   `tag`, `tag_object` (the id of the new tag object), `target` (the commit id the
   tag points to), `record_id`, `record_digest` (as requested) and `meaning`.
@@ -94,13 +95,30 @@ decides whether a verified tag approves a record.
   that order, with the names FR-041 and FR-037 fix. A request with a `gesture` adds the fourth trailer FR-085 defines, and one with `second_signature_key` adds the FR-098 carrier as the last line.
 - A request that is refused writes the `engineering-assurance.error/v1` machine
   error for capability `approval-tag` to stdout and its message to stderr, exits
-  with status 2, and leaves the repository without the tag. The codes are
+  with status 2, and creates no tag. The request-only route uses
   `approval_tag_request_unreadable`, `approval_tag_request_invalid`,
   `approval_tag_record_unresolved`, `approval_tag_repository_unavailable`,
   `approval_tag_tag_invalid`, `approval_tag_tag_exists`,
   `approval_tag_revision_unresolved`, `approval_tag_signing_unconfigured`,
   `approval_tag_create_failed`, `approval_tag_local_io_failed`, `approval_tag_git_unavailable`,
   `approval_tag_git_failed`, `approval_tag_second_signature_failed` (FR-098) and `approval_tag_result_encoding_failed`.
+- Guided signing also uses `approval_tag_guided_terminal_required`,
+  `approval_tag_guided_request_invalid`, `approval_tag_guided_home_required`,
+  `approval_tag_guided_keygen_required`, `approval_tag_guided_receiver_required`,
+  `approval_tag_signet_refused`, `approval_tag_guided_cancelled`,
+  `approval_tag_guided_verification_failed`, `approval_tag_guided_publication_failed`
+  and `approval_tag_guided_local_io_failed`. A failure writing a guided result
+  reports `approval_tag_guided_output_failed` at exit 2. Cancellation uses its
+  own error code at exit 2 and creates no tag.
+- After a foreground `approval-tag --check-device-touch` run obtains a
+  verdict, the final stdout line is the ordinary
+  `engineering-assurance.approval-verify-result/v1` JSON. The command exits
+  0 when the verdict confirms the exact fixture tag, enrolled approver and both
+  device-touch fields as in FR-086-AC-7. If the verdict fails that check, the
+  command still prints the verdict, emits a diagnostic containing
+  `approval_tag_guided_live_verdict_failed` on stderr and exits 2. Refusal
+  before a verdict uses the machine-error output, with a
+  diagnostic that the criterion did not execute to completion.
 
 ## Behavior
 
@@ -187,7 +205,9 @@ The directory identifies an independently provisioned Signet verifier-only
 enrollment. The command SHALL refuse request-supplied signing keys and trust
 overrides on this route. It SHALL require foreground stdin and stdout and
 resolve the Signet home and executable using Signet's settings before running
-repository commands. Explicit local home and executable overrides are optional.
+repository commands. The resolved home and executable and the selected verifier
+directory SHALL be absolute. Explicit local home and executable overrides are
+optional.
 
 EA SHALL use the ordinary record, ref, commit and message checks and pass
 the exact carrier-free annotated tag payload to Signet. Signet owns
