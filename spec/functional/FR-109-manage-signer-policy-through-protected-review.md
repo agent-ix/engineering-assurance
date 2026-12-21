@@ -44,7 +44,7 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
   arguments: `--managed-signers-repository` names the absolute checkout,
   `--protected-ref` names the remote-tracking ref under
   `refs/remotes/origin/`, and `--merge-preview` names the full commit id.
-- A signed annotated approval tag at
+- An SSH-signed annotated approval tag at
   `refs/tags/ea-signer-policy/<base>/<head>` for each change. Here `base` and
   `head` are the full object ids of the protected base and the reviewed head.
   The tag targets the head commit directly. Its

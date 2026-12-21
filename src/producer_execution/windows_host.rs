@@ -252,7 +252,7 @@ mod tests {
         let test = format!("{module}::fixture_process");
         let mut command = Command::new(env::current_exe().expect("test executable"));
         command
-            .args(["--exact", &test, "--nocapture"])
+            .args(["--exact", &test, "--ignored", "--nocapture"])
             .env(MODE, mode)
             .env(DIR, directory)
             .env(PIPES, if inherit { "yes" } else { "no" });
@@ -271,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-019-AC-14", "FR-019-AC-15")]
+    #[ignore = "executed as a child by the containment tests"]
     #[allow(
         clippy::zombie_processes,
         reason = "the fixture leaves its descendant to the process host"
