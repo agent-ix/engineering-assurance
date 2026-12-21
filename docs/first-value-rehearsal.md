@@ -56,6 +56,12 @@ recovery outputs and standalone verification. `rehearsal.json` records elapsed
 runtime and the simulated human decision steps. Record actual installation time
 and any manual interventions separately when running this rehearsal.
 
+The retained `signed-release.bundle` contains the fictional Git history and
+signed release tag, along with the separate public `allowed_signers` file.
+Clone the bundle and follow the guide's standalone `release-verify` request
+using the retained `release.json` tag and record path. The verifier needs no
+private signing key.
+
 ## Independent assessment
 
 A person independently checks the retained reports and the actual signed output
