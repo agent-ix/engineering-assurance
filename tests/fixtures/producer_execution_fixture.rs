@@ -224,6 +224,71 @@ fn sibling(arguments: &mut impl Iterator<Item = OsString>) {
     write_stdout(&output.stdout);
 }
 
+#[cfg(all(target_os = "linux", feature = "full"))]
+fn inherited_group_host(arguments: &mut impl Iterator<Item = OsString>) {
+    use std::{ffi::OsStr, time::Instant};
+
+    use engineering_assurance::producer_execution::__private::{
+        ProcessError, ProcessLimits, enable_inherited_process_group, run,
+    };
+
+    enable_inherited_process_group().unwrap_or_else(|error| fail(&error.to_string()));
+    let mode = argument(arguments);
+    let pid_path = argument(arguments);
+    let timeout = Duration::from_secs(1);
+    let started = Instant::now();
+    let result = run(
+        own_path().as_os_str(),
+        &[OsStr::new("inherited-group-tool"), &mode, &pid_path],
+        ProcessLimits {
+            timeout,
+            max_output_bytes: 1024,
+        },
+    );
+    if started.elapsed() >= timeout + Duration::from_secs(1) {
+        fail("inherited tool cleanup exceeded its deadline");
+    }
+    let pid = fs::read_to_string(pid_path).unwrap_or_else(|_| fail("missing descendant PID"));
+    if Path::new("/proc").join(pid).exists() {
+        fail("inherited tool's descendant was not reaped by the host");
+    }
+    match result {
+        Ok(output)
+            if mode == "exit"
+                && output.status.success()
+                && output.stdout == b"tool stdout"
+                && output.stderr == b"tool stderr" =>
+        {
+            write_stdout(b"tool exited");
+        }
+        Err(ProcessError::TimedOut { timeout: observed })
+            if mode == "timeout" && observed == timeout =>
+        {
+            write_stdout(b"tool timed out");
+        }
+        Err(error) => fail(&error.to_string()),
+        Ok(_) => fail("unexpected inherited tool outcome"),
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "full"))]
+fn inherited_group_tool(arguments: &mut impl Iterator<Item = OsString>) {
+    let mode = argument(arguments);
+    let pid_path = argument(arguments);
+    let mut descendant = Command::new(own_path())
+        .args(["wait", "60000"])
+        .spawn()
+        .unwrap_or_else(|_| fail("cannot spawn descendant holding both streams"));
+    fs::write(pid_path, descendant.id().to_string())
+        .unwrap_or_else(|_| fail("cannot write descendant PID"));
+    write_stdout(b"tool stdout");
+    eprint!("tool stderr");
+    if mode == "timeout" {
+        let _ = descendant.wait();
+    }
+    // In exit mode the subreaper must adopt the live descendant and reap it.
+}
+
 fn main() {
     let mut arguments = env::args_os().skip(1);
     match text(argument(&mut arguments)).as_str() {
@@ -253,6 +318,10 @@ fn main() {
         "argv0" => argv0(),
         "reexec" => reexec(),
         "sibling" => sibling(&mut arguments),
+        #[cfg(all(target_os = "linux", feature = "full"))]
+        "inherited-group-host" => inherited_group_host(&mut arguments),
+        #[cfg(all(target_os = "linux", feature = "full"))]
+        "inherited-group-tool" => inherited_group_tool(&mut arguments),
         _ => fail("unknown fixture mode"),
     }
 }

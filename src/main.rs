@@ -353,7 +353,7 @@ fn attestation_verify_command() -> Command {
 }
 
 fn approval_verify_command() -> Command {
-    Command::new(APPROVAL_VERIFY_CAPABILITY)
+    let command = Command::new(APPROVAL_VERIFY_CAPABILITY)
         .about("Report whether a signed annotated tag approves one change-assurance record")
         .arg(
             Arg::new("request")
@@ -361,7 +361,15 @@ fn approval_verify_command() -> Command {
                 .value_name("JSON")
                 .help("Approval-verify request document, or - to read it from stdin")
                 .required(true),
-        )
+        );
+    #[cfg(target_os = "linux")]
+    let command = command.arg(
+        Arg::new("inherit-process-group")
+            .long("inherit-process-group")
+            .action(clap::ArgAction::SetTrue)
+            .help("Keep tools in the ProducerExecutor invocation's process group"),
+    );
+    command
 }
 
 fn receipt_note_command() -> Command {
@@ -1694,6 +1702,11 @@ fn run_approval_verify(arguments: &ArgMatches) -> ExitCode {
         APPROVAL_VERIFY_CAPABILITY,
         "approval_verify_request_unreadable",
         |bytes| {
+            #[cfg(target_os = "linux")]
+            if arguments.get_flag("inherit-process-group") {
+                engineering_assurance::producer_execution::__private::enable_inherited_process_group()
+                    .map_err(|error| ("approval_verify_process_group_unavailable", error.to_string()))?;
+            }
             approval_verify_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
         },
     )
