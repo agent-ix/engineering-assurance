@@ -17,17 +17,19 @@ relationships:
 
 ## Description
 
-Tracked by Linear EA-289. A customer can retain assurance records in an object store in its own cloud account and authenticate people using its identity provider. Engineering Assurance delegates federation and cryptographic verification to established identity and storage software. The client operator controls the destination, permissions, retention, and identity mapping. The existing record forms, signed outcome, and release and receipt decisions retain their meanings.
+Tracked by Linear EA-289. A customer can retain assurance records in an object store in its own cloud account and authenticate people using its identity provider. The separate client evidence service consumes the public Engineering Assurance record and private-store interfaces. Its publisher runs in the customer's signing workload; its hosted view uses a separate read-only workload. Engineering Assurance delegates federation and cryptographic verification to established identity and storage software. The client operator controls the destination, permissions, retention, and identity mapping. The existing record forms, signed outcome semantics, and release and receipt decisions retain their meanings.
 
 ## Behavior
 
-- The protected sink policy SHALL accept an explicit customer object-storage destination for Amazon S3, Azure Blob Storage, or Google Cloud Storage, alongside the existing Git repository destination.
+- The client evidence service SHALL accept an explicit customer object-storage destination for Amazon S3, Azure Blob Storage, or Google Cloud Storage from its operator-protected deployment configuration.
+- The publisher SHALL construct a private-store sink through the existing `SinkLayer` interface from that deployment configuration.
 - The object-storage adapter SHALL use the configured provider and destination with the customer's workload credentials, performing no write to a secondary destination on failure.
 - The adapter SHALL use provider-enforced atomic create-if-absent operations for immutable record objects.
 - When the proposed object bytes equal the stored bytes, the adapter SHALL preserve the stored bytes.
 - When the proposed object bytes differ from existing bytes, the adapter SHALL refuse the write.
 - When the result of a create is unknown, the adapter SHALL fail closed until the stored state is read and validated.
-- The adapter SHALL preserve the canonical FR-054 and FR-056 private and public forms and signed outcome and receipt-input contracts.
+- The adapter SHALL preserve the canonical FR-054 and FR-056 private and public forms and receipt-input contracts.
+- The adapter SHALL write a canonical `engineering-assurance.cloud-signed-outcome/v1` envelope containing `protocol`, `evidence`, and `signature_bundle` at the record's `outcome.json` key. The `evidence` object has protocol `engineering-assurance.cloud-terminal-outcome/v1`, `repository`, `destination`, `record_id`, `sink` (`private_store`), and `status` (`published` or `refused`). The delegated record-publisher identity signs the canonical bytes of that evidence object, binding the outcome to the exact repository and cloud destination. This is the cloud service's retained proof of the same FR-054 terminal outcome.
 - The adapter SHALL validate a retained outcome and its signer before classifying replay or returning approval evidence.
 - The adapter SHALL permit at most one selected-sink invocation for each record identifier.
 - The hosted evidence view SHALL require an identity provider-issued signed bearer token for each read.
@@ -48,9 +50,9 @@ Tracked by Linear EA-289. A customer can retain assurance records in an object s
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-107-AC-1 | With an explicit supported cloud destination, the backend uses the named provider and destination. Invalid destinations are refused, and the Git destination remains valid. | Test |
+| FR-107-AC-1 | With an explicit supported cloud destination, the backend uses the named provider and destination. Invalid destinations are refused. The existing Git sink contract remains valid. | Test |
 | FR-107-AC-2 | Two preparations of the same record identifier result in at most one new record. Identical object replay preserves the bytes, different bytes fail, and transport failure never triggers fallback publication. | Test |
-| FR-107-AC-3 | A cloud-retained record with its signed terminal outcome can be read and replayed through the existing record interfaces; incomplete or inconsistent records and untrusted outcomes fail closed. Receipt inputs and approval evidence remain retrievable by their exact queries. | Test |
+| FR-107-AC-3 | A cloud-retained record with its signed terminal outcome can be read and replayed through the existing record interfaces; incomplete or inconsistent records, untrusted outcomes, and outcomes for another repository or cloud destination fail closed. Receipt inputs and approval evidence remain retrievable by their exact queries. | Test |
 | FR-107-AC-4 | A correctly signed token from a configured OIDC provider or SAML-federating broker resolves to the configured principal and roles. Wrong signature, issuer, audience, validity interval, or subject yields refusal. Role and principal claims in the token cannot elevate that binding. | Test |
 | FR-107-AC-5 | An authenticated approver can retrieve retained evidence in the configured repository. Missing or invalid authentication, unmapped subjects, invalid record identifiers and incomplete retained records yield refusal and no private evidence. | Test |
 | FR-107-AC-6 | The client security overview explains data flow, readers, configuration of OIDC and SAML federation, credential boundaries, provider retention and access auditing, and the customer account acceptance exercise. | Inspection |
