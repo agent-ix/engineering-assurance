@@ -1,0 +1,147 @@
+name: Agent step
+
+# Reusable workflow (FR-104). A calling repository dispatches it with one step
+# name; the step's prompt lives in the caller at .github/agent-steps/<step>.md.
+# The agent edits files only, and the result is a draft pull request for a
+# person to accept, change or close. Nothing here approves, merges or closes.
+
+on:
+  workflow_call:
+    inputs:
+      step:
+        required: true
+        type: string
+      subject:
+        required: true
+        type: string
+      tracker_url:
+        required: false
+        type: string
+        default: ""
+      request_id:
+        required: true
+        type: string
+      claude-code-version:
+        required: true
+        type: string
+    secrets:
+      anthropic_api_key:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  agent-step:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Check the step and request id
+        shell: bash
+        env:
+          STEP: ${{ inputs.step }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$STEP" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]; then
+            echo "::error::agent_step_bad_step_name"
+            exit 1
+          fi
+          if [[ ! "$REQUEST_ID" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "::error::agent_step_bad_request_id"
+            exit 1
+          fi
+          if [[ ! -f ".github/agent-steps/$STEP.md" ]]; then
+            echo "::error::agent_step_unknown_step"
+            exit 1
+          fi
+
+      - name: Install Claude Code
+        shell: bash
+        env:
+          CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$CLAUDE_CODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::agent_step_bad_agent_version"
+            exit 1
+          fi
+          npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+
+      - name: Run the step
+        id: agent
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.anthropic_api_key }}
+          STEP: ${{ inputs.step }}
+          SUBJECT: ${{ inputs.subject }}
+          TRACKER_URL: ${{ inputs.tracker_url }}
+        run: |
+          set -euo pipefail
+          {
+            cat ".github/agent-steps/$STEP.md"
+            printf '\n\n## This run\n\n'
+            printf -- '- Subject: %s\n' "$SUBJECT"
+            printf -- '- Tracker issue: %s\n' "${TRACKER_URL:-none}"
+            printf '\nEdit files in this repository only. Do not approve, sign or close any record.\n'
+          } > "$RUNNER_TEMP/prompt.md"
+          echo "agent_version=$(claude --version | head -n 1)" >> "$GITHUB_OUTPUT"
+          claude -p "$(cat "$RUNNER_TEMP/prompt.md")" \
+            --output-format json \
+            --permission-mode acceptEdits \
+            --allowedTools "Read,Edit,Write,Glob,Grep" \
+            > "$RUNNER_TEMP/transcript.json"
+
+      - name: Keep the transcript
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-step-transcript
+          path: ${{ runner.temp }}/transcript.json
+
+      - name: Propose the change as a draft pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STEP: ${{ inputs.step }}
+          SUBJECT: ${{ inputs.subject }}
+          TRACKER_URL: ${{ inputs.tracker_url }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          AGENT_VERSION: ${{ steps.agent.outputs.agent_version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BASE_SHA: ${{ github.sha }}
+          BASE_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "The agent changed no file; no pull request opened." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="agent-step/$STEP/$REQUEST_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "$branch"
+          git add --all
+          git commit --quiet --message "Agent step $STEP for $SUBJECT"
+          git push --quiet origin "$branch"
+          {
+            printf 'Drafted by an agent step for a person to review. Nothing was approved or signed.\n\n'
+            printf -- '- Step: %s\n' "$STEP"
+            printf -- '- Subject: %s\n' "$SUBJECT"
+            printf -- '- Tracker issue: %s\n' "${TRACKER_URL:-none}"
+            printf -- '- Request id: %s\n' "$REQUEST_ID"
+            printf -- '- Agent: %s\n' "$AGENT_VERSION"
+            printf -- '- Run: %s\n' "$RUN_URL"
+            printf -- '- Base commit: %s\n' "$BASE_SHA"
+          } > "$RUNNER_TEMP/body.md"
+          gh pr create --draft \
+            --base "$BASE_REF" \
+            --head "$branch" \
+            --title "Agent step $STEP: $SUBJECT" \
+            --body-file "$RUNNER_TEMP/body.md"

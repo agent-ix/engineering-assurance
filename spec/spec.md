@@ -282,6 +282,10 @@ same canonical bundle and do not redefine these responsibilities.
   declare package custody, explicit publication, and derivative lineage.
 - [FR-101](./functional/FR-101-github-instance-trusted-root.md) — obtain the
   GitHub-instance trusted root through TUF at run time and fail closed.
+- [FR-104](./functional/FR-104-agent-step-from-a-dispatch.md) — run one agent
+  step from a dispatch and propose its output as a draft pull request.
+- [FR-105](./functional/FR-105-deliver-record-events.md) — deliver record events
+  to a workflow engine after a push.
 
 ### Non-Functional Requirements
 
