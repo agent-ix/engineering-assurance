@@ -39,4 +39,9 @@ impl ProducerIdentity {
     pub(crate) const fn generated_seconds(&self) -> u64 {
         self.generated_seconds
     }
+
+    /// The UTC host-clock sample embedded in the result.
+    pub(crate) fn generated_at(&self) -> &str {
+        &self.generated_at
+    }
 }

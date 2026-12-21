@@ -713,12 +713,54 @@ fn release_verify_writes_a_plain_report_of_the_machine_verdict() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let verdict: Value = serde_json::from_slice(&output.stdout).expect("machine verdict");
     let text = fs::read_to_string(report).expect("plain-text report");
+    let generated_at = verdict["generated_at"].as_str().expect("timestamp string");
     assert!(text.contains("Tag: v1"), "{text}");
     assert!(text.contains("Verdict: released"), "{text}");
-    assert!(text.contains("Generated at: "), "{text}");
+    assert!(
+        text.contains(&format!("Generated at: {generated_at}")),
+        "{text}"
+    );
     assert!(text.contains("Failure reasons: none"), "{text}");
     assert!(text.contains("not an additional decision"), "{text}");
     assert_eq!(verdict["status"], "released");
+
+    let failed_report = fixture.root().join("failed verification report.txt");
+    let failed_output =
+        run_release_command_with_report(&request(&fixture, "missing-tag"), &failed_report);
+    assert_eq!(failed_output.status.code(), Some(0), "{failed_output:?}");
+    let failed_verdict: Value =
+        serde_json::from_slice(&failed_output.stdout).expect("not-released machine verdict");
+    assert_eq!(failed_verdict["status"], "not_released");
+    let failed_text = fs::read_to_string(failed_report).expect("not-released report");
+    let failed_generated_at = failed_verdict["generated_at"]
+        .as_str()
+        .expect("timestamp string");
+    assert!(
+        failed_text.contains("Verdict: not_released"),
+        "{failed_text}"
+    );
+    assert!(
+        failed_text.contains(&format!("Generated at: {failed_generated_at}")),
+        "{failed_text}"
+    );
+    for reason in failed_verdict["reasons"].as_array().expect("reason array") {
+        let reason = serde_json::to_string(reason).expect("reason encoding");
+        assert!(failed_text.contains(&reason), "{reason}: {failed_text}");
+    }
+
+    let occupied_report = fixture.root().join("occupied report.txt");
+    fs::write(&occupied_report, "previous evidence\n").expect("existing report");
+    let collision = run_release_command_with_report(&request(&fixture, "v1"), &occupied_report);
+    assert_eq!(collision.status.code(), Some(2), "{collision:?}");
+    assert!(
+        serde_json::from_slice::<Value>(&collision.stdout).is_ok(),
+        "the verdict must remain on stdout: {collision:?}"
+    );
+    assert!(String::from_utf8_lossy(&collision.stderr).contains("report"));
+    assert_eq!(
+        fs::read_to_string(occupied_report).expect("old report preserved"),
+        "previous evidence\n"
+    );
 }
 
 #[test]

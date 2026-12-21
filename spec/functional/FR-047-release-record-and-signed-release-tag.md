@@ -9,6 +9,8 @@ relationships:
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-041"
     type: "requires"
+  - target: "ix://agent-ix/engineering-assurance/FR-027"
+    type: "references"
 ---
 
 # FR-047: Verify a Release as a named person's signed release tag on a one-parent release commit
@@ -24,11 +26,12 @@ tag. The `Release` document is the release record: it names the release, the
 baseline commit hash, the person who is to decide (`decision_owner`), and the
 anomalies that person accepted (`accepted_anomalies`).
 
-For a client or assessor, the native verifier SHALL be usable as a standalone
-binary against locally supplied repository and trust inputs. It SHALL support
-writing a human-readable report of the exact machine verdict without changing
-the verification result. The report is a record of the check, not an additional
-trust decision.
+For a client or assessor, `release-verify` SHALL support writing a
+human-readable report of the exact machine verdict without changing the
+verification result. This report option uses the existing request contract and
+runtime prerequisites for local Git and signature helpers defined by FR-036 and
+FR-041; it does not claim that the executable alone supplies those tools. The
+report is a record of the check, not an additional trust decision.
 
 The tag is the approval object of
 [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md). Its
@@ -84,6 +87,10 @@ signature.
   request's `record_path`), `decision_owner` (a non-empty name that must equal the principal the
   trust input maps the signing key to) and optional `accepted_anomalies` (a
   list of strings).
+- Optionally, `--report <path>` names the local report destination. A new path
+  is published without replacement; if the path already contains the exact
+  report bytes, it is accepted as already present. A different existing file,
+  symlink, or filesystem error refuses report publication.
 
 ## Outputs
 
@@ -107,6 +114,16 @@ signature.
   of the run (`allowed_signers`, `allowed_signers_sha256`, `allowed_signers_commit`
   for a `<rev>:<path>` source, `ea_version`, `git_version`, and the gitsign members when
   supplied), so the trust identity is kept even when `approval` is absent.
+- When `--report <path>` is supplied, the command writes one UTF-8 plain-text
+  report built from the same typed verdict as the JSON line. It contains the
+  tag, status, every failure reason, the exact `generated_at` value, and a
+  statement that it records the verifier result rather than making a decision.
+  The JSON line is written to stdout before report publication. If report
+  publication fails, stdout still contains the verdict, stderr contains a
+  diagnostic, the destination is left untouched, and the command exits 2
+  without writing a second machine-error line. Successful report publication
+  leaves the verifier's status exit code 0 unchanged. Publication uses FR-027's
+  atomic no-replace behavior.
 - The `approval` member, the unchanged FR-041 result for the tag, whenever the
   record was readable and valid; it is absent, and FR-041 is not run, when the
   reasons include `record_unreadable` or `record_invalid`.
@@ -215,7 +232,7 @@ signature.
 | FR-047-AC-18 | A shallow clone yields `release_verify_repository_shallow` at exit 2 and no verdict, and a full clone of the same repository yields the verdict. | Test |
 | FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
 | FR-047-AC-19 | The manual native verification workflow signs one release tag on macOS arm64. The native macOS, Windows and Linux CLIs verify that same Git bundle and committed policy with `release-verify` and `approval-verify`. The fixture records the producer platform, Git and OpenSSH versions, tag object and policy revision, and every verifier observes the expected signed approval and released verdict. | Test |
-| FR-047-AC-20 | When `release-verify` is given a report destination, it writes a UTF-8 plain-text report containing the release tag, `released` or `not_released` verdict, every failure reason, and report generation time from the same result; it preserves the normal JSON verdict on stdout and its exit status, and the report does not claim a decision beyond that verdict. An invalid report destination returns an error and does not change the verification result on stdout. | Test |
+| FR-047-AC-20 | With `--report <path>`, `release-verify` writes a UTF-8 plain-text report from its typed verdict containing the tag, status, every failure reason, and the exact `generated_at` string from the JSON result. It preserves the JSON line on stdout; a successful report write exits 0, while a destination collision or write error preserves the destination, writes a diagnostic to stderr, and exits 2 without a second machine-error line. The report states that it records the verifier result and makes no additional decision. | Test |
 
 ## Dependencies
 

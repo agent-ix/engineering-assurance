@@ -1850,8 +1850,9 @@ fn emit_line(
     }
 }
 
+#[implements("FR-047-AC-20")]
 fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
-    let Some(request) = arguments.get_one::<String>("request") else {
+    if arguments.get_one::<String>("schema").is_some() {
         return run_request_schema_line(
             arguments,
             RELEASE_VERIFY_CAPABILITY,
@@ -1860,90 +1861,27 @@ fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
             |bytes| release_host::execute(bytes).map_err(|error| (error.code(), error.to_string())),
         );
     };
-    let bytes = if request == "-" {
-        match read_stdin(
-            RELEASE_VERIFY_CAPABILITY,
-            "release_verify_request_unreadable",
-        ) {
-            Ok(bytes) => bytes,
-            Err(exit_code) => return exit_code,
-        }
-    } else if request.len() > MAX_STDIN_BYTES {
-        return emit_error(
-            RELEASE_VERIFY_CAPABILITY,
-            "release_verify_request_unreadable",
-            "release-verify request exceeds the input limit",
-        );
-    } else {
-        request.as_bytes().to_vec()
-    };
-    let line = match release_host::execute(&bytes) {
-        Ok(line) => line,
-        Err(error) => {
-            return emit_error(RELEASE_VERIFY_CAPABILITY, error.code(), &error.to_string());
-        }
-    };
-    if let Err(error) = ix_cli_kit::streams::write_primary_stdout(&line) {
-        eprintln!("failed to write release-verify output: {error}");
-        return ExitCode::from(2);
-    }
-    let Some(path) = arguments.get_one::<PathBuf>("report") else {
-        return ExitCode::SUCCESS;
-    };
-    let result: serde_json::Value = match serde_json::from_slice(&line) {
-        Ok(result) => result,
-        Err(_) => {
-            eprintln!("release-verify result could not be rendered as a report");
-            return ExitCode::from(2);
-        }
-    };
-    let report = release_report_text(&result);
-    match fs::write(path, report) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("failed to write release-verify report: {error}");
-            ExitCode::from(2)
-        }
-    }
-}
-
-fn release_report_text(result: &serde_json::Value) -> String {
-    let mut report = String::new();
-    let _ = writeln!(report, "Engineering Assurance release verification");
-    let _ = writeln!(
-        report,
-        "Tag: {}",
-        result["tag"].as_str().unwrap_or("unknown")
-    );
-    let _ = writeln!(
-        report,
-        "Verdict: {}",
-        result["status"].as_str().unwrap_or("unknown")
-    );
-    let _ = writeln!(
-        report,
-        "Generated at: {}",
-        result["generated_at"].as_str().unwrap_or("unknown")
-    );
-    if let Some(reasons) = result["reasons"].as_array() {
-        if reasons.is_empty() {
-            let _ = writeln!(report, "Failure reasons: none");
-        } else {
-            let _ = writeln!(report, "Failure reasons:");
-            for reason in reasons {
-                let _ = writeln!(
-                    report,
-                    "- {}",
-                    serde_json::to_string(reason).unwrap_or_else(|_| "unknown".to_owned())
-                );
-            }
-        }
-    }
-    let _ = writeln!(
-        report,
-        "This report records the verifier result; it is not an additional decision."
-    );
-    report
+    run_request_line_with_postprocess(
+        arguments,
+        RELEASE_VERIFY_CAPABILITY,
+        "release_verify_request_unreadable",
+        |bytes| {
+            release_host::execute_with_report(bytes)
+                .map_err(|error| (error.code(), error.to_string()))
+        },
+        |report| {
+            let Some(path) = arguments.get_one::<PathBuf>("report") else {
+                return Ok(());
+            };
+            engineering_assurance::atomic_publish::write_file_atomic_no_replace(
+                path,
+                report.as_bytes(),
+                "release verification report already exists",
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        },
+    )
 }
 
 fn run_release_roles(arguments: &ArgMatches) -> ExitCode {
@@ -2094,6 +2032,22 @@ fn run_request_line(
     unreadable_code: &str,
     execute: impl FnOnce(&[u8]) -> Result<Vec<u8>, (&'static str, String)>,
 ) -> ExitCode {
+    run_request_line_with_postprocess(
+        arguments,
+        capability,
+        unreadable_code,
+        |bytes| execute(bytes).map(|line| (line, ())),
+        |_| Ok(()),
+    )
+}
+
+fn run_request_line_with_postprocess<T>(
+    arguments: &ArgMatches,
+    capability: &'static str,
+    unreadable_code: &str,
+    execute: impl FnOnce(&[u8]) -> Result<(Vec<u8>, T), (&'static str, String)>,
+    postprocess: impl FnOnce(&T) -> Result<(), String>,
+) -> ExitCode {
     let Some(request) = arguments.get_one::<String>("request") else {
         return emit_error(
             capability,
@@ -2116,13 +2070,19 @@ fn run_request_line(
         request.clone().into_bytes()
     };
     match execute(&bytes) {
-        Ok(line) => match ix_cli_kit::streams::write_primary_stdout(&line) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
+        Ok((line, result)) => {
+            if let Err(error) = ix_cli_kit::streams::write_primary_stdout(&line) {
                 eprintln!("failed to write {capability} output: {error}");
-                ExitCode::from(2)
+                return ExitCode::from(2);
             }
-        },
+            match postprocess(&result) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("failed to write {capability} report: {error}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         Err((code, message)) => emit_error(capability, code, &message),
     }
 }
