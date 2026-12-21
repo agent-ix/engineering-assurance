@@ -408,26 +408,45 @@ fn snapshot(
 }
 
 fn binding(tools: &Tools, repo: &Path, path: &Path) {
-    let result = success(tools.run(
-        &tools.quire,
-        repo,
-        &[
-            "clauses",
-            "evaluate",
-            "--module",
-            path_text(&tools.module("spec-objects-security")),
-            "--authority",
-            "nist",
-            "--set",
-            "sp800-53",
-            "--version",
-            "5.2.0",
-            "--context",
-            "baseline=low",
-            "--format",
-            "json",
-        ],
-    ));
+    // Quire requires the closed set of module roots for this clause pack.
+    let module_roots = [
+        "spec-objects-security",
+        "spec-artifacts-iso",
+        "spec-artifacts-process",
+        "spec-objects-architecture",
+        "spec-objects-safety",
+        "spec-objects-business",
+    ]
+    .map(|name| tools.module(name));
+    let mut arguments = vec!["clauses", "evaluate"];
+    for root in &module_roots {
+        arguments.extend(["--module", path_text(root)]);
+    }
+    arguments.extend([
+        "--authority",
+        "nist",
+        "--set",
+        "sp800-53",
+        "--version",
+        "5.2.0",
+        "--context",
+        "baseline=low",
+        "--format",
+        "json",
+    ]);
+    let result = success(tools.run(&tools.quire, repo, &arguments));
+    let report = json_output(&result);
+    assert_eq!(
+        report["clauseSet"],
+        json!({"authority":"nist","id":"sp800-53","version":"5.2.0"})
+    );
+    let clauses = report["clauses"].as_array().expect("evaluated clauses");
+    assert!(clauses.iter().any(|clause| clause["outcome"] == "binding"));
+    assert!(
+        clauses
+            .iter()
+            .any(|clause| clause["outcome"] == "not_binding")
+    );
     fs::write(path, result.stdout).expect("retain binding report");
 }
 
@@ -663,13 +682,49 @@ fn first_signed_release_and_three_recoveries() {
             "--json",
         ],
     ));
-    tools.retain("evidence-record.json", &json_output(&record));
+    let recorded = json_output(&record);
+    assert_eq!(recorded["bound"], json!([CRITERION]), "{recorded}");
+    assert_eq!(recorded["unmatched"], json!([]));
+    tools.retain("evidence-record.json", &recorded);
     let audit = success(tools.run(
         &tools.quoin,
         &repo,
         &["evidence", "audit", "--repo", ".", "--json"],
     ));
     tools.retain("evidence-audit.json", &json_output(&audit));
+    // The audit names a missing mock inspection for a newly recorded suite.
+    // Follow that supported corrective command and retain the resulting audit.
+    let inspection = success(tools.run(
+        &tools.quoin,
+        &repo,
+        &[
+            "evidence",
+            "inspect-mocks",
+            "--repo",
+            ".",
+            "--suite",
+            "SUITE-001",
+            "--timestamp",
+            &timestamp,
+            "--json",
+        ],
+    ));
+    tools.retain("mock-inspection.json", &json_output(&inspection));
+    let checked_audit = json_output(&success(tools.run(
+        &tools.quoin,
+        &repo,
+        &["evidence", "audit", "--repo", ".", "--json"],
+    )));
+    assert_eq!(checked_audit["findings"], json!([]), "{checked_audit}");
+    assert!(
+        !checked_audit["unevaluated"]
+            .as_array()
+            .expect("unevaluated checks")
+            .iter()
+            .any(|check| check["check"] == "mocked-confirmation"),
+        "{checked_audit}"
+    );
+    tools.retain("evidence-audit-after-inspection.json", &checked_audit);
     tools.commit(&repo, "Retain the local CI run record");
     let (baseline, history_path) = history(&tools, &repo, state);
 
@@ -677,6 +732,8 @@ fn first_signed_release_and_three_recoveries() {
     // snapshot refusal, and correcting it must produce a fresh snapshot.
     let binding_path = state.join("binding.json");
     binding(&tools, &repo, &binding_path);
+    fs::copy(&binding_path, tools.output.join("binding.json"))
+        .expect("retain selected clause binding");
     let missing_repo = state.join("missing-prerequisite");
     tools.clone_repo(&repo, &missing_repo);
     let missing_state = state.join("missing-state");
@@ -711,6 +768,8 @@ fn first_signed_release_and_three_recoveries() {
         &json!({"exit":failed.status.code(),"diagnostics":diagnostics}),
     );
     binding(&tools, &missing_repo, &omitted);
+    fs::copy(&omitted, tools.output.join("repaired-binding.json"))
+        .expect("retain corrected clause binding");
     success(snapshot(
         &tools,
         &missing_repo,

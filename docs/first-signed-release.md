@@ -228,9 +228,12 @@ quoin evidence audit --repo . --json > "$HOME/release-state/evidence-audit.json"
 ```
 
 Replace the suite, tool version, file, and timestamp with the actual CI
-result. Review the audit, then commit the generated record under
-`spec/evidence/runs/` with the project evidence and identify that commit as
-the release baseline. Create release history for that exact baseline:
+result. Review the audit. If it reports a missing current mock inspection,
+run `quoin evidence inspect-mocks --repo . --suite SUITE-001` for that suite
+and repeat the audit. Retain the inspection and audit results with the run.
+Commit the generated record under `spec/evidence/runs/` with the project
+evidence and identify that commit as the release baseline. Create release
+history for that exact baseline:
 
 ```sh
 cat > "$HOME/release-state/release-history-request.json" <<EOF
@@ -265,7 +268,9 @@ quire clauses evaluate --module "$QUIRE_MODULE" \
 ```
 
 Replace the example values with the selected module directory and exact
-clause-set identifiers. Add one `--context key=value` option for each fact
+clause-set identifiers. If the selected module references other modules,
+repeat `--module` for the dependency roots as well so Quire loads the closed
+module set. Add one `--context key=value` option for each fact
 needed to evaluate applicability. Review the report's `binding`,
 `not_binding`, and `unresolved` outcomes; an unresolved clause names missing
 context and remains unresolved until you evaluate it with that fact declared.

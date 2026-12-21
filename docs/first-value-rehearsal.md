@@ -40,10 +40,18 @@ non-template repository with code and a test before onboarding. It first
 retains the full schema-derived inventory and compact toolchain summary and
 invokes the supported `onboarding` entry point with its selected decision
 boundary and named owner. It validates a requirement, adds the trace
-dependency and marker, reviews the signer and
-inventory inputs, collects and records the candidate CI output, creates a
-history and release snapshot, signs a new local release, and verifies the tag
-from a separate clone. Three independent recovery clones exercise:
+dependency and marker, reviews the signer and inventory inputs, collects and
+records the candidate CI output, follows the audit's mock-inspection
+recommendation, creates a history and release snapshot, signs a new local
+release, and verifies the tag from a separate clone.
+
+The fictional decision selects `nist/sp800-53@5.2.0` with `baseline=low` to
+exercise binding and applicability. Quire needs the closed module set for
+that pack: security, ISO artifacts, process artifacts, architecture, safety,
+and business. Repeat `--module` for those roots. Selecting only the security
+module in Quire 0.57.0 returned exit 3 with `UnknownEdgeType: 'references'`.
+
+Three independent recovery clones exercise:
 
 | Input | Expected observed gap | Correction |
 | --- | --- | --- |
