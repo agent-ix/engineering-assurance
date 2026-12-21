@@ -476,12 +476,14 @@ fn first_signed_release_and_three_recoveries() {
         &repo,
         &["release-setup", "--reuse", "--key", path_text(&key)],
     ));
-    tools.commit(
+    let ci_candidate_commit = tools.commit(
         &repo,
         "Review fictional signer, evidence suite and linked requirement",
     );
     let junit = tools.ci(&repo, state, "candidate", &matrix);
     let timestamp = time::OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .expect("whole-second CI completion time")
         .format(&time::format_description::well_known::Rfc3339)
         .expect("format CI completion time");
     assert!(
@@ -685,7 +687,7 @@ fn first_signed_release_and_three_recoveries() {
     )
     .expect("retain only public trust material");
     tools.retain("rehearsal.json", &json!({
-        "case":"synthetic-first-signed-release", "original_commit":original,
+        "case":"synthetic-first-signed-release", "original_commit":original, "ci_candidate_commit":ci_candidate_commit,
         "baseline_commit":baseline, "release_commit":release_commit,
         "elapsed_seconds":started.elapsed().as_secs_f64(), "ci_completed_at":timestamp,
         "simulated_operator_steps":["select synthetic scope and owner", "author requirement and link existing test", "review and commit signer list and inventory", "review local CI report and commit evidence", "restore missing trace", "evaluate missing clause binding", "restore trusted signing key", "review snapshot and authorize fictional local release"],
