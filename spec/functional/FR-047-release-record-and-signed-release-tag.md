@@ -24,6 +24,12 @@ tag. The `Release` document is the release record: it names the release, the
 baseline commit hash, the person who is to decide (`decision_owner`), and the
 anomalies that person accepted (`accepted_anomalies`).
 
+For a client or assessor, the native verifier SHALL be usable as a standalone
+binary against locally supplied repository and trust inputs. It SHALL support
+writing a human-readable report of the exact machine verdict without changing
+the verification result. The report is a record of the check, not an additional
+trust decision.
+
 The tag is the approval object of
 [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md). Its
 message is a subject paragraph followed by `Approved-Record-Id` (the record
@@ -209,6 +215,7 @@ signature.
 | FR-047-AC-18 | A shallow clone yields `release_verify_repository_shallow` at exit 2 and no verdict, and a full clone of the same repository yields the verdict. | Test |
 | FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
 | FR-047-AC-19 | The manual native verification workflow signs one release tag on macOS arm64. The native macOS, Windows and Linux CLIs verify that same Git bundle and committed policy with `release-verify` and `approval-verify`. The fixture records the producer platform, Git and OpenSSH versions, tag object and policy revision, and every verifier observes the expected signed approval and released verdict. | Test |
+| FR-047-AC-20 | When `release-verify` is given a report destination, it writes a UTF-8 plain-text report containing the release tag, `released` or `not_released` verdict, every failure reason, and report generation time from the same result; it preserves the normal JSON verdict on stdout and its exit status, and the report does not claim a decision beyond that verdict. An invalid report destination returns an error and does not change the verification result on stdout. | Test |
 
 ## Dependencies
 
