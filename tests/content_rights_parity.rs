@@ -177,7 +177,7 @@ fn retained_path_exceptions_are_exact() {
         !findings("candidate.md", git_dependency_url.as_bytes(), &tokens).is_empty(),
         "an unqualified file must not inherit the manifest's git-dependency exemption"
     );
-    // The manifest allowance is scoped to the exact root-level file names, not
+    // The manifest allowance is scoped to the exact listed file names, not
     // any path that happens to end with one of them. A `path.ends_with(...)`
     // regression would wrongly exempt these.
     for path in ["vendor/x/Cargo.toml", "crates/sub/Cargo.toml"] {
@@ -874,7 +874,13 @@ fn python_line_boundaries_and_unicode_casefold_are_preserved() {
 fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
     let dependency = ["https://github.com/agent-ix/ix-cli-kit"].concat();
     let tokens = Vec::new();
-    for path in ["Cargo.toml", "Cargo.lock", "deny.toml"] {
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "deny.toml",
+        "client-evidence-service/Cargo.toml",
+        "client-evidence-service/Cargo.lock",
+    ] {
         for suffix in ["", "?rev=fictional#fictional"] {
             assert_eq!(
                 findings(path, format!("{dependency}{suffix}").as_bytes(), &tokens),
@@ -888,7 +894,13 @@ fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
             );
         }
     }
-    for path in ["spec/candidate.md", "nested/Cargo.toml", "nested/deny.toml"] {
+    for path in [
+        "spec/candidate.md",
+        "nested/Cargo.toml",
+        "nested/deny.toml",
+        "client-evidence-service/nested/Cargo.toml",
+        "client-evidence-service/deny.toml",
+    ] {
         assert_ne!(
             findings(path, dependency.as_bytes(), &tokens),
             [] as [engineering_assurance::content_rights::ContentRightsFinding; 0]
@@ -1061,6 +1073,8 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
         "Cargo.toml",
         "Cargo.lock",
         "deny.toml",
+        "client-evidence-service/Cargo.toml",
+        "client-evidence-service/Cargo.lock",
         "src/content_rights.rs",
         "tests/content_rights_parity.rs",
     ] {
@@ -1081,11 +1095,79 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
         "spec/candidate.md",
         "nested/Cargo.toml",
         "nested/deny.toml",
+        "client-evidence-service/nested/Cargo.lock",
+        "client-evidence-service/deny.toml",
         "src/other.rs",
     ] {
         assert!(
             !findings(path, dependency.as_bytes(), &[]).is_empty(),
             "{path}"
         );
+    }
+}
+
+#[test]
+#[trace("FR-028-AC-5")]
+fn customer_service_cargo_metadata_allowance_names_only_two_files() {
+    let registry = concat!("https:", "//github.com/rust-lang/crates.io-index");
+    let dependency = "https://github.com/agent-ix/ix-trace-rs?rev=fictional#fictional";
+    for path in [
+        "client-evidence-service/Cargo.toml",
+        "client-evidence-service/Cargo.lock",
+    ] {
+        for url in [registry, dependency] {
+            assert!(findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
+        }
+        for url in [
+            concat!("https:", "//github.com/agent-ix/ix-trace-rs-lookalike"),
+            "https://example.invalid/unapproved",
+        ] {
+            assert!(!findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
+        }
+    }
+    for path in [
+        "another/Cargo.toml",
+        "another/Cargo.lock",
+        "client-evidence-service/nested/Cargo.lock",
+        "client-evidence-service/nested/Cargo.toml",
+        "client-evidence-service/deny.toml",
+    ] {
+        for url in [registry, dependency] {
+            assert!(!findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-079-AC-6", "FR-079-AC-7")]
+fn customer_service_source_urls_follow_only_the_named_source_paths() {
+    let issuer = engineering_assurance::identifiers::GITHUB_ACTIONS_ISSUER;
+    let fixture = "https://idp.example.invalid/realm";
+    for path in [
+        "client-evidence-service/src/cloud_objects.rs",
+        "client-evidence-service/src/destination.rs",
+        "client-evidence-service/src/identity.rs",
+        "client-evidence-service/src/private_store.rs",
+        "client-evidence-service/src/view.rs",
+    ] {
+        for url in [issuer, fixture] {
+            assert!(findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
+        }
+        for url in [
+            concat!("https:", "//idp.example.invalid.evil.invalidhost"),
+            concat!("https:", "//github.com/agent-ix/nonpublic-repository"),
+            concat!("https:", "//token.actions.githubusercontent.com/lookalike"),
+        ] {
+            assert!(!findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
+        }
+    }
+    for path in [
+        "client-evidence-service/src/unlisted.rs",
+        "client-evidence-service/src/nested/view.rs",
+        "another/src/view.rs",
+    ] {
+        for url in [issuer, fixture] {
+            assert!(!findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
+        }
     }
 }

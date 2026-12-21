@@ -956,11 +956,21 @@ fn parse_official_clause_source_rules(
 #[implements("FR-079-AC-2")]
 #[implements("FR-079-AC-3")]
 #[implements("FR-079-AC-4")]
-#[implements("FR-028-AC-4", "FR-091-AC-2", "FR-095-AC-8")]
+#[implements("FR-079-AC-6", "FR-079-AC-7")]
+#[implements("FR-028-AC-4", "FR-028-AC-5", "FR-091-AC-2", "FR-095-AC-8")]
 #[implements("FR-091-AC-4")]
 fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownloadRegistry) -> bool {
-    let source =
-        has_extension(path, &["rs"]) && (path.starts_with("src/") || path.starts_with("tests/"));
+    let source = has_extension(path, &["rs"])
+        && (path.starts_with("src/")
+            || path.starts_with("tests/")
+            || matches!(
+                path,
+                "client-evidence-service/src/cloud_objects.rs"
+                    | "client-evidence-service/src/destination.rs"
+                    | "client-evidence-service/src/identity.rs"
+                    | "client-evidence-service/src/private_store.rs"
+                    | "client-evidence-service/src/view.rs"
+            ));
     let workflow = path.starts_with(".github/workflows/") && has_extension(path, &["yml", "yaml"]);
     let schema_prefix = "http://json-schema.org/draft-07/schema#";
     let attestation_schema_prefix = "https://schemas.agent-ix.ai/attestation/";
@@ -1008,7 +1018,14 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         url.strip_prefix(dependency)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('?') || rest.starts_with('#'))
     });
-    let cargo_manifest = matches!(path, "Cargo.toml" | "Cargo.lock" | "deny.toml");
+    let cargo_manifest = matches!(
+        path,
+        "Cargo.toml"
+            | "Cargo.lock"
+            | "deny.toml"
+            | "client-evidence-service/Cargo.toml"
+            | "client-evidence-service/Cargo.lock"
+    );
     let campaign_schema = path.starts_with("campaign/generated/json-schema/")
         && std::path::Path::new(path)
             .extension()
