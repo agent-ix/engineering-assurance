@@ -98,3 +98,72 @@ pub fn record_of_path<'a>(records_dir: &str, path: &'a [u8]) -> RecordPath<'a> {
         _ => RecordPath::Unrepresentable,
     }
 }
+
+/// The one tracker a change request may name.
+pub const LINEAR_TRACKER: &str = "linear";
+
+/// One tracker issue a change-assurance record links
+/// (`ix://agent-ix/quoin/FR-063`, Change requests). Linear is the one tracker.
+#[derive(Debug, Clone, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeRequest {
+    /// Always `linear`.
+    pub tracker: String,
+    /// The Linear workspace URL key.
+    pub workspace: String,
+    /// The Linear issue identifier, `TEAM-N`.
+    pub issue: String,
+}
+
+/// Whether `value` is a Linear workspace URL key: 1 to 64 characters from
+/// `a-z`, `0-9` and `-`, not starting with `-`.
+#[must_use]
+pub fn is_linear_workspace(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// Whether `value` is a Linear issue identifier `TEAM-N`: `TEAM` of 1 to 10
+/// characters from `A-Z` and `0-9` starting with a letter, `N` of 1 to 9 digits
+/// without a leading zero.
+#[must_use]
+pub fn is_linear_issue(value: &str) -> bool {
+    value.split_once('-').is_some_and(|(team, number)| {
+        (1..=10).contains(&team.len())
+            && team
+                .bytes()
+                .next()
+                .is_some_and(|byte| byte.is_ascii_uppercase())
+            && team
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+            && (1..=9).contains(&number.len())
+            && !number.starts_with('0')
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+/// The `change_requests` of a record from its committed bytes, in the record's
+/// order: `Some([])` when the record has no such member, and `None` when the
+/// bytes are not a JSON object or the member breaks the grammar. No other
+/// member of the record is read.
+#[must_use]
+pub fn change_requests_of(bytes: &[u8]) -> Option<Vec<ChangeRequest>> {
+    let serde_json::Value::Object(record) = serde_json::from_slice(bytes).ok()? else {
+        return None;
+    };
+    let Some(member) = record.get("change_requests") else {
+        return Some(Vec::new());
+    };
+    let requests: Vec<ChangeRequest> = serde_json::from_value(member.clone()).ok()?;
+    let well_formed = !requests.is_empty()
+        && requests.iter().all(|request| {
+            request.tracker == LINEAR_TRACKER
+                && is_linear_workspace(&request.workspace)
+                && is_linear_issue(&request.issue)
+        });
+    well_formed.then_some(requests)
+}

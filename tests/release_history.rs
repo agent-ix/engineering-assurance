@@ -5,7 +5,8 @@
 //! (FR-052).
 
 use engineering_assurance::release_history::{
-    RecordPath, is_commit_hash, is_records_dir, is_tag_name, record_of_path,
+    RecordPath, change_requests_of, is_commit_hash, is_linear_issue, is_linear_workspace,
+    is_records_dir, is_tag_name, record_of_path,
 };
 use ix_trace_rs::trace;
 
@@ -78,5 +79,64 @@ fn tc_514_request_values_outside_the_grammar_are_not_accepted() {
         "", "-v", "v^{tree}", "a..b", "a b", "v~1", "a:b", "v1/", "a@{1}", "a\u{7}",
     ] {
         assert!(!is_tag_name(tag), "{tag}");
+    }
+}
+
+#[trace("FR-052-AC-18")]
+#[test]
+fn tc_519_the_change_request_grammar_is_linear_only() {
+    for good in ["a", "example-co", "co2", &"a".repeat(64)] {
+        assert!(is_linear_workspace(good), "{good}");
+    }
+    for bad in ["", "-co", "Example", "ex_co", "ex.co", &"a".repeat(65)] {
+        assert!(!is_linear_workspace(bad), "{bad}");
+    }
+    for good in ["A-1", "ENG-12", "ABCDEFGHIJ-999999999", "E2E-3"] {
+        assert!(is_linear_issue(good), "{good}");
+    }
+    for bad in [
+        "",
+        "ENG",
+        "ENG-",
+        "-1",
+        "eng-1",
+        "ENG-01",
+        "ENG-0",
+        "1EN-1",
+        "ABCDEFGHIJK-1",
+        "ENG-1234567890",
+        "ENG-1-2",
+        "ENG 1",
+    ] {
+        assert!(!is_linear_issue(bad), "{bad}");
+    }
+
+    assert_eq!(
+        change_requests_of(br#"{"record_id":"r"}"#),
+        Some(Vec::new())
+    );
+    let two = change_requests_of(
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-9"},{"tracker":"linear","workspace":"example-co","issue":"APP-2"}]}"#,
+    )
+    .expect("two links");
+    assert_eq!(
+        two.iter()
+            .map(|request| request.issue.as_str())
+            .collect::<Vec<_>>(),
+        ["ENG-9", "APP-2"]
+    );
+    for bad in [
+        &b"not json"[..],
+        b"[]",
+        br#"{"change_requests":[]}"#,
+        br#"{"change_requests":null}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co"}]}"#,
+    ] {
+        assert_eq!(
+            change_requests_of(bad),
+            None,
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
     }
 }

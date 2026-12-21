@@ -55,7 +55,7 @@
 //! | `release` | `release` | `approval-verify` | `serde` |
 //! | `release-assurance-contracts` | `release_assurance_contracts` | | `package-membership`, `ix-trace-rs`, `serde`, `serde_json`, `serde_json_canonicalizer`, `sha2`, `time`, `thiserror` |
 //! | `release-assurance-package` | `assurance_package` | `package-membership`, `release-assurance-contracts` | `serde_json_canonicalizer`, `sha2`, `thiserror` |
-//! | `release-history` | `release_history` | | |
+//! | `release-history` | `release_history` | | `serde`, `serde_json` |
 //! | `receipt` | `receipt`, `tag_receipt` | `attestation-verify`, `change-record` | `serde`, `serde_json`, `serde_json_canonicalizer`, `time`, `thiserror` |
 //! | `scope-footprint` | `scope_footprint` | `content-rights` | `serde`, `thiserror` |
 //! | `semantics` | `semantics` | `claim-strength`, `exact-numbers` | `serde`, `serde_json`, `thiserror` |
