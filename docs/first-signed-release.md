@@ -190,8 +190,8 @@ it, commit that before the evidence run. Then run CI on the candidate code,
 record its result as described below, and commit the generated run record.
 That final evidence commit is the baseline used for release history and the
 snapshot. If any commit or merge changes the repository after you generate
-the snapshot, regenerate the history and snapshot for the new `HEAD` before
-releasing.
+the snapshot, set `BASELINE` to the new `HEAD`, regenerate the history, and
+write the snapshot to a fresh `SNAPSHOT` path before releasing.
 
 For each evidence run, keep the commit or release tag, workflow run, and
 produced report together. A successful workflow run is not itself a human
@@ -273,15 +273,20 @@ For selecting applicable clause sets and facts, use the policy and context
 owned by the project. Quoin's `Capture release evidence` guide describes the
 suite registry and snapshot inputs.
 
-Generate the snapshot for the same baseline commit:
+Generate the snapshot for the same baseline commit. The timestamp makes this
+new output path; Quoin requires that `--out` name a file that does not exist.
+If the generated name already exists, change its timestamp suffix. Keep these
+shell variables for the release command below:
 
 ```sh
+BASELINE=$(git rev-parse HEAD)
+SNAPSHOT="$HOME/release-state/release-snapshot-$BASELINE-$(date -u +%Y%m%dT%H%M%SZ).json"
 quoin release snapshot --repo . \
-  --baseline-commit "$(git rev-parse HEAD)" \
+  --baseline-commit "$BASELINE" \
   --history "$HOME/release-state/release-history.json" \
   --binding "$HOME/release-state/binding.json" \
   --as-of 2026-11-25T00:00:00Z \
-  --out "$HOME/release-state/release-snapshot.json"
+  --out "$SNAPSHOT"
 ```
 
 Read its `coverage`,
@@ -302,7 +307,7 @@ created for the selected baseline:
 
 ```sh
 engineering-assurance release v1.0.0 \
-  --snapshot "$HOME/release-state/release-snapshot.json" \
+  --snapshot "$SNAPSHOT" \
   --evidence-status "$HOME/release-state/evidence-status.json" \
   --soup-report "$HOME/release-state/soup-report.json"
 ```
