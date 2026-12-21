@@ -53,6 +53,7 @@ mod signer_policy_host;
 mod tag_receipt_host;
 #[cfg(test)]
 mod test_support;
+mod verifier_tools;
 mod workflow_host;
 
 use std::{

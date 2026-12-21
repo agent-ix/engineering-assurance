@@ -21,12 +21,12 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: review-gate-${{ github.event.pull_request.number || github.run_id }}
+  group: review-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   review-gate:
-    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' }}
+    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -63,7 +63,7 @@ jobs:
 
       - name: Build review-gate CLI
         working-directory: engine
-        run: cargo build --locked --release --features full --bin engineering-assurance
+        run: cargo build --locked --release --features full -j 4 --bin engineering-assurance
 
       - name: Collect source review data
         if: ${{ github.event.pull_request.number != null }}

@@ -1465,7 +1465,9 @@ fn tc112_workflow_violations(path: &str, text: &str) -> BTreeSet<&'static str> {
             .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("workflow_call"));
     let guarded_review_gate = path == ".github/workflows/review-gate.yml"
         && workflow["jobs"]["review-gate"]["if"].as_str()
-            == Some("${{ vars.EA_REVIEW_GATE_ENABLED == 'true' }}");
+            == Some(
+                "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}",
+            );
     let receipt_workflow = match path {
         ".github/workflows/change-receipt.yml" => workflow["on"]
             .as_object()
@@ -1771,7 +1773,7 @@ fn package_and_release_publication_or_automatic_workflow_triggers_are_refused() 
 fn non_manual_review_gate_workflow_requires_exact_path_and_opt_in_guard() {
     let guarded = concat!(
         "on:\n  pull_request:\njobs:\n  review-gate:\n",
-        "    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' }}\n",
+        "    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}\n",
         "    steps:\n      - run: echo evaluate\n"
     );
     assert!(tc112_workflow_violations(".github/workflows/review-gate.yml", guarded).is_empty());
@@ -1780,7 +1782,7 @@ fn non_manual_review_gate_workflow_requires_exact_path_and_opt_in_guard() {
         BTreeSet::from(["non_manual_trigger"])
     );
 
-    let unguarded = guarded.replace("    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' }}\n", "");
+    let unguarded = guarded.replace("    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}\n", "");
     assert_eq!(
         tc112_workflow_violations(".github/workflows/review-gate.yml", &unguarded),
         BTreeSet::from(["non_manual_trigger"])

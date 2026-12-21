@@ -204,7 +204,7 @@ fn verdict(command: &str, request: &Value) -> Value {
 }
 
 #[test]
-#[trace("FR-036-AC-1", "FR-037-AC-26", "FR-041-AC-1", "FR-047-AC-19")]
+#[trace("FR-037-AC-26", "FR-041-AC-1", "FR-047-AC-19")]
 fn native_release_and_approval_verify_the_same_bundle() {
     let artifact = tempfile::tempdir().expect("temporary artifact");
     match env::var("EA_PORTABLE_RELEASE_PHASE").as_deref() {

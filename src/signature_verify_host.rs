@@ -50,6 +50,9 @@ use thiserror::Error;
 
 use crate::process_host::{self, CompletedProcess, ProcessError, ProcessLimits};
 use crate::producer_identity::ProducerIdentity;
+use crate::verifier_tools::{NULL_DEVICE, absolute_search_path, run_tool};
+
+pub(crate) use crate::verifier_tools::{AllowedSignersSource, resolve_program};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.signature-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.signature-verify-result/v1";
@@ -61,11 +64,6 @@ pub(crate) const POLICY_SUFFIX: &str = ".verifier-policy.json";
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 /// Largest accepted trust source (identity registry) in bytes.
 const MAX_TRUST_SOURCE_BYTES: u64 = 1024 * 1024;
-
-#[cfg(windows)]
-const NULL_DEVICE: &str = "NUL";
-#[cfg(not(windows))]
-const NULL_DEVICE: &str = "/dev/null";
 
 /// Repository-selecting and configuration variables git must not inherit.
 pub(crate) const REMOVED_ENVIRONMENT: [&str; 12] = [
@@ -454,47 +452,6 @@ fn requested_trailers(
             .map(|key| (key.clone(), trailer_values(parsed, key)))
             .collect(),
     )
-}
-
-/// Where the allowed-signers bytes of a request come from (FR-037).
-pub(crate) enum AllowedSignersSource {
-    /// An absolute file path, read once.
-    File(PathBuf),
-    /// A `<rev>:<path>` trust source, read from a committed revision.
-    Committed(TrustSourceAddress),
-}
-
-impl AllowedSignersSource {
-    /// An absolute local path or a well-formed committed trust address.
-    #[implements("FR-037-AC-26")]
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        let path = Path::new(value);
-        #[cfg(windows)]
-        if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
-            && !matches!(
-                prefix.kind(),
-                std::path::Prefix::Disk(_)
-                    | std::path::Prefix::VerbatimDisk(_)
-                    | std::path::Prefix::UNC(_, _)
-                    | std::path::Prefix::VerbatimUNC(_, _)
-            )
-        {
-            return None;
-        }
-        if path.is_absolute() {
-            return Some(Self::File(path.to_path_buf()));
-        }
-        #[cfg(windows)]
-        if path.has_root()
-            || matches!(
-                path.components().next(),
-                Some(std::path::Component::Prefix(_))
-            )
-        {
-            return None;
-        }
-        TrustSourceAddress::parse(value).map(Self::Committed)
-    }
 }
 
 /// Why the allowed-signers source could not be captured.
@@ -1051,71 +1008,6 @@ impl TagSnapshot {
     }
 }
 
-/// Environment variables `gitsign` and the configuration check keep from the
-/// parent; `GIT_CONFIG_NOSYSTEM` and `GIT_CONFIG_GLOBAL` are set, not kept.
-#[cfg(windows)]
-const KEPT_ENVIRONMENT: [&str; 3] = ["PATH", "HOME", "SystemRoot"];
-#[cfg(not(windows))]
-const KEPT_ENVIRONMENT: [&str; 2] = ["PATH", "HOME"];
-
-fn same_environment_key(left: &OsStr, right: &OsStr) -> bool {
-    #[cfg(windows)]
-    {
-        left.eq_ignore_ascii_case(right)
-    }
-    #[cfg(not(windows))]
-    {
-        left == right
-    }
-}
-
-/// The absolute entries of `path`, which are the only directories a verifier
-/// program is looked up in: a relative entry would resolve inside the
-/// repository under verification, the working directory of the run.
-fn absolute_search_path(path: &OsStr) -> OsString {
-    let kept: Vec<PathBuf> = std::env::split_paths(path)
-        .filter(|entry| entry.is_absolute())
-        .collect();
-    std::env::join_paths(kept).unwrap_or_default()
-}
-
-/// The executable `name` in the first directory of `search` that holds one.
-#[implements("FR-040-AC-32")]
-fn find_executable(name: &str, search: &OsStr) -> Option<PathBuf> {
-    let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(search)
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join(&filename))
-        .find(|candidate| std::fs::metadata(candidate).is_ok_and(executable_file))
-}
-
-fn executable_file(metadata: std::fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        metadata.is_file()
-    }
-}
-
-/// Finds `program` for a run: its absolute path and the `PATH` to pass on. Both
-/// come from the absolute entries of the inherited `PATH` alone, so a program
-/// in the verified repository (the working directory) is never found, whether
-/// we start it or a program we start does.
-pub(crate) fn resolve_program(program: &str) -> Result<(PathBuf, OsString), ProcessError> {
-    let unavailable = || ProcessError::Unavailable {
-        detail: format!("{program} is not in an absolute PATH entry"),
-    };
-    let search = std::env::var_os("PATH")
-        .map(|path| absolute_search_path(&path))
-        .ok_or_else(unavailable)?;
-    let executable = find_executable(program, &search).ok_or_else(unavailable)?;
-    Ok((executable, search))
-}
-
 fn ssh_program(selected: Option<&Path>) -> Result<(PathBuf, OsString), ProcessError> {
     match selected {
         Some(path) => Ok((
@@ -1124,49 +1016,6 @@ fn ssh_program(selected: Option<&Path>) -> Result<(PathBuf, OsString), ProcessEr
         )),
         None => resolve_program("ssh-keygen"),
     }
-}
-
-/// Runs `program` as `gitsign` and the configuration check need it run: found
-/// by absolute path in the absolute entries of the inherited `PATH`, in the
-/// repository, with the allowlisted host environment and the native null
-/// device as `GIT_CONFIG_GLOBAL`.
-#[implements("FR-040-AC-32")]
-fn run_tool(
-    program: &str,
-    arguments: &[&OsStr],
-    repository: &Path,
-) -> Result<CompletedProcess, ProcessError> {
-    let (executable, search) = resolve_program(program)?;
-    let set: Vec<(OsString, OsString)> = vec![
-        ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
-        ("GIT_CONFIG_GLOBAL".into(), NULL_DEVICE.into()),
-        ("PATH".into(), search),
-    ];
-    let removed: Vec<OsString> = std::env::vars_os()
-        .map(|(name, _)| name)
-        .filter(|name| {
-            !KEPT_ENVIRONMENT
-                .iter()
-                .any(|kept| same_environment_key(OsStr::new(kept), name))
-        })
-        .filter(|name| {
-            !set.iter()
-                .any(|(set_name, _)| same_environment_key(set_name, name))
-        })
-        .collect();
-    let set: Vec<(&OsStr, &OsStr)> = set
-        .iter()
-        .map(|(name, value)| (name.as_os_str(), value.as_os_str()))
-        .collect();
-    let removed: Vec<&OsStr> = removed.iter().map(OsString::as_os_str).collect();
-    process_host::run_configured(
-        executable.as_os_str(),
-        arguments,
-        Some(repository),
-        &set,
-        &removed,
-        limits(),
-    )
 }
 
 /// What the process host observed of a delegated run, as the classifier reads it.
@@ -1578,7 +1427,7 @@ impl Git<'_> {
     /// added, in `gitsign`'s own environment, and read as gitsign reads it.
     fn repository_sets_gitsign_key(&self) -> Result<bool, Reason> {
         let arguments = ["config", "--get-regexp", ".*"].map(OsStr::new);
-        let output = run_tool("git", &arguments, self.repository)
+        let output = run_tool("git", &arguments, self.repository, limits())
             .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
         match output.status.code() {
             Some(0) => Ok(config_sets_gitsign_key(&output.stdout)),
@@ -1627,7 +1476,7 @@ impl Git<'_> {
             target,
         ]
         .map(OsStr::new);
-        observed(&run_tool(GITSIGN_PROGRAM, &arguments, repository))
+        observed(&run_tool(GITSIGN_PROGRAM, &arguments, repository, limits()))
     }
 
     /// Makes an ordinary, non-bare repository whose sole tag ref,
@@ -2447,79 +2296,6 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-
-    #[test]
-    #[trace("FR-037-AC-26")]
-    fn committed_and_native_paths_remain_distinct() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let file = directory.path().join("allowed signers");
-        let native = file.to_str().expect("native path");
-        assert!(
-            matches!(AllowedSignersSource::parse(native), Some(AllowedSignersSource::File(path)) if path == file)
-        );
-        let Some(AllowedSignersSource::Committed(address)) =
-            AllowedSignersSource::parse("refs/heads/main:trust/allowed signers")
-        else {
-            panic!("expected committed address");
-        };
-        assert_eq!(address.path(), "trust/allowed signers");
-        assert_eq!(address.revision(), "refs/heads/main");
-        assert!(AllowedSignersSource::parse("allowed_signers").is_none());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    #[trace("FR-037-AC-26")]
-    fn windows_absolute_paths_are_distinguished_from_incomplete_paths() {
-        for value in [
-            r"C:\policy folder\signers",
-            r"\\host\share\policy folder\signers",
-        ] {
-            assert!(matches!(
-                AllowedSignersSource::parse(value),
-                Some(AllowedSignersSource::File(_))
-            ));
-        }
-        for value in [r"C:signers", r"\signers", r"\\.\pipe\signers"] {
-            assert!(AllowedSignersSource::parse(value).is_none(), "{value}");
-        }
-    }
-
-    #[test]
-    #[trace("FR-040-AC-32")]
-    fn native_executable_resolution_uses_absolute_path_entries_only() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let bin = directory.path().join("path with spaces");
-        std::fs::create_dir(&bin).expect("fixture directory");
-        let name = "fixture-program";
-        let native = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        let relative = Path::new("relative");
-        let search = std::env::join_paths([relative, &bin]).expect("fixture PATH");
-        let filtered = absolute_search_path(&search);
-        assert_eq!(
-            std::env::split_paths(&filtered).collect::<Vec<_>>(),
-            vec![bin.clone()]
-        );
-        assert_eq!(find_executable(name, &search), None);
-        #[cfg(windows)]
-        {
-            std::fs::write(bin.join(name), "").expect("non-exe fixture");
-            assert_eq!(find_executable(name, &search), None);
-            assert_eq!(NULL_DEVICE, "NUL");
-            assert!(same_environment_key(OsStr::new("Path"), OsStr::new("PATH")));
-        }
-        std::fs::write(&native, "").expect("native fixture");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&native, std::fs::Permissions::from_mode(0o700))
-                .expect("executable bit");
-            assert_eq!(NULL_DEVICE, "/dev/null");
-        }
-        assert_eq!(find_executable(name, &search), Some(native));
-        assert_eq!(find_executable(name, relative.as_os_str()), None);
-        assert_eq!(find_executable(name, OsStr::new("")), None);
-    }
 
     #[test]
     #[trace("FR-040-AC-23")]

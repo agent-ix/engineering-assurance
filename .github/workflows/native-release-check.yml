@@ -22,8 +22,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Sign and verify the fixture on macOS arm64
-        run: cargo test --locked --features full -j 4 --test portable_release_verification -- --test-threads=4
+      - name: Sign and verify the fixture and check native paths on macOS arm64
+        run: cargo test --locked --features full -j 4 --test portable_release_verification --test native_verifier_host -- --test-threads=4
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-signed-fixture
@@ -50,8 +50,8 @@ jobs:
         with:
           name: macos-signed-fixture
           path: native-release-fixture
-      - name: Verify the exact macOS-signed fixture
-        run: cargo test --locked --features full -j 4 --test portable_release_verification -- --test-threads=4
+      - name: Verify the exact macOS-signed fixture and native paths
+        run: cargo test --locked --features full -j 4 --test portable_release_verification --test native_verifier_host -- --test-threads=4
       - name: Check Windows process containment
         if: runner.os == 'Windows'
         run: cargo test --locked --features full -j 4 --test windows_process_host -- --test-threads=4

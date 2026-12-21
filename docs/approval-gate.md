@@ -33,9 +33,10 @@ the current pull-request head.
 
 ## Opt in
 
-The workflow is skipped unless repository variable
-`EA_REVIEW_GATE_ENABLED` is exactly `true`. Set it only after installing the
-workflow and policy and verifying the resulting check. The workflow requests
+The standalone review gate is enabled by repository variable
+`EA_REVIEW_GATE_ENABLED=true`. `EA_MANAGED_SIGNERS_ENABLED=true` enables both
+role review and managed signer verification, even when the standalone flag is
+unset. Set either flag after installing the workflow and protected policy. The workflow requests
 only `contents: read` and `pull-requests: read`, and declares no signing or
 identity-token permission. Its status check is
 `review-gate / review-gate` from the GitHub Actions integration. Reusable
@@ -44,9 +45,10 @@ the optional `tool_ref` input defaults to `main` and exists to run a reviewed
 candidate ref in the isolated sandbox.
 
 [`examples/main-review-gate-ruleset.json`](../examples/main-review-gate-ruleset.json)
-is a manually applied ruleset payload. It targets `main`, requires the strict
-`review-gate / review-gate` status check from GitHub Actions, and defines no
-bypass actors. `scripts/install-review-gate-ruleset.sh` is restricted to a
+is a manually applied sandbox ruleset payload. It targets `main`, requires
+the strict `review-gate / review-gate` status check from GitHub Actions, and
+permits organization admins to bypass through pull requests.
+`scripts/install-review-gate-ruleset.sh` is restricted to a
 private `agent-ix/ea-109-sandbox-*` repo, defaults to a dry run, and requires
 `--apply` to create or update that sandbox's ruleset. Applying a ruleset is an
 explicit repository administration step. This project does not apply it to any
@@ -57,11 +59,28 @@ merges until distinct eligible humans approve.
 
 Commit the initial allowed-signers file and its optional enrollment and
 verifier-policy files through your protected review process. Then enable
-`EA_MANAGED_SIGNERS_ENABLED=true` alongside the existing review gate. Require
-the trusted workflow through your repository or organization rules. Require
-strict up-to-date checks, dismiss stale reviews, allow squash merges only and
-remove bypass actors before relying on managed signer changes. Configure these
-protections in the adopting repository.
+`EA_MANAGED_SIGNERS_ENABLED=true`. In the adopting organization, use GitHub's
+**Require workflows to pass before merging** rule to select the
+workflow from a protected workflow repository. In that repository, put a
+`pull_request` workflow that calls Engineering Assurance's reusable workflow.
+Replace the two placeholders with the full commit ID of the approved
+Engineering Assurance version.
+
+```yaml
+name: Required review gate
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  review:
+    uses: agent-ix/engineering-assurance/.github/workflows/review-gate.yml@APPROVED_COMMIT
+    with:
+      tool_ref: APPROVED_COMMIT
+```
+
+On the adopting branch, require up-to-date checks, dismiss stale reviews,
+allow only squash merges and use an empty bypass list.
 
 For each later update, commit the three policy files as needed on a pull
 request branch based on the current protected branch. A signer whose key is
@@ -97,11 +116,34 @@ git push origin refs/tags/ea-signer-policy/BASE_ID/HEAD_ID
 ```
 
 The platform reviewers approve that exact head under the protected role
-policy. A new head or protected base requires a new tag and a fresh review.
-The accepted signer policy takes effect when the pull request is squash merged
-into the protected branch. The live release workflow checks the current
-protected policy. Reproducing an earlier verifier verdict requires the
-original committed policy revision.
+policy. After the tag and reviews are available, open the failed **pull request**
+run of the required workflow and select **Re-run failed jobs**. The CLI
+alternative is `gh run rerun RUN_ID --failed`. GitHub reruns the original ref
+and SHA, and the job fetches the tag, current branch and reviews again. The
+organization rule starts runs when a pull request opens or reopens, or when
+the head changes. An ordinary `pull_request_review` run can give feedback
+independently of the required run. If the head or
+protected base moved, update the proposal on the current base and collect a new
+tag and fresh reviews for the new run.
+
+The policy takes effect when the pull request is squash merged into the
+protected branch. The live release workflow checks the current protected
+policy. Reproducing an earlier verifier verdict requires the original
+committed policy revision.
+
+### Qualify the protected branch
+
+For FR-109-AC-8, use an adopter test branch with the same required workflow and
+branch rules described above. Open a signer-change pull request against that
+branch. Keep only `EA_MANAGED_SIGNERS_ENABLED=true` during this check. Wait for
+the required pull request run to fail with no tag and reviews, and confirm the
+platform blocks the merge. Publish the signed tag and approve the same head
+under the protected role policy. Rerun the failed required job and confirm the
+new attempt succeeds before squash merging. Record the ruleset and workflow
+source revision, pull request and reviewed head, run ID and both attempt
+results, and the squash commit with its three policy blob IDs or absences.
+Repository tests exercise the gate decisions and workflow configuration. This
+adopter demonstration supplies the GitHub merge-enforcement evidence.
 
 ## Detecting deleted tags and protecting refs
 

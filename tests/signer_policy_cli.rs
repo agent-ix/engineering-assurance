@@ -117,9 +117,22 @@ impl Repository {
     }
 
     fn tag(&self, base: &str, head: &str, target: &str, digest: &str, signed_by: Option<&str>) {
+        let record_id = format!("signer-policy:{base}:{head}");
+        self.tag_with_record_id(base, head, target, &record_id, digest, signed_by);
+    }
+
+    fn tag_with_record_id(
+        &self,
+        base: &str,
+        head: &str,
+        target: &str,
+        record_id: &str,
+        digest: &str,
+        signed_by: Option<&str>,
+    ) {
         let tag = format!("ea-signer-policy/{base}/{head}");
         let message = format!(
-            "Approve signer update\n\nApproved-Record-Id: signer-policy:{base}:{head}\n\
+            "Approve signer update\n\nApproved-Record-Id: {record_id}\n\
              Approved-Record-Digest: {digest}\nSigned-off-meaning: authorize the policy change"
         );
         if let Some(key) = signed_by {
@@ -251,6 +264,40 @@ fn approvals_must_be_signed_by_a_previous_key_and_bind_the_exact_proposal() {
         repo.tag(&base, &head, target, digest, signer);
         check();
     }
+    let wrong_record_id = format!("signer-policy:{base}:{base}");
+    repo.tag_with_record_id(
+        &base,
+        &head,
+        &head,
+        &wrong_record_id,
+        &digest,
+        Some("first"),
+    );
+    check();
+}
+
+#[test]
+#[trace("FR-109-AC-7")]
+fn repeat_evaluation_of_the_same_preview_observes_new_approvals() {
+    let repo = Repository::new();
+    let base = repo.git(&["rev-parse", BASE]);
+    let head = repo.proposal(&base, &["first", "second"]);
+    let preview = repo.preview(&base, &head, &head);
+    assert_eq!(status(repo.gate(&head, &preview, None)), "unsatisfied");
+
+    repo.tag(
+        &base,
+        &head,
+        &head,
+        &repo.digest(&head, false),
+        Some("first"),
+    );
+    assert_eq!(status(repo.gate(&head, &preview, None)), "unsatisfied");
+    assert_eq!(
+        status(repo.gate(&head, &preview, Some((&head, "security")))),
+        "satisfied"
+    );
+    assert_eq!(repo.git(&["rev-parse", BASE]), base);
 }
 
 #[test]

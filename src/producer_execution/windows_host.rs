@@ -22,6 +22,26 @@ const CLEANUP_LIMIT: Duration = Duration::from_secs(1);
 const POLL_INTERVAL: Duration = Duration::from_millis(2);
 const READ_CHUNK: usize = 16 * 1024;
 
+trait JobControl {
+    fn adopt_child(&self, child: &Child) -> Result<(), AdoptError>;
+    fn terminate_all(&self) -> io::Result<()>;
+    fn is_empty(&self) -> io::Result<bool>;
+}
+
+impl JobControl for Job {
+    fn adopt_child(&self, child: &Child) -> Result<(), AdoptError> {
+        self.adopt(child)
+    }
+
+    fn terminate_all(&self) -> io::Result<()> {
+        self.terminate(1)
+    }
+
+    fn is_empty(&self) -> io::Result<bool> {
+        self.counts().map(|counts| counts.active == 0)
+    }
+}
+
 pub(super) fn run(
     command: Command,
     limits: ProcessLimits,
@@ -36,7 +56,12 @@ pub(super) fn run(
                     .enable_time()
                     .build()
                     .map_err(unavailable)?;
-                reactor.block_on(run_owned(command, limits, |job, child| job.adopt(child)))
+                reactor.block_on(run_owned(
+                    command,
+                    limits,
+                    Job::new_kill_on_close,
+                    Command::spawn,
+                ))
             })
             .map_err(unavailable)?
             .join()
@@ -47,13 +72,14 @@ pub(super) fn run(
 }
 
 #[implements("FR-019-AC-14", "FR-019-AC-15")]
-async fn run_owned(
+async fn run_owned<J: JobControl>(
     mut command: Command,
     limits: ProcessLimits,
-    adopt: impl FnOnce(&Job, &Child) -> Result<(), AdoptError>,
+    create_job: impl FnOnce() -> io::Result<J>,
+    spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
 ) -> Result<CompletedProcess, ProcessError> {
     let started = Instant::now();
-    let job = Job::new_kill_on_close().map_err(unavailable)?;
+    let job = create_job().map_err(unavailable)?;
     let (mut stdout, stdout_writer) = capture_pipe("stdout", started, limits.timeout).await?;
     let (mut stderr, stderr_writer) = capture_pipe("stderr", started, limits.timeout).await?;
     if started.elapsed() >= limits.timeout {
@@ -61,14 +87,19 @@ async fn run_owned(
             timeout: limits.timeout,
         });
     }
-    let mut child = command
+    command
         .creation_flags(SPAWN_FLAGS)
         .stdout(stdout_writer)
-        .stderr(stderr_writer)
-        .spawn()
-        .map_err(unavailable)?;
+        .stderr(stderr_writer);
+    let mut child = spawn(&mut command).map_err(unavailable)?;
     drop(command);
-    if let Err(error) = adopt(&job, &child) {
+    if started.elapsed() >= limits.timeout {
+        cleanup(&job, &mut child, Instant::now()).await?;
+        return Err(ProcessError::TimedOut {
+            timeout: limits.timeout,
+        });
+    }
+    if let Err(error) = job.adopt_child(&child) {
         cleanup(&job, &mut child, Instant::now()).await?;
         return Err(unavailable(error));
     }
@@ -119,14 +150,18 @@ async fn supervise(
 }
 
 #[implements("FR-019-AC-14", "FR-019-AC-15")]
-async fn cleanup(job: &Job, child: &mut Child, started: Instant) -> Result<(), ProcessError> {
+async fn cleanup(
+    job: &impl JobControl,
+    child: &mut Child,
+    started: Instant,
+) -> Result<(), ProcessError> {
     // A failed assignment can leave the child outside the job. A late exit
     // can race either kill call, so confirm exit and job state independently.
-    let _ = job.terminate(1);
+    let _ = job.terminate_all();
     let _ = child.kill();
     loop {
         if child.try_wait().map_err(observation)?.is_some()
-            && job.counts().map_err(observation)?.active == 0
+            && job.is_empty().map_err(observation)?
         {
             return Ok(());
         }
@@ -237,7 +272,7 @@ fn observation(error: io::Error) -> ProcessError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{env, fs, io::Write, path::Path, process};
+    use std::{cell::Cell, env, fs, io::Write, os::windows::io::AsHandle, path::Path, process};
 
     use child_tree_windows::wait_exit;
     use ix_trace_rs::trace;
@@ -371,53 +406,148 @@ mod tests {
         }
     }
 
-    #[test]
-    #[trace("FR-019-AC-15")]
-    fn the_suspended_child_is_reaped_on_assignment_and_resume_errors() {
-        use std::os::windows::io::AsHandle;
+    struct RejectedJob<'a> {
+        assigned: &'a Cell<bool>,
+        termination_requested: &'a Cell<bool>,
+        refuse_resume: bool,
+        confirm_empty: bool,
+    }
 
-        let reactor = tokio::runtime::Builder::new_current_thread()
+    impl JobControl for RejectedJob<'_> {
+        fn adopt_child(&self, _: &Child) -> Result<(), AdoptError> {
+            if self.refuse_resume {
+                // Model assignment followed by a refusal before resume. The
+                // dependency's real adopt method performs both operations.
+                self.assigned.set(true);
+                Err(AdoptError::Resume(io::Error::other(
+                    "fixture resume failure",
+                )))
+            } else {
+                Err(AdoptError::Assign(io::Error::other(
+                    "fixture assignment failure",
+                )))
+            }
+        }
+
+        fn terminate_all(&self) -> io::Result<()> {
+            self.termination_requested.set(true);
+            Ok(())
+        }
+
+        fn is_empty(&self) -> io::Result<bool> {
+            Ok(!self.assigned.get() || (self.termination_requested.get() && self.confirm_empty))
+        }
+    }
+
+    fn fixture_reactor() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .expect("fixture reactor");
-        for adopted in [false, true] {
+            .expect("fixture reactor")
+    }
+
+    #[test]
+    #[trace("FR-019-AC-15")]
+    fn setup_failure_checks_the_suspended_child_and_reports_unconfirmed_cleanup() {
+        let reactor = fixture_reactor();
+        for (refuse_resume, confirm_empty) in [(false, true), (true, true), (true, false)] {
             let directory = tempfile::tempdir().expect("fixture directory");
+            let assigned = Cell::new(false);
+            let termination_requested = Cell::new(false);
             let mut held = None;
+            let timeout = Duration::from_secs(2);
             let started = Instant::now();
             let result = reactor.block_on(run_owned(
                 fixture("adoption", directory.path(), false),
                 ProcessLimits {
-                    timeout: Duration::from_secs(2),
+                    timeout,
                     max_output_bytes: 1024,
                 },
-                |job, child| {
+                || {
+                    Ok(RejectedJob {
+                        assigned: &assigned,
+                        termination_requested: &termination_requested,
+                        refuse_resume,
+                        confirm_empty,
+                    })
+                },
+                |command| {
+                    let child = command.spawn()?;
                     held = Some(
                         child
                             .as_handle()
                             .try_clone_to_owned()
                             .expect("hold process"),
                     );
-                    if adopted {
-                        job.adopt(child)?;
-                        Err(AdoptError::Resume(io::Error::other(
-                            "simulated resume failure",
-                        )))
-                    } else {
-                        Err(AdoptError::Assign(io::Error::other(
-                            "simulated assignment failure",
-                        )))
-                    }
+                    Ok(child)
                 },
             ));
-            assert!(matches!(result, Err(ProcessError::Unavailable { .. })));
-            assert!(started.elapsed() < CLEANUP_LIMIT);
+            if confirm_empty {
+                let error = if refuse_resume {
+                    "fixture resume failure"
+                } else {
+                    "fixture assignment failure"
+                };
+                assert!(
+                    matches!(result, Err(ProcessError::Unavailable { detail }) if detail.contains(error))
+                );
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(ProcessError::Observation { detail }) if detail.contains("could not be confirmed")
+                ));
+            }
+            assert_eq!(assigned.get(), refuse_resume);
+            assert!(termination_requested.get());
+            assert!(started.elapsed() < timeout + CLEANUP_LIMIT);
             assert!(
                 wait_exit(&held.expect("fixture handle"), Duration::ZERO).expect("child state")
             );
-            if !adopted {
-                assert!(!directory.path().join("leader-ran").exists());
-            }
+            assert!(!directory.path().join("leader-ran").exists());
         }
+    }
+
+    #[test]
+    #[trace("FR-019-AC-14")]
+    fn a_spawn_that_finishes_after_the_deadline_never_adopts_or_executes() {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let assigned = Cell::new(false);
+        let termination_requested = Cell::new(false);
+        let mut held = None;
+        let timeout = Duration::from_secs(2);
+        let result = fixture_reactor().block_on(run_owned(
+            fixture("adoption", directory.path(), false),
+            ProcessLimits {
+                timeout,
+                max_output_bytes: 1024,
+            },
+            || {
+                Ok(RejectedJob {
+                    assigned: &assigned,
+                    termination_requested: &termination_requested,
+                    refuse_resume: true,
+                    confirm_empty: true,
+                })
+            },
+            |command| {
+                let child = command.spawn()?;
+                held = Some(
+                    child
+                        .as_handle()
+                        .try_clone_to_owned()
+                        .expect("hold process"),
+                );
+                thread::sleep(timeout);
+                Ok(child)
+            },
+        ));
+        assert!(
+            matches!(result, Err(ProcessError::TimedOut { timeout: observed }) if observed == timeout)
+        );
+        assert!(!assigned.get());
+        assert!(termination_requested.get());
+        assert!(wait_exit(&held.expect("fixture handle"), Duration::ZERO).expect("child state"));
+        assert!(!directory.path().join("leader-ran").exists());
     }
 
     #[test]
