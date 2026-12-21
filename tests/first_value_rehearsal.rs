@@ -403,6 +403,10 @@ fn binding(tools: &Tools, repo: &Path, path: &Path) {
 )]
 #[test]
 #[ignore = "named EA-296 real-tool rehearsal; invoke after the compile lease completes"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered first-release rehearsal with explicit command inputs and assertions"
+)]
 fn first_signed_release_and_three_recoveries() {
     let started = Instant::now();
     let tools = Tools::new();
@@ -624,7 +628,7 @@ fn first_signed_release_and_three_recoveries() {
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     let refusal = json_output(&refused);
     assert_eq!(refusal["code"], "release_signer_not_listed", "{refusal}");
-    assert!(tools.git(&signer_repo, &["tag", "--list"]).is_empty());
+    assert_eq!(tools.git(&signer_repo, &["tag", "--list"]), "");
     tools.retain("untrusted-signer-refusal.json", &refusal);
     tools.git(
         &signer_repo,
