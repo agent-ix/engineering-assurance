@@ -14,7 +14,7 @@ const TAG: &str = "v0.1.0-fixture";
 const SIGNERS: &str = ".engineering-assurance/allowed_signers";
 const RECORD_PATH: &str = "release/record.md";
 const SNAPSHOT_PATH: &str = "release/snapshot.json";
-const RECORD_ID: &str = "REL-PORTABLE";
+const RECORD_ID: &str = "REL-1";
 const PRINCIPAL: &str = "fixture@example.invalid";
 
 #[derive(Deserialize, Serialize)]
