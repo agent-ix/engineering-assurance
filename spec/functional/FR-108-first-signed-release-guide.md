@@ -1,0 +1,89 @@
+---
+id: FR-108
+title: "Guide an existing repository through its first signed release"
+type: FR
+relationships:
+  - target: "ix://agent-ix/engineering-assurance/FR-001"
+    type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-036"
+    type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-037"
+    type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-047"
+    type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-070"
+    type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-093"
+    type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-094"
+    type: "references"
+---
+
+# FR-108: Guide an existing repository through its first signed release
+
+## Description
+
+The repository SHALL contain one adoption guide for a team starting
+with an existing repository and seeking its first signed, verified release.
+The guide joins existing installation, onboarding, requirement authoring,
+traceability, CI evidence, and release documentation into a sequenced path. It
+does not define a second assurance workflow or replace the owning command
+contracts.
+
+## Behavior
+
+- The guide SHALL explain how to install Quoin, Quire, Engineering Assurance,
+  and the Engineering Assurance module and skill for an existing repository.
+- The guide SHALL direct the reader to run the onboarding report before
+  authoring and explain where its module, artifact validation, toolchain, and
+  required-field information comes from.
+- The guide SHALL show how to add an initial requirement for behavior already
+  present in the repository and how to relate it to verification evidence,
+  including code or test trace markers where the language supports them.
+- The guide SHALL identify the repository's current CI evidence workflow
+  entry points and state which setup or dispatch steps the repository owner
+  must perform manually.
+- The guide SHALL show a supported path from a CI test result to a retained
+  Quoin run record, a release snapshot generated for the final post-signer
+  baseline, and the signed release that contains that snapshot. It SHALL
+  show how to obtain the clause-binding report from a selected module, exact
+  clause-set version, and declared context. It SHALL explain how the owner
+  reads the evidence state reported by the snapshot and how to regenerate it
+  if the repository changes before release.
+- The guide SHALL lead the reader to a human-owned release decision, a signed
+  release tag, and `release-verify`, and explain the successful verification
+  result without implying that a tool decides safety, compliance, or
+  acceptability. It SHALL distinguish the one-command release refusal from
+  the structured reasons returned by standalone `release-verify` and explain
+  when the owner separately presents inputs before deciding.
+- When the repository has no requirement or trace convention, the guide SHALL
+  provide one complete minimal requirement artifact and a matching supported
+  code/test trace setup, including where the artifact goes and required
+  dependency/imports.
+- The guide SHALL use executable commands and workflow facts that match the
+  repository's current interfaces, and link to the more detailed contracts
+  instead of restating their independently owned rules.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-108-AC-1 | The README links one guide that takes the reader from installing the tools and module through the onboarding report, adding a requirement and trace evidence, CI evidence, a human release decision, signing, and `release-verify`. | Inspection |
+| FR-108-AC-2 | The guide identifies the onboarding report fields and status information it emits by reference to the current implementation or owning requirement, and explains how to obtain the report for the selected repository. | Inspection |
+| FR-108-AC-3 | The guide describes the current CI workflow triggers and manual caller-repository setup accurately, including the distinction between manually dispatched verification and reusable workflows. | Inspection |
+| FR-108-AC-4 | Every command, workflow reference, and expected release-verification result in the guide matches a current repository interface or is explicitly marked as an example value. | Inspection |
+| FR-108-AC-5 | The guide leaves decisions about risk, evidence sufficiency, and release approval with named people and does not claim that Engineering Assurance establishes legal or product compliance. | Inspection |
+| FR-108-AC-6 | The guide shows how to retain a test result from a selected CI run, include its Quoin run record in the final post-signer release baseline, obtain a clause-binding report from an exact selected module/set/version and declared context, generate and read a snapshot for that exact baseline, and pass those bytes into the signed release; it states how to regenerate after a baseline change and explains the snapshot without treating it as an acceptance verdict. | Inspection |
+| FR-108-AC-7 | The guide states that invoking the one-command release records approval and does not present supplied reports for separate review, links the manual presentation/decision sequence, and shows a standalone verifier request with the record path and trust source plus its `reasons` result. | Inspection |
+| FR-108-AC-8 | The guide includes a valid minimal FR artifact and matching Rust implementation/test trace example with the dependency placement and imports needed for the markers to compile. | Inspection |
+
+## Dependencies
+
+- **Upstream**: [FR-001](./FR-001-inventory-before-proposal.md),
+  [FR-036](./FR-036-ssh-signed-commit-and-tag-verification.md),
+  [FR-037](./FR-037-signer-mapping-and-signed-off-meaning.md),
+  [FR-047](./FR-047-release-record-and-signed-release-tag.md),
+  [FR-070](./FR-070-release-and-receipt-workflow-files.md),
+  [FR-093](./FR-093-release-setup-command.md), and
+  [FR-094](./FR-094-release-command.md).
+- **Downstream**: the existing-repository first-release guide.
