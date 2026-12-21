@@ -224,12 +224,12 @@ pub fn publish_record(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::cloud_objects::tests::{CreateFault, FaultStore};
+    use crate::cloud_objects::tests::{CreateFault, CreateStage, FaultStore};
     use crate::{
         cloud_objects::CloudObjects,
         private_store::tests::{
             CLOUD_DESTINATION, DESTINATION, FixtureSignatures, PULL_REQUEST, REPOSITORY,
-            approval_record, lookup, memory_store, publisher_policy,
+            approval_record, approval_record_for, lookup, memory_store, publisher_policy,
         },
     };
     use engineering_assurance::record_sink::sink::Status;
@@ -278,42 +278,92 @@ pub(crate) mod tests {
 
     #[test]
     #[trace("FR-107-AC-2", "FR-107-AC-3", "FR-107-CON-1")]
-    fn transport_failures_before_and_after_private_create_never_fallback_or_repeat_the_sink() {
+    fn transport_failures_at_each_preparation_stage_never_fallback_or_repeat_the_sink() {
+        for (stage, mode) in [
+            (CreateStage::Claim, CreateFault::Before),
+            (CreateStage::Claim, CreateFault::After),
+            (CreateStage::Index, CreateFault::Before),
+            (CreateStage::Index, CreateFault::After),
+            (CreateStage::Private, CreateFault::Before),
+            (CreateStage::Private, CreateFault::After),
+        ] {
+            assert_preparation_fault(stage, mode);
+        }
+    }
+
+    fn assert_preparation_fault(stage: CreateStage, mode: CreateFault) {
         let record = approval_record();
+        let other_query = "fictional/ledger#43";
+        let conflicting = approval_record_for(other_query);
         let policy = publisher_policy();
-        for mode in [CreateFault::Before, CreateFault::After] {
-            let fault = Arc::new(FaultStore::new(mode));
-            let ports = ObservedPorts::default();
-            let store = CloudPrivateStore::new(
-                CloudObjects::from_provider(fault.clone()),
-                DESTINATION,
-                CLOUD_DESTINATION,
-                REPOSITORY,
-                Some(&ports),
-                &FixtureSignatures,
-                &policy,
-            )
-            .unwrap();
-            let selection = SinkSelection {
-                sink: SinkKind::PrivateStore,
-                source: SelectionSource::Configured,
-                private_store_destination: Some(DESTINATION.into()),
-                public_log_endpoint: None,
-                public_linear_teams: vec![],
-            };
-            let layer = SinkLayer::new(
-                &selection,
-                REPOSITORY,
-                Ports {
-                    store: &store,
-                    lookup: &ports,
-                    signer: &ports,
-                    client: &ports,
-                },
+        let fault = Arc::new(FaultStore::new(stage, mode));
+        let ports = ObservedPorts::default();
+        let store = CloudPrivateStore::new(
+            CloudObjects::from_provider(fault.clone()),
+            DESTINATION,
+            CLOUD_DESTINATION,
+            REPOSITORY,
+            Some(&ports),
+            &FixtureSignatures,
+            &policy,
+        )
+        .unwrap();
+        let selection = SinkSelection {
+            sink: SinkKind::PrivateStore,
+            source: SelectionSource::Configured,
+            private_store_destination: Some(DESTINATION.into()),
+            public_log_endpoint: None,
+            public_linear_teams: vec![],
+        };
+        let layer = SinkLayer::new(
+            &selection,
+            REPOSITORY,
+            Ports {
+                store: &store,
+                lookup: &ports,
+                signer: &ports,
+                client: &ports,
+            },
+        );
+        let failure = layer.publish(&record);
+        assert_eq!(failure.status, Status::Refused);
+        assert_eq!(failure.error, Some(ErrorCode::PrivateStoreWriteFailed));
+        assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 0);
+        assert!(store.read_record(record.id()).is_err());
+        let indexed = store.lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST));
+        if matches!(
+            (stage, mode),
+            (CreateStage::Index, CreateFault::After) | (CreateStage::Private, _)
+        ) {
+            assert!(indexed.is_err(), "{stage:?} {mode:?}");
+        } else {
+            assert_eq!(indexed.unwrap(), [], "{stage:?} {mode:?}");
+        }
+        if !matches!((stage, mode), (CreateStage::Claim, CreateFault::Before)) {
+            assert!(
+                store
+                    .prepare_record(
+                        DESTINATION,
+                        conflicting.private(),
+                        conflicting.public(),
+                        SinkKind::PrivateStore
+                    )
+                    .is_err()
             );
-            let failure = layer.publish(&record);
-            assert_eq!(failure.status, Status::Refused);
-            assert_eq!(failure.error, Some(ErrorCode::PrivateStoreWriteFailed));
+            assert_eq!(
+                store
+                    .lookup_approval_statements(DESTINATION, lookup(other_query))
+                    .unwrap(),
+                []
+            );
+        }
+        let retried = layer.publish(&record);
+        if matches!((stage, mode), (CreateStage::Private, CreateFault::After)) {
+            assert_eq!(retried.status, Status::Refused);
+            assert_eq!(
+                retried.error,
+                Some(ErrorCode::PrivateStoreOutcomeIncomplete)
+            );
             assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 0);
             assert!(store.read_record(record.id()).is_err());
             assert!(
@@ -321,40 +371,22 @@ pub(crate) mod tests {
                     .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
                     .is_err()
             );
-            let retried = layer.publish(&record);
-            match mode {
-                CreateFault::Before => {
-                    assert_eq!(retried.status, Status::Published);
-                    assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 2);
-                    assert!(store.read_record(record.id()).is_ok());
-                    assert_eq!(
-                        store
-                            .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
-                            .unwrap()
-                            .len(),
-                        1
-                    );
-                    assert_eq!(layer.publish(&record).status, Status::Published);
-                    assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 2);
-                }
-                CreateFault::After => {
-                    assert_eq!(retried.status, Status::Refused);
-                    assert_eq!(
-                        retried.error,
-                        Some(ErrorCode::PrivateStoreOutcomeIncomplete)
-                    );
-                    assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 0);
-                    assert!(store.read_record(record.id()).is_err());
-                    assert!(
-                        store
-                            .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
-                            .is_err()
-                    );
-                }
-            }
-            assert_eq!(fault.private_creates(), 1);
-            assert_eq!(ports.public_calls.load(Ordering::SeqCst), 0);
+        } else {
+            assert_eq!(retried.status, Status::Published);
+            assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 2);
+            assert!(store.read_record(record.id()).is_ok());
+            assert_eq!(
+                store
+                    .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert_eq!(layer.publish(&record).status, Status::Published);
+            assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 2);
         }
+        assert_eq!(fault.private_creates(), 1);
+        assert_eq!(ports.public_calls.load(Ordering::SeqCst), 0);
     }
 
     pub(crate) fn store_config_document() -> Value {

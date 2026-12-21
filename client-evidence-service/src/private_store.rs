@@ -53,6 +53,12 @@ struct SignedCloudOutcome {
     signature_bundle: String,
 }
 
+#[derive(Serialize)]
+struct RecordClaim {
+    private_sha256: String,
+    approval_index: Option<String>,
+}
+
 /// The retained forms of an authenticated, complete private record.
 #[derive(Serialize)]
 pub struct RetainedRecord {
@@ -227,26 +233,61 @@ impl<'a> CloudPrivateStore<'a> {
         )))
     }
 
-    /// The index precedes private creation. Even a crash or a lost response
-    /// after private creation leaves a visible incomplete entry for the query.
-    #[implements("FR-107-AC-3")]
-    fn prepare_index(&self, private: &PrivateRecord) -> Result<(), StoreError> {
-        if let Some(key) = self.approval_index_key(private)? {
-            self.write_exact(&key, &canonical(&private.record_id)?)?;
-        }
-        Ok(())
+    #[implements("FR-107-AC-2", "FR-107-AC-3")]
+    fn claim_for(&self, private: &PrivateRecord, bytes: &[u8]) -> Result<RecordClaim, StoreError> {
+        Ok(RecordClaim {
+            private_sha256: format!("{:x}", Sha256::digest(bytes)),
+            approval_index: self.approval_index_key(private)?,
+        })
     }
 
     #[implements("FR-107-AC-3")]
-    fn validate_index(&self, private: &PrivateRecord) -> Result<(), StoreError> {
-        if let Some(key) = self.approval_index_key(private)?
-            && self.read(&key)?.as_deref() != Some(canonical(&private.record_id)?.as_slice())
+    fn validate_binding(
+        &self,
+        path: &str,
+        private: &PrivateRecord,
+        claim: &RecordClaim,
+    ) -> Result<(), StoreError> {
+        if self.read(&format!("{path}claim.json"))?.as_deref() != Some(canonical(claim)?.as_slice())
+        {
+            return Err(StoreError);
+        }
+        if let Some(key) = &claim.approval_index
+            && self.read(key)?.as_deref() != Some(canonical(&private.record_id)?.as_slice())
         {
             return Err(StoreError);
         }
         Ok(())
     }
 
+    /// Claim the record identifier before creating an index. Competing private
+    /// forms for the same identifier cannot claim different approval queries.
+    /// Keep the index ahead of private creation so a lost private-create
+    /// response leaves a visible incomplete entry for the claimed query.
+    #[implements("FR-107-AC-2", "FR-107-AC-3")]
+    fn prepare_private(&self, path: &str, private: &PrivateRecord) -> Result<Creation, StoreError> {
+        let key = format!("{path}private.json");
+        let bytes = canonical(private)?;
+        let claim = self.claim_for(private, &bytes)?;
+        if let Some(existing) = self.read(&key)? {
+            if existing != bytes {
+                return Err(StoreError);
+            }
+            self.validate_binding(path, private, &claim)?;
+            return Ok(Creation::Existing);
+        }
+        self.write_exact(&format!("{path}claim.json"), &canonical(&claim)?)?;
+        if let Some(index_key) = &claim.approval_index {
+            self.write_exact(index_key, &canonical(&private.record_id)?)?;
+        }
+        let created = self.create(&key, &bytes)?;
+        if created == Creation::Existing && self.read(&key)?.as_deref() != Some(bytes.as_slice()) {
+            return Err(StoreError);
+        }
+        Ok(created)
+    }
+
+    #[implements("FR-107-AC-3")]
     fn private_form(&self, path: &str, record_id: &RecordId) -> Result<PrivateRecord, StoreError> {
         let bytes = self
             .read(&format!("{path}private.json"))?
@@ -255,6 +296,7 @@ impl<'a> CloudPrivateStore<'a> {
         if record.record_id != *record_id || canonical(&record)? != bytes {
             return Err(StoreError);
         }
+        self.validate_binding(path, &record, &self.claim_for(&record, &bytes)?)?;
         Ok(record)
     }
 
@@ -301,7 +343,6 @@ impl<'a> CloudPrivateStore<'a> {
     pub fn read_record(&self, record_id: &RecordId) -> Result<RetainedRecord, StoreError> {
         let path = self.record_path(record_id)?;
         let private = self.private_form(&path, record_id)?;
-        self.validate_index(&private)?;
         let signed_outcome = self.read_outcome(&path, record_id)?.ok_or(StoreError)?;
         let public = self.read_public(&path, &signed_outcome.evidence)?;
         Ok(RetainedRecord {
@@ -317,19 +358,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
     fn write_private(&self, destination: &str, private: &PrivateRecord) -> Result<(), StoreError> {
         self.check_writer(destination)?;
         let path = self.record_path(&private.record_id)?;
-        let key = format!("{path}private.json");
-        let bytes = canonical(private)?;
-        match self.read(&key)? {
-            Some(existing) if existing == bytes => {
-                self.validate_index(private)?;
-                Ok(())
-            }
-            Some(_) => Err(StoreError),
-            None => {
-                self.prepare_index(private)?;
-                self.write_exact(&key, &bytes)
-            }
-        }
+        self.prepare_private(&path, private).map(|_| ())
     }
 
     #[implements("FR-107-AC-2", "FR-107-AC-3")]
@@ -348,14 +377,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
             return Err(StoreError);
         }
         let path = self.record_path(&private.record_id)?;
-        let key = format!("{path}private.json");
-        let bytes = canonical(private)?;
-        match self.read(&key)? {
-            Some(existing) if existing == bytes => self.validate_index(private)?,
-            Some(_) => return Err(StoreError),
-            None => self.prepare_index(private)?,
-        }
-        match self.create(&key, &bytes)? {
+        match self.prepare_private(&path, private)? {
             Creation::Created => {
                 if self.read(&format!("{path}public.json"))?.is_some()
                     || self.read(&format!("{path}outcome.json"))?.is_some()
@@ -365,9 +387,6 @@ impl PrivateStore for CloudPrivateStore<'_> {
                 Ok(StorePreparation::NewRecord)
             }
             Creation::Existing => {
-                if self.read(&key)?.as_deref() != Some(bytes.as_slice()) {
-                    return Err(StoreError);
-                }
                 let Ok(Some(outcome)) = self.read_outcome(&path, &private.record_id) else {
                     return Ok(StorePreparation::OutcomeIncomplete);
                 };
@@ -417,8 +436,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
     ) -> Result<(), StoreError> {
         self.check_writer(destination)?;
         let path = self.record_path(record_id)?;
-        let private = self.private_form(&path, record_id)?;
-        self.validate_index(&private)?;
+        self.private_form(&path, record_id)?;
         if sink != SinkKind::PrivateStore {
             return Err(StoreError);
         }
@@ -823,11 +841,15 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn approval_record() -> Record {
+        approval_record_for(PULL_REQUEST)
+    }
+
+    pub(crate) fn approval_record_for(pull_request: &str) -> Record {
         let statement = json!({
             "_type": STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {"gitCommit": MERGED_COMMIT}}],
             "predicateType": "https://schemas.agent-ix.ai/attestation/approval/v1",
-            "predicate": {"pull_request": PULL_REQUEST, "merged_commit": MERGED_COMMIT}
+            "predicate": {"pull_request": pull_request, "merged_commit": MERGED_COMMIT}
         });
         let public = PublicRecord::from_json(&serde_json::to_vec(&json!({
             "protocol":"engineering-assurance.record-public/v1",
@@ -912,6 +934,135 @@ pub(crate) mod tests {
                 StorePreparation::NewRecord
             )
         ));
+    }
+
+    #[test]
+    #[trace("FR-107-AC-2", "FR-107-AC-3")]
+    fn concurrent_conflicting_queries_for_one_record_id_leave_only_the_winning_index() {
+        use crate::cloud_objects::tests::FaultStore;
+
+        let other_query = "fictional/ledger#43";
+        let first = approval_record_for(PULL_REQUEST);
+        let second = approval_record_for(other_query);
+        for direct_write in [false, true] {
+            let provider = Arc::new(FaultStore::race_private_reads());
+            let objects = CloudObjects::from_provider(provider.clone());
+            let policy = publisher_policy();
+            let prepare = |record: &Record, direct: bool| {
+                let store = memory_store(objects.clone(), &policy);
+                if direct {
+                    store.write_private(DESTINATION, record.private())
+                } else {
+                    let preparation = store.prepare_record(
+                        DESTINATION,
+                        record.private(),
+                        record.public(),
+                        SinkKind::PrivateStore,
+                    )?;
+                    assert_eq!(preparation, StorePreparation::NewRecord);
+                    Ok(())
+                }
+            };
+            let (winner, winner_query, loser, loser_query) = std::thread::scope(|scope| {
+                let first_result = scope.spawn(|| prepare(&first, false));
+                let second_result = scope.spawn(|| prepare(&second, direct_write));
+                match (first_result.join().unwrap(), second_result.join().unwrap()) {
+                    (Ok(()), Err(_)) => (&first, PULL_REQUEST, &second, other_query),
+                    (Err(_), Ok(())) => (&second, other_query, &first, PULL_REQUEST),
+                    results => panic!("one claimed record must win: {results:?}"),
+                }
+            });
+            assert_eq!(provider.private_creates(), 1);
+            let store = memory_store(objects, &policy);
+            let loser_key = store.approval_index_key(loser.private()).unwrap().unwrap();
+            assert_eq!(store.read(&loser_key).unwrap(), None);
+            assert_eq!(
+                store
+                    .lookup_approval_statements(DESTINATION, lookup(loser_query))
+                    .unwrap(),
+                []
+            );
+            assert!(
+                store
+                    .lookup_approval_statements(DESTINATION, lookup(winner_query))
+                    .is_err()
+            );
+            finish(&store, winner);
+            assert_eq!(
+                &store.read_record(winner.id()).unwrap().private,
+                winner.private()
+            );
+            let found = store
+                .lookup_approval_statements(DESTINATION, lookup(winner_query))
+                .unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(
+                found[0].publish_outcome,
+                ApprovalStatementPublishOutcome::Published
+            );
+            assert_eq!(
+                store
+                    .lookup_approval_statements(DESTINATION, lookup(loser_query))
+                    .unwrap(),
+                []
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-107-AC-2", "FR-107-AC-3")]
+    fn missing_or_mismatched_record_claim_fails_closed() {
+        use object_store::{ObjectStoreExt, path::Path};
+        let record = approval_record();
+        let policy = publisher_policy();
+        for replace in [false, true] {
+            let provider = Arc::new(InMemory::new());
+            let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
+            assert_eq!(
+                store
+                    .prepare_record(
+                        DESTINATION,
+                        record.private(),
+                        record.public(),
+                        SinkKind::PrivateStore
+                    )
+                    .unwrap(),
+                StorePreparation::NewRecord
+            );
+            finish(&store, &record);
+            let claim_path = Path::parse(format!(
+                "{}claim.json",
+                store.record_path(record.id()).unwrap()
+            ))
+            .unwrap();
+            store.runtime.block_on(async {
+                if replace {
+                    provider
+                        .put(&claim_path, b"{}".to_vec().into())
+                        .await
+                        .unwrap();
+                } else {
+                    provider.delete(&claim_path).await.unwrap();
+                }
+            });
+            assert!(store.read_record(record.id()).is_err());
+            assert!(
+                store
+                    .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
+                    .is_err()
+            );
+            assert!(
+                store
+                    .prepare_record(
+                        DESTINATION,
+                        record.private(),
+                        record.public(),
+                        SinkKind::PrivateStore
+                    )
+                    .is_err()
+            );
+            assert!(store.write_private(DESTINATION, record.private()).is_err());
+        }
     }
 
     #[test]

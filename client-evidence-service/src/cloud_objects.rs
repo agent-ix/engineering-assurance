@@ -452,6 +452,7 @@ pub(crate) mod tests {
     };
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use tokio::sync::Barrier;
 
     #[derive(Clone, Copy, Debug)]
     pub(crate) enum CreateFault {
@@ -459,20 +460,62 @@ pub(crate) mod tests {
         After,
     }
 
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum CreateStage {
+        Claim,
+        Index,
+        Private,
+    }
+
+    impl CreateStage {
+        fn matches(self, path: &str) -> bool {
+            match self {
+                Self::Claim => path.ends_with("/claim.json"),
+                Self::Index => path.contains("/approval-index/"),
+                Self::Private => path.ends_with("/private.json"),
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    enum StoreInteraction {
+        FailCreate {
+            stage: CreateStage,
+            mode: CreateFault,
+            armed: AtomicBool,
+        },
+        RacePrivateReads {
+            barrier: Barrier,
+            reads: AtomicUsize,
+        },
+    }
+
     #[derive(Debug)]
     pub(crate) struct FaultStore {
         inner: InMemory,
-        mode: CreateFault,
-        armed: AtomicBool,
+        interaction: StoreInteraction,
         private_creates: AtomicUsize,
     }
 
     impl FaultStore {
-        pub(crate) fn new(mode: CreateFault) -> Self {
+        pub(crate) fn new(stage: CreateStage, mode: CreateFault) -> Self {
             Self {
                 inner: InMemory::new(),
-                mode,
-                armed: AtomicBool::new(true),
+                interaction: StoreInteraction::FailCreate {
+                    stage,
+                    mode,
+                    armed: AtomicBool::new(true),
+                },
+                private_creates: AtomicUsize::new(0),
+            }
+        }
+        pub(crate) fn race_private_reads() -> Self {
+            Self {
+                inner: InMemory::new(),
+                interaction: StoreInteraction::RacePrivateReads {
+                    barrier: Barrier::new(2),
+                    reads: AtomicUsize::new(0),
+                },
                 private_creates: AtomicUsize::new(0),
             }
         }
@@ -507,15 +550,22 @@ pub(crate) mod tests {
                 "only conditional creates are allowed"
             );
             let private = location.as_ref().ends_with("/private.json");
-            let inject = private && self.armed.swap(false, Ordering::SeqCst);
-            if inject && matches!(self.mode, CreateFault::Before) {
+            let inject = match &self.interaction {
+                StoreInteraction::FailCreate { stage, mode, armed }
+                    if stage.matches(location.as_ref()) && armed.swap(false, Ordering::SeqCst) =>
+                {
+                    Some(*mode)
+                }
+                _ => None,
+            };
+            if matches!(inject, Some(CreateFault::Before)) {
                 return Err(injected_failure());
             }
             let result = self.inner.put_opts(location, payload, opts).await?;
             if private {
                 self.private_creates.fetch_add(1, Ordering::SeqCst);
             }
-            if inject && matches!(self.mode, CreateFault::After) {
+            if matches!(inject, Some(CreateFault::After)) {
                 return Err(injected_failure());
             }
             Ok(result)
@@ -532,7 +582,17 @@ pub(crate) mod tests {
             location: &Path,
             opts: GetOptions,
         ) -> object_store::Result<GetResult> {
-            self.inner.get_opts(location, opts).await
+            let result = self.inner.get_opts(location, opts).await;
+            if let StoreInteraction::RacePrivateReads { barrier, reads } = &self.interaction
+                && location.as_ref().ends_with("/private.json")
+                && reads.fetch_add(1, Ordering::SeqCst) < 2
+            {
+                assert!(matches!(&result, Err(Error::NotFound { .. })));
+                tokio::time::timeout(Duration::from_secs(10), barrier.wait())
+                    .await
+                    .expect("both preparations inspected the absent private record");
+            }
+            result
         }
         fn delete_stream(
             &self,
