@@ -50,6 +50,8 @@ use thiserror::Error;
 
 use crate::process_host::{self, CompletedProcess, ProcessError, ProcessLimits};
 use crate::producer_identity::ProducerIdentity;
+#[cfg(windows)]
+use crate::verifier_tools::find_executable;
 use crate::verifier_tools::{NULL_DEVICE, absolute_search_path, run_tool};
 
 pub(crate) use crate::verifier_tools::{AllowedSignersSource, resolve_program};

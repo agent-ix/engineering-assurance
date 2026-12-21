@@ -92,7 +92,7 @@ pub(crate) fn absolute_search_path(path: &OsStr) -> OsString {
 
 /// The executable `name` in the first directory of `search` that holds one.
 #[implements("FR-040-AC-32")]
-fn find_executable(name: &str, search: &OsStr) -> Option<PathBuf> {
+pub(crate) fn find_executable(name: &str, search: &OsStr) -> Option<PathBuf> {
     let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(search)
         .filter(|directory| directory.is_absolute())
