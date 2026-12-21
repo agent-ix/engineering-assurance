@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 
+use ix_trace_rs::implements;
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{MapAccess, SeqAccess, Visitor},
@@ -508,6 +509,7 @@ fn run_command(
     .ok()
 }
 
+#[implements("FR-001-AC-9")]
 fn summarize(repo: &Path, module_root: &Path) -> Summary {
     let (_, found) = artifacts(repo);
     let artifacts = found
