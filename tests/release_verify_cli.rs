@@ -752,10 +752,11 @@ fn release_verify_writes_a_plain_report_of_the_machine_verdict() {
     fs::write(&occupied_report, "previous evidence\n").expect("existing report");
     let collision = run_release_command_with_report(&request(&fixture, "v1"), &occupied_report);
     assert_eq!(collision.status.code(), Some(2), "{collision:?}");
-    assert!(
-        serde_json::from_slice::<Value>(&collision.stdout).is_ok(),
-        "the verdict must remain on stdout: {collision:?}"
-    );
+    let collision_verdict: Value =
+        serde_json::from_slice(&collision.stdout).expect("verdict remains on stdout");
+    for member in ["status", "tag", "reasons"] {
+        assert_eq!(collision_verdict[member], verdict[member], "{member}");
+    }
     assert!(String::from_utf8_lossy(&collision.stderr).contains("report"));
     assert_eq!(
         fs::read_to_string(occupied_report).expect("old report preserved"),

@@ -90,7 +90,10 @@ signature.
 - Optionally, `--report <path>` names the local report destination. A new path
   is published without replacement; if the path already contains the exact
   report bytes, it is accepted as already present. A different existing file,
-  symlink, or filesystem error refuses report publication.
+  symlink, or filesystem error refuses report publication. A refusal before
+  the destination link is created leaves the destination untouched. If link
+  publication succeeds but sidecar cleanup or parent-directory sync then fails,
+  the command reports the error while the new destination remains published.
 
 ## Outputs
 
@@ -120,10 +123,12 @@ signature.
   statement that it records the verifier result rather than making a decision.
   The JSON line is written to stdout before report publication. If report
   publication fails, stdout still contains the verdict, stderr contains a
-  diagnostic, the destination is left untouched, and the command exits 2
-  without writing a second machine-error line. Successful report publication
-  leaves the verifier's status exit code 0 unchanged. Publication uses FR-027's
-  atomic no-replace behavior.
+  diagnostic, and the command exits 2 without writing a second machine-error
+  line. A failure before the destination link is created leaves the destination
+  untouched; a cleanup or parent-directory sync failure after link publication
+  leaves the new report at the destination and still exits 2. Successful report
+  publication leaves the verifier's status exit code 0 unchanged. Publication
+  uses FR-027's atomic no-replace behavior.
 - The `approval` member, the unchanged FR-041 result for the tag, whenever the
   record was readable and valid; it is absent, and FR-041 is not run, when the
   reasons include `record_unreadable` or `record_invalid`.
@@ -232,7 +237,7 @@ signature.
 | FR-047-AC-18 | A shallow clone yields `release_verify_repository_shallow` at exit 2 and no verdict, and a full clone of the same repository yields the verdict. | Test |
 | FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
 | FR-047-AC-19 | The manual native verification workflow signs one release tag on macOS arm64. The native macOS, Windows and Linux CLIs verify that same Git bundle and committed policy with `release-verify` and `approval-verify`. The fixture records the producer platform, Git and OpenSSH versions, tag object and policy revision, and every verifier observes the expected signed approval and released verdict. | Test |
-| FR-047-AC-20 | With `--report <path>`, `release-verify` writes a UTF-8 plain-text report from its typed verdict containing the tag, status, every failure reason, and the exact `generated_at` string from the JSON result. It preserves the JSON line on stdout; a successful report write exits 0, while a destination collision or write error preserves the destination, writes a diagnostic to stderr, and exits 2 without a second machine-error line. The report states that it records the verifier result and makes no additional decision. | Test |
+| FR-047-AC-20 | With `--report <path>`, `release-verify` writes a UTF-8 plain-text report from its typed verdict containing the tag, status, every failure reason, and the exact `generated_at` string from the JSON result. It preserves the JSON line on stdout; a successful report write exits 0. A pre-link collision or write error leaves the destination untouched, writes a diagnostic to stderr, and exits 2 without a second machine-error line. A sidecar cleanup or parent-directory sync error after link publication writes a diagnostic to stderr and exits 2 while leaving the published report in place. The report states that it records the verifier result and makes no additional decision. | Test |
 
 ## Dependencies
 
