@@ -33,8 +33,11 @@ and stream selection SHALL remain unchanged. Minimal library consumers SHALL
 NOT enable the shared CLI dependency unless the full CLI feature is requested.
 
 The content-rights policy SHALL admit the exact shared dependency URL, with
-Cargo revision fragments, only in root Cargo.toml, Cargo.lock and deny.toml.
-Other paths and look-alike repository URLs SHALL remain refused.
+Cargo revision fragments, only in root Cargo.toml, Cargo.lock and deny.toml,
+and in `client-evidence-service/Cargo.toml` and `client-evidence-service/Cargo.lock`.
+The two named service paths SHALL admit the existing approved crate registry
+and first-party Cargo dependency URLs. Other nested paths and look-alike repository
+URLs SHALL remain refused.
 
 ## Acceptance Criteria
 
@@ -43,7 +46,8 @@ Other paths and look-alike repository URLs SHALL remain refused.
 | FR-028-AC-1 | Successful and rejected fictional workflow requests retain their exact primary document bytes, stderr role and exit status through the real CLI process. | Test |
 | FR-028-AC-2 | A malformed fictional stdin request emits the existing typed machine error document with exactly one final newline. | Test |
 | FR-028-AC-3 | The empty default and each individual library feature continue to compile without enabling the shared CLI dependency. | Test |
-| FR-028-AC-4 | The shared dependency URL is accepted only in root Cargo metadata and source policy; prose, nested manifests and look-alike URLs are refused. | Test |
+| FR-028-AC-4 | The shared dependency URL is accepted only in root Cargo metadata, the two exact client evidence service Cargo metadata paths, and source policy; prose, other nested manifests and look-alike URLs are refused. | Test |
+| FR-028-AC-5 | The existing approved crate registry and first-party Cargo dependency URLs are accepted in `client-evidence-service/Cargo.toml` and `client-evidence-service/Cargo.lock`. Any other nested manifest or lockfile, and any unapproved or look-alike URL in these two files, is refused. | Test |
 
 ## Dependencies
 

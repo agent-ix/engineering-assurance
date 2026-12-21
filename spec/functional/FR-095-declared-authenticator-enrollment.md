@@ -109,8 +109,9 @@ are retained. No evidenced authenticator field exists.
   of FR-097, valid metadata cannot change status, signer, approver, meaning, binding or
   evidenced gesture; absent metadata leaves signatures graded on verified key types alone.
 - The content-rights policy SHALL admit the exact Signet dependency URL and Cargo
-  revision suffixes in root Cargo metadata and its source policy, while refusing
-  look-alike repositories, nested manifests and unrelated prose links.
+  revision suffixes in root Cargo metadata, its source policy, and the two exact
+  `client-evidence-service/Cargo.toml` and `client-evidence-service/Cargo.lock` paths,
+  while refusing look-alike repositories, other nested manifests and unrelated prose links.
 
 ## Constraints
 
@@ -130,7 +131,7 @@ are retained. No evidenced authenticator field exists.
 | FR-095-AC-5 | Exactly one complete successful stdout record supplies a tag fingerprint. Missing, malformed, duplicated, principal-injected or stderr-only records omit class without erasing observed flags; an SSH signature that would be graded is then `unverifiable` with reason `key_type_unobserved` (FR-097). Auxiliary failure yields none and no class, and its status follows the same rule. | Test |
 | FR-095-AC-6 | Signature, approval, trail and release results for the same tag carry equal declaration/provenance from the shared snapshot and optional enrollment trust digest. | Test |
 | FR-095-AC-7 | README explains user verification as PIN or biometric, preserves existing gesture strings, describes declared enrollment classes and the caller-trusted, non-atomic digest-bound snapshot. | Inspection |
-| FR-095-AC-8 | The exact Signet dependency URL and revision suffixes pass root Cargo metadata and source policy checks; look-alike repositories, nested manifests and unrelated prose links refuse. | Test |
+| FR-095-AC-8 | The exact Signet dependency URL and revision suffixes pass root Cargo metadata, the two exact client evidence service Cargo metadata paths and source policy checks; look-alike repositories, other nested manifests and unrelated prose links refuse. | Test |
 
 ## Dependencies
 
