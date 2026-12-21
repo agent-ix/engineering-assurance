@@ -965,7 +965,8 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
             || path.starts_with("tests/")
             || matches!(
                 path,
-                "client-evidence-service/src/destination.rs"
+                "client-evidence-service/src/cloud_objects.rs"
+                    | "client-evidence-service/src/destination.rs"
                     | "client-evidence-service/src/identity.rs"
                     | "client-evidence-service/src/private_store.rs"
                     | "client-evidence-service/src/view.rs"

@@ -5,9 +5,10 @@
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{
-    cloud_objects::{CloudObjects, Creation},
+    cloud_objects::{CloudObjects, Creation, EffectiveTarget},
     destination::ClientCloudDestination,
 };
 use engineering_assurance::{
@@ -38,6 +39,7 @@ struct OutcomeStatement {
     repository: String,
     destination: String,
     cloud_destination: String,
+    effective_target: EffectiveTarget,
     record_id: RecordId,
     sink: SinkKind,
     status: Status,
@@ -101,6 +103,7 @@ impl<'a> CloudPrivateStore<'a> {
         )
     }
 
+    #[implements("FR-107-AC-1")]
     pub(crate) fn new(
         objects: CloudObjects,
         destination: &str,
@@ -115,7 +118,10 @@ impl<'a> CloudPrivateStore<'a> {
         if destination.eq_ignore_ascii_case(repository) {
             return Err(StoreError);
         }
-        ClientCloudDestination::parse(cloud_destination).map_err(|_| StoreError)?;
+        let cloud = ClientCloudDestination::parse(cloud_destination).map_err(|_| StoreError)?;
+        if !objects.target().matches(&cloud) {
+            return Err(StoreError);
+        }
         Ok(Self {
             objects,
             runtime: tokio::runtime::Builder::new_current_thread()
@@ -162,6 +168,7 @@ impl<'a> CloudPrivateStore<'a> {
             .map_err(|_| StoreError)
     }
 
+    #[implements("FR-107-AC-1", "FR-107-AC-3")]
     fn record_path(&self, record_id: &RecordId) -> Result<String, StoreError> {
         Ok(format!(
             "{}{}{}/",
@@ -171,9 +178,73 @@ impl<'a> CloudPrivateStore<'a> {
         ))
     }
 
+    #[implements("FR-107-AC-1")]
     fn namespace_prefix(&self) -> Result<String, StoreError> {
         let (owner, name) = self.destination.split_once('/').ok_or(StoreError)?;
         Ok(format!("stores/{}/{}/", hex(owner), hex(name)))
+    }
+
+    #[implements("FR-107-AC-3")]
+    fn query_prefix(&self, pull_request: &str, merged_commit: &str) -> Result<String, StoreError> {
+        let query = canonical(&[self.repository, pull_request, merged_commit])?;
+        Ok(format!(
+            "{}approval-index/{:x}/",
+            self.namespace_prefix()?,
+            Sha256::digest(query)
+        ))
+    }
+
+    #[implements("FR-107-AC-3")]
+    fn approval_index_key(&self, private: &PrivateRecord) -> Result<Option<String>, StoreError> {
+        let Some((statement, _)) = approval_envelope(private)? else {
+            return Ok(None);
+        };
+        if statement.type_ != STATEMENT_V1_TYPE
+            || statement.predicate_type != APPROVAL_PREDICATE_TYPE
+        {
+            return Ok(None);
+        }
+        let pull_request = statement
+            .predicate
+            .get("pull_request")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(StoreError)?;
+        let merged_commit = statement
+            .predicate
+            .get("merged_commit")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(StoreError)?;
+        receipt_input_path(self.repository, pull_request).map_err(|_| StoreError)?;
+        if merged_commit.is_empty()
+            || !statement_matches(&statement, self.repository, pull_request, merged_commit)
+        {
+            return Err(StoreError);
+        }
+        Ok(Some(format!(
+            "{}{}.json",
+            self.query_prefix(pull_request, merged_commit)?,
+            private.record_id.as_str()
+        )))
+    }
+
+    /// The index precedes private creation. Even a crash or a lost response
+    /// after private creation leaves a visible incomplete entry for the query.
+    #[implements("FR-107-AC-3")]
+    fn prepare_index(&self, private: &PrivateRecord) -> Result<(), StoreError> {
+        if let Some(key) = self.approval_index_key(private)? {
+            self.write_exact(&key, &canonical(&private.record_id)?)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-107-AC-3")]
+    fn validate_index(&self, private: &PrivateRecord) -> Result<(), StoreError> {
+        if let Some(key) = self.approval_index_key(private)?
+            && self.read(&key)?.as_deref() != Some(canonical(&private.record_id)?.as_slice())
+        {
+            return Err(StoreError);
+        }
+        Ok(())
     }
 
     fn private_form(&self, path: &str, record_id: &RecordId) -> Result<PrivateRecord, StoreError> {
@@ -187,6 +258,7 @@ impl<'a> CloudPrivateStore<'a> {
         Ok(record)
     }
 
+    #[implements("FR-107-AC-3")]
     fn read_outcome(
         &self,
         path: &str,
@@ -197,10 +269,13 @@ impl<'a> CloudPrivateStore<'a> {
         };
         verified_outcome_bytes(
             &bytes,
-            record_id,
-            self.repository,
-            &self.destination,
-            &self.cloud_destination,
+            OutcomeBinding {
+                record_id,
+                repository: self.repository,
+                destination: &self.destination,
+                cloud_destination: &self.cloud_destination,
+                effective_target: self.objects.target(),
+            },
             self.verifier,
             self.publisher_policy,
         )
@@ -226,6 +301,7 @@ impl<'a> CloudPrivateStore<'a> {
     pub fn read_record(&self, record_id: &RecordId) -> Result<RetainedRecord, StoreError> {
         let path = self.record_path(record_id)?;
         let private = self.private_form(&path, record_id)?;
+        self.validate_index(&private)?;
         let signed_outcome = self.read_outcome(&path, record_id)?.ok_or(StoreError)?;
         let public = self.read_public(&path, &signed_outcome.evidence)?;
         Ok(RetainedRecord {
@@ -241,7 +317,19 @@ impl PrivateStore for CloudPrivateStore<'_> {
     fn write_private(&self, destination: &str, private: &PrivateRecord) -> Result<(), StoreError> {
         self.check_writer(destination)?;
         let path = self.record_path(&private.record_id)?;
-        self.write_exact(&format!("{path}private.json"), &canonical(private)?)
+        let key = format!("{path}private.json");
+        let bytes = canonical(private)?;
+        match self.read(&key)? {
+            Some(existing) if existing == bytes => {
+                self.validate_index(private)?;
+                Ok(())
+            }
+            Some(_) => Err(StoreError),
+            None => {
+                self.prepare_index(private)?;
+                self.write_exact(&key, &bytes)
+            }
+        }
     }
 
     #[implements("FR-107-AC-2", "FR-107-AC-3")]
@@ -262,6 +350,11 @@ impl PrivateStore for CloudPrivateStore<'_> {
         let path = self.record_path(&private.record_id)?;
         let key = format!("{path}private.json");
         let bytes = canonical(private)?;
+        match self.read(&key)? {
+            Some(existing) if existing == bytes => self.validate_index(private)?,
+            Some(_) => return Err(StoreError),
+            None => self.prepare_index(private)?,
+        }
         match self.create(&key, &bytes)? {
             Creation::Created => {
                 if self.read(&format!("{path}public.json"))?.is_some()
@@ -324,7 +417,8 @@ impl PrivateStore for CloudPrivateStore<'_> {
     ) -> Result<(), StoreError> {
         self.check_writer(destination)?;
         let path = self.record_path(record_id)?;
-        self.private_form(&path, record_id)?;
+        let private = self.private_form(&path, record_id)?;
+        self.validate_index(&private)?;
         if sink != SinkKind::PrivateStore {
             return Err(StoreError);
         }
@@ -333,6 +427,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
             repository: self.repository.to_owned(),
             destination: self.destination.clone(),
             cloud_destination: self.cloud_destination.clone(),
+            effective_target: self.objects.target().clone(),
             record_id: record_id.clone(),
             sink,
             status: match outcome {
@@ -377,66 +472,59 @@ impl ApprovalStatementReader for CloudPrivateStore<'_> {
         if lookup.repository != self.repository {
             return Err(ApprovalStatementReadError);
         }
-        let prefix = format!(
-            "{}{}",
-            self.namespace_prefix()
-                .map_err(|_| ApprovalStatementReadError)?,
-            record_prefix(lookup.repository).map_err(|_| ApprovalStatementReadError)?
-        );
+        let prefix = self
+            .query_prefix(lookup.merged_pull_request, lookup.merged_commit)
+            .map_err(|_| ApprovalStatementReadError)?;
         let keys = self
             .runtime
             .block_on(self.objects.list(&prefix))
             .map_err(|_| ApprovalStatementReadError)?;
         let mut statements = Vec::new();
         for key in keys {
-            let Some(id) = key
+            let id = key
                 .strip_prefix(&prefix)
-                .and_then(|tail| tail.strip_suffix("/private.json"))
-            else {
-                continue;
-            };
+                .and_then(|tail| tail.strip_suffix(".json"))
+                .ok_or(ApprovalStatementReadError)?;
             let record_id =
                 RecordId::try_from(id.to_owned()).map_err(|_| ApprovalStatementReadError)?;
+            if self
+                .read(&key)
+                .map_err(|_| ApprovalStatementReadError)?
+                .as_deref()
+                != Some(
+                    canonical(&record_id)
+                        .map_err(|_| ApprovalStatementReadError)?
+                        .as_slice(),
+                )
+            {
+                return Err(ApprovalStatementReadError);
+            }
             let record = self
                 .read_record(&record_id)
                 .map_err(|_| ApprovalStatementReadError)?;
-            let Some(envelope) = record.private.statement.as_ref() else {
-                continue;
-            };
-            let envelope = envelope
-                .as_object()
-                .filter(|object| object.len() == 2)
-                .ok_or(ApprovalStatementReadError)?;
-            let statement: StatementV1 = serde_json::from_value(
-                envelope
-                    .get("statement")
-                    .cloned()
-                    .ok_or(ApprovalStatementReadError)?,
-            )
-            .map_err(|_| ApprovalStatementReadError)?;
-            let signature_bundle = envelope
-                .get("signature_bundle")
-                .and_then(serde_json::Value::as_str)
+            let (statement, signature_bundle) = approval_envelope(&record.private)
+                .map_err(|_| ApprovalStatementReadError)?
                 .ok_or(ApprovalStatementReadError)?;
             let statement_bytes = statement
                 .canonical_bytes()
                 .map_err(|_| ApprovalStatementReadError)?;
-            if statement_matches(
+            if !statement_matches(
                 &statement,
                 lookup.repository,
                 lookup.merged_pull_request,
                 lookup.merged_commit,
             ) {
-                statements.push(RetainedApprovalStatement {
-                    statement_bytes,
-                    signature_bundle: signature_bundle.to_owned(),
-                    publish_outcome: match record.signed_outcome.evidence.status {
-                        Status::Published => ApprovalStatementPublishOutcome::Published,
-                        Status::Refused => ApprovalStatementPublishOutcome::Refused,
-                        Status::Discarded => return Err(ApprovalStatementReadError),
-                    },
-                });
+                return Err(ApprovalStatementReadError);
             }
+            statements.push(RetainedApprovalStatement {
+                statement_bytes,
+                signature_bundle: signature_bundle.to_owned(),
+                publish_outcome: match record.signed_outcome.evidence.status {
+                    Status::Published => ApprovalStatementPublishOutcome::Published,
+                    Status::Refused => ApprovalStatementPublishOutcome::Refused,
+                    Status::Discarded => return Err(ApprovalStatementReadError),
+                },
+            });
         }
         Ok(statements)
     }
@@ -502,14 +590,38 @@ fn canonical(value: &impl Serialize) -> Result<Vec<u8>, StoreError> {
     serde_json_canonicalizer::to_vec(value).map_err(|_| StoreError)
 }
 
+#[implements("FR-107-AC-3")]
+fn approval_envelope(private: &PrivateRecord) -> Result<Option<(StatementV1, &str)>, StoreError> {
+    let Some(value) = private.statement.as_ref() else {
+        return Ok(None);
+    };
+    let envelope = value
+        .as_object()
+        .filter(|object| object.len() == 2)
+        .ok_or(StoreError)?;
+    let statement = serde_json::from_value(envelope.get("statement").cloned().ok_or(StoreError)?)
+        .map_err(|_| StoreError)?;
+    let signature_bundle = envelope
+        .get("signature_bundle")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(StoreError)?;
+    Ok(Some((statement, signature_bundle)))
+}
+
 /// Verify the cloud service's terminal outcome and its location binding.
+#[derive(Clone, Copy)]
+struct OutcomeBinding<'a> {
+    record_id: &'a RecordId,
+    repository: &'a str,
+    destination: &'a str,
+    cloud_destination: &'a str,
+    effective_target: &'a EffectiveTarget,
+}
+
 #[implements("FR-107-AC-3")]
 fn verified_outcome_bytes(
     bytes: &[u8],
-    record_id: &RecordId,
-    repository: &str,
-    destination: &str,
-    cloud_destination: &str,
+    binding: OutcomeBinding<'_>,
     verifier: &dyn BundleVerifier,
     publisher_policy: &WorkflowIdentityPolicy,
 ) -> Result<SignedCloudOutcome, StoreError> {
@@ -519,10 +631,11 @@ fn verified_outcome_bytes(
     }
     let statement = &envelope.evidence;
     if statement.protocol != PROTOCOL
-        || statement.record_id != *record_id
-        || statement.repository != repository
-        || statement.destination != destination
-        || statement.cloud_destination != cloud_destination
+        || statement.record_id != *binding.record_id
+        || statement.repository != binding.repository
+        || statement.destination != binding.destination
+        || statement.cloud_destination != binding.cloud_destination
+        || statement.effective_target != *binding.effective_target
         || statement.sink != SinkKind::PrivateStore
         || statement.status == Status::Discarded
     {
@@ -667,7 +780,7 @@ pub(crate) mod tests {
     pub(crate) const REPOSITORY: &str = "fictional/ledger";
     pub(crate) const RECORD_ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34";
     const MERGED_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-    const PULL_REQUEST: &str = "fictional/ledger#42";
+    pub(crate) const PULL_REQUEST: &str = "fictional/ledger#42";
 
     pub(crate) struct FixtureSignatures;
 
@@ -934,9 +1047,8 @@ pub(crate) mod tests {
             Some(&FixtureSignatures),
             &FixtureSignatures,
             &policy,
-        )
-        .unwrap();
-        assert!(other_destination.read_record(record.id()).is_err());
+        );
+        assert!(other_destination.is_err());
         let other_namespace = CloudPrivateStore::new(
             objects.clone(),
             "fictional/other-evidence",
@@ -960,30 +1072,33 @@ pub(crate) mod tests {
             StorePreparation::NewRecord
         );
         let proof = canonical(&snapshot.signed_outcome).unwrap();
-        assert!(
-            verified_outcome_bytes(
-                &proof,
-                record.id(),
-                "fictional/different",
-                DESTINATION,
-                CLOUD_DESTINATION,
-                &FixtureSignatures,
-                &policy
-            )
-            .is_err()
-        );
-        assert!(
-            verified_outcome_bytes(
-                &proof,
-                record.id(),
-                REPOSITORY,
-                "fictional/other-evidence",
-                CLOUD_DESTINATION,
-                &FixtureSignatures,
-                &policy
-            )
-            .is_err()
-        );
+        let binding = OutcomeBinding {
+            record_id: record.id(),
+            repository: REPOSITORY,
+            destination: DESTINATION,
+            cloud_destination: CLOUD_DESTINATION,
+            effective_target: objects.target(),
+        };
+        let wrong_target = EffectiveTarget {
+            host: "other.invalid".into(),
+            ..objects.target().clone()
+        };
+        for wrong in [
+            OutcomeBinding {
+                repository: "fictional/different",
+                ..binding
+            },
+            OutcomeBinding {
+                destination: "fictional/other-evidence",
+                ..binding
+            },
+            OutcomeBinding {
+                effective_target: &wrong_target,
+                ..binding
+            },
+        ] {
+            assert!(verified_outcome_bytes(&proof, wrong, &FixtureSignatures, &policy).is_err());
+        }
     }
 
     #[test]
@@ -1089,6 +1204,121 @@ pub(crate) mod tests {
         assert!(
             store
                 .write_receipt_input(DESTINATION, REPOSITORY, PULL_REQUEST, &conflict)
+                .is_err()
+        );
+    }
+
+    pub(crate) fn lookup(pull_request: &str) -> ApprovalStatementLookup<'_> {
+        ApprovalStatementLookup {
+            repository: REPOSITORY,
+            merged_pull_request: pull_request,
+            merged_commit: MERGED_COMMIT,
+            merged_commit_sha256: "retention-query-fixture",
+        }
+    }
+
+    #[test]
+    #[trace("FR-107-AC-3")]
+    fn exact_approval_lookup_scales_past_the_old_repository_object_ceiling() {
+        use object_store::{ObjectStoreExt, path::Path};
+        let provider = Arc::new(InMemory::new());
+        let policy = publisher_policy();
+        let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
+        let record = approval_record();
+        assert_eq!(
+            store
+                .prepare_record(
+                    DESTINATION,
+                    record.private(),
+                    record.public(),
+                    SinkKind::PrivateStore
+                )
+                .unwrap(),
+            StorePreparation::NewRecord
+        );
+        finish(&store, &record);
+        let prefix = format!(
+            "{}{}",
+            store.namespace_prefix().unwrap(),
+            record_prefix(REPOSITORY).unwrap()
+        );
+        store.runtime.block_on(async {
+            for i in 0..100_001 {
+                let key = Path::parse(format!(
+                    "{prefix}00000000-0000-4000-8000-{i:012x}/public.json"
+                ))
+                .unwrap();
+                provider
+                    .put(&key, b"history".as_slice().to_vec().into())
+                    .await
+                    .unwrap();
+            }
+        });
+        let found = store
+            .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].publish_outcome,
+            ApprovalStatementPublishOutcome::Published
+        );
+        assert_eq!(
+            store
+                .lookup_approval_statements(DESTINATION, lookup("fictional/ledger#43"))
+                .unwrap(),
+            []
+        );
+    }
+
+    #[test]
+    #[trace("FR-107-AC-3")]
+    fn dangling_or_mismatched_query_index_fails_closed() {
+        let policy = publisher_policy();
+        let store = memory_store(
+            CloudObjects::from_provider(Arc::new(InMemory::new())),
+            &policy,
+        );
+        let record = approval_record();
+        assert_eq!(
+            store
+                .prepare_record(
+                    DESTINATION,
+                    record.private(),
+                    record.public(),
+                    SinkKind::PrivateStore
+                )
+                .unwrap(),
+            StorePreparation::NewRecord
+        );
+        finish(&store, &record);
+        let unrelated = "fictional/ledger#43";
+        let key = format!(
+            "{}{}.json",
+            store.query_prefix(unrelated, MERGED_COMMIT).unwrap(),
+            record.id().as_str()
+        );
+        // Even a real, verified record cannot establish an unrelated query.
+        store
+            .write_exact(&key, &canonical(record.id()).unwrap())
+            .unwrap();
+        assert!(
+            store
+                .lookup_approval_statements(DESTINATION, lookup(unrelated))
+                .is_err()
+        );
+        let missing =
+            RecordId::try_from("0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e35".to_owned()).unwrap();
+        let key = format!(
+            "{}{}.json",
+            store.query_prefix(PULL_REQUEST, MERGED_COMMIT).unwrap(),
+            missing.as_str()
+        );
+        store
+            .write_exact(&key, &canonical(&missing).unwrap())
+            .unwrap();
+        assert!(
+            store
+                .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
                 .is_err()
         );
     }

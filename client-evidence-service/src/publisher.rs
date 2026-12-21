@@ -224,18 +224,138 @@ pub fn publish_record(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::cloud_objects::tests::{CreateFault, FaultStore};
     use crate::{
         cloud_objects::CloudObjects,
         private_store::tests::{
-            CLOUD_DESTINATION, DESTINATION, FixtureSignatures, REPOSITORY, approval_record,
-            memory_store, publisher_policy,
+            CLOUD_DESTINATION, DESTINATION, FixtureSignatures, PULL_REQUEST, REPOSITORY,
+            approval_record, lookup, memory_store, publisher_policy,
         },
     };
     use engineering_assurance::record_sink::sink::Status;
+    use engineering_assurance::record_sink::{
+        config::ErrorCode,
+        leak::PublicPathProof,
+        sink::{ApprovalStatementReader, SigningFailed},
+    };
     use ix_trace_rs::trace;
     use object_store::memory::InMemory;
     use serde_json::json;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct ObservedPorts {
+        public_calls: AtomicUsize,
+        private_signatures: AtomicUsize,
+    }
+
+    impl VisibilityLookup for ObservedPorts {
+        fn repo_visibility(&self, _: &str) -> Result<Visibility, LookupFailed> {
+            self.public_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Visibility::Public)
+        }
+    }
+    impl PublicLogClient for ObservedPorts {
+        fn send(&self, _: &str, _: &CheckedEntry) -> Result<(), LogRejected> {
+            self.public_calls.fetch_add(1, Ordering::SeqCst);
+            Err(LogRejected)
+        }
+    }
+    impl Signer for ObservedPorts {
+        fn sign_for_public_log(&self, _: &PublicPathProof<'_>) -> Result<String, SigningFailed> {
+            self.public_calls.fetch_add(1, Ordering::SeqCst);
+            Err(SigningFailed)
+        }
+        fn sign_without_public_log(&self, bytes: &[u8]) -> Result<String, SigningFailed> {
+            self.private_signatures.fetch_add(1, Ordering::SeqCst);
+            FixtureSignatures.sign_without_public_log(bytes)
+        }
+        fn signed_payload(&self, bundle: &str) -> Result<Vec<u8>, SigningFailed> {
+            FixtureSignatures.signed_payload(bundle)
+        }
+    }
+
+    #[test]
+    #[trace("FR-107-AC-2", "FR-107-AC-3", "FR-107-CON-1")]
+    fn transport_failures_before_and_after_private_create_never_fallback_or_repeat_the_sink() {
+        let record = approval_record();
+        let policy = publisher_policy();
+        for mode in [CreateFault::Before, CreateFault::After] {
+            let fault = Arc::new(FaultStore::new(mode));
+            let ports = ObservedPorts::default();
+            let store = CloudPrivateStore::new(
+                CloudObjects::from_provider(fault.clone()),
+                DESTINATION,
+                CLOUD_DESTINATION,
+                REPOSITORY,
+                Some(&ports),
+                &FixtureSignatures,
+                &policy,
+            )
+            .unwrap();
+            let selection = SinkSelection {
+                sink: SinkKind::PrivateStore,
+                source: SelectionSource::Configured,
+                private_store_destination: Some(DESTINATION.into()),
+                public_log_endpoint: None,
+                public_linear_teams: vec![],
+            };
+            let layer = SinkLayer::new(
+                &selection,
+                REPOSITORY,
+                Ports {
+                    store: &store,
+                    lookup: &ports,
+                    signer: &ports,
+                    client: &ports,
+                },
+            );
+            let failure = layer.publish(&record);
+            assert_eq!(failure.status, Status::Refused);
+            assert_eq!(failure.error, Some(ErrorCode::PrivateStoreWriteFailed));
+            assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 0);
+            assert!(store.read_record(record.id()).is_err());
+            assert!(
+                store
+                    .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
+                    .is_err()
+            );
+            let retried = layer.publish(&record);
+            match mode {
+                CreateFault::Before => {
+                    assert_eq!(retried.status, Status::Published);
+                    assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 2);
+                    assert!(store.read_record(record.id()).is_ok());
+                    assert_eq!(
+                        store
+                            .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
+                            .unwrap()
+                            .len(),
+                        1
+                    );
+                    assert_eq!(layer.publish(&record).status, Status::Published);
+                    assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 2);
+                }
+                CreateFault::After => {
+                    assert_eq!(retried.status, Status::Refused);
+                    assert_eq!(
+                        retried.error,
+                        Some(ErrorCode::PrivateStoreOutcomeIncomplete)
+                    );
+                    assert_eq!(ports.private_signatures.load(Ordering::SeqCst), 0);
+                    assert!(store.read_record(record.id()).is_err());
+                    assert!(
+                        store
+                            .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
+                            .is_err()
+                    );
+                }
+            }
+            assert_eq!(fault.private_creates(), 1);
+            assert_eq!(ports.public_calls.load(Ordering::SeqCst), 0);
+        }
+    }
 
     pub(crate) fn store_config_document() -> Value {
         json!({"protocol":"engineering-assurance.client-store/v1", "repository": REPOSITORY,

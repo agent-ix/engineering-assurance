@@ -1144,6 +1144,7 @@ fn customer_service_source_urls_follow_only_the_named_source_paths() {
     let issuer = engineering_assurance::identifiers::GITHUB_ACTIONS_ISSUER;
     let fixture = "https://idp.example.invalid/realm";
     for path in [
+        "client-evidence-service/src/cloud_objects.rs",
         "client-evidence-service/src/destination.rs",
         "client-evidence-service/src/identity.rs",
         "client-evidence-service/src/private_store.rs",
