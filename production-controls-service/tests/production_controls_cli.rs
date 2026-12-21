@@ -3,7 +3,12 @@
 
 //! Deployment and access review controls over the native command boundary.
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
@@ -76,10 +81,18 @@ fn deployment() -> Value {
 }
 
 fn run(command: &str, request: &Value, expected_exit: i32) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args([command, "--request", &request.to_string()])
-        .output()
-        .expect("launch controls command");
+    let mut process = Command::new(env!(
+        "CARGO_BIN_EXE_engineering-assurance-production-controls"
+    ));
+    process.args([command, "--request", &request.to_string()]);
+    if command == "controls-access-review-verify" {
+        process.arg("--approval-verifier").arg(
+            std::env::var_os("EA_CONTROL_VERIFIER").expect(
+                "EA_CONTROL_VERIFIER must name the root EA binary built from this checkout",
+            ),
+        );
+    }
+    let output = process.output().expect("launch controls command");
     assert_eq!(
         output.status.code(),
         Some(expected_exit),
@@ -95,6 +108,26 @@ fn run(command: &str, request: &Value, expected_exit: i32) -> Value {
 fn production_event_is_joined_to_exact_release_and_records_source_facts() {
     let request = deployment();
     let result = run("controls-deploy", &request, 0);
+    let mut child = Command::new(env!(
+        "CARGO_BIN_EXE_engineering-assurance-production-controls"
+    ))
+    .args(["controls-deploy", "--request", "-"])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(&request).unwrap())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        result
+    );
     assert_eq!(result["satisfied"], true);
     let event = &result["deployment"];
     assert_eq!(event["repository"], "example-org/orders");
@@ -177,6 +210,28 @@ fn each_duty_overlap_is_flagged_even_across_account_aliases() {
         "approver",
         Some("deployer")
     ));
+    let mut mixed = deployment();
+    let mut second = mixed["release"]["changes"][0].clone();
+    second["id"] = json!("change-2");
+    second["author"] = actor("github", "103", AUTHOR_AT);
+    mixed["release"]["changes"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    let mut assignment = mixed["governance"]["assignments"][0].clone();
+    assignment["id"] = json!("ix://example-org/governance/assignment-author-deployer");
+    assignment["assigned_principal"] = json!(DEPLOYER);
+    mixed["governance"]["assignments"]
+        .as_array_mut()
+        .unwrap()
+        .push(assignment);
+    let mixed_result = run("controls-deploy", &mixed, 0);
+    assert_eq!(mixed_result["satisfied"], false);
+    assert_eq!(mixed_result["changes"][0]["satisfied"], true);
+    assert_eq!(
+        mixed_result["changes"][1]["findings"][0]["reason"],
+        "overlapping_duties"
+    );
 }
 
 #[test]
@@ -357,11 +412,7 @@ fn external(cwd: &Path, program: &str, args: &[&str]) {
     );
 }
 
-#[test]
-#[trace("FR-106-AC-6")]
-fn recorded_review_verifies_only_with_its_owners_real_signature() {
-    let temporary = tempfile::tempdir().unwrap();
-    let root = temporary.path();
+fn signed_review_tags(root: &Path, message: &str) -> PathBuf {
     external(root, "git", &["init", "-q"]);
     external(
         root,
@@ -396,11 +447,6 @@ fn recorded_review_verifies_only_with_its_owners_real_signature() {
         ),
     )
     .unwrap();
-    let request = review_request();
-    let prepared = run("controls-access-review", &request, 0);
-    let retained = root.join("review.json");
-    fs::write(&retained, serde_json::to_vec(&prepared["review"]).unwrap()).unwrap();
-    let message = prepared["tag_message"].as_str().unwrap();
     for (tag, key, text) in [
         ("valid", "owner", message.to_owned()),
         ("other", "other", message.to_owned()),
@@ -438,6 +484,8 @@ fn recorded_review_verifies_only_with_its_owners_real_signature() {
             "user.name=Fixture",
             "-c",
             "user.email=fixture@example.invalid",
+            "-c",
+            "tag.gpgSign=false",
             "tag",
             "-a",
             "-m",
@@ -445,12 +493,48 @@ fn recorded_review_verifies_only_with_its_owners_real_signature() {
             "unsigned",
         ],
     );
+    signers
+}
+
+#[test]
+#[trace("FR-106-AC-6", "FR-106-AC-8")]
+fn recorded_review_verifies_only_with_its_owners_real_signature() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let request = review_request();
+    let prepared = run("controls-access-review", &request, 0);
+    let retained = root.join("review.json");
+    fs::write(&retained, serde_json::to_vec(&prepared["review"]).unwrap()).unwrap();
+    let signers = signed_review_tags(root, prepared["tag_message"].as_str().unwrap());
     let mut verify = json!({"protocol": "engineering-assurance.controls-access-review-verify-request/v1", "input": request["input"], "repository": root, "tag": "valid", "allowed_signers": signers});
     verify["input"]["review"] = serde_json::from_slice(&fs::read(retained).unwrap()).unwrap();
     let accepted = run("controls-access-review-verify", &verify, 0);
     assert_eq!(accepted["status"], "verified", "{accepted}");
     assert_eq!(accepted["approval"]["approver"], OWNER);
     assert_eq!(accepted["review_digest"], prepared["digest"]);
+    for executable in [root.join("missing-verifier"), "relative-verifier".into()] {
+        let output = Command::new(env!(
+            "CARGO_BIN_EXE_engineering-assurance-production-controls"
+        ))
+        .args([
+            "controls-access-review-verify",
+            "--request",
+            &verify.to_string(),
+            "--approval-verifier",
+        ])
+        .arg(executable)
+        .output()
+        .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let refusal: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(refusal["code"], "controls_approval_unavailable");
+    }
+    let mut forged = verify.clone();
+    forged["approval"] = accepted["approval"].clone();
+    assert_eq!(
+        run("controls-access-review-verify", &forged, 2)["code"],
+        "controls_request_invalid"
+    );
     let mut expired_owner = verify.clone();
     expired_owner["input"]["governance"]["assignments"][3]["end"] = json!(APPROVED_AT);
     assert_eq!(

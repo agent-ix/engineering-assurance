@@ -15,9 +15,9 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::approval_gate::{AccountRef, AccountType};
-use crate::approval_tag::{compose_message, is_trailer_record_value};
-use crate::release_history::{is_commit_hash, is_tag_name};
+use engineering_assurance::approval_gate::{AccountRef, AccountType};
+use engineering_assurance::approval_tag::{compose_message, is_trailer_record_value};
+use engineering_assurance::release_history::{is_commit_hash, is_tag_name};
 
 /// Meaning the system owner signs when confirming an access review.
 pub const ACCESS_REVIEW_MEANING: &str = "Access review confirmed";
@@ -341,7 +341,7 @@ fn deployment(request: &DeploymentRequest) -> Result<Deployment, ControlError> {
         return Err(ControlError::Event);
     }
     let repository = string_at(event, "/repository/full_name")?;
-    if crate::record_sink::form::Reference::repo(repository).is_err() {
+    if engineering_assurance::record_sink::form::Reference::repo(repository).is_err() {
         return Err(ControlError::Event);
     }
     let environment = string_at(event, "/deployment_status/environment")?;

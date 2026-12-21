@@ -880,6 +880,8 @@ fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
         "deny.toml",
         "client-evidence-service/Cargo.toml",
         "client-evidence-service/Cargo.lock",
+        "production-controls-service/Cargo.toml",
+        "production-controls-service/Cargo.lock",
     ] {
         for suffix in ["", "?rev=fictional#fictional"] {
             assert_eq!(
@@ -900,6 +902,8 @@ fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
         "nested/deny.toml",
         "client-evidence-service/nested/Cargo.toml",
         "client-evidence-service/deny.toml",
+        "production-controls-service/nested/Cargo.toml",
+        "production-controls-service/deny.toml",
     ] {
         assert_ne!(
             findings(path, dependency.as_bytes(), &tokens),
@@ -1075,6 +1079,8 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
         "deny.toml",
         "client-evidence-service/Cargo.toml",
         "client-evidence-service/Cargo.lock",
+        "production-controls-service/Cargo.toml",
+        "production-controls-service/Cargo.lock",
         "src/content_rights.rs",
         "tests/content_rights_parity.rs",
     ] {
@@ -1097,6 +1103,8 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
         "nested/deny.toml",
         "client-evidence-service/nested/Cargo.lock",
         "client-evidence-service/deny.toml",
+        "production-controls-service/nested/Cargo.lock",
+        "production-controls-service/deny.toml",
         "src/other.rs",
     ] {
         assert!(
@@ -1108,12 +1116,14 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
 
 #[test]
 #[trace("FR-028-AC-5")]
-fn customer_service_cargo_metadata_allowance_names_only_two_files() {
+fn service_cargo_metadata_allowance_names_only_four_files() {
     let registry = concat!("https:", "//github.com/rust-lang/crates.io-index");
     let dependency = "https://github.com/agent-ix/ix-trace-rs?rev=fictional#fictional";
     for path in [
         "client-evidence-service/Cargo.toml",
         "client-evidence-service/Cargo.lock",
+        "production-controls-service/Cargo.toml",
+        "production-controls-service/Cargo.lock",
     ] {
         for url in [registry, dependency] {
             assert!(findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
@@ -1131,6 +1141,10 @@ fn customer_service_cargo_metadata_allowance_names_only_two_files() {
         "client-evidence-service/nested/Cargo.lock",
         "client-evidence-service/nested/Cargo.toml",
         "client-evidence-service/deny.toml",
+        "production-controls-service/nested/Cargo.toml",
+        "production-controls-service/nested/Cargo.lock",
+        "production-controls-service/deny.toml",
+        "production-controls-service-copy/Cargo.toml",
     ] {
         for url in [registry, dependency] {
             assert!(!findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
@@ -1164,6 +1178,8 @@ fn customer_service_source_urls_follow_only_the_named_source_paths() {
     for path in [
         "client-evidence-service/src/unlisted.rs",
         "client-evidence-service/src/nested/view.rs",
+        "production-controls-service/src/controls.rs",
+        "production-controls-service/src/host.rs",
         "another/src/view.rs",
     ] {
         for url in [issuer, fixture] {

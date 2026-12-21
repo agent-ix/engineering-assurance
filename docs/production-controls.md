@@ -1,6 +1,7 @@
 # Production deployment and access review evidence
 
 Engineering Assurance records two private control evidence documents. The caller keeps the results in its private evidence repository and schedules recurring access reviews. Neither command publishes to a transparency log.
+The commands are provided by the separate `engineering-assurance-production-controls` executable in `production-controls-service`. Build or install it from this checkout using the nested manifest and its lockfile. For signature verification also build and install the root Engineering Assurance CLI from the same checkout. The operator supplies its absolute executable path through `--approval-verifier`. Keep that executable under the operator's control. The verifier must report the same Engineering Assurance package version as the controls service dependency. For SSH approval tags, use an OpenSSH version that accepts the UTC `verify-time` form specified by FR-041, such as the OpenSSH 10.6p2 version pinned by the release workflow. The review JSON cannot choose its verifier or substitute a precomputed approval result.
 
 ## Prepare the governance snapshot
 
@@ -27,7 +28,7 @@ Run the command within the deployment tool's authenticated event handling, after
 Send the resulting request document with protocol `engineering-assurance.controls-deploy-request/v1` to:
 
 ```sh
-engineering-assurance controls-deploy --request - < deploy-request.json > deploy-evidence.json
+engineering-assurance-production-controls controls-deploy --request - < deploy-request.json > deploy-evidence.json
 ```
 
 The result names the deployment and status ids, release, target environment, creator account, creation and success times. Each change has an independent segregation verdict. The deployment creator is the actor the deployment tool reports. When the tool reports a service or bot, the control reports an exception rather than inferring the human behind that account. A result with `satisfied: false` still contains the deployment evidence and findings. A malformed or unmatched event fails with exit 2. Keep both the source event and the evidence, indexed by the source deployment and status ids to distinguish repeated deliveries from new events.
@@ -47,7 +48,7 @@ The `controls-access-review` request protocol is `engineering-assurance.controls
 Use `{"decision":"retain"}` for continuing access or `{"decision":"remove_open"}` for an outstanding removal. Carry outstanding removals forward into the next period until a completed removal is recorded. Provide the exact preceding review retained by the organization. Keep the preceding signature and evidence alongside it. The system owner's role assignment must cover the review instant, and the next due date must follow that instant.
 
 ```sh
-engineering-assurance controls-access-review --request - < review-request.json > review-prepared.json
+engineering-assurance-production-controls controls-access-review --request - < review-request.json > review-prepared.json
 ```
 
 The prepared result contains the review document, the SHA-256 digest of its canonical JSON, the governance snapshot and the approval tag message. The system owner places `tag_message` into a message file, then signs an annotated Git tag in the private evidence repository using their configured signing key. The FR-041 verifier accepts the tag's binding to the review id and digest. Here the example tag is `reviews/orders-2026-03`:
@@ -60,7 +61,7 @@ git tag -s -F review-message.txt reviews/orders-2026-03
 The caller supplies the trusted allowed-signers file or immutable revision containing its mappings. The signer principal in those mappings must be the system owner's exact governance principal reference. Verify with a request document of protocol `engineering-assurance.controls-access-review-verify-request/v1`, the same `input`, the absolute `repository` directory containing the signed tag, the `tag` name and `allowed_signers` source. For gitsign, the same optional `gitsign` and `identity_registry` inputs as `approval-verify` are available.
 
 ```sh
-engineering-assurance controls-access-review-verify --request - < verify-request.json > review-verification.json
+engineering-assurance-production-controls controls-access-review-verify --approval-verifier /opt/engineering-assurance/bin/engineering-assurance --request - < verify-request.json > review-verification.json
 ```
 
 Only `status: verified` confirms a valid signature by the authorized system owner over that exact review and meaning. Retain the immutable tag object and the result, which includes the delegated signature verification and trust details. Altered review content or a different signer yields `unverified`. A valid signature confirms the owner's recorded review decisions. The organization still has to enact outstanding removals, retain the records and sign its next scheduled review.
