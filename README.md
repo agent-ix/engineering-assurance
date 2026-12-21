@@ -18,6 +18,7 @@ see [the regulated assurance path](docs/regulated-assurance-path.md).
 
 ## How-to guides
 
+- [First signed release from an existing repository](docs/first-signed-release.md)
 - [Sign and check a change approval](docs/how-to-sign-a-change-approval.md)
 - [Verify who signed a commit or tag](docs/how-to-verify-a-signature.md)
 - [Rate a tool feature for your own use](docs/how-to-accept-a-feature-risk-rating.md)
