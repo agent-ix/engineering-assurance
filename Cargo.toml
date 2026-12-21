@@ -24,6 +24,13 @@ test = false
 doc = false
 required-features = ["producer-execution"]
 
+[[bin]]
+name = "openssh89-fixture"
+path = "tests/fixtures/openssh89_fixture.rs"
+test = false
+doc = false
+required-features = ["full"]
+
 # Under the empty `default`, a test target builds only when the features it
 # imports are on (each needs at least `serde_json`, which only a capability
 # feature provides), so each declares them; `cargo test --all-features` runs

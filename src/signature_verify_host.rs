@@ -1811,7 +1811,7 @@ impl Git<'_> {
                 OsString::from("verify"),
                 OsString::from("-vv"),
             ];
-            if let Some(verify_time) = verify_time {
+            if let Some(verify_time) = &verify_time {
                 owned_arguments.extend([
                     OsString::from("-O"),
                     OsString::from(format!("verify-time={}", verify_time.to_string_lossy())),
@@ -1829,11 +1829,15 @@ impl Git<'_> {
             ]);
             let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
             let (executable, path) = ssh_program(self.keygen).ok()?;
+            let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
+            if verify_time.is_some() {
+                environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
+            }
             let output = process_host::run_configured_stdin(
                 executable.as_os_str(),
                 &arguments,
                 Some(directory.path()),
-                &[(OsStr::new("PATH"), path.as_os_str())],
+                &environment,
                 &[],
                 stdin,
                 limits(),
@@ -1884,7 +1888,13 @@ impl Git<'_> {
             });
         }
         let tagger_time = tagger_signed_at(split.payload);
-        let verify_accepted = self.run(&["verify-tag", id])?.status.success();
+        let verify_accepted = if tagger_time.is_some() {
+            self.run_with_utc_timezone(&["verify-tag", id])?
+        } else {
+            self.run(&["verify-tag", id])?
+        }
+        .status
+        .success();
         let (check, principal) = if verify_accepted {
             (
                 None,
@@ -1952,11 +1962,15 @@ impl Git<'_> {
         ]);
         let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
         let result = ssh_program(self.keygen).and_then(|(executable, path)| {
+            let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
+            if verify_time.is_some() {
+                environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
+            }
             process_host::run_configured(
                 executable.as_os_str(),
                 &arguments,
                 Some(directory.path()),
-                &[(OsStr::new("PATH"), path.as_os_str())],
+                &environment,
                 &[],
                 limits(),
             )
@@ -2119,6 +2133,11 @@ impl Git<'_> {
         self.run_with_stdin(arguments, None, None)
     }
 
+    /// Verifies an SSH tag with the same UTC clock used by `ssh-keygen` below.
+    fn run_with_utc_timezone(&self, arguments: &[&str]) -> Result<CompletedProcess, Reason> {
+        self.run_with_stdin_and_utc_timezone(arguments, None, None, true)
+    }
+
     /// Runs git with `stdin` as standard input when given. With `isolated`, git
     /// runs in that directory and, with the ceiling on its parent, cannot
     /// discover a repository there or above it (git ignores a ceiling equal to
@@ -2128,6 +2147,16 @@ impl Git<'_> {
         arguments: &[&str],
         stdin: Option<File>,
         isolated: Option<&Path>,
+    ) -> Result<CompletedProcess, Reason> {
+        self.run_with_stdin_and_utc_timezone(arguments, stdin, isolated, false)
+    }
+
+    fn run_with_stdin_and_utc_timezone(
+        &self,
+        arguments: &[&str],
+        stdin: Option<File>,
+        isolated: Option<&Path>,
+        utc_timezone: bool,
     ) -> Result<CompletedProcess, Reason> {
         let mut setting = OsString::from("gpg.ssh.allowedSignersFile=");
         setting.push(self.allowed_signers.as_os_str());
@@ -2163,6 +2192,9 @@ impl Git<'_> {
                 OsStr::new("/nonexistent/grafts"),
             ),
         ];
+        if utc_timezone {
+            environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
+        }
         if let Some(parent) = isolated.and_then(Path::parent) {
             environment.push((OsStr::new("GIT_CEILING_DIRECTORIES"), parent.as_os_str()));
         }
@@ -2200,7 +2232,7 @@ fn ssh_keygen_verify_time(signed_at: &SignedAt) -> Option<OsString> {
     )
     .ok()?;
     let format =
-        time::format_description::parse_borrowed::<3>("[year][month][day][hour][minute][second]Z")
+        time::format_description::parse_borrowed::<3>("[year][month][day][hour][minute][second]")
             .ok()?;
     Some(OsString::from(timestamp.format(&format).ok()?))
 }

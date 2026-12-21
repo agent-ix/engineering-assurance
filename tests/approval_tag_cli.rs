@@ -20,6 +20,8 @@ use ix_trace_rs::trace;
 use nix::unistd::{getpgrp, tcgetpgrp};
 use serde_json::{Value, json};
 
+#[path = "support/openssh89.rs"]
+mod openssh89;
 #[path = "support/script.rs"]
 mod script;
 #[path = "support/second_signature.rs"]
@@ -240,7 +242,23 @@ fn tag_request(fixture: &Fixture, tag: &str, meaning: &str) -> Value {
 /// Runs `subcommand` with the caller's environment: `path` as `PATH`, a home
 /// directory, and the fixture's global git configuration.
 fn run(fixture: &Fixture, subcommand: &str, body: &[u8], path: &Path) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+    run_with_environment(fixture, subcommand, body, path, None, None)
+}
+
+fn run_with_environment(
+    fixture: &Fixture,
+    subcommand: &str,
+    body: &[u8],
+    path: &Path,
+    committer_date: Option<&str>,
+    timezone: Option<&str>,
+) -> Output {
+    let path = timezone.map_or_else(
+        || path.to_path_buf(),
+        |_| openssh89::with_system_path(path).into(),
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+    command
         .args([subcommand, "--request", "-"])
         .current_dir(fixture.repo())
         .env_clear()
@@ -250,9 +268,14 @@ fn run(fixture: &Fixture, subcommand: &str, body: &[u8], path: &Path) -> Output 
         .env("GIT_CONFIG_GLOBAL", fixture.global())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the Cargo-built CLI must start");
+        .stderr(Stdio::piped());
+    if let Some(committer_date) = committer_date {
+        command.env("GIT_COMMITTER_DATE", committer_date);
+    }
+    if let Some(timezone) = timezone {
+        command.env("TZ", timezone);
+    }
+    let mut child = command.spawn().expect("the Cargo-built CLI must start");
     child
         .stdin
         .take()
@@ -336,14 +359,41 @@ fn verified(fixture: &Fixture, tag: &str, gitsign: bool) -> Value {
     serde_json::from_slice(&output.stdout).expect("json line")
 }
 
+fn created_at(fixture: &Fixture, request: &Value, committer_date: &str) -> Value {
+    let output = run_with_environment(
+        fixture,
+        "approval-tag",
+        request.to_string().as_bytes(),
+        &fixture.bin(),
+        Some(committer_date),
+        Some("America/Los_Angeles"),
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("json line")
+}
+
+fn verified_at(fixture: &Fixture, tag: &str, gitsign: bool, timezone: &str) -> Value {
+    let output = run_with_environment(
+        fixture,
+        "approval-verify",
+        verify_request(fixture, tag, gitsign).to_string().as_bytes(),
+        &fixture.bin(),
+        None,
+        Some(timezone),
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("json line")
+}
+
 #[test]
 #[trace("FR-042-AC-1", "FR-042-AC-3")]
 fn tc_341_an_ssh_signed_tag_is_approved_by_approval_verify() {
     let fixture = fixture();
     fixture.ssh_config("a");
-    let result = created(
+    let result = created_at(
         &fixture,
         &tag_request(&fixture, "approve-17", "reviewed for release"),
+        "@1738553660 +0000",
     );
     assert_eq!(result["tag"], "approve-17");
     assert_eq!(result["record_id"], RECORD_ID);
@@ -358,11 +408,15 @@ fn tc_341_an_ssh_signed_tag_is_approved_by_approval_verify() {
         "tag\n"
     );
 
-    let approved = verified(&fixture, "approve-17", false);
-    assert_eq!(approved["status"], "approved", "{approved}");
+    openssh89::install(&fixture.bin());
+    let approved = verified_at(&fixture, "approve-17", false, "America/Los_Angeles");
+    let ssh_calls = fs::read_to_string(fixture.root().join("openssh89-calls.log"))
+        .unwrap_or_else(|_| "no ssh-keygen call log".to_owned());
+    assert_eq!(approved["status"], "approved", "{approved}\n{ssh_calls}");
     assert_eq!(approved["approver"], ALICE);
     assert_eq!(approved["meaning"], json!(["reviewed for release"]));
     assert_eq!(approved["signature_kind"], "ssh");
+    openssh89::assert_timed_principal_lookup(fixture.root(), "20250203033420");
 
     let message = git(&fixture.repo(), &["cat-file", "tag", object.trim()]);
     let body = message.split_once("\n\n").expect("headers then message").1;

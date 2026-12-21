@@ -15,6 +15,8 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/openssh89.rs"]
+mod openssh89;
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
 #[path = "support/second_signature.rs"]
@@ -234,6 +236,27 @@ fn run_with_temp(body: &[u8], path: Option<&Path>, temp: Option<&Path>) -> Outpu
         .write_all(body)
         .expect("request");
     child.wait_with_output().expect("output")
+}
+
+fn run_with_timezone(body: &[u8], path: &Path, home: &Path, timezone: &str) -> Output {
+    let path = openssh89::with_system_path(path);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["signature-verify", "--request", "-"])
+        .env("PATH", path)
+        .env("HOME", home)
+        .env("TZ", timezone)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("CLI must start");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(body)
+        .expect("write request");
+    child.wait_with_output().expect("CLI output")
 }
 
 fn verdict_with(request: &Value, path: Option<&Path>) -> Value {
@@ -996,6 +1019,58 @@ fn tc_268_an_expired_entry_is_untrusted_and_unmapped() {
 }
 
 #[test]
+#[trace("FR-037-AC-1", "FR-037-AC-23")]
+fn tag_principal_lookup_uses_an_openssh_89_utc_verify_time() {
+    let version = String::from_utf8(
+        Command::new("git")
+            .arg("--version")
+            .output()
+            .expect("git version")
+            .stdout,
+    )
+    .expect("git version text");
+    let mut parts = version
+        .trim_start_matches("git version ")
+        .split(|character: char| !character.is_ascii_digit());
+    let major: u32 = parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .expect("major");
+    let minor: u32 = parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .expect("minor");
+    if (major, minor) < (2, 35) {
+        eprintln!("skipped: {version:?} judges key validity at verification time");
+        return;
+    }
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    dated_tag(&fixture, "a", "v-utc", 1_738_553_660);
+    let bin = path_with(&fixture, "openssh-89-bin", &["git"]);
+    openssh89::install(&bin);
+    set_allowed(
+        &fixture,
+        &format!(
+            "{PRINCIPAL} valid-after=\"20250203033419\",valid-before=\"20250203033421\" {}",
+            public_line(&fixture, "a")
+        ),
+    );
+
+    let output = run_with_timezone(
+        request(&fixture, "v-utc", "tag").to_string().as_bytes(),
+        &bin,
+        fixture.root(),
+        "America/Los_Angeles",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).expect("verdict JSON");
+    assert_eq!(result["status"], "signed_valid", "{result}");
+    assert_eq!(result["signer"]["principal"], PRINCIPAL, "{result}");
+    openssh89::assert_timed_principal_lookup(fixture.root(), "20250203033420");
+}
+
+#[test]
 #[trace("FR-037-AC-5")]
 fn tc_269_trailers_are_read_in_order_from_the_trailer_block_only() {
     let fixture = fixture();
@@ -1674,8 +1749,7 @@ fn the_run_gets_the_tag_signature_block_byte_for_byte() {
     let line = calls.trim_end();
     assert!(line.starts_with("-Y verify -vv -O verify-time="), "{line}");
     assert!(
-        line.contains(" -O verify-time=")
-            && line.contains(" -I signer@example.invalid -n git -s "),
+        line.contains(" -O verify-time=") && line.contains(" -I signer@example.invalid -n git -s "),
         "{line}"
     );
 }
