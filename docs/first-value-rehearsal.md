@@ -23,6 +23,13 @@ being rehearsed. Set these variables to absolute paths:
 - `CARGO_HOME`: a writable Cargo cache with access to the pinned public trace
   library and its dependencies.
 
+Use an OpenSSH executable on `PATH` that accepts the UTC `verify-time`
+argument used by EA's SSH tag verifier. In the initial run, OpenSSH 8.9p1
+rejected the trailing `Z` and the corrected trusted signature was reported
+`unverifiable` even though Git verified it. The identical tag verified with
+upstream OpenSSH 10.6p2. Retain the older-tool refusal for the signing owner
+and record the actual selected Git and OpenSSH versions in the run evidence.
+
 Run the named test under one host build lease:
 
 ```sh

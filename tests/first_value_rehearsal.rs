@@ -591,6 +591,14 @@ fn first_signed_release_and_three_recoveries() {
     let tools = Tools::new();
     let scratch = tempfile::tempdir().expect("scratch directory");
     let state = scratch.path();
+    let ssh = success(tools.run("ssh", state, &["-V"]));
+    let git_version = stdout(tools.run("git", state, &["--version"]));
+    tools.retain(
+        "signing-toolchain.json",
+        &json!({
+            "ssh": String::from_utf8_lossy(&ssh.stderr).trim(), "git": git_version
+        }),
+    );
     let sample = state.join("sample");
     initial_repo(&tools, &sample);
     requirement(&sample);
@@ -841,7 +849,12 @@ fn first_signed_release_and_three_recoveries() {
         &signer_repo,
         &["config", "user.signingkey", path_text(&key)],
     );
-    let repaired = json_output(&success(tools.ea(&signer_repo, &release_args)));
+    let corrected = tools.ea(&signer_repo, &release_args);
+    tools.retain("repaired-signer-attempt.json", &json!({
+        "exit":corrected.status.code(), "stdout":String::from_utf8_lossy(&corrected.stdout),
+        "stderr":String::from_utf8_lossy(&corrected.stderr), "elapsed_seconds":started.elapsed().as_secs_f64()
+    }));
+    let repaired = json_output(&success(corrected));
     assert_eq!(repaired["status"], "released");
     assert_eq!(repaired["baseline_commit"], baseline);
     tools.retain("repaired-signer-release.json", &repaired);
