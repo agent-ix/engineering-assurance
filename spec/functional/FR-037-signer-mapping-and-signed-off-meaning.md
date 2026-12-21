@@ -26,10 +26,14 @@ signature, is a claim that needs its own evidence.
 - The allowed-signers source named in the FR-036 request, in the format git
   documents for `gpg.ssh.allowedSignersFile`. It is required: git refuses to
   verify an SSH signature without it. The request member `allowed_signers` is
-  either an absolute file path (a value beginning with `/`) or a `<rev>:<path>`
-  trust source (any other value), read as the trust-source reading below
+  either a native absolute file path or a `<rev>:<path>`
+  trust source, read as the trust-source reading below
   defines, so an auditor can verify against the mapping a committed revision
-  held when the object was signed.
+  held when the object was signed. Windows drive-qualified absolute and UNC
+  paths are file paths, including when they contain spaces. A path with a
+  Windows drive prefix but without an absolute root, or with a Windows root
+  but without a drive or share prefix, is invalid. Use a full ref or commit
+  id to address a revision that would be parsed as a Windows drive prefix.
 - For a gitsign signature, the identity registry FR-040 names, read as a trust
   source (below).
 - For kind `commit`, the commit message; for kind `tag`, the tag message.
@@ -228,6 +232,7 @@ answer (`git_failed`).
 | FR-037-AC-18 | A request with an invalid `trailer_keys` and an allowed-signers file that is missing yields `signature_verify_trailer_keys_invalid`, not `signature_verify_allowed_signers_invalid`; a request with a valid `trailer_keys` and a missing allowed-signers file yields `signature_verify_allowed_signers_invalid`. | Test |
 | FR-037-AC-15 | A `signed_bad` commit, an `unsigned` commit and a signed annotated tag whose message carry `Formal-rule:` trailers report them in `trailers`, with the tag value read from the tag message and not the tagged commit, and each keeps its status. | Test |
 | FR-037-AC-16 | A `Formal-rule:` line in the message body outside the trailer block is not returned in `trailers`. | Test |
+| FR-037-AC-26 | The path parser accepts native absolute paths with spaces and still accepts `<rev>:<path>` committed addresses. On Windows, drive-qualified and UNC absolute paths use file mode, and drive-relative and root-relative paths are refused. | Test |
 
 ## Dependencies
 

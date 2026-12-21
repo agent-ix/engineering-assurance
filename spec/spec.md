@@ -288,6 +288,8 @@ same canonical bundle and do not redefine these responsibilities.
   to a workflow engine after a push.
 - [FR-108](./functional/FR-108-first-signed-release-guide.md) — guide an existing
   repository through onboarding, traceable evidence, and its first signed release.
+- [FR-109](./functional/FR-109-manage-signer-policy-through-protected-review.md) —
+  require a signed approval and protected review to change the signer policy.
 
 ### Non-Functional Requirements
 
