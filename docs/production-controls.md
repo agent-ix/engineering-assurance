@@ -45,7 +45,7 @@ The `controls-access-review` request protocol is `engineering-assurance.controls
 }
 ```
 
-Use `{"decision":"retain"}` for continuing access or `{"decision":"remove_open"}` for an outstanding removal. Carry outstanding removals forward into the next period until a completed removal is recorded. Provide the exact preceding review retained by the organization. Keep the preceding signature and evidence alongside it. The system owner's role assignment must cover the review instant, and the next due date must follow that instant.
+Use `{"decision":"retain"}` for continuing access or `{"decision":"remove_open"}` for an outstanding removal. Carry outstanding removals forward into the next period until a completed removal is recorded. Retrieve the exact immutable preceding review retained by the organization and independently verify its signature and identity before supplying it. Keep the preceding signature and evidence alongside it. Continuity is evaluated against that supplied document; the current review's verification does not authenticate the preceding review. The system owner's role assignment must cover the review instant, and the next due date must follow that instant.
 
 ```sh
 engineering-assurance-production-controls controls-access-review --request - < review-request.json > review-prepared.json

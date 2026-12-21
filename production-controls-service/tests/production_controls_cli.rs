@@ -12,6 +12,7 @@ use std::{
 
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const AUTHOR: &str = "ix://example-org/governance/person-author";
 const APPROVER: &str = "ix://example-org/governance/person-approver";
@@ -81,10 +82,15 @@ fn deployment() -> Value {
 }
 
 fn run(command: &str, request: &Value, expected_exit: i32) -> Value {
+    serde_json::from_slice(&run_raw(command, &request.to_string(), expected_exit))
+        .expect("result JSON")
+}
+
+fn run_raw(command: &str, request: &str, expected_exit: i32) -> Vec<u8> {
     let mut process = Command::new(env!(
         "CARGO_BIN_EXE_engineering-assurance-production-controls"
     ));
-    process.args([command, "--request", &request.to_string()]);
+    process.args([command, "--request", request]);
     if command == "controls-access-review-verify" {
         process.arg("--approval-verifier").arg(
             std::env::var_os("EA_CONTROL_VERIFIER").expect(
@@ -100,7 +106,7 @@ fn run(command: &str, request: &Value, expected_exit: i32) -> Value {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    serde_json::from_slice(&output.stdout).expect("result JSON")
+    output.stdout
 }
 
 #[test]
@@ -138,6 +144,8 @@ fn production_event_is_joined_to_exact_release_and_records_source_facts() {
     assert_eq!(event["status_id"], 789);
     assert_eq!(event["completed_at"], COMPLETED_AT);
     assert_eq!(event["deployer"]["account"]["id"], "103");
+    assert_eq!(event["deployer"]["account"]["source"], "github");
+    assert_eq!(result["governance"]["system"], SYSTEM);
     assert_eq!(event["deployer"]["at"], DEPLOYED_AT);
     for (path, value) in [
         ("/event/deployment_status/state", json!("failure")),
@@ -155,6 +163,13 @@ fn production_event_is_joined_to_exact_release_and_records_source_facts() {
             "{path}"
         );
     }
+    let mut staging = request.clone();
+    staging["event"]["deployment"]["environment"] = json!("staging");
+    staging["event"]["deployment_status"]["environment"] = json!("staging");
+    assert_eq!(
+        run("controls-deploy", &staging, 2)["code"],
+        "controls_event_invalid"
+    );
     let mut bad = request;
     bad["unrecognized"] = json!(true);
     assert_eq!(
@@ -303,8 +318,39 @@ fn review_request() -> Value {
 #[trace("FR-106-AC-4", "FR-106-AC-5")]
 fn review_carries_all_inventories_and_removal_evidence_and_refuses_bad_inputs() {
     let request = review_request();
-    let result = run("controls-access-review", &request, 0);
-    assert!(result["digest"].as_str().unwrap().starts_with("sha256:"));
+    let bytes = run_raw("controls-access-review", &request.to_string(), 0);
+    let result: Value = serde_json::from_slice(&bytes).unwrap();
+    // This literal is an independent canonical-byte oracle for this fixture,
+    // including the null predecessor and sorted keys at every nesting level.
+    let canonical_review = concat!(
+        r#"{"access":{"code":[{"decision":{"decision":"retain"},"description":"fictional repository write","permission":"code-write","principal":"ix://example-org/governance/person-author"}],"data":[{"decision":{"decision":"remove_completed","evidence":"fictional removal event","removed_at":"2025-01-01T00:00:00Z"},"description":"fictional data access","permission":"data-write","principal":"ix://example-org/governance/person-approver"}],"production":[{"decision":{"decision":"remove_open"},"description":"fictional production access","permission":"deploy","principal":"ix://example-org/governance/person-deployer"}]}"#,
+        r#","id":"review-1","next_due_at":"2025-03-01T00:00:00Z","owner":"ix://example-org/governance/person-owner","period_end":"2025-02-01T00:00:00Z","period_start":"2025-01-01T00:00:00Z","previous_review_id":null,"protocol":"engineering-assurance.access-review/v1","reviewed_at":"2025-02-01T01:00:00Z","system":"ix://example-org/governance/system-orders"}"#,
+    );
+    let digest = format!("sha256:{:x}", Sha256::digest(canonical_review.as_bytes()));
+    assert_eq!(
+        digest,
+        "sha256:70ef925145aed13d17e941d1e174ebfb8dc6fad41e6a3254dce3cfb8321c3596"
+    );
+    assert_eq!(result["digest"], digest);
+    assert!(
+        String::from_utf8(bytes.clone())
+            .unwrap()
+            .contains(&format!("\"review\":{canonical_review},"))
+    );
+    let reversed_fields = request["input"]["review"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .rev()
+        .map(|(key, value)| format!("{}:{value}", serde_json::to_string(key).unwrap()))
+        .collect::<Vec<_>>()
+        .join(",");
+    let reordered = format!(
+        r#"{{"protocol":{},"input":{{"review":{{{reversed_fields}}},"governance":{}}}}}"#,
+        request["protocol"], request["input"]["governance"]
+    );
+    assert_ne!(reordered, request.to_string());
+    assert_eq!(run_raw("controls-access-review", &reordered, 0), bytes);
     assert_eq!(
         result["review"]["access"],
         request["input"]["review"]["access"]
@@ -512,6 +558,14 @@ fn recorded_review_verifies_only_with_its_owners_real_signature() {
     assert_eq!(accepted["status"], "verified", "{accepted}");
     assert_eq!(accepted["approval"]["approver"], OWNER);
     assert_eq!(accepted["review_digest"], prepared["digest"]);
+    verify["tag"] = json!("refs/tags/valid");
+    let qualified = run("controls-access-review-verify", &verify, 0);
+    assert_eq!(qualified["status"], "verified");
+    assert_eq!(
+        qualified["approval"]["tag_object_id"],
+        accepted["approval"]["tag_object_id"]
+    );
+    verify["tag"] = json!("valid");
     for executable in [root.join("missing-verifier"), "relative-verifier".into()] {
         let output = Command::new(env!(
             "CARGO_BIN_EXE_engineering-assurance-production-controls"

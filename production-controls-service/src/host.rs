@@ -9,6 +9,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+use engineering_assurance_production_controls::approval_result::{
+    ApprovalExpectation, validate_approval_result,
+};
 use engineering_assurance_production_controls::controls::{
     ControlError, DeploymentRequest, ReviewInput, assess_deployment, prepare_review,
     review_signature_matches,
@@ -96,10 +99,10 @@ struct VerifyRequest {
 }
 
 /// Delegate to the operator's trusted, same-version Engineering Assurance CLI.
-/// The request is supplied through an anonymous private file so neither the
-/// access review nor its trust configuration appears in the command line.
+/// The request uses an anonymous private file so its data does not appear in
+/// the command line. Return original bytes for the FR-041 result decoder.
 #[implements("FR-106-AC-8")]
-fn run_verifier(executable: &Path, request: &[u8]) -> Result<Value, ControlsError> {
+fn run_verifier(executable: &Path, request: &[u8]) -> Result<Vec<u8>, ControlsError> {
     if !executable.is_absolute()
         || !executable.is_file()
         || !u64::try_from(request.len()).is_ok_and(|len| len <= MAX_VERIFIER_BYTES)
@@ -139,16 +142,7 @@ fn run_verifier(executable: &Path, request: &[u8]) -> Result<Value, ControlsErro
     if !child.wait().map_err(|_| ControlsError::Approval)?.success() {
         return Err(ControlsError::Approval);
     }
-    let approval: Value = serde_json::from_slice(&output).map_err(|_| ControlsError::Approval)?;
-    if approval.get("protocol").and_then(Value::as_str)
-        != Some("engineering-assurance.approval-verify-result/v1")
-        || approval.get("ea_version").and_then(Value::as_str)
-            != Some(engineering_assurance::PACKAGE_VERSION)
-        || approval.get("status").and_then(Value::as_str).is_none()
-    {
-        return Err(ControlsError::Approval);
-    }
-    Ok(approval)
+    Ok(output)
 }
 
 #[implements("FR-106-AC-6", "FR-106-AC-7", "FR-106-AC-8")]
@@ -158,7 +152,7 @@ pub(crate) fn verify_review(bytes: &[u8], executable: &Path) -> Result<Vec<u8>, 
         return Err(ControlsError::Request);
     }
     let prepared = prepare_review(&request.input)?;
-    let approval = run_verifier(
+    let response = run_verifier(
         executable,
         &serde_json::to_vec(&json!({
             "protocol": "engineering-assurance.approval-verify-request/v1",
@@ -172,13 +166,18 @@ pub(crate) fn verify_review(bytes: &[u8], executable: &Path) -> Result<Vec<u8>, 
         }))
         .map_err(|_| ControlsError::Encoding)?,
     )?;
-    if approval.get("record_id").and_then(Value::as_str) != Some(prepared.review.id.as_str())
-        || approval.get("record_digest").and_then(Value::as_str) != Some(prepared.digest.as_str())
-        || approval.get("tag").and_then(Value::as_str) != Some(request.tag.as_str())
-        || !approval.get("signature").is_some_and(Value::is_object)
-    {
-        return Err(ControlsError::Approval);
-    }
+    let approval = validate_approval_result(
+        &response,
+        &ApprovalExpectation {
+            tag: &request.tag,
+            record_id: &prepared.review.id,
+            record_digest: &prepared.digest,
+            allowed_signers: &request.allowed_signers,
+            gitsign: request.gitsign.as_ref(),
+            identity_registry: request.identity_registry.as_deref(),
+        },
+    )
+    .ok_or(ControlsError::Approval)?;
     let status = if review_signature_matches(&request.input, &prepared, &approval) {
         "verified"
     } else {
@@ -191,6 +190,6 @@ pub(crate) fn verify_review(bytes: &[u8], executable: &Path) -> Result<Vec<u8>, 
         "review_digest": prepared.digest,
         "governance": prepared.governance,
         "previous": prepared.previous,
-        "approval": approval,
+        "approval": approval.as_value(),
     }))
 }

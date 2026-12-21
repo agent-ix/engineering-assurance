@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+use crate::approval_result::ValidatedApproval;
 use engineering_assurance::approval_gate::{AccountRef, AccountType};
 use engineering_assurance::approval_tag::{compose_message, is_trailer_record_value};
 use engineering_assurance::release_history::{is_commit_hash, is_tag_name};
@@ -847,8 +848,9 @@ pub fn prepare_review(input: &ReviewInput) -> Result<PreparedReview<'_>, Control
 pub fn review_signature_matches(
     input: &ReviewInput,
     prepared: &PreparedReview<'_>,
-    approval: &Value,
+    approval: &ValidatedApproval,
 ) -> bool {
+    let approval = approval.as_value();
     let Some(signed) = approval
         .get("signed_at")
         .and_then(Value::as_str)
