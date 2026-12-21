@@ -567,6 +567,12 @@ fn onboard_summary(tools: &Tools, repo: &Path, module: &Path, version: &str) {
         .as_bool()
         .expect("measurement verification availability reported");
     let direct = tools.run(&tools.quoin, repo, &["measurement", "verify", "--help"]);
+    assert_eq!(
+        reported,
+        direct.status.success(),
+        "onboard-report must report measurement verify availability from `quoin measurement --help`; direct help: {}",
+        String::from_utf8_lossy(&direct.stdout)
+    );
     tools.retain("inventory-summary.json", &summary);
     tools.retain(
         "toolchain-measurement-probe.json",

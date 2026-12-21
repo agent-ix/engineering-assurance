@@ -73,11 +73,10 @@ runtime and the simulated human decision steps. Record actual installation time
 and any manual interventions separately when running this rehearsal.
 
 The toolchain probe retains the direct `quoin measurement verify --help`
-result alongside the summary's availability field for inspection. EA 0.17.4's
-summary reported `quoinMeasurementVerify: false` with Quoin 0.43.0 although
-the command's direct help succeeded. Record this discrepancy for the onboarding
-report owner. The local release path exercises its own required commands
-independently of measurement verification.
+result alongside the summary's availability field for inspection. The
+rehearsal asserts that `quoinMeasurementVerify` agrees with the direct help
+status and fails with both outputs when they disagree. The local release path
+exercises its own required commands independently of measurement verification.
 
 The executable binds to the underlying inventory and release command criteria.
 Its selected guide steps corroborate FR-108, whose full guide and hosted
