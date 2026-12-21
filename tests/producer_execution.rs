@@ -1128,6 +1128,32 @@ fn tc_125_timeout_kills_observed_nested_process_group_and_joins_both_readers() {
     );
 }
 
+#[cfg(feature = "full")]
+#[test]
+#[trace("FR-041-AC-39")]
+fn inherited_group_reaps_a_descendant_holding_both_streams_on_exit_and_timeout() {
+    for (mode, expected) in [("exit", "tool exited"), ("timeout", "tool timed out")] {
+        let root = tempfile::tempdir().expect("temporary root");
+        let pid = root.path().join("nested.pid");
+        let mut request = request(
+            root.path(),
+            &[
+                "inherited-group-host",
+                mode,
+                pid.to_str().expect("UTF-8 path"),
+            ],
+        );
+        request.budget.timeout_millis = 5_000;
+        let result = execute(&request, &adapter());
+        let ProducerExecutionState::Completed { observation } = result.state else {
+            panic!("inherited {mode} fixture did not complete: {result:?}");
+        };
+        assert_eq!(observation, expected);
+        let pid = fs::read_to_string(pid).expect("descendant PID was recorded");
+        assert!(!fixture_pid_is_live(&pid), "{mode}: live descendant {pid}");
+    }
+}
+
 #[test]
 #[trace("FR-019-AC-13")]
 fn tc_187_producer_finds_its_own_path_sibling_and_reexecution_target() {

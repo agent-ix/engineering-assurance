@@ -12,6 +12,9 @@
 #[cfg(feature = "private-git-store")]
 pub mod private_git_store;
 
+#[cfg(all(target_os = "linux", feature = "full"))]
+mod inherited_group;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -932,6 +935,8 @@ struct KernelBudget {
 #[derive(Clone, Copy)]
 enum DescendantPolicy {
     ProcessGroup,
+    #[cfg(all(target_os = "linux", feature = "full"))]
+    InheritedGroup,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Observed {
         maximum: usize,
@@ -1637,27 +1642,55 @@ fn capture_command(
     }
     let capture = (|| {
         let Some(stdout) = child.stdout.take() else {
-            let status = terminate_group(&mut child, &BTreeSet::new());
-            return KernelCapture::without_streams(
+            return failed_capture_setup(
+                &mut child,
+                descendant_policy,
                 KernelConclusion::PipeUnavailable("stdout"),
-                status,
             );
         };
-        let stderr_reader = match child.stderr.take() {
-            Some(stderr) => bounded_reader(stderr, budget.max_stderr_bytes),
-            None if terminal == Terminal::Foreground => bounded_reader(io::empty(), 0),
-            None => {
-                let status = terminate_group(&mut child, &BTreeSet::new());
-                return KernelCapture::without_streams(
-                    KernelConclusion::PipeUnavailable("stderr"),
-                    status,
+        let stderr = child.stderr.take();
+        if stderr.is_none() && terminal != Terminal::Foreground {
+            return failed_capture_setup(
+                &mut child,
+                descendant_policy,
+                KernelConclusion::PipeUnavailable("stderr"),
+            );
+        }
+        #[cfg(all(target_os = "linux", feature = "full"))]
+        let pipe_stop = if let DescendantPolicy::InheritedGroup = descendant_policy {
+            let configured = inherited_group::nonblocking(&stdout)
+                .and_then(|()| stderr.as_ref().map_or(Ok(()), inherited_group::nonblocking));
+            if let Err(error) = configured {
+                return failed_capture_setup(
+                    &mut child,
+                    descendant_policy,
+                    KernelConclusion::Observation(error.to_string()),
                 );
             }
+            Some(Arc::new(AtomicBool::new(false)))
+        } else {
+            None
         };
-        let stdout_reader = bounded_reader(stdout, budget.max_stdout_bytes);
+        #[cfg(not(all(target_os = "linux", feature = "full")))]
+        let pipe_stop = None;
+        let stderr_reader = match stderr {
+            Some(stderr) => bounded_reader(stderr, budget.max_stderr_bytes, pipe_stop.clone()),
+            None => bounded_reader(io::empty(), 0, None),
+        };
+        let stdout_reader = bounded_reader(stdout, budget.max_stdout_bytes, pipe_stop.clone());
         let (conclusion, terminal_status) =
             supervise_child(&mut child, budget.timeout, descendant_policy, cancellation);
-        let stdout = match join_reader(stdout_reader) {
+        if let Some(stop) = pipe_stop {
+            stop.store(true, Ordering::Release);
+        }
+        let stdout = join_reader(stdout_reader);
+        let stderr = join_reader(stderr_reader);
+        if matches!(&conclusion, KernelConclusion::Observation(_))
+            && (stdout.is_err() || stderr.is_err())
+        {
+            return KernelCapture::without_streams(conclusion, terminal_status);
+        }
+        let stdout = match stdout {
             Ok(captured) => captured,
             Err(detail) => {
                 return KernelCapture::without_evidence(KernelConclusion::OutputUnreadable {
@@ -1666,7 +1699,7 @@ fn capture_command(
                 });
             }
         };
-        let stderr = match join_reader(stderr_reader) {
+        let stderr = match stderr {
             Ok(captured) => captured,
             Err(detail) => {
                 return KernelCapture::without_evidence(KernelConclusion::OutputUnreadable {
@@ -1688,6 +1721,29 @@ fn capture_command(
         return KernelCapture::without_evidence(KernelConclusion::Observation(error));
     }
     capture
+}
+
+#[cfg(unix)]
+fn failed_capture_setup(
+    child: &mut std::process::Child,
+    #[cfg_attr(
+        not(all(target_os = "linux", feature = "full")),
+        allow(unused_variables)
+    )]
+    descendant_policy: DescendantPolicy,
+    conclusion: KernelConclusion,
+) -> KernelCapture {
+    #[cfg(all(target_os = "linux", feature = "full"))]
+    if let DescendantPolicy::InheritedGroup = descendant_policy {
+        return match inherited_group::clean(child, None) {
+            Ok(status) => KernelCapture::without_streams(conclusion, status),
+            Err(error) => {
+                KernelCapture::without_evidence(KernelConclusion::Observation(error.to_string()))
+            }
+        };
+    }
+    let status = terminate_group(child, &BTreeSet::new());
+    KernelCapture::without_streams(conclusion, status)
 }
 
 /// Whether a run takes the caller's terminal.
@@ -1904,6 +1960,10 @@ fn supervise_child(
     descendant_policy: DescendantPolicy,
     cancellation: Option<&CancellationToken>,
 ) -> (KernelConclusion, Option<ExitStatus>) {
+    #[cfg(all(target_os = "linux", feature = "full"))]
+    if let DescendantPolicy::InheritedGroup = descendant_policy {
+        return inherited_group::supervise(child, timeout);
+    }
     let started = Instant::now();
     #[cfg(target_os = "linux")]
     let mut tracked_descendants = BTreeSet::new();
@@ -2321,18 +2381,57 @@ fn terminate_process_group(id: u32) {
 }
 
 #[cfg(unix)]
-fn bounded_reader<R>(reader: R, maximum: usize) -> thread::JoinHandle<io::Result<CapturedBytes>>
+fn bounded_reader<R>(
+    reader: R,
+    maximum: usize,
+    stop: Option<Arc<AtomicBool>>,
+) -> thread::JoinHandle<io::Result<CapturedBytes>>
 where
     R: Read + Send + 'static,
 {
     thread::spawn(move || {
         let limit = u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1);
         let mut bytes = Vec::new();
-        reader.take(limit).read_to_end(&mut bytes)?;
+        CapturePipeReader { reader, stop }
+            .take(limit)
+            .read_to_end(&mut bytes)?;
         let truncated = bytes.len() > maximum;
         bytes.truncate(maximum);
         Ok(CapturedBytes { bytes, truncated })
     })
+}
+
+#[cfg(unix)]
+struct CapturePipeReader<R> {
+    reader: R,
+    stop: Option<Arc<AtomicBool>>,
+}
+
+#[cfg(unix)]
+impl<R: Read> Read for CapturePipeReader<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let stopped = self
+                .stop
+                .as_ref()
+                .is_some_and(|stop| stop.load(Ordering::Acquire));
+            match self.reader.read(bytes) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if self.stop.is_none() {
+                        return Err(error);
+                    }
+                    if stopped {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "verifier subprocess did not close its capture pipe",
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+                result => return result,
+            }
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -2370,6 +2469,18 @@ pub mod __private {
     use std::{ffi::OsStr, path::Path, process::ExitStatus, time::Duration};
 
     use thiserror::Error;
+
+    /// Selects inherited process-group cleanup for an isolated Linux CLI that
+    /// owns all its children and runs one bounded tool at a time.
+    ///
+    /// # Errors
+    ///
+    /// Refuses if the CLI does not lead its process group or cannot become a
+    /// subreaper. Select this only on an explicit invocation contract.
+    #[cfg(all(target_os = "linux", feature = "full"))]
+    pub fn enable_inherited_process_group() -> std::io::Result<()> {
+        super::inherited_group::enable()
+    }
 
     /// Timeout and per-stream capture limits for a legacy host invocation.
     #[derive(Clone, Copy)]
@@ -2635,11 +2746,20 @@ pub mod __private {
         for name in removed_environment {
             command.env_remove(name);
         }
+        let descendant_policy = DescendantPolicy::ProcessGroup;
+        #[cfg(all(target_os = "linux", feature = "full"))]
+        let descendant_policy = if super::inherited_group::enabled() && !foreground {
+            DescendantPolicy::InheritedGroup
+        } else {
+            descendant_policy
+        };
         command
             .stdin(stdin.map_or_else(Stdio::null, Stdio::from))
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
+            .stderr(Stdio::piped());
+        if matches!(descendant_policy, DescendantPolicy::ProcessGroup) {
+            command.process_group(0);
+        }
         let KernelCapture {
             conclusion,
             stdout,
@@ -2652,7 +2772,7 @@ pub mod __private {
                 max_stdout_bytes: limits.max_output_bytes,
                 max_stderr_bytes: limits.max_output_bytes,
             },
-            DescendantPolicy::ProcessGroup,
+            descendant_policy,
             None,
             if foreground {
                 Terminal::Foreground

@@ -294,6 +294,190 @@ fn tc_316_a_bound_signed_tag_with_a_meaning_is_approved() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[trace("FR-041-AC-38")]
+fn producer_executor_completes_a_real_approval_verification() {
+    use std::{collections::BTreeSet, os::unix::process::CommandExt};
+
+    use engineering_assurance::producer_execution::{
+        ArgumentBinding, CancellationBinding, CancellationToken, ContainmentBinding,
+        ContractBinding, ExecutionBudget, ExecutionProcedure, ExitCodeBinding, MalformedResponse,
+        OutputArtifact, PRODUCER_EXECUTION_REQUEST_PROTOCOL, ProcessEvidence, ProducerDescriptor,
+        ProducerExecutionRequest, ProducerExecutionState, ProducerExecutor,
+        ProducerResponseAdapter, ResponseBinding, StdinBinding,
+    };
+
+    struct ApprovalResponse(ResponseBinding);
+
+    impl ProducerResponseAdapter for ApprovalResponse {
+        type Observation = Value;
+
+        fn binding(&self) -> &ResponseBinding {
+            &self.0
+        }
+
+        fn decode(
+            &self,
+            process: &ProcessEvidence,
+            _: &[OutputArtifact],
+        ) -> Result<Value, MalformedResponse> {
+            let result: Value =
+                serde_json::from_slice(&process.stdout.bytes).map_err(|_| MalformedResponse)?;
+            if result["protocol"] != RESULT_PROTOCOL {
+                return Err(MalformedResponse);
+            }
+            Ok(result)
+        }
+    }
+
+    let fixture = fixture();
+    let tag = "v-contained";
+    signed_tag(&fixture, "a", tag, &good_message());
+    let approval_request = request(&fixture, tag);
+    let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args([
+            "approval-verify",
+            "--request",
+            &approval_request.to_string(),
+        ])
+        .process_group(0)
+        .output()
+        .expect("standalone group-leading approval verifier starts");
+    assert!(output.status.success(), "{output:?}");
+    let direct: Value = serde_json::from_slice(&output.stdout).expect("direct approval verdict");
+    assert_eq!(direct["status"], "approved");
+
+    let contract = |kind: &str| ContractBinding {
+        kind: kind.to_owned(),
+        version: "1".to_owned(),
+    };
+    let response = ResponseBinding {
+        protocol: contract(RESULT_PROTOCOL),
+        adapter: contract("fixture.approval-response"),
+        exit_codes: ExitCodeBinding::Exact(BTreeSet::from([0])),
+    };
+    let request = ProducerExecutionRequest {
+        protocol: PRODUCER_EXECUTION_REQUEST_PROTOCOL.to_owned(),
+        producer: ProducerDescriptor {
+            name: "engineering-assurance".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            executable: fs::canonicalize(env!("CARGO_BIN_EXE_engineering-assurance"))
+                .expect("canonical EA executable")
+                .display()
+                .to_string(),
+        },
+        caller: contract(REQUEST_PROTOCOL),
+        procedure: ExecutionProcedure::Direct,
+        capability_root: fixture.root().display().to_string(),
+        arguments: [
+            "approval-verify".to_owned(),
+            "--inherit-process-group".to_owned(),
+            "--request".to_owned(),
+            approval_request.to_string(),
+        ]
+        .map(|value| ArgumentBinding::Literal { value })
+        .to_vec(),
+        environment: BTreeMap::from([(
+            "PATH".to_owned(),
+            std::env::var("PATH").expect("fixture Git and ssh-keygen are on PATH"),
+        )]),
+        inputs: Vec::new(),
+        stdin: StdinBinding::Null,
+        outputs: Vec::new(),
+        output_trees: Vec::new(),
+        containment: ContainmentBinding::ProcessGroupV1 {
+            contract: contract("fixture.cooperative-confinement"),
+        },
+        cancellation: CancellationBinding::Disabled,
+        budget: ExecutionBudget {
+            timeout_millis: 10_000,
+            max_stdout_bytes: 64 * 1024,
+            max_stderr_bytes: 64 * 1024,
+            max_input_bytes: 0,
+            max_output_artifacts: 0,
+            max_output_bytes: 0,
+            max_descendants: 64,
+            max_concurrency: 1,
+        },
+        response: response.clone(),
+    };
+    let execution = ProducerExecutor::new(1)
+        .expect("one execution slot")
+        .execute(
+            &request,
+            &CancellationToken::new(request.cancellation.clone()),
+            &ApprovalResponse(response),
+        )
+        .expect("well-formed producer request");
+    let ProducerExecutionState::Completed { observation } = execution.state else {
+        panic!("approval verifier did not complete: {:?}", execution.state);
+    };
+    for field in [
+        "status",
+        "approver",
+        "record_id",
+        "record_digest",
+        "tag_object_id",
+    ] {
+        assert_eq!(observation[field], direct[field], "{field}");
+    }
+    assert_eq!(
+        observation["signature"]["status"],
+        direct["signature"]["status"]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[trace("FR-041-AC-38")]
+fn inherited_group_option_refuses_an_ineligible_process_and_an_unknown_value() {
+    let fixture = fixture();
+    let tag = "v-ineligible";
+    signed_tag(&fixture, "a", tag, &good_message());
+    let body = request(&fixture, tag).to_string();
+    let bin = fixture.root().join("guarded-tools");
+    fs::create_dir(&bin).expect("stand-in directory");
+    let mut markers = Vec::new();
+    for tool in ["git", "ssh-keygen", "gitsign"] {
+        let executable = bin.join(tool);
+        fs::copy(
+            env!("CARGO_BIN_EXE_producer-execution-fixture"),
+            &executable,
+        )
+        .expect("install recording verifier");
+        let marker = executable.with_extension("started");
+        assert!(
+            Command::new(&executable)
+                .status()
+                .expect("recording verifier starts")
+                .success()
+        );
+        fs::remove_file(&marker).expect("recording verifier created its startup marker");
+        markers.push(marker);
+    }
+    let run = |flag| {
+        Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["approval-verify", flag, "--request", &body])
+            .env("PATH", &bin)
+            .output()
+            .expect("approval verifier starts")
+    };
+    let ineligible = run("--inherit-process-group");
+    assert_eq!(ineligible.status.code(), Some(2));
+    let error: Value = serde_json::from_slice(&ineligible.stdout).expect("machine error");
+    assert_eq!(error["code"], "approval_verify_process_group_unavailable");
+
+    let unknown = run("--inherit-process-group=unknown");
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(unknown.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("--inherit-process-group"));
+    assert!(
+        markers.iter().all(|marker| !marker.exists()),
+        "refused requests must not start a verifier"
+    );
+}
+
 #[test]
 #[trace("FR-065-AC-8")]
 fn a_valid_person_signed_approval_tag_does_not_replace_platform_reviews() {
