@@ -286,6 +286,8 @@ same canonical bundle and do not redefine these responsibilities.
   step from a dispatch and propose its output as a draft pull request.
 - [FR-105](./functional/FR-105-deliver-record-events.md) — deliver record events
   to a workflow engine after a push.
+- [FR-108](./functional/FR-108-first-signed-release-guide.md) — guide an existing
+  repository through onboarding, traceable evidence, and its first signed release.
 
 ### Non-Functional Requirements
 
