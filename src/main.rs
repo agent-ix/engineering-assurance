@@ -663,6 +663,14 @@ fn release_verify_command() -> Command {
     Command::new(RELEASE_VERIFY_CAPABILITY)
         .about("Report whether a signed annotated tag is a named person's release of its parent commit")
         .args(request_schema_args("Release-verify request document"))
+        .arg(
+            Arg::new("report")
+                .long("report")
+                .value_name("PATH")
+                .value_parser(clap::value_parser!(PathBuf))
+                .conflicts_with("schema")
+                .help("Write a plain-text copy of the verdict to this file"),
+        )
 }
 
 fn release_roles_command() -> Command {
@@ -1843,13 +1851,99 @@ fn emit_line(
 }
 
 fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
-    run_request_schema_line(
-        arguments,
-        RELEASE_VERIFY_CAPABILITY,
-        RELEASE_VERIFY_CAPABILITY,
-        "release_verify_request_unreadable",
-        |bytes| release_host::execute(bytes).map_err(|error| (error.code(), error.to_string())),
-    )
+    let Some(request) = arguments.get_one::<String>("request") else {
+        return run_request_schema_line(
+            arguments,
+            RELEASE_VERIFY_CAPABILITY,
+            RELEASE_VERIFY_CAPABILITY,
+            "release_verify_request_unreadable",
+            |bytes| release_host::execute(bytes).map_err(|error| (error.code(), error.to_string())),
+        );
+    };
+    let bytes = if request == "-" {
+        match read_stdin(
+            RELEASE_VERIFY_CAPABILITY,
+            "release_verify_request_unreadable",
+        ) {
+            Ok(bytes) => bytes,
+            Err(exit_code) => return exit_code,
+        }
+    } else if request.len() > MAX_STDIN_BYTES {
+        return emit_error(
+            RELEASE_VERIFY_CAPABILITY,
+            "release_verify_request_unreadable",
+            "release-verify request exceeds the input limit",
+        );
+    } else {
+        request.as_bytes().to_vec()
+    };
+    let line = match release_host::execute(&bytes) {
+        Ok(line) => line,
+        Err(error) => {
+            return emit_error(RELEASE_VERIFY_CAPABILITY, error.code(), &error.to_string());
+        }
+    };
+    if let Err(error) = ix_cli_kit::streams::write_primary_stdout(&line) {
+        eprintln!("failed to write release-verify output: {error}");
+        return ExitCode::from(2);
+    }
+    let Some(path) = arguments.get_one::<PathBuf>("report") else {
+        return ExitCode::SUCCESS;
+    };
+    let result: serde_json::Value = match serde_json::from_slice(&line) {
+        Ok(result) => result,
+        Err(_) => {
+            eprintln!("release-verify result could not be rendered as a report");
+            return ExitCode::from(2);
+        }
+    };
+    let report = release_report_text(&result);
+    match fs::write(path, report) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("failed to write release-verify report: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn release_report_text(result: &serde_json::Value) -> String {
+    let mut report = String::new();
+    let _ = writeln!(report, "Engineering Assurance release verification");
+    let _ = writeln!(
+        report,
+        "Tag: {}",
+        result["tag"].as_str().unwrap_or("unknown")
+    );
+    let _ = writeln!(
+        report,
+        "Verdict: {}",
+        result["status"].as_str().unwrap_or("unknown")
+    );
+    let _ = writeln!(
+        report,
+        "Generated at: {}",
+        result["generated_at"].as_str().unwrap_or("unknown")
+    );
+    if let Some(reasons) = result["reasons"].as_array() {
+        if reasons.is_empty() {
+            let _ = writeln!(report, "Failure reasons: none");
+        } else {
+            let _ = writeln!(report, "Failure reasons:");
+            for reason in reasons {
+                let _ = writeln!(
+                    report,
+                    "- {}",
+                    serde_json::to_string(reason).unwrap_or_else(|_| "unknown".to_owned())
+                );
+            }
+        }
+    }
+    let _ = writeln!(
+        report,
+        "This report records the verifier result; it is not an additional decision."
+    );
+    report
 }
 
 fn run_release_roles(arguments: &ArgMatches) -> ExitCode {

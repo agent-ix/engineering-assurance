@@ -449,6 +449,24 @@ fn run_command(subcommand: &str, body: &[u8], path: Option<&Path>) -> Output {
     child.wait_with_output().expect("output")
 }
 
+fn run_release_command_with_report(request: &Value, report: &Path) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+    command
+        .args(["release-verify", "--request", "-", "--report"])
+        .arg(report)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("the Cargo-built CLI must start");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(request.to_string().as_bytes())
+        .expect("request");
+    child.wait_with_output().expect("output")
+}
+
 fn result_on(request: &Value, path: Option<&Path>) -> Value {
     let output = run_command("release-verify", request.to_string().as_bytes(), path);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -683,6 +701,24 @@ fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
     let mut paths: Vec<&str> = changed.lines().collect();
     paths.sort_unstable();
     assert_eq!(paths, [RECORD_PATH, SNAPSHOT_PATH]);
+}
+
+#[test]
+#[trace("FR-047-AC-20")]
+fn release_verify_writes_a_plain_report_of_the_machine_verdict() {
+    let fixture = fixture();
+    let _ = standard(&fixture);
+    let report = fixture.root().join("verification report.txt");
+    let output = run_release_command_with_report(&request(&fixture, "v1"), &report);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let verdict: Value = serde_json::from_slice(&output.stdout).expect("machine verdict");
+    let text = fs::read_to_string(report).expect("plain-text report");
+    assert!(text.contains("Tag: v1"), "{text}");
+    assert!(text.contains("Verdict: released"), "{text}");
+    assert!(text.contains("Generated at: "), "{text}");
+    assert!(text.contains("Failure reasons: none"), "{text}");
+    assert!(text.contains("not an additional decision"), "{text}");
+    assert_eq!(verdict["status"], "released");
 }
 
 #[test]
