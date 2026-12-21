@@ -67,8 +67,9 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
   change. Entries are regular Git blobs or explicit absences for the optional
   siblings.
 - When evaluating reviews in managed mode, the gate SHALL read the FR-061
-  role policy from the captured protected base. The signed tag is a separate
-  approval and fills no review role.
+  role policy from the captured protected base. Enabling managed signer changes
+  enables the gate even when the standalone review gate flag is unset. The signed
+  tag is a separate approval and fills no review role.
 - When the proposed policy differs from the protected policy, the gate SHALL
   validate the captured proposed files under
   [FR-037](./FR-037-signer-mapping-and-signed-off-meaning.md),
@@ -100,7 +101,9 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
 | FR-109-AC-4 | A stale merge preview, a candidate without the current protected policy base, or a merge preview whose policy entries differ from the signed head refuses the change. | Test |
 | FR-109-AC-5 | The gate rejects a proposed missing allowed-signers file, a symlink entry, or enrollment whose digest does not match the proposed allowed-signers bytes. An unchanged valid policy requires no tag. | Test |
 | FR-109-AC-6 | Against the protected revision after a signer is removed, a release by that signer is refused even when its tag claims an earlier date. Explicit verification of an earlier release against the earlier protected revision still yields its prior verdict and policy commit. | Test |
-| FR-109-AC-7 | The workflow uses immutable source inputs and requires both gate conditions. The adopter instructions specify the trusted workflow and strict squash-only protection without bypass. | Inspection |
+| FR-109-AC-7 | The workflow uses immutable source inputs. Enabling managed signer changes runs both gate conditions regardless of the standalone review flag. A second evaluation of the same head and preview reads newly available approvals and changes the result from refused to satisfied. | Test |
+| FR-109-AC-8 | On an adopting branch configured with the trusted required workflow and strict squash-only protection without bypass, a signer change fails and is blocked from merging before the signature and reviews are present. Rerunning the required pull request job after both approvals succeeds for the unchanged head and permits a squash merge whose tree contains the reviewed policy blobs. | Demonstration |
+| FR-109-AC-9 | The adopter instructions identify the required workflow and trigger, pin the workflow and tool source, specify strict squash-only protection without bypass, and identify which run to rerun after the signature and exact-head role reviews arrive. | Inspection |
 
 ## Dependencies
 
