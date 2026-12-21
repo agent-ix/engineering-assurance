@@ -54,7 +54,7 @@ Tracked by Linear EA-289. A customer can retain assurance records in an object s
 | FR-107-AC-4 | A correctly signed token from a configured OIDC provider or SAML-federating broker resolves to the configured principal and roles. Wrong signature, issuer, audience, validity interval, or subject yields refusal. Role and principal claims in the token cannot elevate that binding. | Test |
 | FR-107-AC-5 | An authenticated approver can retrieve retained evidence in the configured repository. Missing or invalid authentication, unmapped subjects, invalid record identifiers and incomplete retained records yield refusal and no private evidence. | Test |
 | FR-107-AC-6 | The client security overview explains data flow, readers, configuration of OIDC and SAML federation, credential boundaries, provider retention and access auditing, and the customer account acceptance exercise. | Inspection |
-| FR-107-AC-7 | In a separately administered cloud account, publish a fictional record, read and replay it without rewriting objects, observe its retained outcome and storage audit, and read the record as an approver signed in through the client identity provider. | Demonstration |
+| FR-107-AC-7 | In a separately administered cloud account, publish a fictional record, read and replay it without rewriting objects, observe its retained outcome and storage audit. As an approver, sign in through the direct OIDC provider and read the record. Repeat through the customer-configured SAML broker with a validated SAML assertion exchanged for an OIDC session and read the same record as the mapped approver. An unmapped identity cannot read that record through either sign-in route. | Demonstration |
 
 ## Constraints
 
