@@ -1888,10 +1888,13 @@ impl Git<'_> {
             });
         }
         let tagger_time = tagger_signed_at(split.payload);
-        let verify_accepted = self
-            .run_with_utc_timezone(&["verify-tag", id])?
-            .status
-            .success();
+        let verify_accepted = if tagger_time.is_some() {
+            self.run_with_utc_timezone(&["verify-tag", id])?
+        } else {
+            self.run(&["verify-tag", id])?
+        }
+        .status
+        .success();
         let (check, principal) = if verify_accepted {
             (
                 None,
