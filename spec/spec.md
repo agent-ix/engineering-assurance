@@ -290,6 +290,13 @@ same canonical bundle and do not redefine these responsibilities.
   repository through onboarding, traceable evidence, and its first signed release.
 - [FR-109](./functional/FR-109-manage-signer-policy-through-protected-review.md) —
   require a signed approval and protected review to change the signer policy.
+- [FR-102](./functional/FR-102-release-changes-since-the-previous-release.md) — list
+  the paths changed and the evidence runs added since the previous release, as data
+  for Quoin's carry-forward classification.
+- [FR-103](./functional/FR-103-signed-change-report-in-the-release-commit.md) —
+  optionally place the standalone change report in the release commit, bound by the
+  signed release tag, and check it in `release-verify`.
+
 
 ### Non-Functional Requirements
 
