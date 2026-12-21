@@ -26,6 +26,16 @@ README](../README.md#install). The native CLI installation needs the
 skeletons; install the `assurance-onboarding` skill for the agent you use as
 the README describes.
 
+Use Git and OpenSSH with SSH signature support on the release and independent
+verification hosts. Check `git --version` and `ssh -V`. Engineering Assurance
+passes the signed tag's UTC timestamp to `ssh-keygen` as `verify-time` with a
+trailing `Z`. An older OpenSSH may reject that form. OpenSSH 8.9p1 rejected it
+in the software-key rehearsal, whereas OpenSSH 10.6p2 verified the same tag.
+If the release command refuses with `release_not_verified` and an
+`unverifiable` signature, check for this tool incompatibility and put a
+compatible OpenSSH executable on `PATH` before retrying. A successful direct
+Git signature check alone does not satisfy `release-verify`.
+
 ## 1. Inventory before writing
 
 From the repository root, run the onboarding report once. Use the installed

@@ -910,17 +910,18 @@ fn first_signed_release_and_three_recoveries() {
             "allowed_signers":verifier.join(".engineering-assurance/allowed_signers")
         }),
     )));
+    tools.retain("independent-verification.json", &result);
     assert_eq!(result["status"], "released", "{result}");
     assert_eq!(result["reasons"], json!([]));
     assert_eq!(result["approver"], OWNER);
     assert_eq!(result["baseline_commit"], baseline);
-    assert_eq!(result["meaning"], "approved for release");
+    assert_eq!(result["meaning"], json!(["approved for release"]));
+    assert_eq!(result["signed_at_source"], "tagger_date");
     assert!(
         result["signed_at"]
             .as_str()
-            .is_some_and(|value| !value.is_empty())
+            .is_some_and(|value| value.ends_with('Z'))
     );
-    tools.retain("independent-verification.json", &result);
     tools.git(
         &repo,
         &[
