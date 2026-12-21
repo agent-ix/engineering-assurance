@@ -195,7 +195,8 @@ remain `unverifiable`, FR-036).
   `config.worktree` are read as gitsign reads them. The check SHALL run in
   exactly the environment gitsign gets (`PATH`, `HOME`,
   `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the native null device, and no
-  `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS`). gitsign splits that output
+  `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS`). On Windows both retain
+  `SystemRoot` for the OS loader. gitsign splits that output
   into lines and reads the first space-separated token of each line as a key,
   so a value holding a newline can inject a key. The command SHALL therefore
   read the output the same way and, when any line's first token begins with
@@ -282,7 +283,8 @@ remain `unverifiable`, FR-036).
 - The command SHALL pass `gitsign` exactly this environment and nothing else:
   `PATH`, `HOME` (gitsign's TUF cache location), `GIT_CONFIG_NOSYSTEM=1` and
   `GIT_CONFIG_GLOBAL` set to the native null device (`/dev/null` on Unix,
-  `NUL` on Windows). In particular no `SIGSTORE_*` or `GITSIGN_*`
+  `NUL` on Windows), and on Windows `SystemRoot` for the OS loader.
+  In particular no `SIGSTORE_*` or `GITSIGN_*`
   variable, no `TUF_ROOT`, and no repository-selecting variable of FR-036 is
   passed. Proxy variables are not passed, so a network that needs a proxy yields
   `gitsign_verification_failed`.

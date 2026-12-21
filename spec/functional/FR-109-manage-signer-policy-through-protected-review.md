@@ -40,6 +40,10 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
   existing [FR-061](./FR-061-role-policy-and-distinct-individuals.md) gate.
 - The full Git merge-preview commit id and the protected remote-tracking ref
   from the trusted workflow. That ref belongs to the source repository.
+  The trusted workflow invokes `review-gate` with all three managed-mode
+  arguments: `--managed-signers-repository` names the absolute checkout,
+  `--protected-ref` names the remote-tracking ref under
+  `refs/remotes/origin/`, and `--merge-preview` names the full commit id.
 - A signed annotated approval tag at
   `refs/tags/ea-signer-policy/<base>/<head>` for each change. Here `base` and
   `head` are the full object ids of the protected base and the reviewed head.
