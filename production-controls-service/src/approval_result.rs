@@ -8,8 +8,9 @@
 //! approved status and trust binding before using that decision.
 
 use engineering_assurance::{
-    release_history::is_commit_hash, signature_grade::SignatureGrade,
-    signature_verify::is_ssh_sha256_fingerprint,
+    release_history::is_commit_hash,
+    signature_grade::SignatureGrade,
+    signature_verify::{TrustSourceAddress, is_ssh_sha256_fingerprint},
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer};
@@ -50,6 +51,13 @@ where
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(deserializer)
+}
+
+fn present_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -140,6 +148,7 @@ struct TrustWire {
     allowed_signers: String,
     allowed_signers_sha256: String,
     enrollment_sha256: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
     allowed_signers_commit: Option<String>,
     ea_version: String,
     git_version: Option<String>,
@@ -201,14 +210,45 @@ fn binding_name(value: &str) -> bool {
     matches!(value, "match" | "mismatch" | "missing" | "repeated")
 }
 
-fn accepted_grading(grading: &Value, kind: &str) -> bool {
-    let Some(primary) = grading
-        .get("signatures")
-        .and_then(Value::as_array)
-        .and_then(|items| items.first())
-    else {
+fn accepted_signature(signature: &Value, role: &str, kind: &str) -> bool {
+    signature.get("role").and_then(Value::as_str) == Some(role)
+        && signature.get("signature_kind").and_then(Value::as_str) == Some(kind)
+        && signature.get("valid").and_then(Value::as_bool) == Some(true)
+        && signature
+            .get("tier")
+            .and_then(Value::as_str)
+            .is_some_and(text)
+        && (kind != "ssh"
+            || (signature
+                .get("key_type")
+                .and_then(Value::as_str)
+                .is_some_and(text)
+                && signature
+                    .get("key_fingerprint")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_ssh_sha256_fingerprint)
+                && signature.get("type_accepted").and_then(Value::as_bool) == Some(true)))
+}
+
+fn accepted_signature_set(grading: &Value, kind: &str) -> bool {
+    let Some(signatures) = grading.get("signatures").and_then(Value::as_array) else {
         return false;
     };
+    match (
+        grading.get("second_signature").and_then(Value::as_str),
+        signatures.as_slice(),
+    ) {
+        (Some("absent"), [primary]) => accepted_signature(primary, "primary", kind),
+        (Some("verified"), [primary, second]) => {
+            accepted_signature(primary, "primary", kind)
+                && accepted_signature(second, "second", "ssh")
+                && primary.get("key_fingerprint") != second.get("key_fingerprint")
+        }
+        _ => false,
+    }
+}
+
+fn accepted_grading(grading: &Value, kind: &str) -> bool {
     grading.get("kind").and_then(Value::as_str) == Some("change_approval")
         && grading
             .get("rule")
@@ -235,27 +275,7 @@ fn accepted_grading(grading: &Value, kind: &str) -> bool {
             .get("tier")
             .and_then(Value::as_str)
             .is_some_and(text)
-        && matches!(
-            grading.get("second_signature").and_then(Value::as_str),
-            Some("absent" | "verified")
-        )
-        && primary.get("role").and_then(Value::as_str) == Some("primary")
-        && primary.get("signature_kind").and_then(Value::as_str) == Some(kind)
-        && primary.get("valid").and_then(Value::as_bool) == Some(true)
-        && primary
-            .get("tier")
-            .and_then(Value::as_str)
-            .is_some_and(text)
-        && (kind != "ssh"
-            || (primary
-                .get("key_type")
-                .and_then(Value::as_str)
-                .is_some_and(text)
-                && primary
-                    .get("key_fingerprint")
-                    .and_then(Value::as_str)
-                    .is_some_and(is_ssh_sha256_fingerprint)
-                && primary.get("type_accepted").and_then(Value::as_bool) == Some(true)))
+        && accepted_signature_set(grading, kind)
 }
 
 impl BindingWire {
@@ -367,15 +387,24 @@ impl SignatureWire {
 }
 
 impl TrustWire {
+    fn allowed_signers_source_matches(&self) -> bool {
+        if self.allowed_signers.starts_with('/') {
+            self.allowed_signers_commit.is_none()
+        } else {
+            TrustSourceAddress::parse(&self.allowed_signers).is_some()
+                && self
+                    .allowed_signers_commit
+                    .as_deref()
+                    .is_some_and(is_commit_hash)
+        }
+    }
+
     fn matches(&self, expected: &ApprovalExpectation<'_>) -> bool {
         self.allowed_signers == expected.allowed_signers
             && digest(&self.allowed_signers_sha256)
             && self.ea_version == engineering_assurance::PACKAGE_VERSION
             && self.enrollment_sha256.as_deref().is_none_or(digest)
-            && self
-                .allowed_signers_commit
-                .as_deref()
-                .is_none_or(is_commit_hash)
+            && self.allowed_signers_source_matches()
             && self
                 .identity_registry_commit
                 .as_deref()
@@ -463,7 +492,14 @@ impl ApprovalWire {
                     self.signature.status.as_str(),
                     "unverifiable" | "signed_valid"
                 ),
-                "wrong_record" | "meaning_missing" => self.signature.status == "signed_valid",
+                "wrong_record" => {
+                    self.signature.status == "signed_valid"
+                        && self
+                            .binding
+                            .as_ref()
+                            .is_some_and(|binding| !binding.both_match())
+                }
+                "meaning_missing" => self.signature.status == "signed_valid",
                 "untrusted_signer" => matches!(
                     self.signature.status.as_str(),
                     "signed_untrusted" | "signed_valid"
@@ -651,5 +687,91 @@ mod tests {
         assert!(accepts(&unsigned));
         unsigned["status"] = json!("unknown");
         assert!(!accepts(&unsigned));
+    }
+
+    #[test]
+    #[trace("FR-106-AC-8")]
+    fn committed_allowed_signers_requires_its_resolved_commit_and_file_forbids_one() {
+        let mut committed = approved();
+        let commit = "c".repeat(40);
+        let mut expected = expectation("valid");
+        expected.allowed_signers = "HEAD:trust/allowed-signers";
+        committed["trust"]["allowed_signers"] = json!(expected.allowed_signers);
+        committed["trust"]["allowed_signers_commit"] = json!(commit);
+        assert!(
+            validate_approval_result(&serde_json::to_vec(&committed).unwrap(), &expected).is_some()
+        );
+
+        committed["trust"]
+            .as_object_mut()
+            .unwrap()
+            .remove("allowed_signers_commit");
+        assert!(
+            validate_approval_result(&serde_json::to_vec(&committed).unwrap(), &expected).is_none()
+        );
+        committed["trust"]["allowed_signers_commit"] = Value::Null;
+        assert!(
+            validate_approval_result(&serde_json::to_vec(&committed).unwrap(), &expected).is_none()
+        );
+
+        let mut file = approved();
+        assert!(accepts(&file));
+        file["trust"]["allowed_signers_commit"] = json!(commit);
+        assert!(!accepts(&file));
+        file["trust"]["allowed_signers_commit"] = Value::Null;
+        assert!(!accepts(&file));
+    }
+
+    #[test]
+    #[trace("FR-106-AC-8")]
+    fn verified_second_signature_requires_distinct_valid_second_entry() {
+        let mut result = approved();
+        assert!(accepts(&result));
+        let grading = &mut result["signature"]["grading"];
+        grading["second_signature"] = json!("verified");
+        assert!(!accepts(&result)); // FR-097 requires the second entry.
+
+        result["signature"]["grading"]["signatures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "role": "second", "signature_kind": "ssh", "valid": true,
+                "key_type": "ed25519", "key_fingerprint": format!("SHA256:{}A", "B".repeat(42)),
+                "tier": "classical_256", "type_accepted": true,
+            }));
+        assert!(accepts(&result));
+        let mut invalid = result.clone();
+        invalid["signature"]["grading"]["signatures"][1]["valid"] = json!(false);
+        assert!(!accepts(&invalid));
+        let mut same_key = result.clone();
+        same_key["signature"]["grading"]["signatures"][1]["key_fingerprint"] =
+            result["signature"]["grading"]["signatures"][0]["key_fingerprint"].clone();
+        assert!(!accepts(&same_key));
+        result["signature"]["grading"]["second_signature"] = json!("absent");
+        assert!(!accepts(&result));
+    }
+
+    #[test]
+    #[trace("FR-106-AC-8")]
+    fn wrong_record_requires_a_present_nonmatching_binding() {
+        let mut wrong = approved();
+        for field in [
+            "approver",
+            "meaning",
+            "signature_kind",
+            "signed_at",
+            "signed_at_source",
+            "trusted_at_missing",
+            "gesture",
+        ] {
+            wrong.as_object_mut().unwrap().remove(field);
+        }
+        wrong["status"] = json!("wrong_record");
+        wrong["binding"]["record_digest"] = json!("mismatch");
+        assert!(accepts(&wrong));
+        wrong["binding"]["record_digest"] = json!("match");
+        assert!(!accepts(&wrong));
+        wrong.as_object_mut().unwrap().remove("binding");
+        assert!(!accepts(&wrong));
     }
 }
