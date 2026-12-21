@@ -4,17 +4,37 @@ The evidence store is owned and operated by the customer. An Engineering Assuran
 
 ## Storage and audit
 
-Select a destination in the protected `.engineering-assurance/sinks.json` policy. For a private source repository, an example is:
+The independently deployable Rust package lives in `client-evidence-service/`. Build or install the binary using its committed Cargo lockfile:
+
+```sh
+cargo install --locked --path client-evidence-service
+```
+
+Select a destination in the customer deployment's protected store configuration, `client-store.json`. For example:
 
 ```json
 {
-  "protocol": "engineering-assurance.sink-config/v1",
-  "sink": "private_store",
-  "private_store": {"destination": "s3://fictional-client-evidence"}
+  "protocol": "engineering-assurance.client-store/v1",
+  "repository": "fictional/ledger",
+  "destination": "fictional/evidence",
+  "cloud_destination": "s3://fictional-client-evidence",
+  "workflow_identities": {
+    "protocol": "engineering-assurance.workflow-identities/v1",
+    "identities": [{
+      "role": "record_publisher",
+      "issuer": "<exact publisher issuer from protected workflow policy>",
+      "repository": "fictional/ledger",
+      "workflow_path": ".github/workflows/publish.yml",
+      "ref": "refs/heads/main"
+    }]
+  },
+  "publisher_repository": "fictional/ledger",
+  "publisher_workflow_path": ".github/workflows/publish.yml",
+  "publisher_ref": "refs/heads/main"
 }
 ```
 
-Supported forms are `s3://bucket`, `az://storageaccount/container` (the account name has no hyphen), and `gs://bucket`. The existing Git-repository destination remains supported. Use a separate bucket or container per customer trust boundary. The service process obtains cloud credentials and region settings from the provider's workload identity or its administrator-managed environment. Do not place secrets, session tokens, custom endpoints, or access keys in the protected sink document. The administrator controls any provider endpoint overrides in the service environment.
+The logical `destination` is a distinct `owner/name` namespace for the existing record sink; the cloud adapter maps that exact namespace to the separate `cloud_destination`. Supported cloud forms are `s3://bucket`, `az://storageaccount/container` (the account name has no hyphen), and `gs://bucket`. The adapter partitions objects by the logical namespace under `stores/<owner-hex>/<name-hex>/`. Existing Git-repository users continue to select their Git destination through the main Engineering Assurance CLI. Use a separate bucket or container per customer trust boundary. The service process obtains cloud credentials and region settings from the provider's workload identity or its administrator-managed environment. Do not place secrets, session tokens, custom endpoints, or access keys in the protected deployment document. The administrator controls any provider endpoint overrides in the service environment. Replace the example workflow identities object with the actual protected policy for the publisher and select its exact record-publisher entry.
 
 Provision the bucket, container, encryption keys and audit-log destination in the customer's account. Prevent public access, and grant the publisher only object create, get, and list permissions. Give the hosted view only get and list permissions. The provider controls the storage audit and retention independently of the application's workload credential.
 
@@ -27,6 +47,34 @@ Provision the bucket, container, encryption keys and audit-log destination in th
 Choose the retention interval and audit retention with the customer's records owner. Keep retention administration and audit administration separate from both application roles. Use the provider's current conditional-write, retention and data-event configuration guidance.
 
 Engineering Assurance creates each object using the provider's atomic conditional write. It never requests overwrite or delete. It checks an existing record's bytes and its signed final outcome before accepting an identical replay. An incomplete record or an untrusted outcome stops publication and prevents an authenticated read. The customer operations team may investigate the retained partial evidence using its own audit access. Use a new record identifier for a new publish attempt. Audit events in the storage service identify the workload credential. To audit the person who viewed an object, retain identity-provider sign-in events and reverse-proxy access logs in the customer's log store. Correlate the authenticated subject, request path and time with the provider event. Keep bearer tokens, credentials and response bodies out of HTTP logs.
+
+Publish through the existing private sink interface from the customer's authorized record-publisher CI workload. The service consumes an `engineering-assurance.client-evidence-publish/v1` request with the `public` and `private` record forms and returns the existing typed sink result. Use an unsigned public form paired with its exact private record identifier. For instance, a fictional receipt request can contain:
+
+```json
+{
+  "protocol": "engineering-assurance.client-evidence-publish/v1",
+  "public": {
+    "protocol": "engineering-assurance.record-public/v1",
+    "record_id": "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34",
+    "kind": "change_record",
+    "subject": {"kind": "repo", "id": "fictional/ledger"},
+    "references": []
+  },
+  "private": {
+    "protocol": "engineering-assurance.record-private/v1",
+    "record_id": "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34",
+    "ticket_text": "Fictional change evidence"
+  }
+}
+```
+
+The publisher uses the existing Sigstore signer and the customer-managed trust root. In CI, grant the authorized publisher workload its ambient signing identity and the restricted object-store credential. Provision a trusted Sigstore root document from the organization's established trusted-root distribution process, independent of the record request. Run:
+
+```sh
+engineering-assurance-client-evidence publish --config ./client-store.json --trusted-root ./trusted-root.json --request ./record.json
+```
+
+The cloud terminal proof records the repository, logical destination, exact cloud destination, record identifier, sink and final status in the signed evidence object. This location binding prevents a copied outcome from establishing authority in another logical namespace or cloud destination. The record and receipt-input forms remain those of Engineering Assurance. The package also implements its public `PrivateStore`, `ReceiptInputReader`, `ReceiptInputWriter` and `ApprovalStatementReader` traits for native callers.
 
 ## Organizational sign-in
 
@@ -66,17 +114,17 @@ The view returns the verified `issuer`, `subject`, configured federation route, 
 
 Run the view within the customer trust boundary alongside its TLS and sign-in proxy. The view binds to `127.0.0.1` on the configured port and supports `GET /identity` and `GET /evidence/{record-id}`. The latter returns the retained record from the one repository in the deployment file. There are no write routes. Responses containing identities or evidence have `Cache-Control: no-store`.
 
-The view configuration has protocol `engineering-assurance.client-evidence-view/v1`, numeric `port`, exact `repository` (`owner/repository`), `destination` (the same cloud bucket/container as the publisher), `identity_policy` (the document above), `workflow_identities` (the publisher's trusted protected workflow identities document), and `publisher_repository`, `publisher_workflow_path` and `publisher_ref` selecting the existing record publisher entry. The client operator obtains the workflow identities document from the protected publishing repository and deploys it through an administrator-controlled configuration channel. The view verifies retained outcomes against that role before rendering private evidence. Launch with:
+The view configuration has protocol `engineering-assurance.client-evidence-view/v1`, numeric `port`, `store` (the complete `client-store.json` document above), and `identity_policy` (the complete identity document above). The client operator obtains the workflow identities document from the protected publishing repository and deploys it through an administrator-controlled configuration channel. The view verifies retained outcomes against that role and location before rendering private evidence. Run the service with its read-only cloud credential and the same trusted Sigstore root:
 
 ```sh
-engineering-assurance client-evidence-serve --config ./client-view.json
+engineering-assurance-client-evidence serve --config ./client-view.json --trusted-root ./trusted-root.json
 ```
 
 Do not expose the loopback port through another proxy that bypasses TLS, redirects or identity-provider authentication. The application rejects malformed or unrecognized tokens, unmapped users, invalid record IDs, incomplete records, and untrusted terminal outcomes without returning private content. The UI role mapping does not change the protected workflow identity used to verify evidence.
 
 ## Customer acceptance exercise
 
-Use a fictional repository and a separate cloud account administered by the customer's cloud team. Use its protected policy to select the cloud destination and publish an approval or a receipt through the existing Engineering Assurance flow. Confirm the record forms and the signed terminal outcome in the customer's bucket and record the provider's audit event. Replay the exact record identifier and compare bytes and object versions. Attempt a conflicting write using the application credential. Confirm refusal and the original objects. Confirm only the intended destination received private data and the public log was untouched. Check that provider-managed retention and restricted credentials remain in force.
+Use a fictional repository and a separate cloud account administered by the customer's cloud team. Use its protected deployment configuration to select the cloud destination and publish a record via the `publish` command in the authorized signing workload. Confirm the record forms and the signed terminal outcome in the customer's bucket and record the provider's audit event. Replay the exact record request and compare bytes and object versions. Attempt a conflicting write using the application credential. Confirm refusal and the original objects. Confirm only the intended destination received private data and the public log was untouched. Check that provider-managed retention and restricted credentials remain in force.
 
 Open the hosted `/identity` and `/evidence/{record-id}` via the HTTPS authentication proxy. First authenticate as the configured approver through the direct OIDC provider and confirm the exact principal and role; repeat through the SAML broker, observing the IdP's signed SAML response validated at the broker, the successful OIDC session issued by the broker, and the expected identity binding in the returned view. Repeat with an unmapped identity and without a session; neither request may expose private evidence. Retain the cloud account identifier (redacted where needed), audit events, provider configuration evidence, record ID and the results of both sign-in routes in the customer's review record. Do not retain the session token or the raw SAML assertion in that review record.
 

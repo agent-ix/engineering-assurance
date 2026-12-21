@@ -33,9 +33,9 @@ pub enum ClientRole {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Federation {
-    /// A direct OpenID Connect identity provider.
+    /// A direct `OpenID Connect` identity provider.
     Oidc,
-    /// An OpenID Connect broker that authenticates against a SAML provider.
+    /// An `OpenID Connect` broker that authenticates against a SAML provider.
     SamlBroker,
 }
 
@@ -348,14 +348,21 @@ pub(crate) mod tests {
         public: &str,
         federation: Federation,
     ) -> ClientIdentityPolicy {
-        ClientIdentityPolicy::parse(&serde_json::to_vec(&json!({
+        ClientIdentityPolicy::parse(
+            &serde_json::to_vec(&policy_document(issuer, public, federation)).unwrap(),
+        )
+        .unwrap()
+    }
+
+    pub(crate) fn policy_document(issuer: &str, public: &str, federation: Federation) -> Value {
+        json!({
             "protocol": "engineering-assurance.client-identity/v1",
             "providers": [{
                 "issuer": issuer, "audience": "evidence-view", "federation": federation,
                 "keys": [{"key_id":"fixture", "rsa_public_pem":public}],
                 "people": [{"subject":"person-001", "principal":"jane-reviewer", "roles":["approver"]}]
             }]
-        })).unwrap()).unwrap()
+        })
     }
 
     pub(crate) fn claims(issuer: &str) -> Value {

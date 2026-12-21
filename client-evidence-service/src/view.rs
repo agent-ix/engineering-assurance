@@ -17,19 +17,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    attestation_signing::{
-        BundleVerifier, TransparencyRequirement, WorkflowIdentityDocument, WorkflowIdentityPolicy,
-        WorkflowRole,
-    },
-    producer_execution::{
-        client_cloud_objects::CloudObjects,
-        client_identity::{AuthenticatedPerson, ClientIdentityPolicy, ClientRole, IdentityError},
-        client_private_store::CloudPrivateStore,
-    },
-    record_sink::{
-        cloud_destination::ClientCloudDestination, config::valid_repository, form::RecordId,
-    },
+    cloud_objects::CloudObjects,
+    destination::ClientCloudDestination,
+    identity::{AuthenticatedPerson, ClientIdentityPolicy, ClientRole, IdentityError},
+    private_store::CloudPrivateStore,
+    publisher::{RawStoreConfig, StoreConfig},
 };
+use engineering_assurance::{attestation_signing::BundleVerifier, record_sink::form::RecordId};
 
 const MAX_CONFIG_BYTES: usize = 2 * 1024 * 1024;
 
@@ -49,13 +43,8 @@ pub enum EvidenceViewError {
 struct RawConfig {
     protocol: String,
     port: u16,
-    repository: String,
-    destination: String,
+    store: RawStoreConfig,
     identity_policy: Value,
-    workflow_identities: Value,
-    publisher_repository: String,
-    publisher_workflow_path: String,
-    publisher_ref: String,
 }
 
 /// The local deployment configuration. The client operator supplies this file
@@ -64,10 +53,8 @@ struct RawConfig {
 /// signs the retained FR-054 outcomes.
 pub struct EvidenceViewConfig {
     port: u16,
-    repository: String,
-    destination: String,
+    store: StoreConfig,
     identity_policy: ClientIdentityPolicy,
-    publisher_policy: WorkflowIdentityPolicy,
 }
 
 impl EvidenceViewConfig {
@@ -82,38 +69,20 @@ impl EvidenceViewConfig {
         }
         let raw: RawConfig =
             serde_json::from_slice(bytes).map_err(|_| EvidenceViewError::InvalidConfig)?;
-        if raw.protocol != "engineering-assurance.client-evidence-view/v1"
-            || raw.port == 0
-            || !valid_repository(&raw.repository)
-        {
+        if raw.protocol != "engineering-assurance.client-evidence-view/v1" || raw.port == 0 {
             return Err(EvidenceViewError::InvalidConfig);
         }
-        ClientCloudDestination::parse(&raw.destination)
-            .map_err(|_| EvidenceViewError::InvalidConfig)?;
         let identity_policy = ClientIdentityPolicy::parse(
             &serde_json::to_vec(&raw.identity_policy)
                 .map_err(|_| EvidenceViewError::InvalidConfig)?,
         )
         .map_err(|_| EvidenceViewError::InvalidConfig)?;
-        let publisher_policy = WorkflowIdentityDocument::parse(
-            &serde_json::to_vec(&raw.workflow_identities)
-                .map_err(|_| EvidenceViewError::InvalidConfig)?,
-        )
-        .map_err(|_| EvidenceViewError::InvalidConfig)?
-        .signer_policy(
-            WorkflowRole::RecordPublisher,
-            &raw.publisher_repository,
-            &raw.publisher_workflow_path,
-            &raw.publisher_ref,
-            TransparencyRequirement::TimestampOnly,
-        )
-        .ok_or(EvidenceViewError::InvalidConfig)?;
+        let store =
+            StoreConfig::from_raw(raw.store).map_err(|_| EvidenceViewError::InvalidConfig)?;
         Ok(Self {
             port: raw.port,
-            destination: raw.destination,
-            repository: raw.repository,
+            store,
             identity_policy,
-            publisher_policy,
         })
     }
 }
@@ -144,7 +113,7 @@ pub fn serve(
         .map_err(|_| EvidenceViewError::Unavailable)?;
     runtime.block_on(async move {
         let address = SocketAddr::from(([127, 0, 0, 1], config.port));
-        let destination = ClientCloudDestination::parse(&config.destination)
+        let destination = ClientCloudDestination::parse(config.store.cloud_destination())
             .map_err(|_| EvidenceViewError::InvalidConfig)?;
         let objects =
             CloudObjects::connect(&destination).map_err(|_| EvidenceViewError::Unavailable)?;
@@ -245,11 +214,12 @@ async fn evidence(
         let _slot = slot;
         let store = CloudPrivateStore::new(
             state.objects.clone(),
-            &state.config.destination,
-            &state.config.repository,
+            state.config.store.destination(),
+            state.config.store.cloud_destination(),
+            state.config.store.repository(),
             None,
             state.verifier.as_ref(),
-            &state.config.publisher_policy,
+            state.config.store.publisher_policy(),
         )
         .map_err(|_| EvidenceViewError::Unavailable)?;
         let record = store
@@ -268,24 +238,23 @@ async fn evidence(
 mod tests {
     use super::*;
     use crate::{
-        producer_execution::{
-            client_identity::{
-                Federation,
-                tests::{claims, policy, signing_keys, token},
-            },
-            client_private_store::tests::{
-                DESTINATION, FixtureSignatures, RECORD_ID, REPOSITORY, approval_record, finish,
-                memory_store, publisher_policy,
-            },
+        identity::{
+            Federation,
+            tests::{claims, policy_document, signing_keys, token},
         },
-        record_sink::{
-            config::SinkKind,
-            sink::{PrivateStore, StorePreparation},
+        private_store::tests::{
+            DESTINATION, FixtureSignatures, RECORD_ID, approval_record, finish, memory_store,
+            publisher_policy,
         },
+        publisher::tests::store_config_document,
     };
     use axum::{
         body::{Body, to_bytes},
         http::Request,
+    };
+    use engineering_assurance::record_sink::{
+        config::SinkKind,
+        sink::{PrivateStore, StorePreparation},
     };
     use ix_trace_rs::trace;
     use object_store::memory::InMemory;
@@ -333,13 +302,10 @@ mod tests {
             ("https://broker.example.test", Federation::SamlBroker),
         ] {
             let app = router(Arc::new(ViewState {
-                config: EvidenceViewConfig {
-                    port: 8080,
-                    repository: REPOSITORY.into(),
-                    destination: DESTINATION.into(),
-                    identity_policy: policy(issuer, &public_key, federation),
-                    publisher_policy: publisher_policy(),
-                },
+                config: EvidenceViewConfig::parse(&serde_json::to_vec(&json!({
+                    "protocol":"engineering-assurance.client-evidence-view/v1", "port":8080,
+                    "store":store_config_document(), "identity_policy":policy_document(issuer, &public_key, federation)
+                })).unwrap()).unwrap(),
                 verifier: Arc::new(FixtureSignatures),
                 objects: objects.clone(),
                 slots: Arc::new(tokio::sync::Semaphore::new(8)),

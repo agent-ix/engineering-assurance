@@ -5,7 +5,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use crate::record_sink::cloud_destination::ClientCloudDestination;
+use crate::destination::ClientCloudDestination;
 use futures_util::TryStreamExt;
 use ix_trace_rs::implements;
 use object_store::{

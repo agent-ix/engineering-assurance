@@ -4,49 +4,70 @@
 //! FR-054 retained record semantics over the FR-107 object transport.
 
 use ix_trace_rs::implements;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    attestation_signing::{BundleVerifier, WorkflowIdentityPolicy},
-    producer_execution::{
-        client_cloud_objects::{CloudObjects, Creation},
-        private_git_store::{
-            ApprovalEnvelope, ENVELOPE_PROTOCOL, GitPrivateStore, OutcomeStatement, PROTOCOL,
-            PublishOutcome, SignedOutcome, statement_matches,
-        },
-    },
+    cloud_objects::{CloudObjects, Creation},
+    destination::ClientCloudDestination,
+};
+use engineering_assurance::{
+    attestation_signing::{BundleVerifier, StatementV1, WorkflowIdentityPolicy},
+    identifiers::STATEMENT_V1_TYPE,
+    receipt_record::{ReceiptInput, ReceiptInputReadError, ReceiptInputReader, ReceiptInputWriter},
     record_sink::{
-        cloud_destination::ClientCloudDestination,
-        config::{SinkKind, valid_repository},
-        form::{PrivateRecord, PublicRecord, RecordId},
+        config::SinkKind,
+        form::{PrivateRecord, PublicRecord, RecordId, Reference},
         sink::{
             ApprovalStatementLookup, ApprovalStatementPublishOutcome, ApprovalStatementReadError,
-            ApprovalStatementReader, PrivateStore, RetainedApprovalStatement, Signer, StoreError,
-            StorePreparation,
+            ApprovalStatementReader, PrivateStore, RetainedApprovalStatement, Signer, Status,
+            StoreError, StorePreparation,
         },
     },
 };
 
-#[cfg(feature = "receipt-record")]
-use crate::{
-    producer_execution::private_git_store::receipt_input_path,
-    receipt_record::{ReceiptInput, ReceiptInputReadError, ReceiptInputReader, ReceiptInputWriter},
-};
+const PROTOCOL: &str = "engineering-assurance.cloud-terminal-outcome/v1";
+const ENVELOPE_PROTOCOL: &str = "engineering-assurance.cloud-signed-outcome/v1";
+const APPROVAL_PREDICATE_TYPE: &str = "https://schemas.agent-ix.ai/attestation/approval/v1";
+
+/// The cloud service binds an outcome to its exact location as well as the
+/// record. The inner evidence object's canonical bytes are the signed payload.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OutcomeStatement {
+    protocol: String,
+    repository: String,
+    destination: String,
+    cloud_destination: String,
+    record_id: RecordId,
+    sink: SinkKind,
+    status: Status,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SignedCloudOutcome {
+    protocol: String,
+    evidence: OutcomeStatement,
+    signature_bundle: String,
+}
 
 /// The retained forms of an authenticated, complete private record.
 #[derive(Serialize)]
-pub(crate) struct RetainedRecord {
-    pub(crate) private: PrivateRecord,
-    pub(crate) public: Option<PublicRecord>,
-    pub(crate) signed_outcome: SignedOutcome,
+pub struct RetainedRecord {
+    /// Full retained private form.
+    pub private: PrivateRecord,
+    /// Linked public-form evidence, if present for the terminal outcome.
+    pub public: Option<PublicRecord>,
+    signed_outcome: SignedCloudOutcome,
 }
 
 /// Cloud-backed private-store adapter. It is scoped to one repository and
 /// one explicit destination, with the same publisher policy as the Git store.
-pub(crate) struct CloudPrivateStore<'a> {
+pub struct CloudPrivateStore<'a> {
     objects: CloudObjects,
     runtime: tokio::runtime::Runtime,
     destination: String,
+    cloud_destination: String,
     repository: &'a str,
     signer: Option<&'a dyn Signer>,
     verifier: &'a dyn BundleVerifier,
@@ -54,18 +75,25 @@ pub(crate) struct CloudPrivateStore<'a> {
 }
 
 impl<'a> CloudPrivateStore<'a> {
+    /// Connect to the configured customer destination. A read-only caller
+    /// passes no signer. The caller supplies trusted record-publisher policy.
+    ///
+    /// # Errors
+    /// Returns a store error for invalid destinations or unavailable providers.
     #[implements("FR-107-AC-1")]
-    pub(crate) fn connect(
+    pub fn connect(
         destination: &str,
+        cloud_destination: &str,
         repository: &'a str,
         signer: Option<&'a dyn Signer>,
         verifier: &'a dyn BundleVerifier,
         publisher_policy: &'a WorkflowIdentityPolicy,
     ) -> Result<Self, StoreError> {
-        let target = ClientCloudDestination::parse(destination).map_err(|_| StoreError)?;
+        let target = ClientCloudDestination::parse(cloud_destination).map_err(|_| StoreError)?;
         Self::new(
             CloudObjects::connect(&target).map_err(|_| StoreError)?,
             destination,
+            cloud_destination,
             repository,
             signer,
             verifier,
@@ -76,14 +104,18 @@ impl<'a> CloudPrivateStore<'a> {
     pub(crate) fn new(
         objects: CloudObjects,
         destination: &str,
+        cloud_destination: &str,
         repository: &'a str,
         signer: Option<&'a dyn Signer>,
         verifier: &'a dyn BundleVerifier,
         publisher_policy: &'a WorkflowIdentityPolicy,
     ) -> Result<Self, StoreError> {
-        if !valid_repository(repository) {
+        Reference::repo(repository).map_err(|_| StoreError)?;
+        Reference::repo(destination).map_err(|_| StoreError)?;
+        if destination.eq_ignore_ascii_case(repository) {
             return Err(StoreError);
         }
+        ClientCloudDestination::parse(cloud_destination).map_err(|_| StoreError)?;
         Ok(Self {
             objects,
             runtime: tokio::runtime::Builder::new_current_thread()
@@ -91,6 +123,7 @@ impl<'a> CloudPrivateStore<'a> {
                 .build()
                 .map_err(|_| StoreError)?,
             destination: destination.to_owned(),
+            cloud_destination: cloud_destination.to_owned(),
             repository,
             signer,
             verifier,
@@ -104,6 +137,11 @@ impl<'a> CloudPrivateStore<'a> {
         } else {
             Err(StoreError)
         }
+    }
+
+    fn check_writer(&self, destination: &str) -> Result<(), StoreError> {
+        self.check_destination(destination)?;
+        self.signer.map(|_| ()).ok_or(StoreError)
     }
 
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
@@ -125,7 +163,17 @@ impl<'a> CloudPrivateStore<'a> {
     }
 
     fn record_path(&self, record_id: &RecordId) -> Result<String, StoreError> {
-        GitPrivateStore::record_path(record_id, self.repository)
+        Ok(format!(
+            "{}{}{}/",
+            self.namespace_prefix()?,
+            record_prefix(self.repository)?,
+            record_id.as_str()
+        ))
+    }
+
+    fn namespace_prefix(&self) -> Result<String, StoreError> {
+        let (owner, name) = self.destination.split_once('/').ok_or(StoreError)?;
+        Ok(format!("stores/{}/{}/", hex(owner), hex(name)))
     }
 
     fn private_form(&self, path: &str, record_id: &RecordId) -> Result<PrivateRecord, StoreError> {
@@ -143,11 +191,20 @@ impl<'a> CloudPrivateStore<'a> {
         &self,
         path: &str,
         record_id: &RecordId,
-    ) -> Result<Option<(OutcomeStatement, SignedOutcome)>, StoreError> {
+    ) -> Result<Option<SignedCloudOutcome>, StoreError> {
         let Some(bytes) = self.read(&format!("{path}outcome.json"))? else {
             return Ok(None);
         };
-        verified_outcome_bytes(&bytes, record_id, self.verifier, self.publisher_policy).map(Some)
+        verified_outcome_bytes(
+            &bytes,
+            record_id,
+            self.repository,
+            &self.destination,
+            &self.cloud_destination,
+            self.verifier,
+            self.publisher_policy,
+        )
+        .map(Some)
     }
 
     fn read_public(
@@ -158,17 +215,19 @@ impl<'a> CloudPrivateStore<'a> {
         validate_public_state(
             self.read(&format!("{path}public.json"))?.as_deref(),
             outcome,
-            self.repository,
         )
     }
 
     /// Return only a complete record and its verified terminal outcome.
+    ///
+    /// # Errors
+    /// Returns a store failure for missing, malformed or untrusted retained evidence.
     #[implements("FR-107-AC-3", "FR-107-AC-5")]
-    pub(crate) fn read_record(&self, record_id: &RecordId) -> Result<RetainedRecord, StoreError> {
+    pub fn read_record(&self, record_id: &RecordId) -> Result<RetainedRecord, StoreError> {
         let path = self.record_path(record_id)?;
         let private = self.private_form(&path, record_id)?;
-        let (outcome, signed_outcome) = self.read_outcome(&path, record_id)?.ok_or(StoreError)?;
-        let public = self.read_public(&path, &outcome)?;
+        let signed_outcome = self.read_outcome(&path, record_id)?.ok_or(StoreError)?;
+        let public = self.read_public(&path, &signed_outcome.evidence)?;
         Ok(RetainedRecord {
             private,
             public,
@@ -180,7 +239,7 @@ impl<'a> CloudPrivateStore<'a> {
 impl PrivateStore for CloudPrivateStore<'_> {
     #[implements("FR-107-AC-2", "FR-107-AC-3")]
     fn write_private(&self, destination: &str, private: &PrivateRecord) -> Result<(), StoreError> {
-        self.check_destination(destination)?;
+        self.check_writer(destination)?;
         let path = self.record_path(&private.record_id)?;
         self.write_exact(&format!("{path}private.json"), &canonical(private)?)
     }
@@ -193,8 +252,8 @@ impl PrivateStore for CloudPrivateStore<'_> {
         public: &PublicRecord,
         sink: SinkKind,
     ) -> Result<StorePreparation, StoreError> {
-        self.check_destination(destination)?;
-        if sink == SinkKind::None
+        self.check_writer(destination)?;
+        if sink != SinkKind::PrivateStore
             || private.record_id != public.record_id
             || public.subject.reference().id() != self.repository
         {
@@ -216,18 +275,19 @@ impl PrivateStore for CloudPrivateStore<'_> {
                 if self.read(&key)?.as_deref() != Some(bytes.as_slice()) {
                     return Err(StoreError);
                 }
-                let Ok(Some((outcome, _))) = self.read_outcome(&path, &private.record_id) else {
+                let Ok(Some(outcome)) = self.read_outcome(&path, &private.record_id) else {
                     return Ok(StorePreparation::OutcomeIncomplete);
                 };
-                if self.read_public(&path, &outcome).is_err() {
+                if self.read_public(&path, &outcome.evidence).is_err() {
                     return Ok(StorePreparation::OutcomeIncomplete);
                 }
-                if outcome.sink != sink {
+                if outcome.evidence.sink != sink {
                     return Err(StoreError);
                 }
-                Ok(match outcome.outcome {
-                    PublishOutcome::Published => StorePreparation::AlreadyPublished,
-                    PublishOutcome::Refused => StorePreparation::AlreadyRefused,
+                Ok(match outcome.evidence.status {
+                    Status::Published => StorePreparation::AlreadyPublished,
+                    Status::Refused => StorePreparation::AlreadyRefused,
+                    Status::Discarded => return Err(StoreError),
                 })
             }
         }
@@ -235,16 +295,16 @@ impl PrivateStore for CloudPrivateStore<'_> {
 
     #[implements("FR-107-AC-3", "FR-107-CON-1")]
     fn write_public(&self, destination: &str, public: &PublicRecord) -> Result<(), StoreError> {
-        self.check_destination(destination)?;
-        if public.subject.reference().id() != self.repository {
+        self.check_writer(destination)?;
+        if public.subject.reference().id() != self.repository || public.signature.is_none() {
             return Err(StoreError);
         }
         let path = self.record_path(&public.record_id)?;
         self.private_form(&path, &public.record_id)?;
         let key = format!("{path}public.json");
         let bytes = public.entry_bytes().map_err(|_| StoreError)?;
-        if let Some((terminal, _)) = self.read_outcome(&path, &public.record_id)? {
-            self.read_public(&path, &terminal)?;
+        if let Some(terminal) = self.read_outcome(&path, &public.record_id)? {
+            self.read_public(&path, &terminal.evidence)?;
             return if self.read(&key)?.as_deref() == Some(bytes.as_slice()) {
                 Ok(())
             } else {
@@ -262,24 +322,27 @@ impl PrivateStore for CloudPrivateStore<'_> {
         sink: SinkKind,
         outcome: ApprovalStatementPublishOutcome,
     ) -> Result<(), StoreError> {
-        self.check_destination(destination)?;
+        self.check_writer(destination)?;
         let path = self.record_path(record_id)?;
         self.private_form(&path, record_id)?;
-        if sink == SinkKind::None {
+        if sink != SinkKind::PrivateStore {
             return Err(StoreError);
         }
         let expected = OutcomeStatement {
             protocol: PROTOCOL.to_owned(),
-            record_id: record_id.as_str().to_owned(),
+            repository: self.repository.to_owned(),
+            destination: self.destination.clone(),
+            cloud_destination: self.cloud_destination.clone(),
+            record_id: record_id.clone(),
             sink,
-            outcome: match outcome {
-                ApprovalStatementPublishOutcome::Published => PublishOutcome::Published,
-                ApprovalStatementPublishOutcome::Refused => PublishOutcome::Refused,
+            status: match outcome {
+                ApprovalStatementPublishOutcome::Published => Status::Published,
+                ApprovalStatementPublishOutcome::Refused => Status::Refused,
             },
         };
         self.read_public(&path, &expected)?;
-        if let Some((stored, _)) = self.read_outcome(&path, record_id)? {
-            return if stored == expected {
+        if let Some(stored) = self.read_outcome(&path, record_id)? {
+            return if stored.evidence == expected {
                 Ok(())
             } else {
                 Err(StoreError)
@@ -291,11 +354,11 @@ impl PrivateStore for CloudPrivateStore<'_> {
         match self.create(&format!("{path}outcome.json"), &envelope)? {
             Creation::Created => Ok(()),
             Creation::Existing => {
-                let (stored, _) = self.read_outcome(&path, record_id)?.ok_or(StoreError)?;
-                if stored != expected {
+                let stored = self.read_outcome(&path, record_id)?.ok_or(StoreError)?;
+                if stored.evidence != expected {
                     return Err(StoreError);
                 }
-                self.read_public(&path, &stored)?;
+                self.read_public(&path, &stored.evidence)?;
                 Ok(())
             }
         }
@@ -314,8 +377,12 @@ impl ApprovalStatementReader for CloudPrivateStore<'_> {
         if lookup.repository != self.repository {
             return Err(ApprovalStatementReadError);
         }
-        let prefix = GitPrivateStore::record_path_for_repository(lookup.repository)
-            .map_err(|_| ApprovalStatementReadError)?;
+        let prefix = format!(
+            "{}{}",
+            self.namespace_prefix()
+                .map_err(|_| ApprovalStatementReadError)?,
+            record_prefix(lookup.repository).map_err(|_| ApprovalStatementReadError)?
+        );
         let keys = self
             .runtime
             .block_on(self.objects.list(&prefix))
@@ -336,27 +403,37 @@ impl ApprovalStatementReader for CloudPrivateStore<'_> {
             let Some(envelope) = record.private.statement.as_ref() else {
                 continue;
             };
-            let envelope: ApprovalEnvelope =
-                serde_json::from_value(envelope.clone()).map_err(|_| ApprovalStatementReadError)?;
-            let statement_bytes =
-                canonical(&envelope.statement).map_err(|_| ApprovalStatementReadError)?;
+            let envelope = envelope
+                .as_object()
+                .filter(|object| object.len() == 2)
+                .ok_or(ApprovalStatementReadError)?;
+            let statement: StatementV1 = serde_json::from_value(
+                envelope
+                    .get("statement")
+                    .cloned()
+                    .ok_or(ApprovalStatementReadError)?,
+            )
+            .map_err(|_| ApprovalStatementReadError)?;
+            let signature_bundle = envelope
+                .get("signature_bundle")
+                .and_then(serde_json::Value::as_str)
+                .ok_or(ApprovalStatementReadError)?;
+            let statement_bytes = statement
+                .canonical_bytes()
+                .map_err(|_| ApprovalStatementReadError)?;
             if statement_matches(
-                &statement_bytes,
+                &statement,
                 lookup.repository,
                 lookup.merged_pull_request,
                 lookup.merged_commit,
-            )
-            .map_err(|_| ApprovalStatementReadError)?
-            {
-                let statement: OutcomeStatement =
-                    serde_json::from_str(&record.signed_outcome.statement)
-                        .map_err(|_| ApprovalStatementReadError)?;
+            ) {
                 statements.push(RetainedApprovalStatement {
                     statement_bytes,
-                    signature_bundle: envelope.signature_bundle,
-                    publish_outcome: match statement.outcome {
-                        PublishOutcome::Published => ApprovalStatementPublishOutcome::Published,
-                        PublishOutcome::Refused => ApprovalStatementPublishOutcome::Refused,
+                    signature_bundle: signature_bundle.to_owned(),
+                    publish_outcome: match record.signed_outcome.evidence.status {
+                        Status::Published => ApprovalStatementPublishOutcome::Published,
+                        Status::Refused => ApprovalStatementPublishOutcome::Refused,
+                        Status::Discarded => return Err(ApprovalStatementReadError),
                     },
                 });
             }
@@ -365,7 +442,6 @@ impl ApprovalStatementReader for CloudPrivateStore<'_> {
     }
 }
 
-#[cfg(feature = "receipt-record")]
 impl ReceiptInputReader for CloudPrivateStore<'_> {
     #[implements("FR-107-AC-3")]
     fn read_receipt_input(
@@ -379,7 +455,11 @@ impl ReceiptInputReader for CloudPrivateStore<'_> {
         if repository != self.repository {
             return Err(ReceiptInputReadError);
         }
-        let key = receipt_input_path(repository, merged_pull_request)?;
+        let key = format!(
+            "{}{}",
+            self.namespace_prefix().map_err(|_| ReceiptInputReadError)?,
+            receipt_input_path(repository, merged_pull_request)?
+        );
         let Some(bytes) = self.read(&key).map_err(|_| ReceiptInputReadError)? else {
             return Ok(None);
         };
@@ -392,7 +472,6 @@ impl ReceiptInputReader for CloudPrivateStore<'_> {
     }
 }
 
-#[cfg(feature = "receipt-record")]
 impl ReceiptInputWriter for CloudPrivateStore<'_> {
     #[implements("FR-107-AC-3")]
     fn write_receipt_input(
@@ -402,14 +481,18 @@ impl ReceiptInputWriter for CloudPrivateStore<'_> {
         merged_pull_request: &str,
         input: &ReceiptInput,
     ) -> Result<(), ReceiptInputReadError> {
-        self.check_destination(destination)
+        self.check_writer(destination)
             .map_err(|_| ReceiptInputReadError)?;
         if repository != self.repository {
             return Err(ReceiptInputReadError);
         }
         let bytes = canonical(input).map_err(|_| ReceiptInputReadError)?;
         ReceiptInput::parse(&bytes, merged_pull_request).map_err(|_| ReceiptInputReadError)?;
-        let key = receipt_input_path(repository, merged_pull_request)?;
+        let key = format!(
+            "{}{}",
+            self.namespace_prefix().map_err(|_| ReceiptInputReadError)?,
+            receipt_input_path(repository, merged_pull_request)?
+        );
         self.write_exact(&key, &bytes)
             .map_err(|_| ReceiptInputReadError)
     }
@@ -419,37 +502,45 @@ fn canonical(value: &impl Serialize) -> Result<Vec<u8>, StoreError> {
     serde_json_canonicalizer::to_vec(value).map_err(|_| StoreError)
 }
 
-/// Verify the exact shared FR-054 signed outcome wire format. Both retained
-/// storage adapters use the same validation, independent of transport.
+/// Verify the cloud service's terminal outcome and its location binding.
 #[implements("FR-107-AC-3")]
-pub(crate) fn verified_outcome_bytes(
+fn verified_outcome_bytes(
     bytes: &[u8],
     record_id: &RecordId,
+    repository: &str,
+    destination: &str,
+    cloud_destination: &str,
     verifier: &dyn BundleVerifier,
     publisher_policy: &WorkflowIdentityPolicy,
-) -> Result<(OutcomeStatement, SignedOutcome), StoreError> {
-    let envelope: SignedOutcome = serde_json::from_slice(bytes).map_err(|_| StoreError)?;
+) -> Result<SignedCloudOutcome, StoreError> {
+    let envelope: SignedCloudOutcome = serde_json::from_slice(bytes).map_err(|_| StoreError)?;
     if envelope.protocol != ENVELOPE_PROTOCOL || canonical(&envelope)? != bytes {
         return Err(StoreError);
     }
-    let payload = envelope.statement.as_bytes();
-    let statement: OutcomeStatement = serde_json::from_slice(payload).map_err(|_| StoreError)?;
+    let statement = &envelope.evidence;
     if statement.protocol != PROTOCOL
-        || statement.record_id != record_id.as_str()
-        || statement.sink == SinkKind::None
-        || canonical(&statement)? != payload
+        || statement.record_id != *record_id
+        || statement.repository != repository
+        || statement.destination != destination
+        || statement.cloud_destination != cloud_destination
+        || statement.sink != SinkKind::PrivateStore
+        || statement.status == Status::Discarded
     {
         return Err(StoreError);
     }
     verifier
-        .verify(payload, &envelope.signature_bundle, publisher_policy)
+        .verify(
+            &canonical(statement)?,
+            &envelope.signature_bundle,
+            publisher_policy,
+        )
         .map_err(|_| StoreError)?;
-    Ok((statement, envelope))
+    Ok(envelope)
 }
 
 /// Build a signed outcome using the existing delegated record-publisher role.
 #[implements("FR-107-AC-3")]
-pub(crate) fn signed_outcome_bytes(
+fn signed_outcome_bytes(
     statement: &OutcomeStatement,
     signer: &dyn Signer,
     verifier: &dyn BundleVerifier,
@@ -469,30 +560,30 @@ pub(crate) fn signed_outcome_bytes(
     verifier
         .verify(&statement_bytes, &signature_bundle, publisher_policy)
         .map_err(|_| StoreError)?;
-    canonical(&SignedOutcome {
+    canonical(&SignedCloudOutcome {
         protocol: ENVELOPE_PROTOCOL.to_owned(),
-        statement: String::from_utf8(statement_bytes).map_err(|_| StoreError)?,
+        evidence: statement.clone(),
         signature_bundle,
     })
 }
 
 /// Validate the shared public-form state against a verified terminal outcome.
 #[implements("FR-107-AC-3")]
-pub(crate) fn validate_public_state(
+fn validate_public_state(
     bytes: Option<&[u8]>,
     outcome: &OutcomeStatement,
-    repository: &str,
 ) -> Result<Option<PublicRecord>, StoreError> {
-    match (outcome.sink, outcome.outcome, bytes) {
-        (SinkKind::PublicLog, _, None)
-        | (SinkKind::PrivateStore, PublishOutcome::Refused, None) => Ok(None),
+    match (outcome.sink, outcome.status, bytes) {
+        (SinkKind::PrivateStore, Status::Refused, None) => Ok(None),
         (SinkKind::PublicLog | SinkKind::None, _, _)
-        | (SinkKind::PrivateStore, PublishOutcome::Published, None) => Err(StoreError),
+        | (_, Status::Discarded, _)
+        | (SinkKind::PrivateStore, Status::Published, None) => Err(StoreError),
         (SinkKind::PrivateStore, _, Some(bytes)) => {
             let public = PublicRecord::from_json(bytes).map_err(|_| StoreError)?;
             if public.entry_bytes().map_err(|_| StoreError)? != bytes
-                || public.record_id.as_str() != outcome.record_id
-                || public.subject.reference().id() != repository
+                || public.record_id != outcome.record_id
+                || public.subject.reference().id() != outcome.repository
+                || public.signature.is_none()
             {
                 return Err(StoreError);
             }
@@ -501,10 +592,64 @@ pub(crate) fn validate_public_state(
     }
 }
 
+fn hex(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut output = String::with_capacity(value.len().saturating_mul(2));
+    for byte in value.bytes() {
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
+
+fn record_prefix(repository: &str) -> Result<String, StoreError> {
+    Reference::repo(repository).map_err(|_| StoreError)?;
+    let (owner, name) = repository.split_once('/').ok_or(StoreError)?;
+    Ok(format!("records/{}/{}/", hex(owner), hex(name)))
+}
+
+fn receipt_input_path(
+    repository: &str,
+    pull_request: &str,
+) -> Result<String, ReceiptInputReadError> {
+    Reference::repo(repository).map_err(|_| ReceiptInputReadError)?;
+    let (owner, number) = pull_request.split_once('#').ok_or(ReceiptInputReadError)?;
+    if owner != repository || number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(ReceiptInputReadError);
+    }
+    Ok(format!(
+        "receipt-inputs/{}/{}.json",
+        hex(repository),
+        hex(pull_request)
+    ))
+}
+
+fn statement_matches(
+    statement: &StatementV1,
+    repository: &str,
+    pull_request: &str,
+    merged_commit: &str,
+) -> bool {
+    statement.type_ == STATEMENT_V1_TYPE
+        && statement.predicate_type == APPROVAL_PREDICATE_TYPE
+        && matches!(statement.subject.as_slice(), [subject] if subject.name == repository && subject.digest.get("gitCommit").is_some_and(|value| value == merged_commit))
+        && statement
+            .predicate
+            .get("pull_request")
+            .and_then(serde_json::Value::as_str)
+            == Some(pull_request)
+        && statement
+            .predicate
+            .get("merged_commit")
+            .and_then(serde_json::Value::as_str)
+            == Some(merged_commit)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use engineering_assurance::{
         attestation_signing::{TransparencyRequirement, VerificationFailure},
         record_sink::{
             form::{Record, Signature},
@@ -512,13 +657,13 @@ pub(crate) mod tests {
             sink::SigningFailed,
         },
     };
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use ix_trace_rs::trace;
     use object_store::memory::InMemory;
     use serde_json::json;
     use std::{collections::BTreeSet, sync::Arc};
 
-    pub(crate) const DESTINATION: &str = "s3://fictional-client-records";
+    pub(crate) const DESTINATION: &str = "fictional/evidence";
+    pub(crate) const CLOUD_DESTINATION: &str = "s3://fictional-client-records";
     pub(crate) const REPOSITORY: &str = "fictional/ledger";
     pub(crate) const RECORD_ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34";
     const MERGED_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -566,7 +711,7 @@ pub(crate) mod tests {
 
     pub(crate) fn approval_record() -> Record {
         let statement = json!({
-            "_type": crate::identifiers::STATEMENT_V1_TYPE,
+            "_type": STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {"gitCommit": MERGED_COMMIT}}],
             "predicateType": "https://schemas.agent-ix.ai/attestation/approval/v1",
             "predicate": {"pull_request": PULL_REQUEST, "merged_commit": MERGED_COMMIT}
@@ -611,6 +756,7 @@ pub(crate) mod tests {
         CloudPrivateStore::new(
             objects,
             DESTINATION,
+            CLOUD_DESTINATION,
             REPOSITORY,
             Some(&FixtureSignatures),
             &FixtureSignatures,
@@ -731,7 +877,7 @@ pub(crate) mod tests {
         assert!(
             other
                 .prepare_record(
-                    "s3://unconfigured",
+                    "fictional/unconfigured",
                     record.private(),
                     record.public(),
                     SinkKind::PrivateStore
@@ -758,9 +904,131 @@ pub(crate) mod tests {
             found[0].statement_bytes,
             canonical(&record.private().statement.as_ref().unwrap()["statement"]).unwrap()
         );
+    }
+
+    #[test]
+    #[trace("FR-107-AC-3")]
+    fn outcome_requires_the_trusted_repository_namespace_and_cloud_destination() {
+        let objects = CloudObjects::from_provider(Arc::new(InMemory::new()));
+        let policy = publisher_policy();
+        let store = memory_store(objects.clone(), &policy);
+        let record = approval_record();
+        assert_eq!(
+            store
+                .prepare_record(
+                    DESTINATION,
+                    record.private(),
+                    record.public(),
+                    SinkKind::PrivateStore
+                )
+                .unwrap(),
+            StorePreparation::NewRecord
+        );
+        finish(&store, &record);
+        let snapshot = store.read_record(record.id()).unwrap();
+        let other_destination = CloudPrivateStore::new(
+            objects.clone(),
+            DESTINATION,
+            "s3://different-client",
+            REPOSITORY,
+            Some(&FixtureSignatures),
+            &FixtureSignatures,
+            &policy,
+        )
+        .unwrap();
+        assert!(other_destination.read_record(record.id()).is_err());
+        let other_namespace = CloudPrivateStore::new(
+            objects.clone(),
+            "fictional/other-evidence",
+            CLOUD_DESTINATION,
+            REPOSITORY,
+            Some(&FixtureSignatures),
+            &FixtureSignatures,
+            &policy,
+        )
+        .unwrap();
+        assert!(other_namespace.read_record(record.id()).is_err());
+        assert_eq!(
+            other_namespace
+                .prepare_record(
+                    "fictional/other-evidence",
+                    record.private(),
+                    record.public(),
+                    SinkKind::PrivateStore
+                )
+                .unwrap(),
+            StorePreparation::NewRecord
+        );
+        let proof = canonical(&snapshot.signed_outcome).unwrap();
+        assert!(
+            verified_outcome_bytes(
+                &proof,
+                record.id(),
+                "fictional/different",
+                DESTINATION,
+                CLOUD_DESTINATION,
+                &FixtureSignatures,
+                &policy
+            )
+            .is_err()
+        );
+        assert!(
+            verified_outcome_bytes(
+                &proof,
+                record.id(),
+                REPOSITORY,
+                "fictional/other-evidence",
+                CLOUD_DESTINATION,
+                &FixtureSignatures,
+                &policy
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    #[trace("FR-107-AC-3", "FR-107-AC-5")]
+    fn read_only_store_cannot_write_and_untrusted_signer_cannot_prove_outcome() {
+        let objects = CloudObjects::from_provider(Arc::new(InMemory::new()));
+        let policy = publisher_policy();
+        let store = memory_store(objects.clone(), &policy);
+        let record = approval_record();
+        assert_eq!(
+            store
+                .prepare_record(
+                    DESTINATION,
+                    record.private(),
+                    record.public(),
+                    SinkKind::PrivateStore
+                )
+                .unwrap(),
+            StorePreparation::NewRecord
+        );
+        finish(&store, &record);
+        let reader = CloudPrivateStore::new(
+            objects.clone(),
+            DESTINATION,
+            CLOUD_DESTINATION,
+            REPOSITORY,
+            None,
+            &FixtureSignatures,
+            &policy,
+        )
+        .unwrap();
+        assert!(reader.read_record(record.id()).is_ok());
+        assert!(
+            reader
+                .prepare_record(
+                    DESTINATION,
+                    record.private(),
+                    record.public(),
+                    SinkKind::PrivateStore
+                )
+                .is_err()
+        );
         let mut untrusted = publisher_policy();
         untrusted.repository = "fictional/other".into();
-        let untrusted_store = memory_store(other.objects.clone(), &untrusted);
+        let untrusted_store = memory_store(objects, &untrusted);
         assert!(untrusted_store.read_record(record.id()).is_err());
         assert_eq!(
             untrusted_store
@@ -777,7 +1045,6 @@ pub(crate) mod tests {
 
     #[test]
     #[trace("FR-107-AC-3")]
-    #[cfg(feature = "receipt-record")]
     fn receipt_inputs_are_immutable_and_scoped_to_the_exact_pr() {
         let policy = publisher_policy();
         let store = memory_store(
@@ -785,7 +1052,7 @@ pub(crate) mod tests {
             &policy,
         );
         let input = ReceiptInput {
-            protocol: crate::receipt_record::RECEIPT_INPUT_PROTOCOL.into(),
+            protocol: engineering_assurance::receipt_record::RECEIPT_INPUT_PROTOCOL.into(),
             pull_request: PULL_REQUEST.into(),
             ticket: None,
             ticket_text: Some("Fictional receipt input".into()),
