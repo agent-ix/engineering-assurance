@@ -358,6 +358,14 @@ fn tc_341_an_ssh_signed_tag_is_approved_by_approval_verify() {
         "tag\n"
     );
 
+    let real = which("ssh-keygen");
+    fixture.executable(
+        "ssh-keygen",
+        &format!(
+            "#!/bin/sh\nif [ \"$1 $2\" = \"-Y find-principals\" ]; then\n  for arg do\n    case \"$arg\" in verify-time=*) [ \"${{TZ-}}\" = UTC ] || exit 91; case \"$arg\" in *Z) exit 92 ;; esac ;; esac\n  done\nfi\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    );
     let approved = verified(&fixture, "approve-17", false);
     assert_eq!(approved["status"], "approved", "{approved}");
     assert_eq!(approved["approver"], ALICE);

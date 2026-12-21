@@ -1811,7 +1811,7 @@ impl Git<'_> {
                 OsString::from("verify"),
                 OsString::from("-vv"),
             ];
-            if let Some(verify_time) = verify_time {
+            if let Some(verify_time) = &verify_time {
                 owned_arguments.extend([
                     OsString::from("-O"),
                     OsString::from(format!("verify-time={}", verify_time.to_string_lossy())),
@@ -1829,11 +1829,15 @@ impl Git<'_> {
             ]);
             let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
             let (executable, path) = ssh_program(self.keygen).ok()?;
+            let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
+            if verify_time.is_some() {
+                environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
+            }
             let output = process_host::run_configured_stdin(
                 executable.as_os_str(),
                 &arguments,
                 Some(directory.path()),
-                &[(OsStr::new("PATH"), path.as_os_str())],
+                &environment,
                 &[],
                 stdin,
                 limits(),
@@ -1952,11 +1956,15 @@ impl Git<'_> {
         ]);
         let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
         let result = ssh_program(self.keygen).and_then(|(executable, path)| {
+            let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
+            if verify_time.is_some() {
+                environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
+            }
             process_host::run_configured(
                 executable.as_os_str(),
                 &arguments,
                 Some(directory.path()),
-                &[(OsStr::new("PATH"), path.as_os_str())],
+                &environment,
                 &[],
                 limits(),
             )
@@ -2200,7 +2208,7 @@ fn ssh_keygen_verify_time(signed_at: &SignedAt) -> Option<OsString> {
     )
     .ok()?;
     let format =
-        time::format_description::parse_borrowed::<3>("[year][month][day][hour][minute][second]Z")
+        time::format_description::parse_borrowed::<3>("[year][month][day][hour][minute][second]")
             .ok()?;
     Some(OsString::from(timestamp.format(&format).ok()?))
 }

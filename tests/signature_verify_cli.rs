@@ -996,6 +996,30 @@ fn tc_268_an_expired_entry_is_untrusted_and_unmapped() {
 }
 
 #[test]
+#[trace("FR-037-AC-1")]
+fn tag_principal_lookup_uses_an_openssh_89_utc_verify_time() {
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    dated_tag(&fixture, "a", "v-utc", 1_738_553_660);
+    let bin = path_with(&fixture, "openssh-89-bin", &["git"]);
+    let real = env::split_paths(&env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("ssh-keygen"))
+        .find(|candidate| candidate.is_file())
+        .expect("real ssh-keygen on PATH");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1 $2\" = \"-Y find-principals\" ]; then\n  for arg do\n    case \"$arg\" in verify-time=*) [ \"${{TZ-}}\" = UTC ] || exit 91; case \"$arg\" in *Z) exit 92 ;; esac ;; esac\n  done\nfi\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    fs::write(bin.join("ssh-keygen"), script).expect("OpenSSH 8.9 stand-in");
+    fs::set_permissions(bin.join("ssh-keygen"), fs::Permissions::from_mode(0o755))
+        .expect("executable stand-in");
+
+    let result = verdict_with(&request(&fixture, "v-utc", "tag"), Some(&bin));
+    assert_eq!(result["status"], "signed_valid", "{result}");
+    assert_eq!(result["signer"]["principal"], PRINCIPAL, "{result}");
+}
+
+#[test]
 #[trace("FR-037-AC-5")]
 fn tc_269_trailers_are_read_in_order_from_the_trailer_block_only() {
     let fixture = fixture();
@@ -1674,8 +1698,7 @@ fn the_run_gets_the_tag_signature_block_byte_for_byte() {
     let line = calls.trim_end();
     assert!(line.starts_with("-Y verify -vv -O verify-time="), "{line}");
     assert!(
-        line.contains(" -O verify-time=")
-            && line.contains(" -I signer@example.invalid -n git -s "),
+        line.contains(" -O verify-time=") && line.contains(" -I signer@example.invalid -n git -s "),
         "{line}"
     );
 }
