@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Agent-IX
 
 //! Local first signed release rehearsal with the public tool interfaces.
-//! Run the named real-tool lane outside an existing build lease because its
-//! fictional project's CI job obtains its own Cargo admission.
+//! Run under one ix-build lease; each sequential fixture Cargo command
+//! inherits that lease and uses four jobs and four test threads.
 #![cfg(all(feature = "full", feature = "real-tool-tests"))]
 
 use std::{
@@ -18,6 +18,7 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 const OWNER: &str = "release-owner@example.invalid";
+const BOUNDARY: &str = "The fictional bounded-reading requirement and its local release";
 const TAG: &str = "v1.0.0";
 const CRITERION: &str = "FR-001-AC-1";
 const TEST: &str = "tests::existing_reading_test";
@@ -89,12 +90,25 @@ fn stdout(output: Output) -> String {
 
 impl Tools {
     fn new() -> Self {
+        assert_eq!(
+            env::var("IX_BUILD_LEASE").as_deref(),
+            Ok("1"),
+            "the rehearsal must run inside the admitted ix-build build"
+        );
+        let output = required_path("EA_TEST_REHEARSAL_OUTPUT");
+        assert!(
+            fs::read_dir(&output)
+                .expect("rehearsal output directory")
+                .next()
+                .is_none(),
+            "rehearsal output directory must be empty"
+        );
         Self {
             quoin: required_path("EA_TEST_QUOIN"),
             quire: required_path("EA_TEST_QUIRE"),
             flow: required_path("EA_TEST_IX_FLOW"),
             config: required_path("EA_TEST_CONFIG_ROOT"),
-            output: required_path("EA_TEST_REHEARSAL_OUTPUT"),
+            output,
         }
     }
 
@@ -112,9 +126,48 @@ impl Tools {
             .env_remove("IX_FILAMENT_MODULES_PATH")
             .env_remove("IX_SCHEMA_PATH")
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE");
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        // Clear Git's documented repository-local environment (git rev-parse
+        // --local-env-vars), including injected configuration and object stores.
+        for name in [
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_IMPLICIT_WORK_TREE",
+            "GIT_GRAFT_FILE",
+            "GIT_INDEX_FILE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_PREFIX",
+            "GIT_INTERNAL_SUPER_PREFIX",
+            "GIT_SHALLOW_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_QUARANTINE_PATH",
+            "GIT_NAMESPACE",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_TEMPLATE_DIR",
+            "GIT_CEILING_DIRECTORIES",
+        ] {
+            command.env_remove(name);
+        }
+        for (name, _) in env::vars_os() {
+            let name_text = name.to_string_lossy();
+            if [
+                "GIT_AUTHOR_",
+                "GIT_COMMITTER_",
+                "GIT_CONFIG_KEY_",
+                "GIT_CONFIG_VALUE_",
+            ]
+            .iter()
+            .any(|prefix| name_text.starts_with(prefix))
+            {
+                command.env_remove(name);
+            }
+        }
         // The report and workflow also discover the supported executables on PATH.
         let mut paths = vec![
             self.quoin.parent().unwrap().to_path_buf(),
@@ -137,11 +190,16 @@ impl Tools {
     }
 
     fn request(&self, repo: &Path, subcommand: &str, value: &Value) -> Output {
+        let arguments = if subcommand == "onboarding" {
+            vec![subcommand]
+        } else {
+            vec![subcommand, "--request", "-"]
+        };
         let mut child = self
             .command(
                 env!("CARGO_BIN_EXE_engineering-assurance"),
                 repo,
-                &[subcommand, "--request", "-"],
+                &arguments,
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -212,23 +270,9 @@ impl Tools {
         let build_target = state.join(format!("{label}-target"));
         let output = self
             .command(
-                "ix-build",
+                "cargo",
                 repo,
-                &[
-                    "run",
-                    "--units",
-                    "4",
-                    "--memory",
-                    "12GB",
-                    "--",
-                    "cargo",
-                    "test",
-                    "--lib",
-                    "-j",
-                    "4",
-                    "--",
-                    "--test-threads=4",
-                ],
+                &["test", "--lib", "-j", "4", "--", "--test-threads=4"],
             )
             .env("CARGO_TARGET_DIR", build_target)
             .output()
@@ -265,17 +309,10 @@ impl Tools {
 
     fn prepare_lock(&self, repo: &Path, state: &Path) {
         success(
-            self.command(
-                "ix-build",
-                repo,
-                &[
-                    "run", "--units", "4", "--memory", "12GB", "--", "cargo", "check", "--tests",
-                    "-j", "4",
-                ],
-            )
-            .env("CARGO_TARGET_DIR", state.join("candidate-target"))
-            .output()
-            .expect("prepare the project's dependency lock"),
+            self.command("cargo", repo, &["check", "--tests", "-j", "4"])
+                .env("CARGO_TARGET_DIR", state.join("candidate-target"))
+                .output()
+                .expect("prepare the project's dependency lock"),
         );
     }
 }
@@ -394,15 +431,138 @@ fn binding(tools: &Tools, repo: &Path, path: &Path) {
     fs::write(path, result.stdout).expect("retain binding report");
 }
 
-#[trace(
-    "FR-108-AC-2",
-    "FR-108-AC-4",
-    "FR-108-AC-6",
-    "FR-108-AC-7",
-    "FR-108-AC-8"
-)]
+fn onboard(tools: &Tools, repo: &Path) {
+    let canonical_repo = repo.canonicalize().expect("fixture repository");
+    let module = tools
+        .module("engineering-assurance")
+        .canonicalize()
+        .expect("installed module");
+    let manifest: Value = yaml_serde::from_str(
+        &fs::read_to_string(module.join("manifest.yaml")).expect("module manifest"),
+    )
+    .expect("module manifest YAML");
+    assert_eq!(manifest["name"], "engineering-assurance");
+    let version = manifest["version"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .expect("module version");
+    let installation = json_output(&success(tools.ea(
+        repo,
+        &[
+            "onboard-report",
+            "--module-root",
+            path_text(&module),
+            "--repo",
+            ".",
+            "--json",
+        ],
+    )));
+    assert_eq!(installation["targetRepo"], path_text(&canonical_repo));
+    assert_eq!(installation["moduleRoot"], path_text(&module));
+    assert_eq!(installation["installedModuleVersion"], version);
+    let checklists = installation["artifactChecklists"]
+        .as_object()
+        .expect("schema checklists");
+    for kind in [
+        "ArchitectureDescription",
+        "AssuranceArgument",
+        "AssuranceProfile",
+        "ComponentAssuranceContract",
+        "MeasurementPlan",
+        "Release",
+    ] {
+        let checklist = &checklists[kind];
+        assert!(
+            checklist["required"]
+                .as_array()
+                .is_some_and(|fields| fields.contains(&json!("id"))),
+            "missing required fields for {kind}: {checklist}"
+        );
+        let schema = Path::new(
+            checklist["schemaPath"]
+                .as_str()
+                .expect("checklist schema path"),
+        );
+        assert!(
+            schema.is_file()
+                && schema
+                    .canonicalize()
+                    .unwrap()
+                    .starts_with(module.join("schemas")),
+            "{kind} checklist did not come from the selected module"
+        );
+    }
+    assert_eq!(
+        installation["specAssurance"]["existingArtifacts"],
+        json!([])
+    );
+    tools.retain("inventory.json", &installation);
+    onboard_summary(tools, &canonical_repo, &module, version);
+
+    // An empty, identified repository with this scoped local release has no
+    // justification for publishing a generic assurance artifact. Invoke the
+    // supported inventory-before-proposal entry point used by the skill.
+    let request = json!({"protocol":"engineering-assurance.onboarding/v1", "repository_root":canonical_repo,
+        "module_root":module, "quire_executable":tools.quire, "decision_boundary":BOUNDARY, "decision_owner":OWNER});
+    let result = json_output(&success(tools.request(repo, "onboarding", &request)));
+    assert_eq!(result["status"], "no-applicable-work", "{result}");
+    assert_eq!(result["artifact_path"], Value::Null);
+    for collection in [
+        "decisions",
+        "measurements",
+        "assurance_artifacts",
+        "evidence_references",
+        "producer_configurations",
+        "unresolved_inputs",
+    ] {
+        assert_eq!(result["inventory"][collection], json!([]), "{collection}");
+    }
+    assert!(!repo.join("spec/assurance").exists());
+    tools.retain(
+        "onboarding-decision.json",
+        &json!({"request":request,"result":result}),
+    );
+}
+
+fn onboard_summary(tools: &Tools, repo: &Path, module: &Path, version: &str) {
+    let summary = json_output(&success(tools.ea(
+        repo,
+        &[
+            "onboard-report",
+            "--module-root",
+            path_text(module),
+            "--repo",
+            ".",
+            "--summary",
+            "--json",
+        ],
+    )));
+    assert_eq!(summary["targetRepo"], path_text(repo));
+    assert_eq!(summary["installedModuleVersion"], version);
+    assert_eq!(summary["artifacts"], json!([]));
+    let quire = json_output(&success(tools.run(&tools.quire, repo, &["provenance"])));
+    let quoin_version = stdout(tools.run(&tools.quoin, repo, &["--version"]));
+    assert_eq!(summary["toolchain"]["quire"], quire["cli"]["version"]);
+    assert_eq!(summary["toolchain"]["quoin"], quoin_version);
+    let reported = summary["toolchain"]["quoinMeasurementVerify"]
+        .as_bool()
+        .expect("measurement verification availability reported");
+    let direct = tools.run(&tools.quoin, repo, &["measurement", "verify", "--help"]);
+    tools.retain("inventory-summary.json", &summary);
+    tools.retain(
+        "toolchain-measurement-probe.json",
+        &json!({
+            "summary_measurement_verify": reported,
+            "direct_exit": direct.status.code(),
+            "direct_help": String::from_utf8_lossy(&direct.stdout),
+            "consistent": reported == direct.status.success()
+        }),
+    );
+}
+
+#[trace("FR-001-AC-2", "FR-047-AC-1", "FR-094-AC-1")]
 #[test]
-#[ignore = "named EA-296 real-tool rehearsal; invoke after the compile lease completes"]
+#[ignore = "named EA-296 real-tool rehearsal under an ix-build lease"]
 #[allow(
     clippy::too_many_lines,
     reason = "one ordered first-release rehearsal with explicit command inputs and assertions"
@@ -424,22 +584,7 @@ fn first_signed_release_and_three_recoveries() {
     let repo = state.join("candidate");
     tools.clone_repo(&upstream, &repo);
     let original = tools.git(&repo, &["rev-parse", "HEAD"]);
-    let installation = json_output(&success(tools.ea(
-        &repo,
-        &[
-            "onboard-report",
-            "--module-root",
-            path_text(&tools.module("engineering-assurance")),
-            "--repo",
-            ".",
-            "--json",
-        ],
-    )));
-    assert!(
-        installation["artifactChecklists"].is_object()
-            || installation["artifactChecklists"].is_array()
-    );
-    tools.retain("inventory.json", &installation);
+    onboard(&tools, &repo);
     requirement(&repo);
     success(tools.run(
         &tools.quire,
@@ -548,19 +693,22 @@ fn first_signed_release_and_three_recoveries() {
         &omitted,
         &timestamp,
     );
+    assert_eq!(failed.status.code(), Some(2), "{failed:?}");
+    let diagnostics: Value = serde_json::from_slice(&failed.stderr)
+        .unwrap_or_else(|_| panic!("expected structured snapshot refusal: {failed:?}"));
+    let entries = diagnostics.as_array().expect("snapshot diagnostics array");
+    assert_eq!(entries.len(), 1, "{diagnostics}");
+    assert_eq!(entries[0]["code"], "release_snapshot_input_unreadable");
+    assert_eq!(entries[0]["context"]["input"], "--binding", "{diagnostics}");
     assert!(
-        !failed.status.success(),
-        "missing binding unexpectedly succeeded"
-    );
-    let diagnostics = String::from_utf8_lossy(&failed.stderr);
-    assert!(
-        diagnostics.contains("release_snapshot_input_unreadable"),
-        "{failed:?}"
+        entries[0]["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty())
     );
     assert!(!missing_state.join("snapshot.json").exists());
     tools.retain(
         "missing-prerequisite.json",
-        &json!({"exit":failed.status.code(),"diagnostic":"release_snapshot_input_unreadable"}),
+        &json!({"exit":failed.status.code(),"diagnostics":diagnostics}),
     );
     binding(&tools, &missing_repo, &omitted);
     success(snapshot(
@@ -644,6 +792,26 @@ fn first_signed_release_and_three_recoveries() {
     assert_eq!(release["pushed"], false);
     let release_commit = tools.git(&repo, &["rev-parse", "v1.0.0^{commit}"]);
     assert_eq!(tools.git(&repo, &["rev-parse", "v1.0.0^{}^1"]), baseline);
+    assert_eq!(
+        tools.git(&repo, &["rev-list", "--parents", "-n", "1", "v1.0.0^{}"]),
+        format!("{release_commit} {baseline}")
+    );
+    let changed_paths = tools.git(
+        &repo,
+        &[
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            &release_commit,
+        ],
+    );
+    assert_eq!(
+        changed_paths.lines().collect::<Vec<_>>(),
+        ["release/v1.0.0.md", "release/v1.0.0.snapshot.json"]
+    );
+    assert_eq!(tools.git(&repo, &["rev-parse", "HEAD"]), baseline);
+    assert_eq!(tools.git(&repo, &["status", "--porcelain"]), "");
     let tagged_snapshot = format!(
         "{TAG}:{}",
         release["snapshot_path"].as_str().expect("snapshot path")
@@ -675,6 +843,11 @@ fn first_signed_release_and_three_recoveries() {
     assert_eq!(result["approver"], OWNER);
     assert_eq!(result["baseline_commit"], baseline);
     assert_eq!(result["meaning"], "approved for release");
+    assert!(
+        result["signed_at"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+    );
     tools.retain("independent-verification.json", &result);
     tools.git(
         &repo,

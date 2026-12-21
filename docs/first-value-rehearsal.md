@@ -23,23 +23,24 @@ being rehearsed. Set these variables to absolute paths:
 - `CARGO_HOME`: a writable Cargo cache with access to the pinned public trace
   library and its dependencies.
 
-Compile the test executable under the host build policy:
+Run the named test under one host build lease:
 
 ```sh
-ix-build run --units 4 --memory 12GB -- cargo test --locked --features full,real-tool-tests --test first_value_rehearsal --no-run -j 4
+ix-build run --units 4 --memory 12GB -- cargo test --locked --features full,real-tool-tests --test first_value_rehearsal -j 4 -- --ignored --exact first_signed_release_and_three_recoveries --test-threads=4 --nocapture
 ```
 
-Run the printed `first_value_rehearsal-…` executable with
-`--ignored --exact first_signed_release_and_three_recoveries --test-threads=4 --nocapture`.
-The executable obtains its own ix-build admission for the candidate's Cargo
-jobs, so invoke it after the compile lease completes. The CI job is local and
-uses the actual Cargo test output to produce the one-test JUnit artifact. Each
-run uses a separate fixture repository and state directory. A hosted workflow
-run or receipt is outside this local exercise.
+The fixture's sequential Cargo commands run inside the inherited
+`IX_BUILD_LEASE=1` lease and preserve the four-job and four-test-thread limits.
+The CI job is local and uses the actual Cargo test output to produce the
+one-test JUnit artifact. Each run uses a separate fixture repository and state
+directory. A hosted workflow run or receipt is outside this local exercise.
 
 The test first runs the sample. It then creates and commits an existing
-non-template repository with code and a test before onboarding, validates a
-requirement, adds the trace dependency and marker, reviews the signer and
+non-template repository with code and a test before onboarding. It first
+retains the full schema-derived inventory and compact toolchain summary and
+invokes the supported `onboarding` entry point with its selected decision
+boundary and named owner. It validates a requirement, adds the trace
+dependency and marker, reviews the signer and
 inventory inputs, collects and records the candidate CI output, creates a
 history and release snapshot, signs a new local release, and verifies the tag
 from a separate clone. Three independent recovery clones exercise:
@@ -55,6 +56,17 @@ artifacts, onboarding and evidence reports, release snapshot, refusal reports,
 recovery outputs and standalone verification. `rehearsal.json` records elapsed
 runtime and the simulated human decision steps. Record actual installation time
 and any manual interventions separately when running this rehearsal.
+
+The toolchain probe retains the direct `quoin measurement verify --help`
+result alongside the summary's availability field for inspection. EA 0.17.4's
+summary reported `quoinMeasurementVerify: false` with Quoin 0.43.0 although
+the command's direct help succeeded. Record this discrepancy for the onboarding
+report owner. The local release path exercises its own required commands
+independently of measurement verification.
+
+The executable binds to the underlying inventory and release command criteria.
+Its selected guide steps corroborate FR-108, whose full guide and hosted
+workflow references remain inspection criteria.
 
 The retained `signed-release.bundle` contains the fictional Git history and
 signed release tag, along with the separate public `allowed_signers` file.
