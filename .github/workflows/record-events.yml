@@ -1,0 +1,87 @@
+name: Record events
+
+# Reusable workflow (FR-105). After a push, report the records created,
+# changed or removed (quoin FR-247) and post them to the workflow engine's
+# webhook, signed as quoin FR-248 describes.
+
+on:
+  workflow_call:
+    inputs:
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+      scope:
+        required: false
+        type: string
+        default: spec
+      quoin-version:
+        required: true
+        type: string
+    secrets:
+      events_url:
+        required: true
+      events_secret:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deliver:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the pushed history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install quoin
+        shell: bash
+        env:
+          QUOIN_VERSION: ${{ inputs.quoin-version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$QUOIN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::record_events_bad_quoin_version"
+            exit 1
+          fi
+          npm install --global "@agent-ix/quoin@$QUOIN_VERSION"
+
+      - name: Report the record events
+        shell: bash
+        env:
+          BASE: ${{ inputs.base }}
+          HEAD: ${{ inputs.head }}
+          SCOPE: ${{ inputs.scope }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          quoin events --base "$BASE" --head "$HEAD" --scope "$SCOPE" --repository "$REPOSITORY" \
+            > "$RUNNER_TEMP/events.json"
+
+      - name: Post the signed events
+        shell: bash
+        env:
+          EVENTS_URL: ${{ secrets.events_url }}
+          EVENTS_SECRET: ${{ secrets.events_secret }}
+        run: |
+          set -euo pipefail
+          count="$(jq '.events | length' "$RUNNER_TEMP/events.json")"
+          if [[ "$count" == "0" ]]; then
+            echo "No record events; nothing posted." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          signature="$(openssl dgst -sha256 -hmac "$EVENTS_SECRET" -hex < "$RUNNER_TEMP/events.json" | sed 's/^.*= //')"
+          curl --fail-with-body --silent --show-error \
+            --request POST \
+            --header "Content-Type: application/json" \
+            --header "X-Quoin-Signature: sha256=$signature" \
+            --data-binary "@$RUNNER_TEMP/events.json" \
+            "$EVENTS_URL"
+          echo "Posted $count record events." >> "$GITHUB_STEP_SUMMARY"
