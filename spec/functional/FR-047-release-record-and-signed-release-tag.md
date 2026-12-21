@@ -208,6 +208,7 @@ signature.
 | FR-047-AC-17 | Every `released` or `not_released` verdict, including a verdict without `approval`, carries the executable's `ea_version`, build-embedded `ea_source_revision` (or `null` when unavailable), and one UTC `generated_at` value with source `host_clock`; when `trust` is present top-level `ea_version` equals `trust.ea_version`, and when `approval` is present its producer fields are identical; none of these fields is treated as signing or trusted time. | Test |
 | FR-047-AC-18 | A shallow clone yields `release_verify_repository_shallow` at exit 2 and no verdict, and a full clone of the same repository yields the verdict. | Test |
 | FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
+| FR-047-AC-19 | The manual native verification workflow signs one release tag on macOS arm64. The native macOS, Windows and Linux CLIs verify that same Git bundle and committed policy with `release-verify` and `approval-verify`. The fixture records the producer platform, Git and OpenSSH versions, tag object and policy revision, and every verifier observes the expected signed approval and released verdict. | Test |
 
 ## Dependencies
 

@@ -50,14 +50,19 @@ use thiserror::Error;
 
 use crate::process_host::{self, CompletedProcess, ProcessError, ProcessLimits};
 use crate::producer_identity::ProducerIdentity;
+#[cfg(windows)]
+use crate::verifier_tools::find_executable;
+use crate::verifier_tools::{NULL_DEVICE, absolute_search_path, run_tool};
+
+pub(crate) use crate::verifier_tools::{AllowedSignersSource, resolve_program};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.signature-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.signature-verify-result/v1";
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 /// Largest accepted allowed-signers file in bytes.
 const MAX_ALLOWED_SIGNERS_BYTES: u64 = 1024 * 1024;
-const ENROLLMENT_SUFFIX: &str = ".enrollment.json";
-const POLICY_SUFFIX: &str = ".verifier-policy.json";
+pub(crate) const ENROLLMENT_SUFFIX: &str = ".enrollment.json";
+pub(crate) const POLICY_SUFFIX: &str = ".verifier-policy.json";
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 /// Largest accepted trust source (identity registry) in bytes.
 const MAX_TRUST_SOURCE_BYTES: u64 = 1024 * 1024;
@@ -205,7 +210,7 @@ pub(crate) fn load_gitsign(
 ) -> Result<LoadedGitsign, RegistryFailure> {
     let git = Git {
         repository,
-        allowed_signers: PathBuf::from("/dev/null"),
+        allowed_signers: PathBuf::from(NULL_DEVICE),
         keygen: None,
     };
     let (commit, content) = git.read_trust_source(&input.address)?;
@@ -451,26 +456,6 @@ fn requested_trailers(
     )
 }
 
-/// Where the allowed-signers bytes of a request come from (FR-037).
-pub(crate) enum AllowedSignersSource {
-    /// An absolute file path, read once.
-    File(PathBuf),
-    /// A `<rev>:<path>` trust source, read from a committed revision.
-    Committed(TrustSourceAddress),
-}
-
-impl AllowedSignersSource {
-    /// The source `value` names: an absolute path when it begins with `/`, a
-    /// well-formed `<rev>:<path>` address otherwise; `None` for anything else.
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        if value.starts_with('/') {
-            Some(Self::File(PathBuf::from(value)))
-        } else {
-            TrustSourceAddress::parse(value).map(Self::Committed)
-        }
-    }
-}
-
 /// Why the allowed-signers source could not be captured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CaptureFailure {
@@ -509,7 +494,7 @@ pub(crate) fn capture_allowed_signers(
         AllowedSignersSource::Committed(address) => {
             let git = Git {
                 repository,
-                allowed_signers: PathBuf::from("/dev/null"),
+                allowed_signers: PathBuf::from(NULL_DEVICE),
                 keygen: None,
             };
             let (commit, content) =
@@ -956,10 +941,30 @@ pub(crate) fn load_tag_ref(
 pub(crate) fn run_git(repository: &Path, arguments: &[&str]) -> Result<CompletedProcess, Reason> {
     Git {
         repository,
-        allowed_signers: PathBuf::from("/dev/null"),
+        allowed_signers: PathBuf::from(NULL_DEVICE),
         keygen: None,
     }
     .run(arguments)
+}
+
+/// The immutable id and contents of a regular committed trust file.
+pub(crate) struct CommittedTrustBlob {
+    pub(crate) id: String,
+    pub(crate) content: String,
+}
+
+/// Reads a trust file from the caller's already resolved commit.
+pub(crate) fn committed_trust_blob(
+    repository: &Path,
+    commit: &str,
+    path: &str,
+) -> Result<Option<CommittedTrustBlob>, RegistryFailure> {
+    Git {
+        repository,
+        allowed_signers: PathBuf::from(NULL_DEVICE),
+        keygen: None,
+    }
+    .read_optional_trust_blob(commit, path)
 }
 
 /// Verifies a tag read by [`load_listed_tag`], exactly as [`check_tag`] verifies it.
@@ -1005,46 +1010,6 @@ impl TagSnapshot {
     }
 }
 
-/// Environment variables `gitsign` and the configuration check keep from the
-/// parent; `GIT_CONFIG_NOSYSTEM` and `GIT_CONFIG_GLOBAL` are set, not kept.
-const KEPT_ENVIRONMENT: [&str; 2] = ["PATH", "HOME"];
-
-/// The absolute entries of `path`, which are the only directories a verifier
-/// program is looked up in: a relative entry would resolve inside the
-/// repository under verification, the working directory of the run.
-fn absolute_search_path(path: &OsStr) -> OsString {
-    let kept: Vec<PathBuf> = std::env::split_paths(path)
-        .filter(|entry| entry.is_absolute())
-        .collect();
-    std::env::join_paths(kept).unwrap_or_default()
-}
-
-/// The executable `name` in the first directory of `search` that holds one.
-fn find_executable(name: &str, search: &OsStr) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(search)
-        .map(|directory| directory.join(name))
-        .find(|candidate| {
-            std::fs::metadata(candidate)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
-}
-
-/// Finds `program` for a run: its absolute path and the `PATH` to pass on. Both
-/// come from the absolute entries of the inherited `PATH` alone, so a program
-/// in the verified repository (the working directory) is never found, whether
-/// we start it or a program we start does.
-pub(crate) fn resolve_program(program: &str) -> Result<(PathBuf, OsString), ProcessError> {
-    let unavailable = || ProcessError::Unavailable {
-        detail: format!("{program} is not in an absolute PATH entry"),
-    };
-    let search = std::env::var_os("PATH")
-        .map(|path| absolute_search_path(&path))
-        .ok_or_else(unavailable)?;
-    let executable = find_executable(program, &search).ok_or_else(unavailable)?;
-    Ok((executable, search))
-}
-
 fn ssh_program(selected: Option<&Path>) -> Result<(PathBuf, OsString), ProcessError> {
     match selected {
         Some(path) => Ok((
@@ -1053,41 +1018,6 @@ fn ssh_program(selected: Option<&Path>) -> Result<(PathBuf, OsString), ProcessEr
         )),
         None => resolve_program("ssh-keygen"),
     }
-}
-
-/// Runs `program` as `gitsign` and the configuration check need it run: found
-/// by absolute path in the absolute entries of the inherited `PATH`, in the
-/// repository, with exactly `PATH` (those entries), `HOME`,
-/// `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`.
-fn run_tool(
-    program: &str,
-    arguments: &[&OsStr],
-    repository: &Path,
-) -> Result<CompletedProcess, ProcessError> {
-    let (executable, search) = resolve_program(program)?;
-    let set: Vec<(OsString, OsString)> = vec![
-        ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
-        ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
-        ("PATH".into(), search),
-    ];
-    let removed: Vec<OsString> = std::env::vars_os()
-        .map(|(name, _)| name)
-        .filter(|name| !KEPT_ENVIRONMENT.iter().any(|kept| OsStr::new(kept) == name))
-        .filter(|name| !set.iter().any(|(set_name, _)| set_name == name))
-        .collect();
-    let set: Vec<(&OsStr, &OsStr)> = set
-        .iter()
-        .map(|(name, value)| (name.as_os_str(), value.as_os_str()))
-        .collect();
-    let removed: Vec<&OsStr> = removed.iter().map(OsString::as_os_str).collect();
-    process_host::run_configured(
-        executable.as_os_str(),
-        arguments,
-        Some(repository),
-        &set,
-        &removed,
-        limits(),
-    )
 }
 
 /// What the process host observed of a delegated run, as the classifier reads it.
@@ -1499,7 +1429,7 @@ impl Git<'_> {
     /// added, in `gitsign`'s own environment, and read as gitsign reads it.
     fn repository_sets_gitsign_key(&self) -> Result<bool, Reason> {
         let arguments = ["config", "--get-regexp", ".*"].map(OsStr::new);
-        let output = run_tool("git", &arguments, self.repository)
+        let output = run_tool("git", &arguments, self.repository, limits())
             .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
         match output.status.code() {
             Some(0) => Ok(config_sets_gitsign_key(&output.stdout)),
@@ -1548,7 +1478,7 @@ impl Git<'_> {
             target,
         ]
         .map(OsStr::new);
-        observed(&run_tool(GITSIGN_PROGRAM, &arguments, repository))
+        observed(&run_tool(GITSIGN_PROGRAM, &arguments, repository, limits()))
     }
 
     /// Makes an ordinary, non-bare repository whose sole tag ref,
@@ -1626,7 +1556,8 @@ impl Git<'_> {
         };
         let content = self
             .read_optional_trust_blob(&commit, address.path())?
-            .ok_or(RegistryFailure::Invalid)?;
+            .ok_or(RegistryFailure::Invalid)?
+            .content;
         Ok((commit, content))
     }
 
@@ -1648,7 +1579,7 @@ impl Git<'_> {
                     }
                     RegistryFailure::Git(reason) => CaptureFailure::Git(reason),
                 })?;
-        Ok(content.map(String::into_bytes))
+        Ok(content.map(|blob| blob.content.into_bytes()))
     }
 
     #[implements("FR-095-AC-3", "FR-095-AC-4")]
@@ -1656,7 +1587,7 @@ impl Git<'_> {
         &self,
         commit: &str,
         path: &str,
-    ) -> Result<Option<String>, RegistryFailure> {
+    ) -> Result<Option<CommittedTrustBlob>, RegistryFailure> {
         let git_failed = RegistryFailure::Git;
         let listing = self
             .successful(&[
@@ -1690,7 +1621,10 @@ impl Git<'_> {
             return Err(RegistryFailure::Invalid);
         }
         let content = String::from_utf8(bytes).map_err(|_| RegistryFailure::Invalid)?;
-        Ok(Some(content))
+        Ok(Some(CommittedTrustBlob {
+            id: object,
+            content,
+        }))
     }
 
     /// What git reports for a commit, and the key its success record names:
@@ -2151,6 +2085,7 @@ impl Git<'_> {
         self.run_with_stdin_and_utc_timezone(arguments, stdin, isolated, false)
     }
 
+    #[implements("FR-040-AC-32")]
     fn run_with_stdin_and_utc_timezone(
         &self,
         arguments: &[&str],
@@ -2158,13 +2093,20 @@ impl Git<'_> {
         isolated: Option<&Path>,
         utc_timezone: bool,
     ) -> Result<CompletedProcess, Reason> {
+        let (git, path) = resolve_program("git")
+            .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
         let mut setting = OsString::from("gpg.ssh.allowedSignersFile=");
         setting.push(self.allowed_signers.as_os_str());
         let mut ssh_setting = OsString::from("gpg.ssh.program=");
-        ssh_setting.push(
-            self.keygen
-                .map_or(OsStr::new("ssh-keygen"), Path::as_os_str),
-        );
+        #[cfg(windows)]
+        let local_keygen = find_executable("ssh-keygen", &path);
+        #[cfg(windows)]
+        let default_keygen = local_keygen
+            .as_deref()
+            .map_or(OsStr::new(NULL_DEVICE), Path::as_os_str);
+        #[cfg(not(windows))]
+        let default_keygen = OsStr::new("ssh-keygen");
+        ssh_setting.push(self.keygen.map_or(default_keygen, Path::as_os_str));
         let mut all: Vec<&OsStr> = vec![
             OsStr::new("-c"),
             &setting,
@@ -2179,14 +2121,22 @@ impl Git<'_> {
             OsStr::new("-c"),
             OsStr::new("trailer.separators=:"),
         ];
+        #[cfg(windows)]
+        all.extend([
+            OsStr::new("-c"),
+            OsStr::new("advice.graftFileDeprecated=false"),
+        ]);
         all.extend(arguments.iter().map(OsStr::new));
         let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
         let mut environment: Vec<(&OsStr, &OsStr)> = vec![
             (OsStr::new("GIT_CONFIG_NOSYSTEM"), OsStr::new("1")),
-            (OsStr::new("GIT_CONFIG_GLOBAL"), OsStr::new("/dev/null")),
+            (OsStr::new("GIT_CONFIG_GLOBAL"), OsStr::new(NULL_DEVICE)),
             (OsStr::new("GIT_OPTIONAL_LOCKS"), OsStr::new("0")),
             // Neither a replace ref nor a graft may change what an object id names.
             (OsStr::new("GIT_NO_REPLACE_OBJECTS"), OsStr::new("1")),
+            #[cfg(windows)]
+            (OsStr::new("GIT_GRAFT_FILE"), OsStr::new(NULL_DEVICE)),
+            #[cfg(not(windows))]
             (
                 OsStr::new("GIT_GRAFT_FILE"),
                 OsStr::new("/nonexistent/grafts"),
@@ -2199,8 +2149,6 @@ impl Git<'_> {
             environment.push((OsStr::new("GIT_CEILING_DIRECTORIES"), parent.as_os_str()));
         }
         let directory = isolated.unwrap_or(self.repository);
-        let (git, path) = resolve_program("git")
-            .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
         environment.push((OsStr::new("PATH"), path.as_os_str()));
         match stdin {
             Some(stdin) => process_host::run_configured_stdin(
@@ -2396,6 +2344,7 @@ mod tests {
             }),
             Run::NotStarted
         );
+        #[cfg(unix)]
         {
             use std::os::unix::process::ExitStatusExt;
             let killed = CompletedProcess {
@@ -2448,6 +2397,7 @@ pub(crate) mod enrollment_tests {
     };
     use engineering_assurance::signature_verify::{Signer, SignerSource};
     use ix_trace_rs::trace;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     /// The file names and the key file of one entry read.
@@ -2562,6 +2512,7 @@ pub(crate) mod enrollment_tests {
         assert_eq!(snapshot.authenticator(&verdict, Some(&fingerprint)), None);
     }
 
+    #[cfg(unix)]
     #[test]
     #[trace("FR-095-AC-3", "FR-095-AC-2")]
     fn enrollment_absence_is_distinct_from_unreadable_and_dangling_sources() {

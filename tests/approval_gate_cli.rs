@@ -308,6 +308,51 @@ fn workflow_is_explicitly_opt_in_and_has_no_signing_identity() {
     assert_eq!(ruleset["bypass_actors"][0]["bypass_mode"], "pull_request");
 }
 
+#[trace("FR-109-AC-7")]
+#[test]
+fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
+    let workflow: Value =
+        yaml_serde::from_str(include_str!("../.github/workflows/review-gate.yml"))
+            .expect("review-gate workflow is YAML");
+    let job = &workflow["jobs"]["review-gate"];
+    assert_eq!(
+        job["if"],
+        "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}"
+    );
+    assert_eq!(
+        workflow["on"]["pull_request"]["types"],
+        json!(["opened", "reopened", "synchronize", "ready_for_review"])
+    );
+    assert_eq!(
+        workflow["concurrency"]["group"],
+        "review-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}"
+    );
+    let steps = job["steps"].as_array().expect("review-gate steps");
+    let step = |name| {
+        steps
+            .iter()
+            .find(|step| step["name"] == name)
+            .expect("required review-gate step")
+    };
+    assert_eq!(
+        step("Check out the merge preview as data")["with"]["ref"],
+        "${{ github.sha }}"
+    );
+    let collect = step("Collect source review data")["run"]
+        .as_str()
+        .expect("collector");
+    assert!(collect.contains("prepare-review-gate-request.sh"));
+    let evaluate = step("Evaluate reviews and the signed signer policy change");
+    assert_eq!(
+        evaluate["if"],
+        "${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}"
+    );
+    assert_eq!(evaluate["env"]["REVIEW_GATE_PREVIEW"], "${{ github.sha }}");
+    let command = evaluate["run"].as_str().expect("evaluation command");
+    assert!(command.contains("--managed-signers-repository"));
+    assert!(command.contains("jq -e '.status == \"satisfied\"'"));
+}
+
 #[trace("FR-059-AC-6")]
 #[test]
 fn unavailable_source_metadata_never_yields_approval() {

@@ -195,6 +195,27 @@ The steps below do the same work with the individual commands.
    engineering-assurance release-verify --request - < build/verify.json
    ```
 
+## Verify from another platform
+
+Use a full checkout and the native Engineering Assurance CLI with Git and
+`ssh-keygen` on PATH. In the request, give `repository` as an absolute path on
+that machine. For `allowed_signers`, use the trusted policy commit and file,
+such as `<policy-commit>:.engineering-assurance/allowed_signers`, to replay
+against the same signer list. Keep the commit id with the release evidence.
+
+For a Windows request, JSON can spell the repository path as
+`"C:/work/example-service"`. From PowerShell 7, send the request through
+standard input:
+
+```powershell
+Get-Content -Raw build/verify.json | engineering-assurance release-verify --request -
+```
+
+The repository's manual **Native release verification** workflow signs one
+software fixture on macOS arm64 and checks the same tag and policy on macOS,
+Windows, and Linux. For the protected process that adds, rotates, or removes
+signers, see [managed signer changes](approval-gate.md#add-rotate-or-remove-a-release-signer).
+
 ## Result
 
 The verification result has `"status": "released"`, the `approver`, the

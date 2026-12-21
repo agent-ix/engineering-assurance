@@ -197,6 +197,23 @@ unique within their respective request collections.
 | FR-019-AC-11 | A campaign run refuses unknown attempts; a source projection expands the complete Git tree inventory and reads every file or omitted symlink before request creation. | Test |
 | FR-019-AC-12 | Retained producer-request parsing preserves every field through typed round-trip serialization and validates the request structure; unknown fields and explicit elided defaults refuse. A campaign verifier can compare this exact request with a source-bound reconstructed request. | Test |
 | FR-019-AC-13 | A producer executed through the executor sees its own executable path, `argv[0]` and a script's `$0` as the executable path exactly as named in the request, so a producer that locates a sibling executable next to itself and one that re-executes itself both complete. | Test |
+| FR-019-AC-14 | The native Windows binary host returns the direct exit and both exact bounded streams from a successful invocation. On normal leader exit, timeout and output overflow, it finishes cleanup within 1,000 milliseconds with no active job member or open capture stream. Fixtures cover descendants with and without inherited capture handles. | Test |
+| FR-019-AC-15 | A failed assignment or resume returns a process error, records unconfirmed cleanup separately, and leaves no live child when cleanup is confirmed. Abrupt owner termination after successful adoption exits the job's descendants. | Test |
+
+## Windows binary host
+
+Where the native Windows CLI runs a captured verifier command, the shared
+binary process host SHALL create the child suspended and assign it to a
+private Windows Job Object before resuming it. Closing the job's last handle
+terminates its processes. The host SHALL use bounded output capture and
+apply the invocation's configured wall-clock deadline. On leader exit, timeout
+or capture failure, the host SHALL terminate any remaining job members and
+confirm direct child exit and job emptiness within 1,000 milliseconds. The
+host SHALL report unconfirmed cleanup as an observation failure. The host
+SHALL attempt to terminate both the job and the direct child on any normal
+assignment or resume failure and SHALL confirm their cleanup within the same
+bound. Abrupt owner death before successful assignment is outside this
+profile. The public producer executor retains its existing platform profile.
 
 ## Dependencies
 

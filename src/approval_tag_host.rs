@@ -15,7 +15,6 @@
 use std::{
     ffi::{OsStr, OsString},
     io::Read,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -350,17 +349,24 @@ impl Request {
 /// `record_id`, and a `review_workflow` object with a `signed_approval` object.
 /// The record's digest is never computed: the caller supplies it and Quoin's
 /// verification compares it with the stored bytes.
+#[implements("FR-042-AC-7")]
 fn resolve_record(path: &Path, record_id: &str) -> Result<(), ApprovalTagError> {
     fn unresolved<E>(_: E) -> ApprovalTagError {
         ApprovalTagError::RecordUnresolved
     }
-    // Opened without blocking, then checked on the handle: a FIFO swapped in
-    // for the file cannot hang the read.
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
-        .open(path)
-        .map_err(unresolved)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A FIFO swapped in before the open must not block it.
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
+    }
+    #[cfg(windows)]
+    if !std::fs::metadata(path).map_err(unresolved)?.is_file() {
+        return Err(ApprovalTagError::RecordUnresolved);
+    }
+    let file = options.open(path).map_err(unresolved)?;
     let metadata = file.metadata().map_err(unresolved)?;
     if !metadata.is_file() || metadata.len() > MAX_RECORD_BYTES {
         return Err(ApprovalTagError::RecordUnresolved);

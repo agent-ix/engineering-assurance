@@ -194,8 +194,9 @@ remain `unverifiable`, FR-036).
   repository, so that includes (`include.path`, `includeIf`) and
   `config.worktree` are read as gitsign reads them. The check SHALL run in
   exactly the environment gitsign gets (`PATH`, `HOME`,
-  `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, and no
-  `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS`). gitsign splits that output
+  `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the native null device, and no
+  `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS`). On Windows both retain
+  `SystemRoot` for the OS loader. gitsign splits that output
   into lines and reads the first space-separated token of each line as a key,
   so a value holding a newline can inject a key. The command SHALL therefore
   read the output the same way and, when any line's first token begins with
@@ -272,7 +273,8 @@ remain `unverifiable`, FR-036).
   the absolute entries of the inherited `PATH`, is run by that absolute path,
   and is given a `PATH` without its relative entries, so the repository under
   verification (the working directory) can never supply a program, directly or
-  through a program the command starts. It SHALL report `unverifiable` with reason `gitsign_not_started`
+  through a program the command starts. On Windows, resolution considers only
+  the native `.exe` file of that name in those directories. It SHALL report `unverifiable` with reason `gitsign_not_started`
   when `gitsign` cannot start.
 - The command SHALL run `gitsign` for kind `commit` with the repository as its
   working directory, and for kind `tag` with the isolated tag snapshot as its
@@ -280,7 +282,9 @@ remain `unverifiable`, FR-036).
   and 8 MiB capture bound per invocation.
 - The command SHALL pass `gitsign` exactly this environment and nothing else:
   `PATH`, `HOME` (gitsign's TUF cache location), `GIT_CONFIG_NOSYSTEM=1` and
-  `GIT_CONFIG_GLOBAL=/dev/null`. In particular no `SIGSTORE_*` or `GITSIGN_*`
+  `GIT_CONFIG_GLOBAL` set to the native null device (`/dev/null` on Unix,
+  `NUL` on Windows), and on Windows `SystemRoot` for the OS loader.
+  In particular no `SIGSTORE_*` or `GITSIGN_*`
   variable, no `TUF_ROOT`, and no repository-selecting variable of FR-036 is
   passed. Proxy variables are not passed, so a network that needs a proxy yields
   `gitsign_verification_failed`.
@@ -360,6 +364,7 @@ bad signature is `unverifiable`.
 | FR-040-AC-29 | The `mapped` principal depends only on the registry: the same accepted identity and issuer yield different principals under two committed registry revisions that name different people, and the commit author, committer, tagger, email and certificate text change nothing. | Test (stand-in) |
 | FR-040-AC-30 | In a directory that is not a git repository, with a git that cannot start, and with a git that times out while the registry is read, the verdict is `unverifiable` at exit 0 with reason `repository_unavailable`, `git_not_started` and `timeout` respectively, not `signature_verify_identity_registry_invalid`, and no signature verifier starts; the verdict has no `identity_registry_commit` member. | Test |
 | FR-040-AC-31 | Every verdict for a request with `gitsign` whose registry revision resolved to a commit carries `identity_registry_commit` equal to that full commit id, including after the branch the revision names has moved, and a verdict whose revision did not resolve carries none. | Test (stand-in) |
+| FR-040-AC-32 | Native verifier lookup accepts an executable in an absolute PATH entry with spaces, considers only `.exe` files on Windows, refuses a missing executable, and ignores relative PATH entries. The isolated configuration uses the native null device. | Test |
 
 ## Dependencies
 
