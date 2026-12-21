@@ -78,33 +78,62 @@ and verification methods. Keep the criterion narrow enough that a test or
 inspection can show whether it passes. Do not turn an implementation detail
 into a requirement unless it matters to the decision boundary.
 
-Use the repository's existing requirement format and trace conventions. In
-this repository, functional requirements are Markdown files in
-`spec/functional/`; see the [onboarding requirement](../spec/functional/FR-001-inventory-before-proposal.md)
-for an example. Relationships in requirement frontmatter connect requirements
-to the user or system need they implement and to related requirements.
+If the repository has no specification yet, use this minimal functional
+requirement as a starting point. Save it as `spec/functional/FR-001-add.md`;
+change the behavior and criterion to match existing code before committing:
 
-Trace implementation and tests to the acceptance criterion they actually
-support. For Rust code using `ix-trace-rs`, put the exact criterion ID on the
-implementation and its test:
+```markdown
+---
+id: FR-001
+title: "Add two integers"
+type: FR
+---
+# FR-001: Add two integers
+## Description
+The library SHALL return the sum of two supplied integers.
+## Acceptance Criteria
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-001-AC-1 | Calling the addition function with 2 and 3 returns 5. | Test |
+## Dependencies
+- None.
+```
+
+This is the Quire FR artifact shape. If the repository already has
+requirements, use its ID sequence and conventions instead. Relationships in
+requirement frontmatter connect requirements to the user or system need they
+implement and to related requirements.
+
+For Rust, add `ix-trace-rs` to `[dependencies]` when tracing production
+implementation markers, or to `[dev-dependencies]` when only tests need trace
+markers. Use the version or revision selected by your repository's dependency
+policy. Import `implements` in the implementation module and `trace` in the
+test module; for the example above, the complete shape is:
 
 ```rust
-#[implements("<requirement-id>-AC-<n>")]
-fn existing_behavior() {
-    // Existing implementation.
+use ix_trace_rs::implements;
+
+#[implements("FR-001-AC-1")]
+pub fn add(left: i32, right: i32) -> i32 {
+    left + right
 }
 
-#[test]
-#[trace("<requirement-id>-AC-<n>")]
-fn existing_behavior_meets_criterion() {
-    // Exercise and assert the behavior.
+#[cfg(test)]
+mod tests {
+    use super::add;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-001-AC-1")]
+    fn add_sums_two_integers() {
+        assert_eq!(add(2, 3), 5);
+    }
 }
 ```
 
-Replace the placeholder with the criterion's real ID before compiling or
-checking traceability; this is a shape example, not compilable Rust. Use your
-repository's equivalent if it uses another language or trace system. A test
-trace records evidence; an implementation marker does not replace a test.
+The names and criterion IDs above match the artifact. Use your repository's
+equivalent if it uses another language or trace system. A test trace records
+evidence; an implementation marker does not replace a test.
 
 Validate the authored requirements and check that every criterion has an
 evidence path:
@@ -143,7 +172,7 @@ manual GitHub steps.
 
 For each evidence run, keep the commit or release tag, workflow run, and
 produced report together. A successful workflow run is not itself a human
-acceptance decision. The release command captures Quoin's
+acceptance decision. The one-command release command captures Quoin's
 `quoin anomaly report --json` output. Read every listed anomaly, including
 items that are open, unassessed, or closed as `wont-fix`, and inspect every
 unreadable document path. The owner must explicitly account for each anomaly
@@ -153,9 +182,68 @@ report even when Quoin exits 1 because it found an unreadable document.
 If your process produces an evidence-status or SOUP report, review it against
 the decision boundary and its claims with the relevant owner. Pass an existing
 report to the release command with `--evidence-status <file>` or
-`--soup-report <file>` only when the owner wants it considered. The release
-command displays these files as supplied; it does not derive a conclusion from
-them.
+`--soup-report <file>` only when the owner wants it considered. The command
+does not present those files for review. The owner must generate and read the
+anomaly, evidence-status, and SOUP reports before invoking `release`; invoking
+that command records the owner's approval choice as part of the release.
+When the owner needs a separate presentation followed by a decision, use the
+[manual release-decision workflow](how-to-release.md#by-hand), which returns a
+presentation before the owner submits a separate `decide` request.
+
+To retain test evidence from CI, declare a suite in
+`spec/evidence/suites.md` and make the CI job retain its JUnit result file as a
+workflow artifact. After downloading the result from the selected successful
+workflow run, record it in the repository evidence store:
+
+```sh
+mkdir -p "$HOME/release-state"
+quoin evidence record --repo . --suite SUITE-001 \
+  --tool "your-test-runner 1.0.0" --adapter junit \
+  --results "$HOME/release-state/test-results.xml" \
+  --timestamp 2026-11-25T00:00:00Z
+quoin evidence audit --repo . --json > "$HOME/release-state/evidence-audit.json"
+```
+
+Replace the suite, tool version, file, and timestamp with the actual CI
+result. Review the audit, then commit the generated record under
+`spec/evidence/runs/` with the project evidence and identify that commit as
+the release baseline. Create release history for that exact baseline:
+
+```sh
+cat > "$HOME/release-state/release-history-request.json" <<EOF
+{
+  "protocol": "engineering-assurance.release-history-request/v1",
+  "repository": "$PWD",
+  "baseline_commit": "$(git rev-parse HEAD)",
+  "previous_release_tag": null,
+  "records_dir": "spec/evidence/change-assurance/records"
+}
+EOF
+engineering-assurance release-history --request - \
+  < "$HOME/release-state/release-history-request.json" \
+  > "$HOME/release-state/release-history.json"
+```
+
+With the project's clause-binding report at `binding.json`, generate the
+snapshot for that same commit. Quoin's `Capture release evidence` guide
+describes the required binding input and suite registry:
+
+```sh
+quoin release snapshot --repo . \
+  --baseline-commit "$(git rev-parse HEAD)" \
+  --history "$HOME/release-state/release-history.json" \
+  --binding binding.json \
+  --as-of 2026-11-25T00:00:00Z \
+  --out "$HOME/release-state/release-snapshot.json"
+```
+
+Read its `coverage`,
+`evidence_freshness`, `open_findings`, `soup`, and `anomalies` sections. These
+are reported evidence states for owner review, not a sufficiency verdict.
+Give the resulting file to the release command with `--snapshot`; the command
+commits that exact file beside the release record, and the signed tag binds
+the release commit containing it. Do not use the default snapshot when the
+release needs the Quoin evidence report.
 
 ## 4. Prepare the release signer once
 
@@ -175,27 +263,56 @@ and [signature verification](how-to-verify-a-signature.md).
 ## 5. Decide, sign, and verify
 
 Finish and commit the release content first. The release command requires a
-clean working tree and a full clone. The named decision owner runs:
+clean working tree and a full clone. `v1.0.0` is an example tag; choose a new
+tag for the repository. The named decision owner must read the reports and
+decide that they are acceptable before running this command. Pass the snapshot
+created for the selected baseline:
 
 ```sh
-engineering-assurance release v1.0.0
+engineering-assurance release v1.0.0 \
+  --snapshot "$HOME/release-state/release-snapshot.json" \
+  --evidence-status "$HOME/release-state/evidence-status.json" \
+  --soup-report "$HOME/release-state/soup-report.json"
 ```
 
-`v1.0.0` is an example tag; choose a new tag for the repository. The command
-shows the Quoin anomaly report to the owner, requires the owner to account for
-each anomaly and unreadable document, records the release decision, creates a
-release commit and signs its tag. It runs `release-verify` before pushing the
-tag. Use `--no-push` to make and verify the local tag without pushing it.
-Follow [Release](how-to-release.md) for the manual command sequence, optional
+Omit either optional report flag when no such report applies. The command
+records the approval choice, creates a release commit and signs its tag. It
+does not pause to display supplied report files for a separate review. It
+runs `release-verify` before pushing the tag. Use `--no-push` to make and
+verify the local tag without pushing it. Follow [Release](how-to-release.md)
+for the manual command sequence, separate presentation and decision, optional
 evidence inputs, second signatures, and refusal details.
 
 Check the JSON result. A successful result has `"status":"released"` and
 identifies the tag, release commit, baseline commit, record and snapshot paths,
 and whether the tag was pushed. The baseline is the release commit's single
 parent. The `release-verify` result also names the approver and signature
-meaning. A status other than `released` is not a verified release; read
-`reasons`, resolve the named issue, and repeat only after the owner confirms
-the inputs.
+meaning. A successful result has status `released`. If the one-command
+wrapper refuses the release during its in-process verification, it removes
+the local tag and returns a CLI error with a code and message; that error has
+no `reasons` field. For a tag that exists, request the standalone verifier to
+obtain its structured `status` and `reasons` result:
+
+```sh
+cat > "$HOME/release-state/release-verify-request.json" <<EOF
+{
+  "protocol": "engineering-assurance.release-verify-request/v1",
+  "repository": "$PWD",
+  "tag": "v1.0.0",
+  "record_path": "release/v1.0.0.md",
+  "allowed_signers": "$PWD/.engineering-assurance/allowed_signers"
+}
+EOF
+engineering-assurance release-verify --request - \
+  < "$HOME/release-state/release-verify-request.json" \
+  > "$HOME/release-state/release-verify.json"
+jq '{status, reasons, approver, meaning, baseline_commit}' \
+  "$HOME/release-state/release-verify.json"
+```
+
+Use the actual record path emitted by the release step and the trust file
+prepared in step 4. A `not_released` result names verification reasons; resolve
+them before treating the tag as verified.
 
 After pushing the tag, inspect the associated tag receipt or release
 attestation workflow run if the caller repository has configured those

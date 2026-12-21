@@ -43,10 +43,20 @@ contracts.
 - The guide SHALL identify the repository's current CI evidence workflow
   entry points and state which setup or dispatch steps the repository owner
   must perform manually.
+- The guide SHALL show a supported path from a CI test result to a retained
+  Quoin run record, a release snapshot generated for the selected baseline,
+  and the signed release that contains that snapshot. It SHALL explain how
+  the owner reads the evidence state reported by the snapshot.
 - The guide SHALL lead the reader to a human-owned release decision, a signed
   release tag, and `release-verify`, and explain the successful verification
   result without implying that a tool decides safety, compliance, or
-  acceptability.
+  acceptability. It SHALL distinguish the one-command release refusal from
+  the structured reasons returned by standalone `release-verify` and explain
+  when the owner separately presents inputs before deciding.
+- When the repository has no requirement or trace convention, the guide SHALL
+  provide one complete minimal requirement artifact and a matching supported
+  code/test trace setup, including where the artifact goes and required
+  dependency/imports.
 - The guide SHALL use executable commands and workflow facts that match the
   repository's current interfaces, and link to the more detailed contracts
   instead of restating their independently owned rules.
@@ -60,6 +70,9 @@ contracts.
 | FR-108-AC-3 | The guide describes the current CI workflow triggers and manual caller-repository setup accurately, including the distinction between manually dispatched verification and reusable workflows. | Inspection |
 | FR-108-AC-4 | Every command, workflow reference, and expected release-verification result in the guide matches a current repository interface or is explicitly marked as an example value. | Inspection |
 | FR-108-AC-5 | The guide leaves decisions about risk, evidence sufficiency, and release approval with named people and does not claim that Engineering Assurance establishes legal or product compliance. | Inspection |
+| FR-108-AC-6 | The guide shows how to retain a test result from a selected CI run, include its Quoin run record in the release baseline, generate and read a baseline-specific evidence snapshot, and pass that snapshot into the signed release; it explains what the snapshot reports without treating it as an acceptance verdict. | Inspection |
+| FR-108-AC-7 | The guide states that invoking the one-command release records approval and does not present supplied reports for separate review, links the manual presentation/decision sequence, and shows a standalone verifier request with the record path and trust source plus its `reasons` result. | Inspection |
+| FR-108-AC-8 | The guide includes a valid minimal FR artifact and matching Rust implementation/test trace example with the dependency placement and imports needed for the markers to compile. | Inspection |
 
 ## Dependencies
 
