@@ -9,9 +9,12 @@ use engineering_assurance::approval_gate::{
     AccountRef, AccountType, ApprovalSource, GateErrorCode, GateResult, GateStatus,
     GitHubReviewAdapter, POLICY_PROTOCOL, ReviewSnapshot, RolePolicy, evaluate, parse_policy,
 };
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::Value;
 use thiserror::Error;
+
+use crate::signer_policy_host::{ManagedPolicy, ManagedSource, PolicyError};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.review-gate-request/v1";
 
@@ -46,6 +49,9 @@ pub(crate) enum RequestError {
     /// The result could not be encoded.
     #[error("review-gate result cannot be encoded")]
     Encoding,
+    /// The managed signer policy gate refused the merge preview.
+    #[error(transparent)]
+    Managed(#[from] PolicyError),
 }
 
 impl RequestError {
@@ -55,17 +61,28 @@ impl RequestError {
             Self::Unreadable => "review_gate_request_unreadable",
             Self::Invalid => "review_gate_request_invalid",
             Self::Encoding => "review_gate_result_encoding_failed",
+            Self::Managed(error) => error.code(),
         }
     }
 }
 
 /// Evaluate one normalized GitHub review request.
-pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, RequestError> {
+#[implements("FR-109-AC-3")]
+pub(crate) fn execute(
+    bytes: &[u8],
+    managed_source: Option<ManagedSource<'_>>,
+) -> Result<Vec<u8>, RequestError> {
     let request: Request = serde_json::from_slice(bytes).map_err(|_| RequestError::Unreadable)?;
     if request.protocol != REQUEST_PROTOCOL || request.current_head.is_empty() {
         return Err(RequestError::Invalid);
     }
-    let policy_bytes = serde_json::to_vec(&request.policy).map_err(|_| RequestError::Invalid)?;
+    let managed = managed_source
+        .map(|source| ManagedPolicy::capture(source, &request.current_head))
+        .transpose()?;
+    let policy_bytes = match &managed {
+        Some(policy) => policy.review_policy()?.into_bytes(),
+        None => serde_json::to_vec(&request.policy).map_err(|_| RequestError::Invalid)?,
+    };
     let Ok(policy) = parse_policy(&policy_bytes) else {
         let result = GateResult {
             protocol: engineering_assurance::approval_gate::RESULT_PROTOCOL,
@@ -105,6 +122,11 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, RequestError> {
     let adapter = GitHubReviewAdapter;
     let approvals = adapter.approvals(&policy, &request.reviews, &request.current_head);
     let result = evaluate(&policy, &approvals, &account_types);
+    if result.status == GateStatus::Satisfied
+        && let Some(managed) = managed
+    {
+        managed.verify()?;
+    }
     encode(&result)
 }
 

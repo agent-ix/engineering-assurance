@@ -48,6 +48,16 @@ jobs:
           path: engine
           persist-credentials: false
 
+      - name: Check out the merge preview as data
+        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: proposal
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install 1.100.0
 
@@ -55,7 +65,7 @@ jobs:
         working-directory: engine
         run: cargo build --locked --release --features full --bin engineering-assurance
 
-      - name: Collect source data and evaluate policy
+      - name: Collect source review data
         if: ${{ github.event.pull_request.number != null }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,8 +81,28 @@ jobs:
             "$REVIEW_GATE_BASE_SHA" \
             "$REVIEW_GATE_REPOSITORY" \
             "$REVIEW_GATE_PULL_REQUEST" > request.json
+
+      - name: Evaluate the review policy
+        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED != 'true' && github.event.pull_request.number != null }}
+        shell: bash
+        run: |
+          set -euo pipefail
           engine/target/release/engineering-assurance review-gate --request - < request.json \
             | tee result.json
+          jq -e '.status == "satisfied"' result.json >/dev/null
+
+      - name: Evaluate reviews and the signed signer policy change
+        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}
+        env:
+          REVIEW_GATE_PREVIEW: ${{ github.sha }}
+          REVIEW_GATE_PROTECTED_BRANCH: ${{ github.event.pull_request.base.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine/target/release/engineering-assurance review-gate --request - \
+            --managed-signers-repository "$GITHUB_WORKSPACE/proposal" \
+            --protected-ref "refs/remotes/origin/$REVIEW_GATE_PROTECTED_BRANCH" \
+            --merge-preview "$REVIEW_GATE_PREVIEW" < request.json | tee result.json
           jq -e '.status == "satisfied"' result.json >/dev/null
 
       - name: Reject unsupported workflow event

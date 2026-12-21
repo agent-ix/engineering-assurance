@@ -53,6 +53,56 @@ explicit repository administration step. This project does not apply it to any
 active repository; use it only where the approval policy is intended to block
 merges until distinct eligible humans approve.
 
+## Add, rotate or remove a release signer
+
+Commit the initial allowed-signers file and its optional enrollment and
+verifier-policy files through your protected review process. Then enable
+`EA_MANAGED_SIGNERS_ENABLED=true` alongside the existing review gate. Require
+the trusted workflow through your repository or organization rules. Require
+strict up-to-date checks, dismiss stale reviews, allow squash merges only and
+remove bypass actors before relying on managed signer changes. Configure these
+protections in the adopting repository.
+
+For each later update, commit the three policy files as needed on a pull
+request branch based on the current protected branch. A signer whose key is
+already listed in the protected policy signs the change. Read the base and head
+commit ids and the head's three blob ids from Git:
+
+```sh
+git rev-parse origin/main HEAD
+git rev-parse HEAD:.engineering-assurance/allowed_signers
+git rev-parse HEAD:.engineering-assurance/allowed_signers.enrollment.json
+git rev-parse HEAD:.engineering-assurance/allowed_signers.verifier-policy.json
+```
+
+Use the literal `absent` for an optional file that is absent from the head. Put
+these trailers after a blank line in the approval tag message. Substitute the
+complete commit and blob ids.
+
+```text
+Approve signer policy update
+
+Approved-Record-Id: signer-policy:<base>:<head>
+Approved-Record-Digest: git-blobs:<allowed_signers>:<enrollment>:<verifier_policy>
+Signed-off-meaning: reviewed and authorized the signer policy update
+```
+
+Save the message to a file outside the repository. With the authorized signer's
+Git SSH signing configuration, make and push the tag. Replace the example ids
+in both commands before running them.
+
+```sh
+git tag -s -F ../signer-policy-approval.txt ea-signer-policy/BASE_ID/HEAD_ID HEAD_ID
+git push origin refs/tags/ea-signer-policy/BASE_ID/HEAD_ID
+```
+
+The platform reviewers approve that exact head under the protected role
+policy. A new head or protected base requires a new tag and a fresh review.
+The accepted signer policy takes effect when the pull request is squash merged
+into the protected branch. The live release workflow checks the current
+protected policy. Reproducing an earlier verifier verdict requires the
+original committed policy revision.
+
 ## Detecting deleted tags and protecting refs
 
 A git tag can be deleted or moved, and a deleted tag leaves nothing in the tag

@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Agent-IX
+
+name: Native release verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  EA_PORTABLE_RELEASE_ARTIFACT: ${{ github.workspace }}/native-release-fixture
+
+jobs:
+  produce:
+    runs-on: macos-15
+    env:
+      EA_PORTABLE_RELEASE_PHASE: produce
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sign and verify the fixture on macOS arm64
+        run: cargo test --locked --features full -j 4 --test portable_release_verification -- --test-threads=4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-signed-fixture
+          path: |
+            native-release-fixture/fixture.bundle
+            native-release-fixture/provenance.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: produce
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.platform }}
+    env:
+      EA_PORTABLE_RELEASE_PHASE: verify
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-signed-fixture
+          path: native-release-fixture
+      - name: Verify the exact macOS-signed fixture
+        run: cargo test --locked --features full -j 4 --test portable_release_verification -- --test-threads=4
+      - name: Check Windows process containment
+        if: runner.os == 'Windows'
+        run: cargo test --locked --features full -j 4 --test windows_process_host -- --test-threads=4

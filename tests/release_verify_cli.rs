@@ -1786,6 +1786,77 @@ fn tc_1048_the_gitsign_inputs_are_refused_with_the_release_codes() {
 }
 
 #[test]
+#[trace("FR-109-AC-6")]
+fn a_removed_signer_cannot_use_a_backdated_claim_against_the_current_policy() {
+    const POLICY: &str = ".engineering-assurance/allowed_signers";
+    let fixture = fixture();
+    fs::create_dir_all(fixture.repo().join(".engineering-assurance")).expect("policy directory");
+    let signers = fs::read_to_string(fixture.allowed()).expect("signers");
+    let earlier = commit_baseline(&fixture, &[(POLICY, &signers)]);
+    let first = Release::standard(&earlier).commit(&fixture);
+    sign(
+        &fixture,
+        "a",
+        "early",
+        &first,
+        &message(&digest_at(&fixture, &first)),
+    );
+
+    git(
+        &fixture.repo(),
+        None,
+        &["switch", "-c", "protected", &earlier],
+    );
+    let remaining = signers
+        .lines()
+        .filter(|line| !line.starts_with(ALICE))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let current = commit_files(&fixture, &[(POLICY, &remaining)], "remove earlier signer");
+    let next = Release::standard(&current).commit(&fixture);
+    let output = Command::new("git")
+        .current_dir(fixture.repo())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &format!("user.signingkey={}", fixture.public("a").display()),
+            "tag",
+            "-s",
+            "-m",
+            &message(&digest_at(&fixture, &next)),
+            "later",
+            &next,
+        ])
+        .output()
+        .expect("start git tag");
+    assert!(output.status.success(), "{output:?}");
+
+    let mut live = request(&fixture, "later");
+    live["allowed_signers"] = json!(format!("{current}:{POLICY}"));
+    let refused = result_on(&live, None);
+    assert_eq!(refused["status"], "not_released", "{refused}");
+    assert_eq!(
+        refused["approval"]["status"], "untrusted_signer",
+        "{refused}"
+    );
+    assert_eq!(refused["trust"]["allowed_signers_commit"], current);
+
+    let mut historical = request(&fixture, "early");
+    historical["allowed_signers"] = json!(format!("{earlier}:{POLICY}"));
+    let replayed = result_on(&historical, None);
+    assert_eq!(replayed["status"], "released", "{replayed}");
+    assert_eq!(replayed["trust"]["allowed_signers_commit"], earlier);
+}
+
+#[test]
 #[trace("FR-047-AC-15", "FR-047-AC-16")]
 fn every_verdict_keeps_the_trust_identity_of_the_run() {
     let fixture = fixture();

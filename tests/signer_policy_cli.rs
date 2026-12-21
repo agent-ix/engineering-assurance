@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Agent-IX
+
+//! Managed signer policy through the Git and review-gate boundaries.
+#![cfg(all(feature = "full", unix))]
+
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+
+use ix_trace_rs::trace;
+use serde_json::{Value, json};
+
+const BASE: &str = "refs/remotes/origin/main";
+const SIGNERS: &str = ".engineering-assurance/allowed_signers";
+const ENROLLMENT: &str = ".engineering-assurance/allowed_signers.enrollment.json";
+const ROLES: &str = ".engineering-assurance/approval-policy.json";
+
+struct Repository {
+    root: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl Repository {
+    fn new() -> Self {
+        let root = tempfile::tempdir().expect("fixture storage");
+        let path = root.path().join("repository with spaces");
+        fs::create_dir_all(path.join(".engineering-assurance")).expect("policy directory");
+        let repository = Self { root, path };
+        repository.git(&["init", "-q", "-b", "main"]);
+        repository.git(&["config", "user.name", "Fixture"]);
+        repository.git(&["config", "user.email", "fixture@example.invalid"]);
+        for key in ["first", "second", "third"] {
+            let output = Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(repository.key(key))
+                .output()
+                .expect("ssh-keygen launches");
+            assert!(output.status.success(), "{output:?}");
+        }
+        repository.signers(&["first"]);
+        repository.write(ROLES, &roles("security").to_string());
+        let base = repository.commit("initial policy");
+        repository.git(&["update-ref", BASE, &base]);
+        repository
+    }
+
+    fn key(&self, key: &str) -> PathBuf {
+        self.root.path().join(key)
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&self.path)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .expect("git launches");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout)
+            .expect("git output")
+            .trim_end()
+            .to_owned()
+    }
+
+    fn write(&self, path: &str, bytes: &str) {
+        fs::write(self.path.join(path), bytes).expect("write fixture");
+    }
+
+    fn signers(&self, keys: &[&str]) {
+        let allowed = keys
+            .iter()
+            .map(|key| {
+                let public = fs::read_to_string(self.key(key).with_extension("pub"))
+                    .expect("fixture public key");
+                format!("{key}@example.invalid {public}")
+            })
+            .collect::<String>();
+        self.write(SIGNERS, &allowed);
+    }
+
+    fn commit(&self, subject: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "--allow-empty", "-m", subject]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn proposal(&self, base: &str, keys: &[&str]) -> String {
+        self.git(&["switch", "-q", "-C", "proposal", base]);
+        self.signers(keys);
+        self.commit("propose policy")
+    }
+
+    fn preview(&self, base: &str, head: &str, tree_from: &str) -> String {
+        self.git(&[
+            "commit-tree",
+            &format!("{tree_from}^{{tree}}"),
+            "-p",
+            base,
+            "-p",
+            head,
+            "-m",
+            "preview",
+        ])
+    }
+
+    fn squash(&self, base: &str, head: &str) -> String {
+        self.git(&["switch", "-q", "main"]);
+        assert_eq!(self.git(&["rev-parse", "HEAD"]), base);
+        self.git(&["merge", "--squash", head]);
+        let merged = self.commit("merge signer policy");
+        self.git(&["update-ref", BASE, &merged, base]);
+        merged
+    }
+
+    fn tag(&self, base: &str, head: &str, target: &str, digest: &str, signed_by: Option<&str>) {
+        let tag = format!("ea-signer-policy/{base}/{head}");
+        let message = format!(
+            "Approve signer update\n\nApproved-Record-Id: signer-policy:{base}:{head}\n\
+             Approved-Record-Digest: {digest}\nSigned-off-meaning: authorize the policy change"
+        );
+        if let Some(key) = signed_by {
+            self.git(&[
+                "-c",
+                "gpg.format=ssh",
+                "-c",
+                &format!("user.signingkey={}", self.key(key).display()),
+                "tag",
+                "-f",
+                "-s",
+                "-m",
+                &message,
+                &tag,
+                target,
+            ]);
+        } else {
+            self.git(&["tag", "-f", "-a", "-m", &message, &tag, target]);
+        }
+    }
+
+    fn digest(&self, head: &str, enrolled: bool) -> String {
+        let blob = |path| self.git(&["rev-parse", &format!("{head}:{path}")]);
+        let enrollment = if enrolled {
+            blob(ENROLLMENT)
+        } else {
+            "absent".to_owned()
+        };
+        format!("git-blobs:{}:{enrollment}:absent", blob(SIGNERS))
+    }
+
+    fn gate(&self, head: &str, preview: &str, review: Option<(&str, &str)>) -> Output {
+        let reviews = review.into_iter().map(|(commit, role)| json!({
+            "review_id": 101, "account": {"source": "github", "id": "42"},
+            "account_type": "human", "state": "APPROVED",
+            "submitted_body": format!("Signed-off-meaning: independently reviewed\nRole: {role}"),
+            "body_edited": false, "submitted_at": "2026-11-14T03:00:00Z", "commit": commit,
+            "pull_request": "fictional/repository#1"
+        })).collect::<Vec<_>>();
+        let request = json!({
+            "protocol": "engineering-assurance.review-gate-request/v1",
+            "current_head": head,
+            "policy": roles("candidate"),
+            "reviews": reviews,
+            "account_types": [{"account": {"source":"github","id":"42"}, "account_type":"human"}]
+        });
+        Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args([
+                "review-gate",
+                "--request",
+                &request.to_string(),
+                "--managed-signers-repository",
+            ])
+            .arg(&self.path)
+            .args(["--protected-ref", BASE, "--merge-preview", preview])
+            .output()
+            .expect("review-gate launches")
+    }
+}
+
+fn roles(role: &str) -> Value {
+    json!({
+        "protocol": "engineering-assurance.approval-policy/v1",
+        "required_roles": [role],
+        "individuals": {"reviewer": [{"source":"github","id":"42"}]},
+        "roles": {(role): ["reviewer"]}
+    })
+}
+
+fn status(output: Output) -> Value {
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice::<Value>(&output.stdout).expect("result")["status"].clone()
+}
+
+fn assert_refused(output: Output, code: &str) {
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let result = serde_json::from_slice::<Value>(&output.stdout).expect("machine refusal");
+    assert_eq!(result["code"], code, "{output:?}");
+}
+
+#[test]
+#[trace("FR-109-AC-1")]
+fn signed_and_reviewed_changes_add_rotate_and_remove_at_squash_merge() {
+    let repo = Repository::new();
+    let mut base = repo.git(&["rev-parse", BASE]);
+    for (keys, authorizer) in [
+        (["first", "second"].as_slice(), "first"),
+        (["first", "third"].as_slice(), "second"),
+        (["third"].as_slice(), "first"),
+    ] {
+        let head = repo.proposal(&base, keys);
+        let preview = repo.preview(&base, &head, &head);
+        let digest = repo.digest(&head, false);
+        repo.tag(&base, &head, &head, &digest, Some(authorizer));
+        assert_eq!(
+            status(repo.gate(&head, &preview, Some((&head, "security")))),
+            "satisfied"
+        );
+        assert_eq!(repo.git(&["rev-parse", BASE]), base);
+        let merged = repo.squash(&base, &head);
+        assert_ne!(merged, head);
+        assert_eq!(repo.digest(&merged, false), digest);
+        base = merged;
+    }
+}
+
+#[test]
+#[trace("FR-109-AC-2")]
+fn approvals_must_be_signed_by_a_previous_key_and_bind_the_exact_proposal() {
+    let repo = Repository::new();
+    let base = repo.git(&["rev-parse", BASE]);
+    let head = repo.proposal(&base, &["first", "second"]);
+    let preview = repo.preview(&base, &head, &head);
+    let digest = repo.digest(&head, false);
+    let wrong_digest = repo.digest(&base, false);
+    let check = || {
+        assert_refused(
+            repo.gate(&head, &preview, Some((&head, "security"))),
+            "review_gate_signer_policy_approval_required",
+        );
+    };
+    check();
+    for (target, digest, signer) in [
+        (&head, &digest, None),
+        (&head, &digest, Some("second")),
+        (&base, &digest, Some("first")),
+        (&head, &wrong_digest, Some("first")),
+    ] {
+        repo.tag(&base, &head, target, digest, signer);
+        check();
+    }
+}
+
+#[test]
+#[trace("FR-109-AC-3")]
+fn a_policy_tag_does_not_fill_roles_or_make_a_stale_review_current() {
+    let repo = Repository::new();
+    let base = repo.git(&["rev-parse", BASE]);
+    let earlier = repo.proposal(&base, &["first", "second"]);
+    repo.write(ROLES, &roles("candidate").to_string());
+    let head = repo.commit("attempt to change review roles");
+    let preview = repo.preview(&base, &head, &head);
+    repo.tag(
+        &base,
+        &head,
+        &head,
+        &repo.digest(&head, false),
+        Some("first"),
+    );
+    for review in [
+        None,
+        Some((earlier.as_str(), "security")),
+        Some((head.as_str(), "candidate")),
+    ] {
+        assert_eq!(status(repo.gate(&head, &preview, review)), "unsatisfied");
+    }
+    assert_eq!(
+        status(repo.gate(&head, &preview, Some((&head, "security")))),
+        "satisfied"
+    );
+}
+
+#[test]
+#[trace("FR-109-AC-4")]
+fn moving_the_protected_base_or_altering_the_preview_policy_refuses_the_change() {
+    let repo = Repository::new();
+    let base = repo.git(&["rev-parse", BASE]);
+    let head = repo.proposal(&base, &["first", "second"]);
+    let preview = repo.preview(&base, &head, &head);
+    repo.tag(
+        &base,
+        &head,
+        &head,
+        &repo.digest(&head, false),
+        Some("first"),
+    );
+    let changed = repo.preview(&base, &head, &base);
+    let review = Some((head.as_str(), "security"));
+    assert_refused(
+        repo.gate(&head, &changed, review),
+        "review_gate_signer_policy_merge_mismatch",
+    );
+
+    repo.git(&["switch", "-q", "main"]);
+    repo.signers(&["first", "third"]);
+    let next_base = repo.commit("concurrent policy change");
+    repo.git(&["update-ref", BASE, &next_base, &base]);
+    assert_refused(
+        repo.gate(&head, &preview, review),
+        "review_gate_signer_policy_stale_preview",
+    );
+    let refreshed_preview = repo.preview(&next_base, &head, &head);
+    assert_refused(
+        repo.gate(&head, &refreshed_preview, review),
+        "review_gate_signer_policy_base_changed",
+    );
+}
+
+#[test]
+#[trace("FR-109-AC-5")]
+fn unchanged_policy_needs_no_signature_and_invalid_files_refuse_activation() {
+    let repo = Repository::new();
+    let base = repo.git(&["rev-parse", BASE]);
+    let same = repo.proposal(&base, &["first"]);
+    let preview = repo.preview(&base, &same, &same);
+    assert_eq!(
+        status(repo.gate(&same, &preview, Some((&same, "security")))),
+        "satisfied"
+    );
+
+    fs::remove_file(repo.path.join(SIGNERS)).expect("remove signers");
+    let missing = repo.commit("remove the signer file");
+    assert_refused(
+        repo.gate(
+            &missing,
+            &repo.preview(&base, &missing, &missing),
+            Some((&missing, "security")),
+        ),
+        "review_gate_signer_policy_files_invalid",
+    );
+    std::os::unix::fs::symlink("other", repo.path.join(SIGNERS)).expect("symbolic link");
+    let symlink = repo.commit("symbolic signer file");
+    assert_refused(
+        repo.gate(
+            &symlink,
+            &repo.preview(&base, &symlink, &symlink),
+            Some((&symlink, "security")),
+        ),
+        "review_gate_signer_policy_files_invalid",
+    );
+    fs::remove_file(repo.path.join(SIGNERS)).expect("remove link");
+    repo.signers(&["first", "second"]);
+    repo.write(
+        ENROLLMENT,
+        &json!({
+            "protocol": "engineering-assurance.authenticator-enrollment/v2",
+            "allowed_signers_sha256": format!("sha256:{}", "0".repeat(64)),
+            "entries": [],
+        })
+        .to_string(),
+    );
+    let invalid = repo.commit("mismatched enrollment digest");
+    repo.tag(
+        &base,
+        &invalid,
+        &invalid,
+        &repo.digest(&invalid, true),
+        Some("first"),
+    );
+    assert_refused(
+        repo.gate(
+            &invalid,
+            &repo.preview(&base, &invalid, &invalid),
+            Some((&invalid, "security")),
+        ),
+        "review_gate_signer_policy_files_invalid",
+    );
+}

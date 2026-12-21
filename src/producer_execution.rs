@@ -15,6 +15,9 @@ pub mod private_git_store;
 #[cfg(all(target_os = "linux", feature = "full"))]
 mod inherited_group;
 
+#[cfg(all(windows, feature = "full"))]
+mod windows_host;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -2677,7 +2680,27 @@ pub mod __private {
                 limits,
             )
         }
-        #[cfg(not(unix))]
+        #[cfg(all(windows, feature = "full"))]
+        {
+            use std::process::{Command, Stdio};
+
+            if launch.foreground {
+                return Err(ProcessError::Unavailable {
+                    detail: "foreground terminal handoff is unavailable on Windows".to_owned(),
+                });
+            }
+            let mut command = Command::new(executable);
+            command.args(arguments).envs(environment.iter().copied());
+            if let Some(directory) = current_directory {
+                command.current_dir(directory);
+            }
+            for name in removed_environment {
+                command.env_remove(name);
+            }
+            command.stdin(launch.stdin.map_or_else(Stdio::null, Stdio::from));
+            super::windows_host::run(command, limits)
+        }
+        #[cfg(not(any(unix, all(windows, feature = "full"))))]
         {
             let _ = (
                 executable,

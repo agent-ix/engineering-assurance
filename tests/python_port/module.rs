@@ -1446,6 +1446,7 @@ fn packages_are_private_and_have_no_release_configuration() {
         [
             "change-receipt.yml",
             "ea-106-live.yml",
+            "native-release-check.yml",
             "release-attestation.yml",
             "tag-receipt.yml"
         ]

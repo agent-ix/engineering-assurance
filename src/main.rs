@@ -49,6 +49,7 @@ mod release_summary_host;
 mod request_schemas;
 mod scope_footprint_host;
 mod signature_verify_host;
+mod signer_policy_host;
 mod tag_receipt_host;
 #[cfg(test)]
 mod test_support;
@@ -452,6 +453,25 @@ fn approval_gate_command() -> Command {
                 .value_name("JSON")
                 .help("Review-gate request document, or - to read it from stdin")
                 .required(true),
+        )
+        .arg(
+            Arg::new("managed-signers-repository")
+                .long("managed-signers-repository")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("Absolute checkout for managed signer policy verification")
+                .requires_all(["protected-ref", "merge-preview"]),
+        )
+        .arg(
+            Arg::new("protected-ref")
+                .long("protected-ref")
+                .help("Fetched protected branch ref under refs/remotes/origin/")
+                .requires("managed-signers-repository"),
+        )
+        .arg(
+            Arg::new("merge-preview")
+                .long("merge-preview")
+                .help("GitHub merge preview's full commit id")
+                .requires("managed-signers-repository"),
         )
 }
 
@@ -1729,12 +1749,24 @@ fn run_approval_tag(arguments: &ArgMatches) -> ExitCode {
 }
 
 fn run_approval_gate(arguments: &ArgMatches) -> ExitCode {
+    let managed = arguments
+        .get_one::<PathBuf>("managed-signers-repository")
+        .zip(arguments.get_one::<String>("protected-ref"))
+        .zip(arguments.get_one::<String>("merge-preview"))
+        .map(
+            |((repository, protected_ref), merge_preview)| signer_policy_host::ManagedSource {
+                repository,
+                protected_ref,
+                merge_preview,
+            },
+        );
     run_request_line(
         arguments,
         APPROVAL_GATE_CAPABILITY,
         "review_gate_request_unreadable",
         |bytes| {
-            approval_gate_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+            approval_gate_host::execute(bytes, managed)
+                .map_err(|error| (error.code(), error.to_string()))
         },
     )
 }

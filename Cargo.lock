@@ -371,6 +371,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "child-tree-windows"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9916eb06f6130286dac3c91165f7013ce4dd447b3349d23e0423fe89c8a142dc"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ciborium"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -926,6 +935,7 @@ dependencies = [
  "agent-ix-engineering-assurance-campaign",
  "base64 0.22.1",
  "cap-std",
+ "child-tree-windows",
  "clap",
  "cms",
  "cyclonedx-bom",
