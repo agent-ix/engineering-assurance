@@ -1,0 +1,68 @@
+---
+id: FR-107
+title: "Client-hosted private evidence and federated organizational identity"
+type: FR
+relationships:
+  - target: "ix://agent-ix/engineering-assurance/FR-054"
+    type: "depends_on"
+  - target: "ix://agent-ix/engineering-assurance/FR-055"
+    type: "depends_on"
+  - target: "ix://agent-ix/engineering-assurance/FR-056"
+    type: "depends_on"
+  - target: "ix://agent-ix/engineering-assurance/FR-064"
+    type: "references"
+---
+
+# FR-107: Client-hosted private evidence and federated organizational identity
+
+## Description
+
+Tracked by Linear EA-289. A customer can retain assurance records in an object store in its own cloud account and authenticate people using its identity provider. Engineering Assurance delegates federation and cryptographic verification to established identity and storage software. The client operator controls the destination, permissions, retention, and identity mapping. The existing record forms, signed outcome, and release and receipt decisions retain their meanings.
+
+## Behavior
+
+- The protected sink policy SHALL accept an explicit customer object-storage destination for Amazon S3, Azure Blob Storage, or Google Cloud Storage, alongside the existing Git repository destination.
+- The object-storage adapter SHALL use the configured provider and destination with the customer's workload credentials, performing no write to a secondary destination on failure.
+- The adapter SHALL use provider-enforced atomic create-if-absent operations for immutable record objects.
+- When the proposed object bytes equal the stored bytes, the adapter SHALL preserve the stored bytes.
+- When the proposed object bytes differ from existing bytes, the adapter SHALL refuse the write.
+- When the result of a create is unknown, the adapter SHALL fail closed until the stored state is read and validated.
+- The adapter SHALL preserve the canonical FR-054 and FR-056 private and public forms and signed outcome and receipt-input contracts.
+- The adapter SHALL validate a retained outcome and its signer before classifying replay or returning approval evidence.
+- The adapter SHALL permit at most one selected-sink invocation for each record identifier.
+- The hosted evidence view SHALL require an identity provider-issued signed bearer token for each read.
+- The view SHALL verify its signature with a configured provider key, the configured issuer and audience, and the validity interval.
+- The view SHALL refuse an absent or unrecognized subject. OIDC clients can supply a token from their configured provider. SAML clients use an identity broker that validates the assertion and issues an OIDC token for the same hosted audience.
+- The view SHALL verify broker-issued tokens by the same identity-provider token rule.
+- The view SHALL map the exact verified issuer and subject using administrator-configured principal and role bindings.
+- The view SHALL authorize only the mapped reader, signer or approver roles.
+- The view SHALL return the mapped principal and roles.
+- The view SHALL ignore caller-supplied principal and role claims for authorization and treat sign-in as authentication only.
+- The view SHALL expose only the explicitly configured repository's retained evidence through authenticated reads.
+- The view SHALL refuse invalid record identifiers and malformed or incomplete retained records.
+- The view SHALL keep bearer tokens and cloud credentials out of returned evidence.
+- Customer deployment documentation SHALL describe configuring cloud credentials, create-only object permissions, immutable retention and provider audit logs, identity provider and broker trust, readers, data flow, and retention.
+- The operator SHALL configure and retain these provider controls independently of the application credential.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-107-AC-1 | With an explicit supported cloud destination, the backend uses the named provider and destination. Invalid destinations are refused, and the Git destination remains valid. | Test |
+| FR-107-AC-2 | Two preparations of the same record identifier result in at most one new record. Identical object replay preserves the bytes, different bytes fail, and transport failure never triggers fallback publication. | Test |
+| FR-107-AC-3 | A cloud-retained record with its signed terminal outcome can be read and replayed through the existing record interfaces; incomplete or inconsistent records and untrusted outcomes fail closed. Receipt inputs and approval evidence remain retrievable by their exact queries. | Test |
+| FR-107-AC-4 | A correctly signed token from a configured OIDC provider or SAML-federating broker resolves to the configured principal and roles. Wrong signature, issuer, audience, validity interval, or subject yields refusal. Role and principal claims in the token cannot elevate that binding. | Test |
+| FR-107-AC-5 | An authenticated approver can retrieve retained evidence in the configured repository. Missing or invalid authentication, unmapped subjects, invalid record identifiers and incomplete retained records yield refusal and no private evidence. | Test |
+| FR-107-AC-6 | The client security overview explains data flow, readers, configuration of OIDC and SAML federation, credential boundaries, provider retention and access auditing, and the customer account acceptance exercise. | Inspection |
+| FR-107-AC-7 | In a separately administered cloud account, publish a fictional record, read and replay it without rewriting objects, observe its retained outcome and storage audit, and read the record as an approver signed in through the client identity provider. | Demonstration |
+
+## Constraints
+
+| ID | Constraint | Type | Validation |
+|----|------------|------|------------|
+| FR-107-CON-1 | The application SHALL NOT attempt an overwrite or deletion of a retained evidence object, expose cloud credentials to the identity provider or browser, or transmit customer evidence to a public log when the private sink is selected. | Design | Test |
+| FR-107-CON-2 | The customer operator owns provider retention and data-event auditing, identity brokering and TLS termination. A passing local adapter test SHALL NOT be represented as proof of those live controls. | Design | Inspection |
+
+## Dependencies
+
+- **Upstream:** FR-054, FR-055, FR-056 and FR-064.
