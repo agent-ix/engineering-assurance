@@ -579,11 +579,7 @@ fn summarize(repo: &Path, module_root: &Path) -> Summary {
         &[OsStr::new("measurement"), OsStr::new("--help")],
     )
     .filter(|v| v.status.success())
-    .map(|v| {
-        String::from_utf8_lossy(&v.stdout)
-            .lines()
-            .any(|line| line.trim_start().starts_with("measurement verify"))
-    });
+    .map(|v| quoin_measurement_verify_available(&String::from_utf8_lossy(&v.stdout)));
     Summary {
         target_repo: repo.display().to_string(),
         installed_module_version: module_version(module_root),
@@ -593,6 +589,50 @@ fn summarize(repo: &Path, module_root: &Path) -> Summary {
             quoin,
             quoin_measurement_verify,
         },
+    }
+}
+
+fn quoin_measurement_verify_available(help: &str) -> bool {
+    let mut commands = false;
+    for line in help.lines() {
+        let trimmed = line.trim();
+        if trimmed == "Commands:" {
+            commands = true;
+            continue;
+        }
+        if !commands || trimmed.is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') && !line.starts_with('\t') {
+            break;
+        }
+        if trimmed.split_whitespace().next() == Some("verify") {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::quoin_measurement_verify_available;
+
+    #[trace("FR-001-AC-9")]
+    #[test]
+    fn measurement_help_lists_verify_as_a_subcommand() {
+        let help = "Usage: quoin measurement <COMMAND>\n\nCommands:\n  verify  Verify a measurement record\n  help    Print this message\n";
+
+        assert!(quoin_measurement_verify_available(help));
+    }
+
+    #[trace("FR-001-AC-9")]
+    #[test]
+    fn measurement_help_does_not_count_verify_outside_the_command_list() {
+        let help = "Usage: quoin measurement <COMMAND>\n\nCommands:\n  collect  Collect a measurement\n\nUse verify to inspect records from another tool.\n";
+
+        assert!(!quoin_measurement_verify_available(help));
     }
 }
 
