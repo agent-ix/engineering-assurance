@@ -1,0 +1,20 @@
+---
+id: FR-001
+title: "Bound a reading"
+type: FR
+---
+# FR-001: Bound a reading
+
+## Description
+
+The library SHALL cap a reading at the supplied upper limit.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-001-AC-1 | A reading of 8 with an upper limit of 5 returns 5. | Test |
+
+## Dependencies
+
+- None.

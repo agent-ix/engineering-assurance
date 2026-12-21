@@ -1,0 +1,78 @@
+# First signed release rehearsal
+
+The synthetic reading library in the EA-296 fixture has one working Rust test
+before any assurance artifacts are added. Rehearse the [first signed release
+guide](first-signed-release.md) on a full local clone of that repository.
+The agreed scope is its one bounded-reading requirement and release decision.
+The fictional release owner is `release-owner@example.invalid`. The test
+creates software signing keys for the exercise, signs a local tag and deletes
+the private keys when its temporary directories are removed.
+
+## Run the rehearsal
+
+Use a machine with Git, OpenSSH, Rust, ix-build, Quoin, Quire and ix-flow.
+Install the modules and onboarding skill using the normal installation steps
+linked from the guide. Select an isolated Quoin configuration root containing
+its default modules and the Engineering Assurance module from the revision
+being rehearsed. Set these variables to absolute paths:
+
+- `EA_TEST_QUOIN`, `EA_TEST_QUIRE`, `EA_TEST_IX_FLOW`: the installed commands.
+- `EA_TEST_CONFIG_ROOT`: the selected configuration root (with `filament/modules`).
+- `EA_TEST_REHEARSAL_OUTPUT`: a fresh existing directory for the retained
+  synthetic reports and actual local CI output, outside the fixture repository.
+- `CARGO_HOME`: a writable Cargo cache with access to the pinned public trace
+  library and its dependencies.
+
+Compile the test executable under the host build policy:
+
+```sh
+ix-build run --units 4 --memory 12GB -- cargo test --locked --features full,real-tool-tests --test first_value_rehearsal --no-run -j 4
+```
+
+Run the printed `first_value_rehearsal-…` executable with
+`--ignored --exact first_signed_release_and_three_recoveries --test-threads=4 --nocapture`.
+The executable obtains its own ix-build admission for the candidate's Cargo
+jobs, so invoke it after the compile lease completes. The CI job is local and
+uses the actual Cargo test output to produce the one-test JUnit artifact. Each
+run uses a separate fixture repository and state directory. A hosted workflow
+run or receipt is outside this local exercise.
+
+The test first runs the sample. It then creates and commits an existing
+non-template repository with code and a test before onboarding, validates a
+requirement, adds the trace dependency and marker, reviews the signer and
+inventory inputs, collects and records the candidate CI output, creates a
+history and release snapshot, signs a new local release, and verifies the tag
+from a separate clone. Three independent recovery clones exercise:
+
+| Input | Expected observed gap | Correction |
+| --- | --- | --- |
+| Trace attribute removed | Matrix criterion untagged even though the existing test passes | Restore the trace, repeat the matrix and test |
+| Binding report omitted | Snapshot input unreadable and no snapshot written | Evaluate the selected clause set and generate snapshot at the same baseline |
+| Unlisted signing key | Release refuses the signer and leaves no tag | Restore the committed trust list's configured key, then verify a signed release |
+
+The test retains the sample and candidate matrix, local test results, JUnit
+artifacts, onboarding and evidence reports, release snapshot, refusal reports,
+recovery outputs and standalone verification. `rehearsal.json` records elapsed
+runtime and the simulated human decision steps. Record actual installation time
+and any manual interventions separately when running this rehearsal.
+
+## Independent assessment
+
+A person independently checks the retained reports and the actual signed output
+against the agreed criterion, input revision, trace, CI result, baseline,
+release record, signer and verification result. Inspect the named negative
+reports and corrections. Check the following candidate events individually:
+
+| Event | Required assessment |
+| --- | --- |
+| Successful installation | Record prerequisites; first value remains pending |
+| Successful sample | Record sample completion; first value remains pending |
+| Generated report awaiting acceptance | Record evidence availability; first value remains pending |
+| Generic acknowledgement | Require a dated review of the agreed specific result; first value remains pending |
+| Verified synthetic release and named independent assessment | Record the independent rehearsal outcome only |
+
+Record the actual assessment date, reviewer, fixture and tool identities,
+artifact pointers, elapsed time, manual interventions, observed gaps and
+recovery outcomes on EA-296. Record any disagreement as a defect. The public
+synthetic rehearsal cannot establish a customer win. Customer confirmation, if
+an authorized pilot occurs, belongs in its restricted account record.

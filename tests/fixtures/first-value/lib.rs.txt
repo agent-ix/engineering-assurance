@@ -1,0 +1,11 @@
+pub fn bounded_reading(reading: u32, limit: u32) -> u32 {
+    reading.min(limit)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn existing_reading_test() {
+        assert_eq!(super::bounded_reading(8, 5), 5);
+    }
+}
