@@ -1,0 +1,66 @@
+# Production deployment and access review evidence
+
+Engineering Assurance records two private control evidence documents. The caller keeps the results in its private evidence repository and schedules recurring access reviews. Neither command publishes to a transparency log.
+
+## Prepare the governance snapshot
+
+Validate the organization's governance declarations before projecting them into the command's `governance` object. Use the reference of the system being reviewed and the organization or team scope in which permissions are assigned. Map the author, approver, deployer and system owner duties to the corresponding role references in the declarations. Each `assignments` entry carries the role assignment's own reference, the targets of `assigned_principal`, `assigned_role` and `applies_to_scope`, and its inclusive start and optional exclusive end. Use the same references throughout the document. Each `principals` entry includes the principal's declared kind and the stable identity bindings maintained by the organization. GitHub accounts use the numeric account id rendered as a string, and other source namespaces use their own stable ids. Different accounts belonging to the same person must map to the same principal.
+
+For example, a resolved governance role assignment might be:
+
+```json
+{
+  "id": "ix://example-org/governance/assignment-deploy",
+  "assigned_principal": "ix://example-org/governance/person-lee",
+  "assigned_role": "ix://example-org/governance/role-release-operator",
+  "applies_to_scope": "ix://example-org/governance/team-operations",
+  "start": "2026-01-01T00:00:00Z"
+}
+```
+
+The projection is a trust input. Keep its immutable source reference and the account mappings with the evidence. The commands check assignments and identity equality from this snapshot. They do not establish the source's authenticity or discover permissions.
+
+## Record a production deployment
+
+Run the command within the deployment tool's authenticated event handling, after a successful GitHub `deployment_status` event. Pass the tool's native JSON payload as `event` without reconstructing the creator's identity from a login or operator-entered value. Configure exact production environment names in `production_environments`. Use the verified release tag and commit and the complete release change inventory from the release and approval sources in `release`. Each change supplies a stable id, source author event, and verified approval events. An actor event contains `account` (`source` and `id`), `account_type` (`human`, `bot_or_app`, `unknown` or `unavailable`), `source_reference` and `at` (RFC 3339 timestamp).
+
+Send the resulting request document with protocol `engineering-assurance.controls-deploy-request/v1` to:
+
+```sh
+engineering-assurance controls-deploy --request - < deploy-request.json > deploy-evidence.json
+```
+
+The result names the deployment and status ids, release, target environment, creator account, creation and success times. Each change has an independent segregation verdict. The deployment creator is the actor the deployment tool reports. When the tool reports a service or bot, the control reports an exception rather than inferring the human behind that account. A result with `satisfied: false` still contains the deployment evidence and findings. A malformed or unmatched event fails with exit 2. Keep both the source event and the evidence, indexed by the source deployment and status ids to distinguish repeated deliveries from new events.
+
+## Record and sign an access review
+
+The `controls-access-review` request protocol is `engineering-assurance.controls-access-review-request/v1`. Its `input` holds `governance`, `review` and, for a subsequent review, the `previous` review document. The `review` object has protocol `engineering-assurance.access-review/v1`, an id, system and owner references, `period_start`, `period_end`, `reviewed_at`, `next_due_at`, optional `previous_review_id`, and an `access` object with arrays `code`, `production` and `data`. Include every reviewed permission. An empty array confirms that the area has no permissions. A permission includes `principal`, `permission`, `description`, and `decision`. A completed removal decision looks like:
+
+```json
+{
+  "decision": "remove_completed",
+  "removed_at": "2026-03-01T09:00:00Z",
+  "evidence": "fictional access removal event 84"
+}
+```
+
+Use `{"decision":"retain"}` for continuing access or `{"decision":"remove_open"}` for an outstanding removal. Carry outstanding removals forward into the next period until a completed removal is recorded. Provide the exact preceding review retained by the organization. Keep the preceding signature and evidence alongside it. The system owner's role assignment must cover the review instant, and the next due date must follow that instant.
+
+```sh
+engineering-assurance controls-access-review --request - < review-request.json > review-prepared.json
+```
+
+The prepared result contains the review document, the SHA-256 digest of its canonical JSON, the governance snapshot and the approval tag message. The system owner places `tag_message` into a message file, then signs an annotated Git tag in the private evidence repository using their configured signing key. The FR-041 verifier accepts the tag's binding to the review id and digest. Here the example tag is `reviews/orders-2026-03`:
+
+```sh
+jq -r .tag_message review-prepared.json > review-message.txt
+git tag -s -F review-message.txt reviews/orders-2026-03
+```
+
+The caller supplies the trusted allowed-signers file or immutable revision containing its mappings. The signer principal in those mappings must be the system owner's exact governance principal reference. Verify with a request document of protocol `engineering-assurance.controls-access-review-verify-request/v1`, the same `input`, the absolute `repository` directory containing the signed tag, the `tag` name and `allowed_signers` source. For gitsign, the same optional `gitsign` and `identity_registry` inputs as `approval-verify` are available.
+
+```sh
+engineering-assurance controls-access-review-verify --request - < verify-request.json > review-verification.json
+```
+
+Only `status: verified` confirms a valid signature by the authorized system owner over that exact review and meaning. Retain the immutable tag object and the result, which includes the delegated signature verification and trust details. Altered review content or a different signer yields `unverified`. A valid signature confirms the owner's recorded review decisions. The organization still has to enact outstanding removals, retain the records and sign its next scheduled review.
