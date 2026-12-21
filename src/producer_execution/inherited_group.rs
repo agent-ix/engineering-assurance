@@ -4,17 +4,21 @@
 //! Cleanup for a single CLI invocation running in an executor-owned group.
 
 use std::{
-    io,
+    fs::File,
+    io::{self, Read},
     os::fd::AsFd,
     process::{Child, ExitStatus},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::OnceLock,
     thread,
     time::{Duration, Instant},
 };
 
 use ix_trace_rs::implements;
 use rustix::{
-    fs::{OFlags, fcntl_getfl, fcntl_setfl},
+    fs::{
+        Dir, Mode, OFlags, PROC_SUPER_MAGIC, ResolveFlags, fcntl_getfl, fcntl_setfl, fstatfs,
+        openat2,
+    },
     io::Errno,
     process::{Pid, Signal, WaitOptions, getpgrp, getpid, kill_process, set_child_subreaper, wait},
 };
@@ -23,7 +27,7 @@ use super::KernelConclusion;
 
 const CLEANUP_LIMIT: Duration = Duration::from_secs(1);
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
-static ENABLED: AtomicBool = AtomicBool::new(false);
+static TASKS: OnceLock<File> = OnceLock::new();
 
 #[implements("FR-041-AC-38")]
 pub(super) fn enable() -> io::Result<()> {
@@ -33,14 +37,65 @@ pub(super) fn enable() -> io::Result<()> {
             "approval verifier must lead the invocation process group",
         ));
     }
-    std::fs::read_dir("/proc/self/task")?;
+    let process = File::open("/proc/self")?;
+    if fstatfs(&process)?.f_type != PROC_SUPER_MAGIC {
+        return Err(io::Error::other("approval verifier requires procfs"));
+    }
+    let tasks = verified_tasks(&process, pid).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot observe verifier children: {error}"),
+        )
+    })?;
     set_child_subreaper(Some(pid))?;
-    ENABLED.store(true, Ordering::Release);
+    let _ = TASKS.set(tasks);
     Ok(())
 }
 
 pub(super) fn enabled() -> bool {
-    ENABLED.load(Ordering::Acquire)
+    TASKS.get().is_some()
+}
+
+fn verified_tasks(process: &File, pid: Pid) -> io::Result<File> {
+    let mut status = String::new();
+    open_proc_entry(process, "status", OFlags::empty())?.read_to_string(&mut status)?;
+    // NSpid lists identifiers from the procfs mount's namespace down to the
+    // process's own. A single local identifier establishes that they agree.
+    let namespace_pid = status
+        .lines()
+        .find_map(|line| line.strip_prefix("NSpid:"))
+        .and_then(|ids| ids.trim().parse::<i32>().ok());
+    let raw_pid = pid.as_raw_pid();
+    if namespace_pid != Some(raw_pid) {
+        return Err(io::Error::other(
+            "cannot establish procfs PID namespace agreement",
+        ));
+    }
+    let tasks = open_proc_entry(process, "task", OFlags::DIRECTORY)?;
+    let current = open_proc_entry(&tasks, raw_pid.to_string(), OFlags::DIRECTORY)?;
+    read_children(&current)?;
+    Ok(tasks)
+}
+
+fn open_proc_entry(
+    directory: &File,
+    path: impl rustix::path::Arg,
+    flags: OFlags,
+) -> io::Result<File> {
+    let file = openat2(
+        directory,
+        path,
+        flags | OFlags::RDONLY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+    )?;
+    Ok(File::from(file))
+}
+
+fn read_children(task: &File) -> io::Result<String> {
+    let mut children = String::new();
+    open_proc_entry(task, "children", OFlags::empty())?.read_to_string(&mut children)?;
+    Ok(children)
 }
 
 pub(super) fn nonblocking(pipe: &impl AsFd) -> io::Result<()> {
@@ -100,8 +155,18 @@ pub(super) fn clean(
 }
 
 fn signal_owned_children() -> io::Result<()> {
-    for task in std::fs::read_dir("/proc/self/task")? {
-        let children = match std::fs::read_to_string(task?.path().join("children")) {
+    let tasks = TASKS
+        .get()
+        .ok_or_else(|| io::Error::other("verifier child observation was not enabled"))?;
+    for entry in Dir::read_from(tasks)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        let children = match open_proc_entry(tasks, name, OFlags::DIRECTORY)
+            .and_then(|task| read_children(&task))
+        {
             Ok(children) => children,
             Err(error) if super::is_vanished_process_error(&error) => continue,
             Err(error) => return Err(error),
@@ -120,4 +185,47 @@ fn signal_owned_children() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    #[test]
+    #[trace("FR-041-AC-38")]
+    fn inherited_group_preflight_rejects_unknown_or_different_pid_namespaces() {
+        let proc = tempfile::tempdir().expect("procfs fixture");
+        let task = proc.path().join("task/42");
+        fs::create_dir_all(&task).expect("fixture task");
+        fs::write(task.join("children"), "").expect("fixture child list");
+        let process = File::open(proc.path()).expect("fixture process");
+        let pid = Pid::from_raw(42).expect("fixture PID");
+        for status in ["Name: verifier\n", "NSpid:\t41\n", "NSpid:\t42\t42\n"] {
+            fs::write(proc.path().join("status"), status).expect("fixture namespace");
+            let error = verified_tasks(&process, pid).expect_err("namespace must be refused");
+            assert!(error.to_string().contains("PID namespace agreement"));
+        }
+        fs::write(proc.path().join("status"), "NSpid:\t42\n").expect("fixture namespace");
+        assert!(verified_tasks(&process, pid).is_ok());
+    }
+
+    #[test]
+    #[trace("FR-041-AC-38")]
+    fn inherited_group_preflight_requires_a_readable_child_list() {
+        let proc = tempfile::tempdir().expect("procfs fixture");
+        let task = proc.path().join("task/42");
+        fs::create_dir_all(&task).expect("fixture task");
+        fs::write(proc.path().join("status"), "NSpid:\t42\n").expect("fixture namespace");
+        let process = File::open(proc.path()).expect("fixture process");
+        let pid = Pid::from_raw(42).expect("fixture PID");
+        let error =
+            verified_tasks(&process, pid).expect_err("absent children file must be refused");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        fs::create_dir(task.join("children")).expect("unreadable child list");
+        assert!(verified_tasks(&process, pid).is_err());
+    }
 }

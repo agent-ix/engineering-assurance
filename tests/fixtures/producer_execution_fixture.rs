@@ -245,7 +245,15 @@ fn inherited_group_host(arguments: &mut impl Iterator<Item = OsString>) {
             max_output_bytes: 1024,
         },
     );
-    if started.elapsed() >= timeout + Duration::from_secs(1) {
+    let cleanup = Duration::from_secs(1);
+    // For a prompt tool exit, the entire invocation must fit in the cleanup
+    // ceiling. Counting from before launch is stricter than from tool exit.
+    let bound = if mode == "exit" {
+        cleanup
+    } else {
+        timeout + cleanup
+    };
+    if started.elapsed() >= bound {
         fail("inherited tool cleanup exceeded its deadline");
     }
     let pid = fs::read_to_string(pid_path).unwrap_or_else(|_| fail("missing descendant PID"));
@@ -290,7 +298,22 @@ fn inherited_group_tool(arguments: &mut impl Iterator<Item = OsString>) {
 }
 
 fn main() {
-    let mut arguments = env::args_os().skip(1);
+    let mut arguments = env::args_os();
+    let executable = argument(&mut arguments);
+    #[cfg(all(target_os = "linux", feature = "full"))]
+    {
+        let path = Path::new(&executable);
+        if matches!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("git" | "ssh-keygen" | "gitsign")
+        ) {
+            fs::write(path.with_extension("started"), b"started")
+                .unwrap_or_else(|_| fail("cannot write verifier startup marker"));
+            return;
+        }
+    }
+    #[cfg(not(all(target_os = "linux", feature = "full")))]
+    let _ = executable;
     match text(argument(&mut arguments)).as_str() {
         "emit" => write_stdout(argument(&mut arguments).as_encoded_bytes()),
         "copy-stdin" => copy_stdin(&mut arguments),

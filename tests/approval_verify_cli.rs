@@ -436,9 +436,30 @@ fn inherited_group_option_refuses_an_ineligible_process_and_an_unknown_value() {
     let tag = "v-ineligible";
     signed_tag(&fixture, "a", tag, &good_message());
     let body = request(&fixture, tag).to_string();
+    let bin = fixture.root().join("guarded-tools");
+    fs::create_dir(&bin).expect("stand-in directory");
+    let mut markers = Vec::new();
+    for tool in ["git", "ssh-keygen", "gitsign"] {
+        let executable = bin.join(tool);
+        fs::copy(
+            env!("CARGO_BIN_EXE_producer-execution-fixture"),
+            &executable,
+        )
+        .expect("install recording verifier");
+        let marker = executable.with_extension("started");
+        assert!(
+            Command::new(&executable)
+                .status()
+                .expect("recording verifier starts")
+                .success()
+        );
+        fs::remove_file(&marker).expect("recording verifier created its startup marker");
+        markers.push(marker);
+    }
     let run = |flag| {
         Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
             .args(["approval-verify", flag, "--request", &body])
+            .env("PATH", &bin)
             .output()
             .expect("approval verifier starts")
     };
@@ -451,6 +472,10 @@ fn inherited_group_option_refuses_an_ineligible_process_and_an_unknown_value() {
     assert_eq!(unknown.status.code(), Some(2));
     assert!(unknown.stdout.is_empty());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("--inherit-process-group"));
+    assert!(
+        markers.iter().all(|marker| !marker.exists()),
+        "refused requests must not start a verifier"
+    );
 }
 
 #[test]

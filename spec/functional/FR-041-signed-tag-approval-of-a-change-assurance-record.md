@@ -38,8 +38,9 @@ retains the result as data and never re-verifies it.
 On Linux, a consumer running the command through FR-019's
 `process-group-v1` profile may select `--inherit-process-group`. The consumer
 supplies this argument when its executor owns the invocation group. In this
-mode the command SHALL refuse setup if it is not the invocation group leader
-or cannot adopt orphaned descendants for cleanup. Its Git and signature
+mode the command SHALL refuse setup if it is not the invocation group leader,
+cannot validate readable procfs child lists in its PID namespace, or cannot
+adopt orphaned descendants for cleanup. Its Git and signature
 verification tools SHALL inherit that process group and retain bounded output
 and wall-clock limits. Tool cleanup SHALL terminate and reap the tool and
 its adopted descendants without signaling the enclosing process group.
@@ -214,10 +215,12 @@ carried by commits, merge commits or notes.
   `approval_verify_request_unreadable`, `approval_verify_request_invalid`,
   `approval_verify_allowed_signers_invalid`,
   `approval_verify_gitsign_principal_refused`,
-  `approval_verify_identity_registry_invalid` and
-  `approval_verify_result_encoding_failed`, the middle two being the FR-040 refusals
-  for a `gitsign` member that carries `principal` and for an identity registry
-  whose source is `invalid` or whose content is unusable. A git failure while
+  `approval_verify_identity_registry_invalid`,
+  `approval_verify_process_group_unavailable` and
+  `approval_verify_result_encoding_failed`. The principal and identity
+  registry codes are the FR-040 refusals for a `gitsign` member that carries
+  `principal` and for a registry whose source is `invalid` or whose content
+  is unusable. A git failure while
   the registry is read is the `unverifiable` result of FR-040, not a machine
   error.
 
@@ -417,7 +420,7 @@ criteria use real signatures from throwaway keys generated in the test.
 | FR-041-AC-35 | Every `approval-verify` result that has a `trust` member carries `trust.allowed_signers_sha256`, `trust.ea_version` and `trust.git_version`; `allowed_signers_commit` is present exactly when the source was a `<rev>:<path>` that resolved; a git failure while the allowed-signers `<rev>:<path>` source is read yields `unverifiable` with no `trust` member at all, and a registry `git_failed` yields `unverifiable` with `trust` present and only `identity_registry_commit` absent. | Test |
 | FR-041-AC-36 | `trust.git_version` equals the version `git --version` prints for the git the run used, and the same SSH tag, backdated before a past `valid-before`, shows `approved` with a `git_version` of 2.35 or later and `untrusted_signer` with an earlier one, so the recorded version explains the difference. | Test |
 | FR-041-AC-37 | Every `approval-verify` verdict, including one whose trust inputs cannot be read and one whose status is not `approved`, carries the running `ea_version`, the build's `ea_source_revision` (or `null` when absent), and a UTC host-clock `generated_at` sampled once for the invocation with source `host_clock`; when `trust` is present, top-level `ea_version` equals `trust.ea_version`; the nested `signature` omits duplicate producer fields, and no producer field is presented as signing or trusted time. | Test |
-| FR-041-AC-38 | On Linux, direct verification of a real signed approval and verification through the FR-019 executor with `--inherit-process-group` both yield the same approved record, signer and signature status. A request using the argument outside an invocation group it leads is refused before starting the tools. | Test |
+| FR-041-AC-38 | On Linux, direct verification of a real signed approval and verification through the FR-019 executor with `--inherit-process-group` both yield the same approved record, signer and signature status. An ineligible invocation group, a mismatched or unknown procfs PID namespace, or unavailable procfs child lists cause setup refusal before starting the tools. | Test |
 | FR-041-AC-39 | With the inherited process group selected, a helper that exits or times out while leaving a descendant holding its pipes is cleaned up within the process host's bounded cleanup interval. The helper outcome is retained and the enclosing verifier is able to return its result. | Test |
 
 ## Dependencies
