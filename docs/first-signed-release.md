@@ -135,17 +135,21 @@ The names and criterion IDs above match the artifact. Use your repository's
 equivalent if it uses another language or trace system. A test trace records
 evidence; an implementation marker does not replace a test.
 
-Validate the authored requirements and check that every criterion has an
-evidence path:
+Validate the authored requirements and inspect the matrix row for the sample
+criterion:
 
 ```sh
 quire validate --scope . 'spec/**/*.md'
-quire matrix --strict
+quire matrix
 ```
 
-Fix validation errors and unbacked criteria before proceeding. Keep the
-baseline requirements tied to the code that exists; add change-specific
-requirements as part of the ordinary review for future changes.
+Confirm that `FR-001-AC-1` is tagged by the implementation and test markers.
+The matrix also reports uncovered design relations. `quire matrix --strict`
+is a repository-wide gate: it requires every live requirement's design
+relation to be covered. Run it after the repository has authored a design
+element for each requirement; the minimal requirement above does not yet have
+one. Keep requirements tied to code that exists and add change-specific
+requirements through the ordinary review for future changes.
 
 ## 3. Establish CI evidence
 
@@ -169,6 +173,25 @@ permissions, branch rules, or secrets. The
 lists each reusable workflow's inputs and permissions, and
 [the review-gate setup guide](approval-gate.md) documents the policy and
 manual GitHub steps.
+
+### Prepare the release signer before the final baseline
+
+The signer trust file must be in place before you select the final release
+baseline. The named release owner runs:
+
+```sh
+engineering-assurance release-setup
+```
+
+Review and merge the `.engineering-assurance/allowed_signers` change through
+the repository's normal review process. Ensure the repository also has its
+project-owned, committed `spec/soup/` inventory. If you need to add or change
+it, commit that before the evidence run. Then run CI on the candidate code,
+record its result as described below, and commit the generated run record.
+That final evidence commit is the baseline used for release history and the
+snapshot. If any commit or merge changes the repository after you generate
+the snapshot, regenerate the history and snapshot for the new `HEAD` before
+releasing.
 
 For each evidence run, keep the commit or release tag, workflow run, and
 produced report together. A successful workflow run is not itself a human
@@ -224,15 +247,39 @@ engineering-assurance release-history --request - \
   > "$HOME/release-state/release-history.json"
 ```
 
-With the project's clause-binding report at `binding.json`, generate the
-snapshot for that same commit. Quoin's `Capture release evidence` guide
-describes the required binding input and suite registry:
+Generate the clause-binding report with Quire's clause-set evaluator. Select
+the module that contains the clause set the owner chose, its authority, set
+id, exact version, and any applicable context dimensions. The command writes
+the JSON binding report Quoin reads:
+
+```sh
+QUIRE_MODULE=/absolute/path/to/selected-module
+QUIRE_AUTHORITY=your-authority-id
+QUIRE_SET=your-set-id
+QUIRE_VERSION=1.0.0
+quire clauses evaluate --module "$QUIRE_MODULE" \
+  --authority "$QUIRE_AUTHORITY" \
+  --set "$QUIRE_SET" \
+  --version "$QUIRE_VERSION" \
+  --format json > "$HOME/release-state/binding.json"
+```
+
+Replace the example values with the selected module directory and exact
+clause-set identifiers. Add one `--context key=value` option for each fact
+needed to evaluate applicability. Review the report's `binding`,
+`not_binding`, and `unresolved` outcomes; an unresolved clause names missing
+context and remains unresolved until you evaluate it with that fact declared.
+For selecting applicable clause sets and facts, use the policy and context
+owned by the project. Quoin's `Capture release evidence` guide describes the
+suite registry and snapshot inputs.
+
+Generate the snapshot for the same baseline commit:
 
 ```sh
 quoin release snapshot --repo . \
   --baseline-commit "$(git rev-parse HEAD)" \
   --history "$HOME/release-state/release-history.json" \
-  --binding binding.json \
+  --binding "$HOME/release-state/binding.json" \
   --as-of 2026-11-25T00:00:00Z \
   --out "$HOME/release-state/release-snapshot.json"
 ```
@@ -245,22 +292,7 @@ commits that exact file beside the release record, and the signed tag binds
 the release commit containing it. Do not use the default snapshot when the
 release needs the Quoin evidence report.
 
-## 4. Prepare the release signer once
-
-From the repository root, the named release owner runs:
-
-```sh
-engineering-assurance release-setup
-```
-
-The command prepares the signing key, adds its public key to
-`.engineering-assurance/allowed_signers`, and configures Git to sign release
-tags. Review and merge the trust-file change through the repository's normal
-review process before using that signer for a release. See
-[release setup and signing details](how-to-release.md#release-with-two-commands)
-and [signature verification](how-to-verify-a-signature.md).
-
-## 5. Decide, sign, and verify
+## 4. Decide, sign, and verify
 
 Finish and commit the release content first. The release command requires a
 clean working tree and a full clone. `v1.0.0` is an example tag; choose a new
@@ -311,7 +343,7 @@ jq '{status, reasons, approver, meaning, baseline_commit}' \
 ```
 
 Use the actual record path emitted by the release step and the trust file
-prepared in step 4. A `not_released` result names verification reasons; resolve
+prepared in step 3. A `not_released` result names verification reasons; resolve
 them before treating the tag as verified.
 
 After pushing the tag, inspect the associated tag receipt or release

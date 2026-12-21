@@ -44,9 +44,12 @@ contracts.
   entry points and state which setup or dispatch steps the repository owner
   must perform manually.
 - The guide SHALL show a supported path from a CI test result to a retained
-  Quoin run record, a release snapshot generated for the selected baseline,
-  and the signed release that contains that snapshot. It SHALL explain how
-  the owner reads the evidence state reported by the snapshot.
+  Quoin run record, a release snapshot generated for the final post-signer
+  baseline, and the signed release that contains that snapshot. It SHALL
+  show how to obtain the clause-binding report from a selected module, exact
+  clause-set version, and declared context. It SHALL explain how the owner
+  reads the evidence state reported by the snapshot and how to regenerate it
+  if the repository changes before release.
 - The guide SHALL lead the reader to a human-owned release decision, a signed
   release tag, and `release-verify`, and explain the successful verification
   result without implying that a tool decides safety, compliance, or
@@ -70,7 +73,7 @@ contracts.
 | FR-108-AC-3 | The guide describes the current CI workflow triggers and manual caller-repository setup accurately, including the distinction between manually dispatched verification and reusable workflows. | Inspection |
 | FR-108-AC-4 | Every command, workflow reference, and expected release-verification result in the guide matches a current repository interface or is explicitly marked as an example value. | Inspection |
 | FR-108-AC-5 | The guide leaves decisions about risk, evidence sufficiency, and release approval with named people and does not claim that Engineering Assurance establishes legal or product compliance. | Inspection |
-| FR-108-AC-6 | The guide shows how to retain a test result from a selected CI run, include its Quoin run record in the release baseline, generate and read a baseline-specific evidence snapshot, and pass that snapshot into the signed release; it explains what the snapshot reports without treating it as an acceptance verdict. | Inspection |
+| FR-108-AC-6 | The guide shows how to retain a test result from a selected CI run, include its Quoin run record in the final post-signer release baseline, obtain a clause-binding report from an exact selected module/set/version and declared context, generate and read a snapshot for that exact baseline, and pass those bytes into the signed release; it states how to regenerate after a baseline change and explains the snapshot without treating it as an acceptance verdict. | Inspection |
 | FR-108-AC-7 | The guide states that invoking the one-command release records approval and does not present supplied reports for separate review, links the manual presentation/decision sequence, and shows a standalone verifier request with the record path and trust source plus its `reasons` result. | Inspection |
 | FR-108-AC-8 | The guide includes a valid minimal FR artifact and matching Rust implementation/test trace example with the dependency placement and imports needed for the markers to compile. | Inspection |
 
