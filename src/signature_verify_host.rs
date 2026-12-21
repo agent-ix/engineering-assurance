@@ -1888,7 +1888,10 @@ impl Git<'_> {
             });
         }
         let tagger_time = tagger_signed_at(split.payload);
-        let verify_accepted = self.run(&["verify-tag", id])?.status.success();
+        let verify_accepted = self
+            .run_with_utc_timezone(&["verify-tag", id])?
+            .status
+            .success();
         let (check, principal) = if verify_accepted {
             (
                 None,
@@ -2127,6 +2130,11 @@ impl Git<'_> {
         self.run_with_stdin(arguments, None, None)
     }
 
+    /// Verifies an SSH tag with the same UTC clock used by `ssh-keygen` below.
+    fn run_with_utc_timezone(&self, arguments: &[&str]) -> Result<CompletedProcess, Reason> {
+        self.run_with_stdin_and_utc_timezone(arguments, None, None, true)
+    }
+
     /// Runs git with `stdin` as standard input when given. With `isolated`, git
     /// runs in that directory and, with the ceiling on its parent, cannot
     /// discover a repository there or above it (git ignores a ceiling equal to
@@ -2136,6 +2144,16 @@ impl Git<'_> {
         arguments: &[&str],
         stdin: Option<File>,
         isolated: Option<&Path>,
+    ) -> Result<CompletedProcess, Reason> {
+        self.run_with_stdin_and_utc_timezone(arguments, stdin, isolated, false)
+    }
+
+    fn run_with_stdin_and_utc_timezone(
+        &self,
+        arguments: &[&str],
+        stdin: Option<File>,
+        isolated: Option<&Path>,
+        utc_timezone: bool,
     ) -> Result<CompletedProcess, Reason> {
         let mut setting = OsString::from("gpg.ssh.allowedSignersFile=");
         setting.push(self.allowed_signers.as_os_str());
@@ -2171,6 +2189,9 @@ impl Git<'_> {
                 OsStr::new("/nonexistent/grafts"),
             ),
         ];
+        if utc_timezone {
+            environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
+        }
         if let Some(parent) = isolated.and_then(Path::parent) {
             environment.push((OsStr::new("GIT_CEILING_DIRECTORIES"), parent.as_os_str()));
         }
