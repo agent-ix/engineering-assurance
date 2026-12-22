@@ -12,7 +12,10 @@ use std::{
     time::Duration,
 };
 
-use crate::{package_tree_host::inspect_package_tree, release_input_host::ArtifactSubject};
+use crate::{
+    package_tree_host::inspect_package_tree, quoin_release::MissingCommand,
+    release_input_host::ArtifactSubject,
+};
 use engineering_assurance::{
     assurance_package::{
         MAX_PACKAGE_MANIFEST_BYTES, MAX_PACKAGE_MEMBER_BYTES, MAX_PACKAGE_SIGNATURE_BYTES,
@@ -139,6 +142,8 @@ pub(crate) enum AssurancePackageError {
     Encoding,
     #[error("selected installed Quoin renderer could not be verified or run")]
     Renderer,
+    #[error(transparent)]
+    RendererCommandMissing(MissingCommand),
 }
 
 impl AssurancePackageError {
@@ -151,6 +156,7 @@ impl AssurancePackageError {
             Self::Signing => "assurance_package_signing_unavailable",
             Self::Encoding => "assurance_package_result_encoding_failed",
             Self::Renderer => "assurance_package_renderer_failed",
+            Self::RendererCommandMissing(_) => "assurance_package_renderer_command_missing",
         }
     }
 }
@@ -1824,7 +1830,7 @@ fn verify_one_producer_statement(
     Ok(flags)
 }
 
-#[implements("FR-099-AC-2")]
+#[implements("FR-099-AC-2", "FR-099-AC-25")]
 fn run_report_renderer(
     executable: &Path,
     request: &Path,
@@ -1853,7 +1859,15 @@ fn run_report_renderer(
     if output.status.success() && output.stdout.len() <= PROCESS_OUTPUT_BYTES {
         Ok(())
     } else {
-        Err(AssurancePackageError::Renderer)
+        Err(MissingCommand::from_output(
+            executable.display().to_string(),
+            "dossier assurance-report",
+            &output,
+        )
+        .map_or(
+            AssurancePackageError::Renderer,
+            AssurancePackageError::RendererCommandMissing,
+        ))
     }
 }
 

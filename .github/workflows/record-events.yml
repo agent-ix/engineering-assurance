@@ -51,6 +51,12 @@ jobs:
             echo "::error::record_events_bad_quoin_version"
             exit 1
           fi
+          # Quoin 0.46.0 is the last release with `quoin events`.
+          IFS=. read -r major minor _ <<< "$QUOIN_VERSION"
+          if (( 10#$major > 0 || 10#$minor >= 47 )); then
+            echo "::error::record_events_quoin_version_unsupported: Quoin $QUOIN_VERSION has no \`quoin events\` command; the last release that has it is 0.46.0, so set quoin-version to 0.46.0"
+            exit 1
+          fi
           npm install --global "@agent-ix/quoin@$QUOIN_VERSION"
 
       - name: Report the record events

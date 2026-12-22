@@ -18,6 +18,9 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "real-tool-tests")]
+#[path = "support/quoin_releases.rs"]
+mod quoin_releases;
 #[path = "support/second_signature.rs"]
 mod second;
 
@@ -980,6 +983,122 @@ fn release_refuses_a_quoin_that_does_not_run_or_prints_no_json_object() {
         "{value}"
     );
     assert_eq!(local_tags(&fixture.repo()), "");
+}
+
+/// The message every refusal of a Quoin without `command` carries.
+fn names_the_release_to_install(message: &str, program: &str, command: &str) {
+    for part in [
+        program,
+        command,
+        "0.46.0",
+        "npm install @agent-ix/quoin@0.46.0",
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+}
+
+#[trace("FR-094-AC-11")]
+#[test]
+fn release_names_the_quoin_to_install_when_the_command_is_missing() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let not_found = "Error: command anomaly:report not found";
+    for (label, stderr, status, code) in [
+        ("missing", not_found, 2, "release_quoin_command_missing"),
+        // Another status or another message is not that report.
+        ("status", not_found, 1, "release_input_unreadable"),
+        (
+            "other",
+            "Error: command anomaly:refs not found",
+            2,
+            "release_input_unreadable",
+        ),
+    ] {
+        let quoin = fixture.path(&format!("quoin-{label}"));
+        fs::write(
+            &quoin,
+            format!("#!/bin/sh\necho '{stderr}' >&2\nexit {status}\n"),
+        )
+        .expect("stand-in");
+        fs::set_permissions(&quoin, fs::Permissions::from_mode(0o755)).expect("mode");
+        let quoin = quoin.display().to_string();
+        let output = release(&fixture, &["--no-push", "--quoin", &quoin]);
+        refused(&output, code);
+        if label == "missing" {
+            let value = json(&output);
+            let message = value["message"].as_str().expect("message");
+            names_the_release_to_install(message, &quoin, "anomaly report");
+        }
+    }
+    assert_eq!(local_tags(&fixture.repo()), "");
+}
+
+/// `release --no-push` with a published Quoin and no installed module.
+#[cfg(feature = "real-tool-tests")]
+fn release_with(fixture: &Fixture, version: &str, extra: &[&str]) -> Output {
+    let quoin = quoin_releases::quoin(version).display().to_string();
+    let mut arguments = vec!["--no-push", "--quoin", &quoin];
+    arguments.extend_from_slice(extra);
+    release_invocation(fixture, &fixture.repo(), &arguments)
+        .env("IX_HOME", fixture.path("ix-home"))
+        .output()
+        .expect("release starts")
+}
+
+#[trace("FR-094-AC-11")]
+#[test]
+#[cfg(feature = "real-tool-tests")]
+fn published_quoin_reports_the_anomalies_of_a_release_or_is_refused_by_name() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+
+    // Quoin 0.46.0 reads `spec` and fails without it: not a missing command.
+    refused(
+        &release_with(&fixture, quoin_releases::WITH_COMMANDS, &[]),
+        "release_input_unreadable",
+    );
+
+    let anomalies = repo.join("spec/anomalies");
+    fs::create_dir_all(&anomalies).expect("directory");
+    fs::write(
+        anomalies.join("AN-001-fixture.md"),
+        "---\nid: AN-001\ntitle: \"Fictional anomaly\"\ntype: Anomaly\nstatus: identified\n\
+         safety_impact: unassessed\n---\n# [AN-001] Fictional anomaly\n\n## Description\n\nFictional.\n",
+    )
+    .expect("anomaly");
+    fs::write(
+        anomalies.join("AN-002-fixture.md"),
+        "---\nid: AN-002\ntype: Anomaly\n---\n",
+    )
+    .expect("unreadable anomaly");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "anomalies"]);
+
+    let output = release_with(&fixture, quoin_releases::WITHOUT_COMMANDS, &[]);
+    refused(&output, "release_quoin_command_missing");
+    let value = json(&output);
+    names_the_release_to_install(
+        value["message"].as_str().expect("message"),
+        quoin_releases::WITHOUT_COMMANDS,
+        "anomaly report",
+    );
+    assert_eq!(local_tags(&repo), "");
+
+    let accept_listed = ["--accept-anomaly", "AN-001"];
+    refused(
+        &release_with(&fixture, quoin_releases::WITH_COMMANDS, &accept_listed),
+        "anomaly_not_accepted",
+    );
+    let accept_both = [
+        "--accept-anomaly",
+        "AN-001",
+        "--accept-anomaly",
+        "spec/anomalies/AN-002-fixture.md",
+    ];
+    let accepted = release_with(&fixture, quoin_releases::WITH_COMMANDS, &accept_both);
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(json(&accepted)["status"], "released");
 }
 
 #[trace("FR-094-AC-7")]

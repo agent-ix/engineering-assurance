@@ -28,6 +28,16 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+#[allow(
+    dead_code,
+    reason = "these tests use only the Sigstore part of the fixture"
+)]
+#[path = "support/offline_fixture.rs"]
+mod offline_fixture;
+#[cfg(feature = "real-tool-tests")]
+#[path = "support/quoin_releases.rs"]
+mod quoin_releases;
+
 const SHARED_PROTOCOL: &str = "engineering-assurance.assurance-package-request/v1";
 /// A trusted root that parses and trusts nothing.
 const EMPTY_TRUSTED_ROOT: &str = r#"{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1","tlogs":[],"certificateAuthorities":[],"ctlogs":[],"timestampAuthorities":[]}"#;
@@ -936,4 +946,266 @@ fn command_runs_every_check_for_a_verify_request_built_from_the_public_type() {
     }
     assert_eq!(state("producer_attestations"), "invalid");
     assert_eq!(state("package_signature"), "invalid");
+}
+
+/// The five files Quoin renders, as the preparation guide declares them.
+const REPORT_MEMBERS: [(&str, PackageMemberKind); 5] = [
+    ("report/index.html", PackageMemberKind::HtmlReport),
+    (
+        "report/assurance-report.json",
+        PackageMemberKind::JsonReport,
+    ),
+    (
+        "report/assurance-report.md",
+        PackageMemberKind::MarkdownReport,
+    ),
+    (
+        "report/workflow-summary.md",
+        PackageMemberKind::WorkflowSummary,
+    ),
+    ("report/manifest.json", PackageMemberKind::Evidence),
+];
+
+/// The evidence set of one fictional archive built from `commit`.
+fn evidence_set_of(commit: &str, archive: &str) -> String {
+    json!({
+        "protocol": EVIDENCE_SET_PROTOCOL, "version": 1,
+        "evidenceSetId": "widget-evidence",
+        "subjects": [{
+            "protocol": SOFTWARE_SUBJECT_PROTOCOL, "schemaVersion": 1,
+            "subjectId": "widget", "name": "widget", "version": "1.2.3",
+            "sourceRevision": commit, "artifactName": "widget.tar.gz", "digest": archive
+        }],
+        "intendedUse": null, "scope": "fictional scope", "requiredPopulation": [],
+        "evidence": [], "producers": [], "policies": [],
+        "createdAt": "2026-12-06T00:00:00Z"
+    })
+    .to_string()
+}
+
+/// The Quoin report request for that archive and its one test result.
+fn report_request_of(commit: &str, archive: &str, results: &str) -> String {
+    json!({
+        "protocol": "quoin.assurance-report-request/v1", "schemaVersion": 1,
+        "operation": "generate",
+        "inputRoot": "package/evidence", "outputDirectory": "package/report",
+        "evidenceSetId": "widget-evidence", "scope": "fictional scope",
+        "subjects": [{
+            "subjectId": "widget", "name": "widget", "version": "1.2.3",
+            "artifactName": "widget.tar.gz", "sha256": archive, "sourceRevision": commit
+        }],
+        "expectedPopulation": {
+            "declarationId": "widget-tests",
+            "items": [{"itemId": "unit-tests-linux", "kind": "test_activity", "subjectId": "widget"}]
+        },
+        "inputs": [{
+            "id": "unit-tests", "role": "test_activity", "path": "unit-tests.json",
+            "sha256": results, "format": "json", "visibility": "public",
+            "subjectId": "widget", "activityKind": "source_library",
+            "platform": "linux-x86_64", "runIdentity": "unit-tests-1",
+            "relationships": [{"relation": "satisfies_expected", "targetId": "unit-tests-linux"}]
+        }]
+    })
+    .to_string()
+}
+
+/// Writes a workspace that is complete up to the renderer, with a statement
+/// signed by a fictional Sigstore instance, and its prepare request file.
+fn renderable_workspace(root: &Path, renderer: &Path) -> PathBuf {
+    let package = root.join("package");
+    for directory in ["package/evidence", "package/attestations", "checkout"] {
+        fs::create_dir_all(root.join(directory)).expect("workspace directory");
+    }
+    let mut members: Vec<MemberDeclaration> = REPORT_MEMBERS
+        .iter()
+        .map(|(path, kind)| MemberDeclaration {
+            path: (*path).to_owned(),
+            kind: *kind,
+        })
+        .collect();
+    let mut member = |path: &str, kind, bytes: &[u8]| {
+        fs::write(package.join(path), bytes).expect("package member");
+        members.push(MemberDeclaration {
+            path: path.to_owned(),
+            kind,
+        });
+        digest_hex(bytes)
+    };
+    let commit = "4".repeat(40);
+    let archive = member(
+        "widget.tar.gz",
+        PackageMemberKind::SoftwareArchive,
+        b"fictional software",
+    );
+    let results = member(
+        "evidence/unit-tests.json",
+        PackageMemberKind::Evidence,
+        json!({
+            "schemaVersion": 1, "suite": "SUITE-001", "tool": "widget-runner 1.0.0",
+            "evidenceKind": "test", "timestamp": "2026-01-02T03:00:00Z",
+            "entries": [{"symbol": "widget::starts", "outcome": "pass"}]
+        })
+        .to_string()
+        .as_bytes(),
+    );
+    member(
+        "evidence/set.json",
+        PackageMemberKind::Evidence,
+        evidence_set_of(&commit, &archive).as_bytes(),
+    );
+    let workflow = offline_fixture::Workflow {
+        repository: "example/widget",
+        path: ".github/workflows/build.yml",
+        reference: "refs/tags/v1.2.3",
+        source_repository: "example/widget",
+        source_path: ".github/workflows/build.yml",
+        source_reference: "refs/tags/v1.2.3",
+    };
+    let payload = json!({
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": [{"name": "widget.tar.gz", "digest": {"sha256": archive}}],
+        "predicateType": "https://example.test/build/v1",
+        "predicate": {}
+    })
+    .to_string();
+    let instance = offline_fixture::Instance::new();
+    let bundle = instance.bundle(&workflow, &commit, payload.as_bytes());
+    let payload_path = "attestations/build.json";
+    let bundle_path = "attestations/build.sigstore.json";
+    member(
+        payload_path,
+        PackageMemberKind::Attestation,
+        payload.as_bytes(),
+    );
+    member(
+        bundle_path,
+        PackageMemberKind::OriginalBundle,
+        bundle.as_bytes(),
+    );
+    fs::write(root.join("trusted-root.json"), instance.trusted_root()).expect("trusted root");
+
+    let report_request = report_request_of(&commit, &archive, &results);
+    fs::write(root.join("report-request.json"), &report_request).expect("report request");
+
+    let mut request = prepare_request(root);
+    request.prepare.report_request_sha256 = digest_hex(report_request.as_bytes());
+    request.prepare.renderer_executable = renderer.to_owned();
+    request.prepare.renderer_sha256 = digest_hex(&fs::read(renderer).expect("renderer"));
+    request.prepare.signed_statements = vec![SignedStatement {
+        payload_path: payload_path.to_owned(),
+        bundle_path: bundle_path.to_owned(),
+        subject_kind: SignedSubjectKind::Sha256,
+        expected_subject: archive,
+        signer: SignerPolicy {
+            issuer: offline_fixture::ISSUER.to_owned(),
+            ..signer(workflow.repository, workflow.path)
+        },
+        ..statement()
+    }];
+    request.prepare.expected_members = members;
+    request.prepare.attempt.predecessor = None;
+    request.prepare.attempt.predecessor_receipt = None;
+    let path = root.join("prepare.json");
+    fs::write(&path, serde_json::to_vec(&request).expect("encode")).expect("request");
+    path
+}
+
+/// `prepare` with a home directory of its own, in a new workspace.
+fn prepare_with(renderer: &Path) -> Output {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    let request = renderable_workspace(&root, renderer);
+    Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["assurance-package", "prepare", "--request"])
+        .arg(request)
+        .env("HOME", root.join("home"))
+        .output()
+        .expect("command starts")
+}
+
+fn assert_names_the_release_to_install(output: &Output, renderer: &Path) {
+    assert_eq!(
+        error_code(output),
+        "assurance_package_renderer_command_missing"
+    );
+    let printed = String::from_utf8_lossy(&output.stdout);
+    for part in [
+        renderer.to_str().expect("UTF-8 path"),
+        "`dossier assurance-report`",
+        "0.46.0",
+        "npm install @agent-ix/quoin@0.46.0",
+    ] {
+        assert!(printed.contains(part), "{part}: {printed}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[trace("FR-099-AC-25")]
+fn prepare_names_the_quoin_to_install_when_the_renderer_lacks_the_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("renderer directory");
+    let directory = directory.path().canonicalize().expect("canonical path");
+    let stand_in = |name: &str, stderr: &str, status: i32| {
+        let path = directory.join(name);
+        fs::write(
+            &path,
+            format!("#!/bin/sh\necho '{stderr}' >&2\nexit {status}\n"),
+        )
+        .expect("renderer");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+        path
+    };
+    let not_found = "Error: command dossier:assurance-report not found";
+    let missing = stand_in("missing", not_found, 2);
+    assert_names_the_release_to_install(&prepare_with(&missing), &missing);
+    // Another status or another message is not that report.
+    for renderer in [
+        stand_in("status", not_found, 1),
+        stand_in("other", "could not read assurance-report request", 2),
+    ] {
+        assert_eq!(
+            error_code(&prepare_with(&renderer)),
+            "assurance_package_renderer_failed"
+        );
+    }
+}
+
+/// The native executable beside the npm launcher of a published release.
+#[cfg(feature = "real-tool-tests")]
+fn native_quoin(version: &str) -> PathBuf {
+    let launcher = quoin_releases::quoin(version)
+        .canonicalize()
+        .expect("npm launcher");
+    let scope = launcher.ancestors().nth(3).expect("package scope");
+    let system = match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    };
+    let machine = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    scope.join(format!("quoin-{system}-{machine}/bin/quoin"))
+}
+
+#[cfg(feature = "real-tool-tests")]
+#[test]
+#[trace("FR-099-AC-25")]
+fn published_quoin_renders_the_report_of_a_package_or_is_refused_by_name() {
+    let output = prepare_with(&native_quoin(quoin_releases::WITH_COMMANDS));
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).expect("prepare result");
+    assert_eq!(result["packageId"], "widget-1");
+    let members = result["manifest"]["members"].as_array().expect("members");
+    for (path, _) in REPORT_MEMBERS {
+        assert!(
+            members.iter().any(|member| member["path"] == path),
+            "{path}: {result}"
+        );
+    }
+
+    let renderer = native_quoin(quoin_releases::WITHOUT_COMMANDS);
+    assert_names_the_release_to_install(&prepare_with(&renderer), &renderer);
 }

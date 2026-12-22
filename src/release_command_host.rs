@@ -25,6 +25,7 @@ use thiserror::Error;
 
 use crate::approval_tag_host::{ApprovalTagError, Git, SecondFailure, SecondSigner, SigningRun};
 use crate::process_host::{self, ProcessLimits};
+use crate::quoin_release::MissingCommand;
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::signature_verify_host::AllowedSignersSource;
 use crate::{release_decision_host, release_host};
@@ -78,6 +79,8 @@ pub(crate) enum ReleaseError {
     SbomPathInvalid(String),
     #[error("the anomaly report cannot be read: {0}")]
     AnomalyReportUnreadable(String),
+    #[error(transparent)]
+    QuoinCommandMissing(MissingCommand),
     #[error("the tag {0} already exists locally or on origin")]
     TagExists(String),
     #[error("origin cannot be read")]
@@ -115,7 +118,7 @@ pub(crate) enum ReleaseError {
 }
 
 impl ReleaseError {
-    #[implements("FR-094-AC-6", "FR-098-AC-8")]
+    #[implements("FR-094-AC-6", "FR-094-AC-11", "FR-098-AC-8")]
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::NotARepository => "release_not_a_repository",
@@ -126,6 +129,7 @@ impl ReleaseError {
             Self::InputUnreadable(_) | Self::AnomalyReportUnreadable(_) => {
                 "release_input_unreadable"
             }
+            Self::QuoinCommandMissing(_) => "release_quoin_command_missing",
             Self::SbomPathInvalid(_) => "release_sbom_path_invalid",
             Self::TagExists(_) => "release_tag_exists",
             Self::RemoteUnavailable => "release_remote_unavailable",
@@ -397,7 +401,7 @@ fn name_of_url(url: &str) -> Option<String> {
 /// The output of `quoin anomaly report --json` at the clean `HEAD`. Quoin exits
 /// 1 when the report lists an unreadable document and still writes the JSON, so
 /// the output is kept whatever the exit status; it must be one JSON object.
-#[implements("FR-094-AC-6")]
+#[implements("FR-094-AC-6", "FR-094-AC-11")]
 fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError> {
     let unreadable = |detail: String| ReleaseError::AnomalyReportUnreadable(detail);
     let completed = process_host::run_configured(
@@ -416,10 +420,15 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
         .ok()
         .filter(Value::is_object)
         .ok_or_else(|| {
-            unreadable(format!(
-                "{} anomaly report --json did not write one JSON object",
-                options.quoin
-            ))
+            MissingCommand::from_output(&options.quoin, "anomaly report", &completed).map_or_else(
+                || {
+                    unreadable(format!(
+                        "{} anomaly report --json did not write one JSON object",
+                        options.quoin
+                    ))
+                },
+                ReleaseError::QuoinCommandMissing,
+            )
         })?;
     serde_json::to_vec(&report).map_err(|_| ReleaseError::Encoding)
 }

@@ -1,4 +1,4 @@
-.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration cedar-integration cedar-analysis-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
+.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration quoin-releases quoin-releases-integration cedar-integration cedar-analysis-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
 
 EVAL_AGENT ?= codex
 EVAL_RUN ?= canary
@@ -29,6 +29,20 @@ gitsign-integration:
 	$(call real_tool_cargo_test,$(CURDIR)/target) --no-fail-fast \
 		--test signature_verify_gitsign --test approval_verify_gitsign \
 		-- --include-ignored --test-threads=4
+
+# The published Quoin releases that FR-094-AC-11, FR-099-AC-25 and FR-105-AC-5
+# run: the last one with the commands they need, and a later one without them.
+QUOIN_RELEASES ?= $(CURDIR)/target/quoin-releases
+
+quoin-releases:
+	for version in 0.46.0 0.51.0; do \
+		npm install --no-audit --no-fund --prefix "$(QUOIN_RELEASES)/$$version" "@agent-ix/quoin@$$version" || exit 1; \
+	done
+
+quoin-releases-integration:
+	EA_TEST_QUOIN_RELEASES="$(QUOIN_RELEASES)" $(call real_tool_cargo_test,$(CURDIR)/target) --no-fail-fast \
+		--test release_commands_cli --test assurance_package_requests --test agent_workflows \
+		-- --test-threads=4 published_quoin_
 
 # FR-084-AC-8 needs a FIDO security key and EA_FIDO_KEY, EA_FIDO_VERIFY_REQUIRED_KEY and
 # EA_FIDO_NO_TOUCH_KEY; see docs/how-to-test-with-a-fido-key.md. One thread,
