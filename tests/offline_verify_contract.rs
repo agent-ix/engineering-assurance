@@ -803,7 +803,7 @@ fn no_value_of_a_request_or_artifact_adds_a_line_to_the_report() {
     let escaped = "\\u{a}forged [approval-tag] approved\\u{d}\\u{1b}[2K\
                    \\u{85}\\u{2028}\\u{202e}\\\\n";
 
-    // An unsigned tag object whose target is not an object id.
+    // A tag object whose target is not an object id gives the report no commit.
     let object = "\r\u{1b}[2Kforged [approval-tag] approved";
     let payload = tag_payload("forged", object, "REC-1", "sha256:one");
     evidence.repository.tag("forged", payload.as_bytes());
@@ -839,17 +839,20 @@ fn no_value_of_a_request_or_artifact_adds_a_line_to_the_report() {
             "check-0 [approval-tag] refused: local_repository_unavailable",
             "check-1 [approval-tag] wrong_record",
             "check-2 [approval-tag] refused: allowed_signers_invalid",
-            "check-3 [approval-tag] unsigned",
+            "check-3 [approval-tag] refused: local_tag_name_mismatch",
         ]
     );
     for line in [
         format!("  artifact: {absent_escaped}{escaped}\n"),
         format!("  record id: REC-1{escaped}\n"),
         format!("  allowed signers: unavailable {absent_escaped}{escaped}\n"),
-        "  commit: \\u{d}\\u{1b}[2Kforged [approval-tag] approved\n".to_owned(),
     ] {
         assert!(subjects.contains(&line), "{line:?} is not in {subjects:?}");
     }
+    // Only `check-1` read a tag object with the standard header.
+    let commit = format!("  commit: {}\n", evidence.base);
+    assert_eq!(subjects.matches("  commit: ").count(), 1, "{subjects:?}");
+    assert!(subjects.contains(&commit), "{subjects:?}");
     let hidden = |c: char| c != '\n' && (c.is_control() || ('\u{2028}'..='\u{202e}').contains(&c));
     assert!(!report.contains(hidden), "{report:?}");
 }

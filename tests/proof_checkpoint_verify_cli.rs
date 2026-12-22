@@ -524,6 +524,19 @@ fn tc_1023_gitsign_trust_maps_the_identity_and_refuses_identity_or_issuer_mismat
 }
 
 #[test]
+#[trace("FR-036-AC-26")]
+fn the_name_inside_the_signed_tag_must_be_the_requested_checkpoint_name() {
+    let fixture = fixture();
+    let object = signed_tag(&fixture, "proof", &checkpoint_message(&[]));
+    git(&fixture, &["update-ref", "refs/tags/other", &object]);
+    let verified = result(run_request(&request(&fixture, "proof", &object)));
+    assert_eq!(verified["status"], "verified", "{verified}");
+    let mismatch = result(run_request(&request(&fixture, "other", &object)));
+    assert_eq!(mismatch["status"], "unverifiable", "{mismatch}");
+    assert_eq!(mismatch["signature"]["reason"], "tag_name_mismatch");
+}
+
+#[test]
 #[trace("FR-080-AC-9", "FR-080-CON-3")]
 fn tc_1030_same_name_retarget_is_refused_before_signature_verification() {
     let fixture = fixture();

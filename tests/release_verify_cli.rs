@@ -750,6 +750,26 @@ fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
 }
 
 #[test]
+#[trace("FR-047-AC-26")]
+fn the_name_inside_the_signed_tag_must_be_the_requested_release_name() {
+    let fixture = fixture();
+    standard(&fixture);
+    let repo = fixture.repo();
+    let object = git(&repo, None, &["rev-parse", "refs/tags/v1"]);
+    git(&repo, None, &["update-ref", "refs/tags/v2", &object]);
+    for name in ["v1", "refs/tags/v1"] {
+        assert_eq!(verdict(&fixture, name)["status"], "released", "{name}");
+    }
+    for name in ["v2", "refs/tags/v2"] {
+        let result = verdict(&fixture, name);
+        assert_not_released(&result, &["unverifiable"]);
+        assert_eq!(result["tag"], "v2");
+        assert_eq!(result["approval"]["reason"], "tag_name_mismatch");
+        assert_eq!(result["approval"]["tag_object_id"], object);
+    }
+}
+
+#[test]
 #[trace("FR-047-AC-25", "FR-047-AC-23")]
 fn the_verified_commit_pins_the_snapshot_and_exact_sbom_bytes_after_the_tag_moves() {
     let fixture = fixture();
@@ -987,10 +1007,24 @@ fn an_approved_replacement_tag_cannot_authenticate_another_release_commit() {
     release
         .extra
         .push((SBOM_PATH.to_owned(), EMPTY_BOM.to_owned()));
+    // Both tag objects carry the name `shipment`; the second one waits under
+    // the ref `replacement`.
     let original = commit_signed_release(&fixture, &release, "shipment");
+    let original_tag = git(&repo, None, &["rev-parse", "refs/tags/shipment"]);
+    git(&repo, None, &["tag", "-d", "shipment"]);
     git(&repo, None, &["switch", "-q", "--detach", &baseline]);
     release.snapshot = Some("{\"snapshot\":\"replacement\"}\n".to_owned());
-    let replacement = commit_signed_release(&fixture, &release, "replacement");
+    let replacement = commit_signed_release(&fixture, &release, "shipment");
+    git(
+        &repo,
+        None,
+        &["update-ref", "refs/tags/replacement", "refs/tags/shipment"],
+    );
+    git(
+        &repo,
+        None,
+        &["update-ref", "refs/tags/shipment", &original_tag],
+    );
     let record_digest = digest_at(&fixture, &original);
     assert_ne!(replacement, original);
     assert_eq!(digest_at(&fixture, &replacement), record_digest);

@@ -575,7 +575,7 @@ fn examine(parsed: &Parsed, listed: &ListedRef) -> Examined {
         &request.repository,
         &parsed.allowed_signers,
         parsed.gitsign.as_ref(),
-        loaded,
+        (name, loaded),
         Grading {
             kind: Some(ApprovalKind::ChangeApproval),
             host_seconds: parsed.producer.generated_seconds(),

@@ -112,6 +112,9 @@ pub enum Reason {
     /// No single success record named the key type of an accepted SSH
     /// signature (FR-097).
     KeyTypeUnobserved,
+    /// The signed tag object does not have the standard header with the
+    /// requested tag name.
+    TagNameMismatch,
 }
 
 /// Which verifier a signature belongs to.
@@ -1207,6 +1210,56 @@ pub fn tagger_signed_at(tag_payload: &[u8]) -> Option<SignedAt> {
     }
     let seconds: u64 = epoch.parse().ok().filter(|s| *s <= MAX_TAGGER_EPOCH)?;
     Some(SignedAt(format_utc(seconds)))
+}
+
+/// The header lines of a commit or tag object, which end at its message.
+pub fn header_lines(object: &[u8]) -> impl Iterator<Item = &[u8]> {
+    object
+        .split(|byte| *byte == b'\n')
+        .take_while(|line| !line.is_empty())
+}
+
+/// Whether the tag object `id` has the standard header and its name is `name`,
+/// a tag name without `refs/tags/`.
+///
+/// The standard header is the lines `object <id>`, `type <type>`, `tag <name>`
+/// and at most one `tagger` line, in that order and with nothing else. No line
+/// has a carriage return or white space at either end, and the object id is as
+/// long as `id`. Every program reads the same object and name from the standard
+/// header.
+#[implements(
+    "FR-036-AC-26",
+    "FR-041-AC-42",
+    "FR-047-AC-26",
+    "FR-114-AC-2",
+    "FR-114-AC-7"
+)]
+#[must_use]
+pub fn names_tag(object: &[u8], id: &str, name: &str) -> bool {
+    // A fifth line is already one too many.
+    let lines: Vec<&[u8]> = header_lines(object).take(5).collect();
+    let [target, kind, tag, rest @ ..] = lines.as_slice() else {
+        return false;
+    };
+    target.strip_prefix(b"object ").is_some_and(|target| {
+        target.len() == id.len()
+            && target
+                .iter()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }) && matches!(
+        kind.strip_prefix(b"type "),
+        Some(b"commit" | b"tree" | b"blob" | b"tag")
+    ) && tag.strip_prefix(b"tag ") == Some(name.as_bytes())
+        && match rest {
+            [] => true,
+            [tagger] => tagger.starts_with(b"tagger "),
+            _ => false,
+        }
+        && lines.iter().all(|line| {
+            // A tagger name may be in another encoding than UTF-8.
+            let text = String::from_utf8_lossy(line);
+            text.trim() == text && !text.contains('\r')
+        })
 }
 
 /// Formats seconds since the epoch as `YYYY-MM-DDTHH:MM:SSZ` (proleptic

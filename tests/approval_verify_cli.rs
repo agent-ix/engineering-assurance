@@ -294,6 +294,85 @@ fn tc_316_a_bound_signed_tag_with_a_meaning_is_approved() {
     }
 }
 
+#[test]
+#[trace("FR-041-AC-42", "FR-036-AC-26")]
+fn a_signed_tag_of_a_sha256_repository_is_approved() {
+    let fixture = fixture();
+    let repo = fixture.repo();
+    fs::remove_dir_all(&repo).expect("remove the SHA-1 repository");
+    fs::create_dir(&repo).expect("repository");
+    git(
+        &repo,
+        None,
+        &["init", "-q", "-b", "main", "--object-format=sha256"],
+    );
+    git(
+        &repo,
+        None,
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    );
+    signed_tag(&fixture, "a", "v1", &good_message());
+    let approved = status(&fixture, "v1");
+    assert_eq!(approved["status"], "approved", "{approved}");
+    let object = approved["tag_object_id"].as_str().expect("object id");
+    assert_eq!(object.len(), 64);
+}
+
+/// Points `refs/tags/<name>` at the tag object that `refs/tags/<of>` names.
+fn name_again(fixture: &Fixture, of: &str, name: &str) -> String {
+    let repo = fixture.repo();
+    let object = git(&repo, None, &["rev-parse", &format!("refs/tags/{of}")]);
+    let object = object.trim().to_owned();
+    let reference = format!("refs/tags/{name}");
+    git(&repo, None, &["update-ref", &reference, &object]);
+    object
+}
+
+#[test]
+#[trace("FR-041-AC-42")]
+fn the_name_inside_the_signed_tag_must_be_the_requested_tag_name() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v1", &good_message());
+    let object = name_again(&fixture, "v1", "v2");
+    for name in ["v1", "refs/tags/v1"] {
+        assert_eq!(status(&fixture, name)["status"], "approved", "{name}");
+    }
+    for name in ["v2", "refs/tags/v2"] {
+        let result = status(&fixture, name);
+        assert_eq!(result["status"], "unverifiable", "{name}: {result}");
+        assert_eq!(result["reason"], "tag_name_mismatch", "{name}: {result}");
+        assert_eq!(result["tag"], "v2");
+        assert_eq!(result["tag_object_id"], object);
+        assert_eq!(result["signature"]["status"], "unverifiable");
+        assert_eq!(result["signature"]["reason"], "tag_name_mismatch");
+        for member in ["approver", "meaning", "signed_at"] {
+            assert!(result.get(member).is_none(), "{member}: {result}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-041-AC-42", "FR-036-AC-26")]
+fn a_signed_tag_object_must_have_the_standard_header() {
+    let fixture = fixture();
+    let message = format!("{}\n", good_message());
+    for (name, headers, expected) in [
+        ("one", "tag one\n", "approved"),
+        ("none", "", "unverifiable"),
+        ("twice", "tag twice\ntag twice\n", "unverifiable"),
+        ("first", "tag first\ntag other\n", "unverifiable"),
+        ("last", "tag other\ntag last\n", "unverifiable"),
+        ("more", "tag more\nencoding UTF-8\n", "unverifiable"),
+    ] {
+        signed_tag_with_headers(&fixture, "a", name, headers, message.as_bytes());
+        let result = status(&fixture, name);
+        assert_eq!(result["status"], expected, "{name}: {result}");
+        if expected == "unverifiable" {
+            assert_eq!(result["reason"], "tag_name_mismatch", "{name}: {result}");
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[trace("FR-041-AC-38")]
@@ -1008,10 +1087,21 @@ fn tc_327_invalid_requests_are_machine_errors_and_never_start_git() {
 /// Signs `message` into an annotated tag object by hand (`ssh-keygen -Y sign`,
 /// as git does), so the message may hold bytes `git tag -m` cannot take.
 fn forged_signed_tag(fixture: &Fixture, key: &str, name: &str, message: &[u8]) {
+    signed_tag_with_headers(fixture, key, name, &format!("tag {name}\n"), message);
+}
+
+/// As [`forged_signed_tag`], with `tag_headers` in place of its `tag` header.
+fn signed_tag_with_headers(
+    fixture: &Fixture,
+    key: &str,
+    name: &str,
+    tag_headers: &str,
+    message: &[u8],
+) {
     let repo = fixture.repo();
     let commit = git(&repo, None, &["rev-parse", "HEAD"]);
     let mut payload = format!(
-        "object {}\ntype commit\ntag {name}\ntagger t <t@example.invalid> 1700000000 +0000\n\n",
+        "object {}\ntype commit\n{tag_headers}tagger t <t@example.invalid> 1700000000 +0000\n\n",
         commit.trim()
     )
     .into_bytes();
@@ -1042,11 +1132,8 @@ fn forged_signed_tag(fixture: &Fixture, key: &str, name: &str, message: &[u8]) {
         Some(&object),
     );
     let id = String::from_utf8(id).expect("utf-8");
-    git(
-        &repo,
-        None,
-        &["update-ref", &format!("refs/tags/{name}"), id.trim()],
-    );
+    // `git update-ref` refuses an object with no `tag` header.
+    fs::write(repo.join(".git/refs/tags").join(name), id).expect("tag ref");
 }
 
 #[test]

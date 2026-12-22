@@ -198,7 +198,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
 
     execute_checked_tag(
         &request,
-        loaded,
+        (tag_name, loaded),
         object_id,
         checkpoint,
         gitsign_input,
@@ -210,7 +210,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
 #[implements("FR-097-AC-16")]
 fn execute_checked_tag(
     request: &Request,
-    loaded: LoadedTag,
+    (tag_name, loaded): (&str, LoadedTag),
     object_id: String,
     checkpoint: Value,
     gitsign_input: Option<GitsignInput>,
@@ -239,7 +239,7 @@ fn execute_checked_tag(
         &request.repository,
         allowed_signers,
         gitsign.as_ref(),
-        loaded,
+        (tag_name, loaded),
         Grading {
             kind: Some(ApprovalKind::ProofCheckpoint),
             host_seconds,
