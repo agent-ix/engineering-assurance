@@ -514,6 +514,162 @@ fn period_confirmed_approval_absence_requires_evidence_and_keys_distinguish_stre
     assert_ne!(access[0]["id"], access[1]["id"]);
 }
 
+#[test]
+#[trace(
+    "FR-106-AC-1",
+    "FR-106-AC-2",
+    "FR-110-AC-1",
+    "FR-110-AC-2",
+    "FR-110-AC-3",
+    "FR-110-AC-4",
+    "FR-110-AC-5",
+    "FR-110-AC-6"
+)]
+fn period_ea297_replays_change_to_sampled_control_journey() {
+    let mut request = period_fixture(deployment());
+
+    for (id, principal, actor, at) in [
+        (
+            "nested-grant-a",
+            "ix://example-org/access/person-a",
+            OWNER,
+            "2025-01-10T00:00:00Z",
+        ),
+        (
+            "nested-grant-b",
+            "ix://example-org/access/person-b",
+            "ix://example-org/access/person-a",
+            "2025-01-20T00:00:00Z",
+        ),
+    ] {
+        let facts = json!({
+            "kind":"access","source":"fictional-access","scope":"orders-production",
+            "area":"production","principal":principal,"permission":"deploy",
+            "actor":actor,"action":"grant"
+        });
+        let row = event(
+            "access",
+            "access",
+            id,
+            at,
+            artifact("fictional nested grant event", id.as_bytes()),
+            facts.clone(),
+        );
+        request["receipts"][2]["members"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":id,"digest":row["evidence"]["digest"]}));
+        request["events"].as_array_mut().unwrap().push(row.clone());
+        request["access"].as_array_mut().unwrap().push(json!({
+            "binding":binding(&sha(&canonical(&request["definition"])), &row),
+            "occurred_at":at,"facts":facts,"policy":request["definition"]["access_policy"],
+            "decision":{"decision":"authorized","evidence":artifact("fictional grant authorization",id.as_bytes())}
+        }));
+    }
+
+    let (review, _) = review_acquisition(&request, "verified");
+    request["reviews"] = json!([review]);
+    select(&mut request, &[2]);
+    let complete = period_run(&request, None);
+    assert_eq!(complete["completeness"], "complete");
+    assert_eq!(complete["population"].as_array().unwrap().len(), 5);
+    assert_eq!(complete["sample"]["verdict"], "pass");
+    assert_eq!(complete["reviews"][0]["corroborated"], true);
+    assert_eq!(complete["deficiencies"], json!([]));
+
+    // A current snapshot or a sample cannot replace the missing historical receipt.
+    let mut unobserved = request.clone();
+    unobserved["receipts"].as_array_mut().unwrap().remove(2);
+    let incomplete = period_run(&unobserved, None);
+    assert_eq!(incomplete["completeness"], "incomplete");
+    assert_eq!(incomplete["sample"]["verdict"], "pass");
+
+    // Replaying an additional surviving nested grant produces a stable corrective-action key.
+    let mut second_grant = request.clone();
+    second_grant["access"][2]["decision"] = json!({
+        "decision":"violation","rule":"second_surviving_grant",
+        "evidence":artifact("fictional surviving grant evidence",b"grant remains")
+    });
+    select(&mut second_grant, &[4]);
+    let failed = period_run(&second_grant, None);
+    assert_eq!(failed["sample"]["verdict"], "fail");
+    let directive = failed["deficiencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["event"]["id"] == "nested-grant-b")
+        .expect("the surviving grant opens a deficiency");
+    assert_eq!(directive["owner"], OWNER);
+    assert_eq!(directive["route"], "private operations corrective actions");
+    assert_eq!(directive["status"], "open");
+    let deficiency_id = directive["id"].clone();
+
+    let mut corrected = second_grant.clone();
+    corrected["access"][2]["decision"] = json!({
+        "decision":"authorized","evidence":artifact("fictional corrected grant evidence",b"grant removed")
+    });
+    select(&mut corrected, &[4]);
+    let corrected_report = period_run(&corrected, None);
+    assert_eq!(corrected_report["sample"]["verdict"], "pass");
+    assert!(
+        !corrected_report["deficiencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == deficiency_id)
+    );
+
+    // Replaying either shared duty independently fails the sampled deployment.
+    let mut self_deploy = request.clone();
+    self_deploy["deployments"][0]["request"]["event"]["deployment"]["creator"]["id"] = json!(101);
+    repin_period_deployment(&mut self_deploy);
+    select(&mut self_deploy, &[1]);
+    let self_deploy_report = period_run(&self_deploy, None);
+    assert_eq!(self_deploy_report["sample"]["verdict"], "fail");
+    assert!(deployment_has_overlap(&self_deploy_report, "deployer"));
+
+    let mut self_approve = request.clone();
+    self_approve["deployments"][0]["request"]["release"]["changes"][0]["approvers"] =
+        json!([actor("github", "101", APPROVED_AT)]);
+    repin_period_deployment(&mut self_approve);
+    select(&mut self_approve, &[1]);
+    let self_approve_report = period_run(&self_approve, None);
+    assert_eq!(self_approve_report["sample"]["verdict"], "fail");
+    assert!(deployment_has_overlap(&self_approve_report, "approver"));
+}
+
+fn repin_period_deployment(request: &mut Value) {
+    let deployment_request = request["deployments"][0]["request"].clone();
+    request["deployments"][0]["artifact"] = artifact(
+        "fictional updated deployment request",
+        &canonical(&deployment_request),
+    );
+    request["events"][1]["evidence"] = artifact(
+        "fictional updated deployment event",
+        &canonical(&deployment_request["event"]),
+    );
+    let digest = request["events"][1]["evidence"]["digest"].clone();
+    request["deployments"][0]["binding"]["evidence_digest"] = digest.clone();
+    request["receipts"][1]["members"][0]["digest"] = digest.clone();
+    request["changes"][0]["deployments"][0]["evidence_digest"] = digest;
+}
+
+fn deployment_has_overlap(report: &Value, duty: &str) -> bool {
+    report["assessments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["event"]["kind"] == "deployment")
+        .unwrap()["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| {
+            item["finding"]["reason"] == "overlapping_duties"
+                && (item["finding"]["duty"] == duty || item["finding"]["other_duty"] == duty)
+        })
+}
+
 fn review_acquisition(request: &Value, status: &str) -> (Value, Value) {
     let mut prepare = review_request();
     let review = &mut prepare["input"]["review"];
