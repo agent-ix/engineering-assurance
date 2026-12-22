@@ -24,9 +24,10 @@ release commit; no document lists the items of a baseline, because the commit
 already fixes every byte of the tree. The decision is a signed annotated git
 tag. The `Release` document is the release record: it names the release, the
 baseline commit hash, the person who is to decide (`decision_owner`), and the
-anomalies that person accepted (`accepted_anomalies`).
+anomalies that person accepted (`accepted_anomalies`). A release record can also name a standalone change report
+and its previous release tag as specified by [FR-103](./FR-103-signed-change-report-in-the-release-commit.md).
 
-For a client or assessor, `release-verify` SHALL support writing a
+When a client or assessor requests a report, `release-verify` SHALL write a
 human-readable report of the exact machine verdict without changing the
 verification result. This report option uses the existing request contract and
 runtime prerequisites for local Git and signature helpers defined by FR-036 and
@@ -53,17 +54,17 @@ would add a second record kind to a writer that exists to compose one message,
 which the plain git command and the verifier already cover. FR-042 is unchanged.
 
 The release record is committed after the baseline commit, in a release commit
-whose single parent is the baseline commit and whose only changes are the
+whose single parent is the baseline commit and whose changes are limited to the
 addition of the record file at `record_path` and of the release evidence
 snapshot at `snapshot_path`
 ([FR-051](./FR-051-release-evidence-snapshot-placement.md), which gives the
-reason the snapshot rides in the same commit). The tag points at that release
-commit, so the tag's tree is the baseline plus the record and the snapshot and
-nothing else.
+reason the snapshot rides in the same commit), plus the optional report file at
+`change_report_path` when named (FR-103). The tag points at that release commit, whose tree is the baseline plus
+those named files.
 The record digest that binds the tag to the record is the object id git reports
 for `<release commit>:<record_path>`, written `git-blob:` followed by that id;
 Engineering Assurance reads it from git and computes no hash. The commit hash
-of the release commit already fixes the record and snapshot bytes, so the baseline is
+of the release commit already fixes the record, snapshot and any named report bytes, so the baseline is
 identified by its commit hash alone. The record names the baseline commit, and `release-verify` requires that
 name to equal the release commit's single parent, so a base that moved after the decision was presented is
 reported `not_released`.
@@ -86,7 +87,10 @@ signature.
   starting with a space, and different from the
   request's `record_path`), `decision_owner` (a non-empty name that must equal the principal the
   trust input maps the signing key to) and optional `accepted_anomalies` (a
-  list of strings).
+  list of strings), `previous_release_tag` (a tag name using the syntax of FR-052), and `change_report_path`
+  (a repository-relative path using the same grammar as `snapshot_path`, different from both `record_path`
+  and `snapshot_path`). The latter two optional members are strings when present. A record with
+  `change_report_path` requires `previous_release_tag`.
 - Optionally, `--report <path>` names the local report destination. A new path
   is published without replacement; if the path already contains the exact
   report bytes, it is accepted as already present. A different existing file,
@@ -103,7 +107,9 @@ signature.
   FR-041 status other than `approved`, `record_unreadable`, `record_invalid`,
   `baseline_commit_unknown`,
   `release_commit_not_child_of_baseline`, `release_commit_changes_other_paths`, `release_commit_record_not_added`,
-  `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`, `decision_owner_mismatch`.
+  `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`, `decision_owner_mismatch`, and the
+  change-report failure codes of FR-103 (`change_report_missing`, `change_report_previous_invalid`,
+  `change_report_mismatch`).
 - Every result with a verdict carries `ea_version`, `ea_source_revision`,
   `generated_at` and `generated_at_source`, with the meanings and formats
   defined by [FR-036](./FR-036-ssh-signed-commit-and-tag-verification.md).
@@ -132,6 +138,8 @@ signature.
 - The `approval` member, the unchanged FR-041 result for the tag, whenever the
   record was readable and valid; it is absent, and FR-041 is not run, when the
   reasons include `record_unreadable` or `record_invalid`.
+- The additive `change_report` member, with availability, placement and pairing status defined by FR-103.
+  The result keeps the existing verdict members and protocol value.
 - On `released` only: `release` (record `id`, `name`, `snapshot_path`), `baseline_commit` (the
   full hash of the release commit's parent), `approver`, `meaning`, the claimed time `signed_at` with its source (or
   `signed_at_missing`), the trusted time of FR-041 (`trusted_at` with
@@ -179,8 +187,12 @@ signature.
 - If the release commit does not have exactly one parent, or its one parent is not the commit
   named by `baseline_commit`, then the command SHALL report `release_commit_not_child_of_baseline`; a root commit has no
   parent and is reported the same way.
-- If the release commit changes any path other than `record_path` and `snapshot_path`, then the
+- If the release commit changes any path outside `record_path`, `snapshot_path` and the optional
+  `change_report_path` named by the Release document, then the
   command SHALL report `release_commit_changes_other_paths`.
+- If `change_report_path` is present without a syntactically valid `previous_release_tag` field or violates the path grammar or
+  distinctness rules of the closed schema, then the command SHALL report `record_invalid`.
+- The command SHALL check a named `change_report_path` according to FR-103.
 - If the release commit does not add `record_path`, then the command SHALL
   report `release_commit_record_not_added`.
 - If the release commit does not add `snapshot_path`, then the command SHALL
@@ -223,7 +235,7 @@ signature.
 | FR-047-AC-3 | A tag signed by a mapped principal that differs from `decision_owner` yields `not_released` with reason `decision_owner_mismatch` and no `release` member. | Test |
 | FR-047-AC-4 | An unsigned annotated tag, a lightweight tag, a bad signature, an unmapped key and a tag with no `Signed-off-meaning` each yield `not_released` carrying the corresponding FR-041 status. | Test |
 | FR-047-AC-5 | A `baseline_commit` that names a commit not in the repository yields `baseline_commit_unknown`, and a record whose frontmatter carries a `baseline` member or a Baseline file path is `record_invalid`. | Test |
-| FR-047-AC-6 | A release commit with two parents, a root commit, a parent other than the record's `baseline_commit`, or a parent that is a descendant of it yields `release_commit_not_child_of_baseline`; a release commit that also changes a path other than the record and the snapshot yields `release_commit_changes_other_paths`; a release commit that does not add `record_path` yields `release_commit_record_not_added`; a release commit that does not add `snapshot_path` yields `release_commit_snapshot_not_added`; a `snapshot_path` that already exists at the baseline commit, as a file of the tree or as an earlier snapshot, yields `snapshot_path_present_at_baseline`. | Test |
+| FR-047-AC-6 | A release commit with two parents, a root commit, a parent other than the record's `baseline_commit`, or a parent that is a descendant of it yields `release_commit_not_child_of_baseline`; a release commit that also changes a path other than the record, snapshot and any named change report yields `release_commit_changes_other_paths`; a release commit that does not add `record_path` yields `release_commit_record_not_added`; a release commit that does not add `snapshot_path` yields `release_commit_snapshot_not_added`; a `snapshot_path` that already exists at the baseline commit, as a file of the tree or as an earlier snapshot, yields `snapshot_path_present_at_baseline`. | Test |
 | FR-047-AC-7 | A record whose frontmatter is invalid, or that carries any member outside the closed schema, yields `record_invalid` with no `approval` member; a missing record path at the release commit yields `record_unreadable` with no `approval` member. | Test |
 | FR-047-AC-8 | A record edited only in the working tree after tagging does not change the verdict, which is read from the release commit. | Test |
 | FR-047-AC-9 | A signed commit, a merge commit or a note carrying the record trailers yields `not_released` and never `released`. | Test |
@@ -238,6 +250,7 @@ signature.
 | FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
 | FR-047-AC-19 | The manual native verification workflow signs one release tag on macOS arm64. The native macOS, Windows and Linux CLIs verify that same Git bundle and committed policy with `release-verify` and `approval-verify`. The fixture records the producer platform, Git and OpenSSH versions, tag object and policy revision, and every verifier observes the expected signed approval and released verdict. | Test |
 | FR-047-AC-20 | With `--report <path>`, `release-verify` writes a UTF-8 plain-text report from its typed verdict containing the tag, status, every failure reason, and the exact `generated_at` string from the JSON result. It preserves the JSON line on stdout; a successful report write exits 0. A pre-link collision or write error leaves the destination untouched, writes a diagnostic to stderr, and exits 2 without a second machine-error line. A sidecar cleanup or parent-directory sync error after link publication writes a diagnostic to stderr and exits 2 while leaving the published report in place. The report states that it records the verifier result and makes no additional decision. | Test |
+| FR-047-AC-21 | A release with a valid optional report and previous tag passes the FR-103 checks and the existing FR-047 checks. The JSON verdict retains the existing protocol and members with the additive `change_report` member. A bad signature or mismatched record still yields `not_released` even when the report checks pass. | Test |
 
 ## Dependencies
 
@@ -246,4 +259,5 @@ signature.
   [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md).
 - **Downstream**: [FR-048](./FR-048-human-release-decision-workflow.md),
   [FR-051](./FR-051-release-evidence-snapshot-placement.md),
-  [FR-049](./FR-049-release-ownership-split-and-data-contract.md).
+  [FR-049](./FR-049-release-ownership-split-and-data-contract.md),
+  [FR-103](./FR-103-signed-change-report-in-the-release-commit.md).
