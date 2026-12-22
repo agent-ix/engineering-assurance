@@ -1,0 +1,772 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Agent-IX
+
+//! Contract tests for the private control-period reporting command.
+
+use std::{process::Output, sync::LazyLock};
+
+use super::*;
+
+const END: &str = "2025-03-01T00:00:00Z";
+const MID: &str = "2025-01-15T00:00:00Z";
+const ACCESS_AT: &str = "2025-02-20T10:00:00Z";
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+const REQUEST_SCHEMA: &str =
+    include_str!("../../../engineering_assurance/schemas/control-period-request-v1.schema.json");
+const SELECTION_SCHEMA: &str =
+    include_str!("../../../engineering_assurance/schemas/control-period-selection-v1.schema.json");
+const REVIEW_SCHEMA: &str = include_str!(
+    "../../../engineering_assurance/schemas/access-review-verification-projection-v1.schema.json"
+);
+static REPORT_VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
+    schema_validator(include_str!(
+        "../../../engineering_assurance/schemas/control-period-report-v1.schema.json"
+    ))
+});
+
+fn schema_validator(source: &str) -> jsonschema::Validator {
+    let schema: Value = serde_json::from_str(source).expect("generated JSON Schema");
+    jsonschema::options()
+        .offline()
+        .should_validate_formats(true)
+        .build(&schema)
+        .expect("self-contained generated schema")
+}
+
+fn accepts(validator: &jsonschema::Validator, instance: &Value) {
+    if let Err(error) = validator.validate(instance) {
+        panic!("{}: {error}", error.instance_path());
+    }
+}
+
+fn sha(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+fn canonical(value: &Value) -> Vec<u8> {
+    serde_json_canonicalizer::to_vec(value).unwrap()
+}
+
+fn artifact(reference: &str, bytes: &[u8]) -> Value {
+    json!({"reference": reference, "digest": sha(bytes)})
+}
+
+fn retained(reference: &str, value: &Value) -> Value {
+    let bytes = canonical(value);
+    json!({"artifact": artifact(reference, &bytes), "bytes": String::from_utf8(bytes).unwrap()})
+}
+
+fn event(kind: &str, stream: &str, id: &str, at: &str, evidence: Value, facts: Value) -> Value {
+    json!({"key": {"kind": kind, "stream": stream, "id": id}, "occurred_at": at, "evidence": evidence, "facts": facts})
+}
+
+fn stream(id: &str, source: Value, method: &str) -> Value {
+    json!({"id": id, "provider": "fictional collection provider", "source": source, "query": "all native events in the approved scope", "method": method})
+}
+
+fn receipt(stream: &Value, start: &str, end: &str, events: &[Value]) -> Value {
+    let completion = if stream["method"] == "paginated" {
+        json!({
+            "kind": "paginated", "first_page": true, "contiguous": true, "terminal_page": true,
+            "finalized_through": END, "terminal": artifact("fictional final page", b"final read"),
+        })
+    } else {
+        json!({
+            "kind": "checkpoint", "contiguous": true, "finalized_through": END,
+            "expected_start": artifact("fictional start checkpoint", b"start"),
+            "high_water": artifact("fictional final high water", b"finalized high water"),
+        })
+    };
+    let members: Vec<_> = events
+        .iter()
+        .map(|event| json!({"id": event["key"]["id"], "digest": event["evidence"]["digest"]}))
+        .collect();
+    json!({
+        "stream": stream["id"], "provider": stream["provider"], "source": stream["source"], "query": stream["query"],
+        "window": {"start":start,"end":end}, "read": artifact("fictional retained collection", b"query receipt"),
+        "completion": completion, "members": members,
+    })
+}
+
+fn binding(digest: &str, event: &Value) -> Value {
+    json!({"definition_digest": digest, "event": event["key"], "evidence_digest": event["evidence"]["digest"]})
+}
+
+fn period_fixture(mut deploy: Value) -> Value {
+    for assignment in deploy["governance"]["assignments"].as_array_mut().unwrap() {
+        if assignment.get("end").is_none() {
+            assignment["end"] = Value::Null;
+        }
+    }
+    let changes = stream(
+        "changes",
+        json!({"kind":"change","repository":"example-org/orders"}),
+        "paginated",
+    );
+    let deployments = stream(
+        "production",
+        json!({"kind":"deployment","repository":"example-org/orders","environment":"prod"}),
+        "checkpoint",
+    );
+    let access = stream(
+        "access",
+        json!({"kind":"access","source":"fictional-access","scope":"orders-production"}),
+        "paginated",
+    );
+    let extra_access = stream(
+        "access-backup",
+        json!({"kind":"access","source":"fictional-access","scope":"orders-backup"}),
+        "paginated",
+    );
+
+    let governance = artifact(
+        deploy["governance"]["source"].as_str().unwrap(),
+        &canonical(&deploy["governance"]),
+    );
+    let access_policy = artifact(
+        "fictional approved access policy",
+        b"effective access policy",
+    );
+    let definition = json!({
+        "control":"segregate-production","system":SYSTEM,"owner":OWNER,"risk":"production changes bypass review",
+        "corrective_action_route":"private operations corrective actions","governance":governance,"access_policy":access_policy,
+        "period":"2025-early","window":{"start":START,"end":END},"streams":[changes, deployments, access, extra_access],
+    });
+    let definition_digest = sha(&canonical(&definition));
+    let change = event(
+        "change",
+        "changes",
+        "change-1",
+        AUTHOR_AT,
+        artifact("fictional native change", b"change"),
+        json!({"kind":"change","repository":"example-org/orders","author_event":"fictional event"}),
+    );
+    let deployed = event(
+        "deployment",
+        "production",
+        "789",
+        COMPLETED_AT,
+        artifact("fictional native deployment", &canonical(&deploy["event"])),
+        json!({"kind":"deployment","repository":"example-org/orders","environment":"prod",
+            "deployment_id":456,"status_id":789,"tag":"v1","commit":"a".repeat(40)}),
+    );
+    let access_facts = json!({"source":"fictional-access","scope":"orders-production","area":"production",
+        "principal":DEPLOYER,"permission":"deploy","actor":OWNER,"action":"removal"});
+    let mut access_row = access_facts.clone();
+    access_row["kind"] = json!("access");
+    let accessed = event(
+        "access",
+        "access",
+        "native-1",
+        ACCESS_AT,
+        artifact("fictional removal event", b"removal"),
+        access_row,
+    );
+    json!({
+        "protocol": "engineering-assurance.control-period-request/v1",
+        "definition": definition,
+        "events": [change, deployed, accessed],
+        "receipts": [
+            receipt(&changes, START, END, std::slice::from_ref(&change)),
+            receipt(&deployments, START, END, std::slice::from_ref(&deployed)),
+            receipt(&access, START, END, std::slice::from_ref(&accessed)),
+            receipt(&extra_access, START, END, &[]),
+        ],
+        "deployments": [{
+            "binding": binding(&definition_digest, &deployed),
+            "artifact": artifact("fictional retained FR-106 request", &canonical(&deploy)),
+            "request": deploy, "absent_approvals": []
+        }],
+        "changes": [{
+            "binding": binding(&definition_digest, &change),
+            "linkage": artifact("fictional verified release-to-change linkage", b"release link"),
+            "deployments": [binding(&definition_digest, &deployed)],
+        }],
+        "access": [{
+            "binding": binding(&definition_digest, &accessed),
+            "facts": access_facts,"occurred_at":ACCESS_AT,"policy":access_policy,
+            "decision": {"decision":"authorized","evidence":artifact("fictional authorized removal decision",b"decision")},
+        }],
+        "reviews": [], "selection": null,
+    })
+}
+
+fn period_command(bytes: &[u8], approved: &str) -> Output {
+    let mut child = Command::new(env!(
+        "CARGO_BIN_EXE_engineering-assurance-production-controls"
+    ))
+    .args([
+        "controls-period-report",
+        "--request",
+        "-",
+        "--control-definition-sha256",
+        approved,
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn period_run(request: &Value, refused: Option<&str>) -> Value {
+    let output = period_command(
+        &canonical(request),
+        &sha(&canonical(&request["definition"])),
+    );
+    if let Some(code) = refused {
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], code);
+        error
+    } else {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        accepts(&REPORT_VALIDATOR, &report);
+        let mut expected = canonical(&report);
+        expected.push(b'\n');
+        assert_eq!(output.stdout, expected, "report is canonical");
+        report
+    }
+}
+
+fn select(request: &mut Value, rows: &[usize]) {
+    request["selection"] = Value::Null;
+    let report = period_run(request, None);
+    let selected: Vec<_> = rows
+        .iter()
+        .map(|row| request["events"][row]["key"].clone())
+        .collect();
+    request["selection"] = retained(
+        "fictional sampler selection",
+        &json!({
+            "protocol":"engineering-assurance.control-period-selection/v1",
+            "definition_digest":report["definition_digest"],"population_digest":report["population_digest"],
+            "sampler":"fictional reviewer","independence_reported":true,"events":selected,
+        }),
+    );
+}
+
+fn repin(request: &mut Value) {
+    let digest = json!(sha(&canonical(&request["definition"])));
+    for kind in ["deployments", "changes", "access", "reviews"] {
+        for acquisition in request[kind].as_array_mut().unwrap() {
+            acquisition["binding"]["definition_digest"] = digest.clone();
+            if let Some(links) = acquisition.get_mut("deployments") {
+                for link in links.as_array_mut().unwrap() {
+                    link["definition_digest"] = digest.clone();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[trace(
+    "FR-110-AC-1",
+    "FR-110-AC-3",
+    "FR-110-AC-4",
+    "FR-110-AC-6",
+    "FR-110-AC-7"
+)]
+fn period_exports_population_sample_and_corrective_action_on_replay() {
+    let mut deploy = deployment();
+    deploy["event"]["deployment"]["creator"]["id"] = json!(101);
+    deploy["event"]["deployment"]["creator"]["type"] = json!("Bot");
+    deploy["release"]["changes"][0]["approvers"] = json!([]);
+    let mut request = period_fixture(deploy);
+    select(&mut request, &[2]);
+    let report = period_run(&request, None);
+    assert_eq!(report["completeness"], "complete");
+    assert_eq!(report["population"].as_array().unwrap().len(), 3);
+    assert_eq!(report["sample"]["verdict"], "pass");
+    assert_eq!(report["sample"]["sampler_reported"], "fictional reviewer");
+    assert_eq!(
+        report["sample"]["events"][0]["source_evidence"],
+        request["events"][2]["evidence"],
+    );
+    let deficiencies = report["deficiencies"].as_array().unwrap();
+    assert_eq!(
+        deficiencies.len(),
+        2,
+        "unsampled change and deployment failed"
+    );
+    let deployed = deficiencies
+        .iter()
+        .find(|entry| entry["event"]["kind"] == "deployment")
+        .unwrap();
+    assert_eq!(deployed["owner"], OWNER);
+    assert_eq!(deployed["route"], "private operations corrective actions");
+    assert_eq!(deployed["status"], "open");
+    assert!(deployed["findings"].as_array().unwrap().len() >= 2);
+    let assessment = report["assessments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["event"]["kind"] == "deployment")
+        .unwrap();
+    assert_eq!(assessment["status"], "fail");
+    assert_eq!(assessment["has_insufficient_evidence"], true);
+    assert!(
+        assessment["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|observation| {
+                observation["finding"]["reason"] == "missing_approval"
+                    && observation["confirmed"] == false
+            })
+    );
+
+    request["events"].as_array_mut().unwrap().reverse();
+    request["receipts"].as_array_mut().unwrap().reverse();
+    assert_eq!(period_run(&request, None), report);
+}
+
+#[test]
+#[trace("FR-110-AC-1", "FR-110-AC-2")]
+fn period_requires_all_pinned_streams_and_refuses_foreign_or_ambiguous_rows() {
+    let valid = period_fixture(deployment());
+    let mismatch = period_command(&canonical(&valid), &sha(b"unapproved definition"));
+    assert_eq!(mismatch.status.code(), Some(2));
+    assert!(mismatch.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&mismatch.stderr).unwrap();
+    assert_eq!(error["code"], "controls_period_definition_mismatch");
+
+    let mut omitted = valid.clone();
+    omitted["receipts"].as_array_mut().unwrap().pop();
+    select(&mut omitted, &[2]);
+    let report = period_run(&omitted, None);
+    assert_eq!(report["completeness"], "incomplete");
+    assert_eq!(report["sample"]["verdict"], "pass");
+    assert_eq!(report["collection"]["issues"][0]["stream"], "access-backup");
+
+    let mut foreign = valid.clone();
+    foreign["events"][2]["facts"]["scope"] = json!("foreign");
+    period_run(&foreign, Some("controls_period_request_invalid"));
+
+    for field in ["events", "receipts"] {
+        let mut duplicate = valid.clone();
+        let row = duplicate[field][0].clone();
+        duplicate[field].as_array_mut().unwrap().push(row);
+        period_run(&duplicate, Some("controls_period_request_invalid"));
+    }
+}
+
+#[test]
+#[trace("FR-110-AC-2", "FR-110-AC-4")]
+fn period_reconciles_missing_intervals_and_distinguishes_empty_from_incomplete() {
+    let mut request = period_fixture(deployment());
+    assert_eq!(
+        period_run(&request, None)["completeness"],
+        "complete",
+        "backup source explicitly empty"
+    );
+    request["receipts"][0]["window"]["start"] = json!(MID);
+    select(&mut request, &[0]);
+    let report = period_run(&request, None);
+    assert_eq!(report["sample"]["verdict"], "pass");
+    assert_eq!(
+        report["collection"]["issues"],
+        json!([{
+            "stream":"changes","reason":"missing_interval","window":{"start":START,"end":MID}
+        }])
+    );
+    assert_eq!(report["completeness"], "incomplete");
+
+    let empty = receipt(&request["definition"]["streams"][0], START, MID, &[]);
+    request["receipts"].as_array_mut().unwrap().push(empty);
+    period_run(&request, Some("controls_period_sample_mismatch"));
+    select(&mut request, &[0]);
+    let report = period_run(&request, None);
+    assert_eq!(report["completeness"], "complete");
+    assert_eq!(report["sample"]["verdict"], "pass");
+}
+
+#[test]
+#[trace("FR-110-AC-2")]
+fn period_terminal_lag_truncation_and_unmatched_membership_prevent_completeness() {
+    let valid = period_fixture(deployment());
+    for (pointer, value, reason) in [
+        (
+            "/receipts/0/completion/terminal_page",
+            json!(false),
+            "collection_not_finalized",
+        ),
+        (
+            "/receipts/0/completion/finalized_through",
+            json!(MID),
+            "collection_not_finalized",
+        ),
+        (
+            "/receipts/1/completion/contiguous",
+            json!(false),
+            "collection_not_finalized",
+        ),
+        (
+            "/receipts/1/completion/finalized_through",
+            json!(MID),
+            "collection_not_finalized",
+        ),
+        (
+            "/receipts/0/members/0/digest",
+            json!(sha(b"foreign evidence")),
+            "membership_mismatch",
+        ),
+    ] {
+        let mut request = valid.clone();
+        *request.pointer_mut(pointer).unwrap() = value;
+        let report = period_run(&request, None);
+        assert_eq!(report["completeness"], "incomplete", "{pointer}");
+        assert_eq!(report["collection"]["issues"][0]["reason"], reason);
+    }
+}
+
+#[test]
+#[trace("FR-110-AC-3", "FR-110-AC-4", "FR-110-AC-6")]
+fn period_refuses_substituted_associations_and_keeps_missing_evidence_insufficient() {
+    let valid = period_fixture(deployment());
+    for (pointer, value) in [
+        (
+            "/changes/0/binding/evidence_digest",
+            json!(sha(b"another native event")),
+        ),
+        (
+            "/changes/0/deployments/0/definition_digest",
+            json!(sha(b"another period")),
+        ),
+        (
+            "/events/0/facts/author_event",
+            json!("another author event"),
+        ),
+        ("/events/1/facts/tag", json!("another-release")),
+        ("/events/1/facts/commit", json!("b".repeat(40))),
+        ("/access/0/facts/permission", json!("another entitlement")),
+        ("/access/0/occurred_at", json!(AUTHOR_AT)),
+    ] {
+        let mut swapped = valid.clone();
+        *swapped.pointer_mut(pointer).unwrap() = value;
+        period_run(&swapped, Some("controls_period_evidence_mismatch"));
+    }
+    let mut missing = valid;
+    assert_eq!(
+        period_run(&missing, None)["sample"]["verdict"],
+        "not_sampled"
+    );
+    missing["deployments"] = json!([]);
+    missing["access"][0]["decision"] = json!({"decision":"unknown"});
+    select(&mut missing, &[0, 1, 2]);
+    let report = period_run(&missing, None);
+    assert_eq!(report["completeness"], "complete");
+    assert_eq!(report["sample"]["verdict"], "insufficient_evidence");
+    assert_eq!(report["deficiencies"], json!([]));
+    missing["selection"]["artifact"]["digest"] = json!(sha(b"another selection"));
+    period_run(&missing, Some("controls_period_sample_mismatch"));
+}
+
+#[test]
+#[trace("FR-110-AC-6")]
+fn period_confirmed_approval_absence_requires_evidence_and_keys_distinguish_streams() {
+    let mut deploy = deployment();
+    deploy["release"]["changes"][0]["approvers"] = json!([]);
+    let mut request = period_fixture(deploy);
+    let uncertain = period_run(&request, None);
+    assert_eq!(uncertain["deficiencies"], json!([]));
+    request["deployments"][0]["absent_approvals"] = json!([{
+        "change_id":"change-1", "cutoff":DEPLOYED_AT,
+        "evidence":artifact("fictional complete approval read established no approval",b"nothing at cutoff")
+    }]);
+    let confirmed = period_run(&request, None);
+    assert_eq!(confirmed["deficiencies"].as_array().unwrap().len(), 2);
+
+    let decision = json!({"decision":"violation","rule":"prohibited historical action","evidence":artifact("fictional denied access decision",b"explicit denial")});
+    request["access"][0]["decision"] = decision;
+    let mut second = request["events"][2].clone();
+    second["key"]["stream"] = json!("access-backup");
+    second["facts"]["scope"] = json!("orders-backup");
+    let mut acquisition = request["access"][0].clone();
+    acquisition["binding"] = binding(&sha(&canonical(&request["definition"])), &second);
+    acquisition["facts"]["scope"] = json!("orders-backup");
+    request["receipts"][3] = receipt(
+        &request["definition"]["streams"][3],
+        START,
+        END,
+        std::slice::from_ref(&second),
+    );
+    request["events"].as_array_mut().unwrap().push(second);
+    request["access"].as_array_mut().unwrap().push(acquisition);
+    let report = period_run(&request, None);
+    let access: Vec<_> = report["deficiencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["event"]["kind"] == "access")
+        .collect();
+    assert_eq!(access.len(), 2);
+    assert_eq!(access[0]["event"]["id"], access[1]["event"]["id"]);
+    assert_ne!(access[0]["id"], access[1]["id"]);
+}
+
+fn review_acquisition(request: &Value, status: &str) -> (Value, Value) {
+    let mut prepare = review_request();
+    let review = &mut prepare["input"]["review"];
+    review["period_end"] = json!(END);
+    review["reviewed_at"] = json!("2025-03-02T00:00:00Z");
+    review["next_due_at"] = json!("2025-04-01T00:00:00Z");
+    review["access"]["production"][0]["decision"] = json!({
+        "decision": "remove_completed", "removed_at": ACCESS_AT,
+        "evidence": request["events"][2]["evidence"]["reference"],
+    });
+    let prepared = run("controls-access-review", &prepare, 0);
+    let tag_object_id = "d".repeat(40);
+    let verification = json!({
+        "protocol":"engineering-assurance.access-review-verification/v1","status":status,
+        "review":prepared["review"], "review_digest":prepared["digest"],
+        "governance":prepared["governance"], "previous":prepared["previous"],
+        "approval":{
+            "protocol":"engineering-assurance.approval-verify-result/v1","status":"approved","tag":"review-tag",
+            "tag_object_id":tag_object_id,"record_id":prepared["review"]["id"],"record_digest":prepared["digest"],
+            "binding":{"record_id":"match","record_digest":"match"},
+        }
+    });
+    let acquisition = json!({
+        "binding": binding(&sha(&canonical(&request["definition"])), &request["events"][2]),
+        "acquisition": artifact("fictional authenticated FR-106 invocation", b"exact private verification invocation"),
+        "identity": {
+            "repository":"fictional private signing repository","tag":"refs/tags/review-tag","tag_object_id":tag_object_id,
+            "review_id":prepared["review"]["id"],"review_digest":prepared["digest"],
+        },
+        "result":retained("fictional FR-106 retained result", &verification),
+    });
+    (acquisition, verification)
+}
+
+#[test]
+#[trace("FR-110-AC-5")]
+fn period_review_corroboration_derives_from_exact_retained_result_and_invocation() {
+    let mut request = period_fixture(deployment());
+    let (acquisition, verification) = review_acquisition(&request, "verified");
+    request["reviews"] = json!([acquisition]);
+    let corroborated = period_run(&request, None);
+    assert_eq!(corroborated["reviews"][0]["status"], "verified");
+    assert_eq!(corroborated["reviews"][0]["corroborated"], true);
+    assert_eq!(
+        corroborated["reviews"][0]["result"],
+        request["reviews"][0]["result"]["artifact"]
+    );
+
+    let mut substituted = request.clone();
+    let mut wrong = verification.clone();
+    wrong["status"] = json!("unverified");
+    substituted["reviews"][0]["result"]["bytes"] =
+        json!(String::from_utf8(canonical(&wrong)).unwrap());
+    period_run(&substituted, Some("controls_period_evidence_mismatch"));
+
+    let mut wrong_tag = request.clone();
+    wrong_tag["reviews"][0]["identity"]["tag_object_id"] = json!("e".repeat(40));
+    period_run(&wrong_tag, Some("controls_period_evidence_mismatch"));
+
+    for (field, value) in [
+        ("system", json!("foreign system")),
+        ("period_end", json!(MID)),
+    ] {
+        let mut wrong = verification.clone();
+        wrong["review"][field] = value;
+        let digest = json!(sha(&canonical(&wrong["review"])));
+        wrong["review_digest"] = digest.clone();
+        wrong["approval"]["record_digest"] = digest.clone();
+        let mut other = request.clone();
+        other["reviews"][0]["identity"]["review_digest"] = digest;
+        other["reviews"][0]["result"] = retained("fictional foreign result", &wrong);
+        period_run(&other, Some("controls_period_evidence_mismatch"));
+    }
+
+    let (unverified, _) = review_acquisition(&request, "unverified");
+    request["reviews"] = json!([unverified]);
+    request["access"] = json!([]);
+    let report = period_run(&request, None);
+    assert_eq!(report["reviews"][0]["status"], "unverified");
+    assert_eq!(report["reviews"][0]["corroborated"], false);
+    assert_eq!(report["deficiencies"], json!([]));
+}
+
+#[test]
+#[trace("FR-110-AC-7")]
+fn period_refuses_oversized_input_and_output_without_partial_report() {
+    let too_much = period_command(&vec![b' '; MAX_BYTES + 1], &sha(b"placeholder"));
+    assert_eq!(too_much.status.code(), Some(2));
+    assert!(too_much.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&too_much.stderr).unwrap();
+    assert_eq!(error["code"], "controls_period_size_limit");
+
+    let mut request = period_fixture(deployment());
+    request["definition"]["owner"] = json!("a".repeat(5 * 1024 * 1024));
+    request["access"][0]["decision"] = json!({
+        "decision":"violation","rule":"prohibited action","evidence":artifact("fictional denial", b"explicit denial"),
+    });
+    repin(&mut request);
+    assert!(canonical(&request).len() < MAX_BYTES);
+    period_run(&request, Some("controls_period_size_limit"));
+}
+
+#[test]
+#[trace("FR-110-AC-2", "FR-110-AC-3")]
+fn period_checks_every_linked_deployment_and_half_open_receipt_boundary() {
+    let mut request = period_fixture(deployment());
+    request["receipts"][0]["window"]["start"] = json!(AUTHOR_AT);
+    let left_boundary = receipt(&request["definition"]["streams"][0], START, AUTHOR_AT, &[]);
+    request["receipts"]
+        .as_array_mut()
+        .unwrap()
+        .push(left_boundary);
+    assert_eq!(period_run(&request, None)["completeness"], "complete");
+
+    let mut second = request["deployments"][0]["request"].clone();
+    second["event"]["deployment"]["id"] = json!(654);
+    second["event"]["deployment"]["creator"]["id"] = json!(101);
+    second["event"]["deployment_status"]["id"] = json!(987);
+    let mut deployment_row = request["events"][1].clone();
+    deployment_row["key"]["id"] = json!("987");
+    deployment_row["facts"]["status_id"] = json!(987);
+    deployment_row["facts"]["deployment_id"] = json!(654);
+    deployment_row["evidence"] =
+        artifact("second fictional deployment", &canonical(&second["event"]));
+    let linkage = binding(&sha(&canonical(&request["definition"])), &deployment_row);
+    request["changes"][0]["deployments"]
+        .as_array_mut()
+        .unwrap()
+        .push(linkage.clone());
+    request["deployments"].as_array_mut().unwrap().push(json!({
+        "binding":linkage, "request":second,"absent_approvals":[],
+        "artifact":artifact("fictional second deployment request",&canonical(&second))
+    }));
+    request["receipts"][1]["members"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id":"987","digest":deployment_row["evidence"]["digest"],
+        }));
+    request["events"]
+        .as_array_mut()
+        .unwrap()
+        .push(deployment_row);
+    select(&mut request, &[0]);
+    let report = period_run(&request, None);
+    assert_eq!(report["sample"]["verdict"], "fail");
+    request["deployments"].as_array_mut().unwrap().pop();
+    assert_eq!(
+        period_run(&request, None)["sample"]["verdict"],
+        "insufficient_evidence"
+    );
+
+    request["events"][2]["occurred_at"] = json!(END);
+    period_run(&request, Some("controls_period_request_invalid"));
+}
+
+#[test]
+#[trace("FR-110-AC-8")]
+fn period_generated_schema_agrees_with_private_request_and_report_wire() {
+    let request_validator = schema_validator(REQUEST_SCHEMA);
+    let selection_validator = schema_validator(SELECTION_SCHEMA);
+    let review_validator = schema_validator(REVIEW_SCHEMA);
+
+    let mut request = period_fixture(deployment());
+    request.as_object_mut().unwrap().remove("selection");
+    accepts(&request_validator, &request);
+    let report = period_run(&request, None);
+    assert_eq!(report["sample"]["artifact"], Value::Null);
+
+    let mut malformed_report = report;
+    malformed_report["sample"]
+        .as_object_mut()
+        .unwrap()
+        .remove("artifact");
+    assert!(!REPORT_VALIDATOR.is_valid(&malformed_report));
+
+    for (pointer, invalid) in [
+        ("/protocol", json!("wrong-period-protocol")),
+        ("/events/2/facts/kind", json!("review")),
+        ("/receipts/0/completion/kind", json!("finished")),
+        ("/access/0/decision/decision", json!("approved")),
+        (
+            "/events/1/facts/deployment_id",
+            json!(9_007_199_254_740_992_u64),
+        ),
+    ] {
+        let mut malformed = request.clone();
+        *malformed.pointer_mut(pointer).unwrap() = invalid;
+        assert!(!request_validator.is_valid(&malformed), "{pointer}");
+        period_run(&malformed, Some("controls_period_request_invalid"));
+    }
+
+    select(&mut request, &[2]);
+    let mut selection: Value =
+        serde_json::from_str(request["selection"]["bytes"].as_str().unwrap()).unwrap();
+    accepts(&selection_validator, &selection);
+    selection["protocol"] = json!("wrong-selection-protocol");
+    assert!(!selection_validator.is_valid(&selection));
+    request["selection"] = retained("fictional sampler selection", &selection);
+    period_run(&request, Some("controls_period_sample_mismatch"));
+
+    request["selection"] = Value::Null;
+    let (review, mut projection) = review_acquisition(&request, "verified");
+    projection["approval"]["signature"] = json!({"additional_detail": true});
+    accepts(&review_validator, &projection);
+    let mut bad_projection = projection.clone();
+    bad_projection.as_object_mut().unwrap().remove("previous");
+    assert!(!review_validator.is_valid(&bad_projection));
+    request["reviews"] = json!([review]);
+    let report = period_run(&request, None);
+    assert_eq!(report["reviews"][0]["corroborated"], true);
+    let mut incomplete_identity = report;
+    incomplete_identity["reviews"][0]["identity"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tag_object_id");
+    assert!(!REPORT_VALIDATOR.is_valid(&incomplete_identity));
+}
+
+#[test]
+#[trace("FR-047-AC-7", "FR-047-AC-22")]
+fn period_release_schema_preserves_legacy_and_artifact_bound_frontmatter_offline() {
+    let release_schema = schema_validator(include_str!(
+        "../../../engineering_assurance/schemas/release-frontmatter.schema.json"
+    ));
+    let legacy = json!({
+        "id": "REL-1",
+        "title": "Example release",
+        "type": "Release",
+        "name": "example-release",
+        "baseline_commit": "a".repeat(40),
+        "snapshot_path": "release/snapshot.json",
+        "decision_owner": "Example owner",
+    });
+    accepts(&release_schema, &legacy);
+    let mut bound = legacy;
+    bound["sbom_artifact"] = json!({
+        "artifact_ref": "release/sbom.json",
+        "media_type": "application/vnd.cyclonedx+json",
+        "digest": sha(b"retained CycloneDX bytes"),
+    });
+    accepts(&release_schema, &bound);
+    for (pointer, wrong) in [
+        ("/type", json!("Other")),
+        ("/snapshot_path", json!("../foreign.json")),
+        ("/sbom_artifact/media_type", json!("application/json")),
+        ("/sbom_artifact/digest", json!("sha256:0123")),
+        ("/sbom_artifact", Value::Null),
+    ] {
+        let mut invalid = bound.clone();
+        *invalid.pointer_mut(pointer).unwrap() = wrong;
+        assert!(!release_schema.is_valid(&invalid), "{pointer}");
+    }
+    bound["sbom_artifact"]["unexpected"] = json!("foreign member");
+    assert!(!release_schema.is_valid(&bound));
+}

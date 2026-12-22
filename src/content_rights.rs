@@ -47,6 +47,14 @@ const SEMANTIC_EXPORT_SCHEMAS: &[&str] = &[
     "release-frontmatter.schema.json",
 ];
 
+const PRIVATE_CONTROL_SCHEMAS: &[&str] = &[
+    "control-period-request-v1.schema.json",
+    "control-period-selection-v1.schema.json",
+    "control-period-report-v1.schema.json",
+    "access-review-verification-projection-v1.schema.json",
+];
+const ASSURANCE_TYPESPEC_SOURCE: &str = "engineering_assurance/typespec/main.tsp";
+
 const SEMANTIC_POLICY_FILES: &[&str] = &[
     "AGENTS.md",
     "CONTENT_RIGHTS.md",
@@ -682,6 +690,7 @@ pub fn split_protected_tokens(raw: &str) -> Vec<String> {
         .collect()
 }
 
+#[implements("FR-017-AC-5")]
 fn whole_file_finding(
     path: &str,
     kind: ContentEntryKind,
@@ -694,7 +703,7 @@ fn whole_file_finding(
     if FORBIDDEN_SUFFIXES.contains(&suffix.as_str()) {
         return Some(ContentRightsCategory::ForbiddenFileType);
     }
-    if !TEXT_SUFFIXES.contains(&suffix.as_str()) {
+    if !TEXT_SUFFIXES.contains(&suffix.as_str()) && path != ASSURANCE_TYPESPEC_SOURCE {
         return Some(ContentRightsCategory::UnreviewedFileType);
     }
     if bytes.len() > MAX_TEXT_BYTES && !is_license_path(path) {
@@ -959,6 +968,7 @@ fn parse_official_clause_source_rules(
 #[implements("FR-079-AC-6", "FR-079-AC-7")]
 #[implements("FR-028-AC-4", "FR-028-AC-5", "FR-091-AC-2", "FR-095-AC-8")]
 #[implements("FR-091-AC-4")]
+#[implements("FR-017-AC-5")]
 fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownloadRegistry) -> bool {
     let source = has_extension(path, &["rs"])
         && (path.starts_with("src/")
@@ -1043,6 +1053,20 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
     );
     let authored_schema_prefix =
         "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/";
+    let private_schema = path
+        .strip_prefix("engineering_assurance/schemas/")
+        .or_else(|| path.strip_prefix("schemas/"))
+        .filter(|file| PRIVATE_CONTROL_SCHEMAS.contains(file));
+    let authorized_private_schema_url = private_schema.is_some_and(|file| {
+        url == "https://json-schema.org/draft/2020-12/schema"
+            || url.strip_prefix(authored_schema_prefix) == Some(file)
+    });
+    let authorized_typespec_schema_url = path == ASSURANCE_TYPESPEC_SOURCE
+        && url
+            .strip_prefix(authored_schema_prefix)
+            .is_some_and(|file| {
+                file == "release-frontmatter.schema.json" || PRIVATE_CONTROL_SCHEMAS.contains(&file)
+            });
     let campaign_schema_url = url.starts_with(generated_schema_prefix)
         || url.starts_with(authored_schema_prefix)
         || url.starts_with(SEMANTIC_CORE_PREFIX)
@@ -1067,6 +1091,8 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || url.starts_with(schema_prefix)
         || url.starts_with(attestation_schema_prefix)
         || campaign_schema && campaign_schema_url
+        || authorized_private_schema_url
+        || authorized_typespec_schema_url
         || campaign_license && campaign_license_url
         || cargo_manifest && url == cargo_registry
         || (cargo_manifest
