@@ -1213,7 +1213,7 @@ fn runs_git_checkout_or_show(script: &str) -> bool {
             }
         }
 
-        if matches!(tokens.get(command), Some(&"checkout") | Some(&"show")) {
+        if matches!(tokens.get(command), Some(&"checkout" | &"show")) {
             return true;
         }
         index = command.saturating_add(1);

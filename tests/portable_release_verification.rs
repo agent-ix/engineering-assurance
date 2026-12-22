@@ -208,7 +208,7 @@ fn verdict(command: &str, request: &Value) -> Value {
 fn native_release_and_approval_verify_the_same_bundle() {
     let artifact = tempfile::tempdir().expect("temporary artifact");
     match env::var("EA_PORTABLE_RELEASE_PHASE").as_deref() {
-        Ok("produce") | Ok("verify") => {
+        Ok("produce" | "verify") => {
             let production = env::var("EA_PORTABLE_RELEASE_PHASE").as_deref() == Ok("produce");
             let dir = env::var_os("EA_PORTABLE_RELEASE_ARTIFACT").expect("artifact path");
             let dir = Path::new(&dir);

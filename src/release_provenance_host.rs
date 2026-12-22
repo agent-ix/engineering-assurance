@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    assurance_package_host::{digest_hex, hex},
     process_host::{self, CompletedProcess, ProcessLimits},
     release_host,
     verifier_tools::resolve_program,
@@ -84,14 +85,7 @@ pub(crate) fn produce_offline_release_attempt(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
 ) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
-    produce_offline_release_attempt_with_gates(request, receiver, sha256_hex, run_release_gate)
-}
-
-fn sha256_hex(bytes: &[u8]) -> Result<String, ()> {
-    Ok(Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    produce_offline_release_attempt_with_gates(request, receiver, run_release_gate)
 }
 
 #[implements("FR-111-AC-4")]
@@ -267,10 +261,13 @@ fn verify_gitlab_test_evidence(
     checked_test_predicate(&evidence.statement, expected)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered sequence of release gates, kept whole for review"
+)]
 fn produce_offline_release_attempt_with_gates(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
-    digest_canonical_bytes: impl Fn(&[u8]) -> Result<String, ()>,
     mut run_gate: impl FnMut(&serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError>,
 ) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
     if request.protocol != OFFLINE_RELEASE_REQUEST_PROTOCOL
@@ -439,7 +436,6 @@ fn produce_offline_release_attempt_with_gates(
         &expected,
         &facts,
         source_statements,
-        digest_canonical_bytes,
     )
 }
 
@@ -498,10 +494,7 @@ fn verify_signed_release_sbom_binding(
     if !committed.status.success() || committed.stdout != supplied_bytes {
         return Err(OfflineReleaseError);
     }
-    let actual_digest = format!(
-        "sha256:{}",
-        sha256_hex(supplied_bytes).map_err(|_| OfflineReleaseError)?
-    );
+    let actual_digest = format!("sha256:{}", digest_hex(supplied_bytes));
     if digest != actual_digest {
         return Err(OfflineReleaseError);
     }
@@ -523,7 +516,8 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, OfflineReleaseError>
     if !opened.is_file() || opened.len() > limit {
         return Err(OfflineReleaseError);
     }
-    let mut bytes = Vec::with_capacity(opened.len() as usize);
+    let mut bytes =
+        Vec::with_capacity(usize::try_from(opened.len()).map_err(|_| OfflineReleaseError)?);
     file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| OfflineReleaseError)?;
@@ -684,7 +678,7 @@ pub(crate) fn release_artifact_subjects(
             return Err(OfflineReleaseError);
         }
         let mut hasher = Sha256::new();
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = vec![0_u8; 64 * 1024];
         loop {
             let count = file.read(&mut buffer).map_err(|_| OfflineReleaseError)?;
             if count == 0 {
@@ -692,11 +686,7 @@ pub(crate) fn release_artifact_subjects(
             }
             hasher.update(&buffer[..count]);
         }
-        let digest = hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let digest = hex(&hasher.finalize());
         subjects.push(SubjectV1 {
             name,
             digest: [("sha256".to_owned(), digest)].into(),
@@ -769,6 +759,10 @@ struct UnsignedEnvelope<'a> {
 /// Returns an error for invalid token or release gates, a changed replay,
 /// signing or verification failure, or an unavailable durable store.
 #[implements("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one transaction: admit, sign, verify and retain the statement set"
+)]
 fn sign_offline_release_attempt(
     token: &str,
     run_policy: &ProviderRunPolicy,
@@ -777,7 +771,6 @@ fn sign_offline_release_attempt(
     expected: &OfflineReleaseExpectations,
     facts: &attestation_verify::SummaryFacts,
     source_statements: [attestation_signing::StatementV1; 3],
-    digest_canonical_bytes: impl Fn(&[u8]) -> Result<String, ()>,
 ) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
     use attestation_verify::{ReleaseInputs, SignedStatement, build_verification_summary_with};
 
@@ -882,12 +875,12 @@ fn sign_offline_release_attempt(
         .map_err(|_| OfflineReleaseError)?
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|_| OfflineReleaseError)?,
-        verdicts: facts.verdicts.clone(),
+        verdicts: facts.verdicts,
     };
     let summary = build_verification_summary_with(
         &private_facts,
         inputs,
-        digest_canonical_bytes,
+        |canonical| Ok(digest_hex(canonical)),
         |document, predicate_type| {
             let envelope: OfflineReleaseEnvelope = serde_json::from_str(document.bundle_json)
                 .map_err(|_| attestation_verify::AttestationVerificationError::PredicateInvalid)?;
@@ -1038,10 +1031,7 @@ fn validate_release_content(
         let bytes = statement
             .canonical_bytes()
             .map_err(|_| OfflineReleaseError)?;
-        let digest = Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let digest = digest_hex(&bytes);
         let expected_uri = predicates[index];
         if input_attestations[index]
             .get("uri")
@@ -1091,18 +1081,11 @@ fn attempt_input_digest(
         "statements": statements,
     }))
     .map_err(|_| OfflineReleaseError)?;
-    Ok(Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(digest_hex(&bytes))
 }
 
 fn ledger_path(directory: &Path, jti: &str) -> PathBuf {
-    let digest = Sha256::digest(jti.as_bytes());
-    let id = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let id = digest_hex(jti.as_bytes());
     directory.join(format!("{id}.json"))
 }
 
@@ -1251,6 +1234,7 @@ fn verify_envelope_with_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ix_trace_rs::trace;
     use jsonschema::{Retrieve, Uri};
     use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -1368,7 +1352,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock after epoch")
             .as_secs();
-        let token = fixture.token(json!({
+        let token = fixture.token(&json!({
             "iss":concat!("https:", "//gitlab.com"), "aud":"urn:agent-ix:ea-release",
             "exp":now + 300, "nbf":now - 1, "iat":now - 1, "jti":"gitlab-jti-fixture",
             "project_id":"42", "project_path":"agent-ix/demo", "sha":CONFIG_SHA,
@@ -1423,7 +1407,7 @@ mod tests {
             ),
         ];
         for (project_id, ref_path, sha, config_uri, config_sha) in cases {
-            let token = fixture.token(json!({
+            let token = fixture.token(&json!({
                 "iss":concat!("https:", "//gitlab.com"), "aud":"urn:agent-ix:ea-release",
                 "exp":now + 300, "nbf":now - 1, "iat":now - 1, "jti":"gitlab-jti-fixture",
                 "project_id":project_id, "project_path":"agent-ix/demo", "sha":sha,
@@ -1438,15 +1422,19 @@ mod tests {
 
     #[test]
     #[trace("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one replay ledger carried through every refused and accepted attempt"
+    )]
     fn offline_signing_is_one_atomic_four_statement_replay_unit() {
         let fixture = Fixture::new();
-        let (signer, _ssh_dir) = ssh_signer();
+        let (signer, ssh_dir) = ssh_signer();
         let policy = fixture.policy();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock after epoch")
             .as_secs();
-        let token = fixture.token(token_claims(now));
+        let token = fixture.token(&token_claims(now));
         let facts = summary_facts();
         let statements = release_statements();
         let expected = OfflineReleaseExpectations {
@@ -1461,12 +1449,6 @@ mod tests {
             &expected,
             &facts,
             statements.clone(),
-            |bytes| {
-                Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect())
-            },
         )
         .expect("complete offline release attempt");
         assert_eq!(first.envelopes.len(), 4);
@@ -1507,7 +1489,7 @@ mod tests {
             .unwrap()
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap(),
-            verdicts: facts.verdicts.clone(),
+            verdicts: facts.verdicts,
         };
         let payloads = statements
             .iter()
@@ -1535,7 +1517,7 @@ mod tests {
                     bundle_json: &private_bundles[2],
                 },
             },
-            sha256_hex,
+            |canonical| Ok(digest_hex(canonical)),
             |document, predicate| {
                 let envelope: OfflineReleaseEnvelope = serde_json::from_str(document.bundle_json)
                     .map_err(|_| {
@@ -1573,12 +1555,6 @@ mod tests {
             &expected,
             &facts,
             statements.clone(),
-            |bytes| {
-                Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect())
-            },
         )
         .expect("identical replay returns complete set");
         assert_eq!(retry, first);
@@ -1586,7 +1562,7 @@ mod tests {
         let mut different_job_claims = token_claims(now);
         different_job_claims["pipeline_id"] = json!("502");
         different_job_claims["job_id"] = json!("7002");
-        let different_job_token = fixture.token(different_job_claims);
+        let different_job_token = fixture.token(&different_job_claims);
         assert!(
             sign_offline_release_attempt(
                 &different_job_token,
@@ -1596,10 +1572,6 @@ mod tests {
                 &expected,
                 &facts,
                 statements.clone(),
-                |bytes| Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect()),
             )
             .is_err(),
             "a different authenticated pipeline/job attempt cannot reuse the replay key"
@@ -1620,7 +1592,7 @@ mod tests {
             .is_err(),
             "receiver-held artifact expectations reject a signed but unrelated subject set"
         );
-        let empty_signers = _ssh_dir.path().join("empty-allowed-signers");
+        let empty_signers = ssh_dir.path().join("empty-allowed-signers");
         fs::write(&empty_signers, "").unwrap();
         assert!(
             verify_offline_release_attempt(
@@ -1635,10 +1607,10 @@ mod tests {
         );
 
         let mut failed_signer = signer.clone();
-        failed_signer.private_key_path = _ssh_dir.path().join("missing-key");
+        failed_signer.private_key_path = ssh_dir.path().join("missing-key");
         let mut failed_claims = token_claims(now);
         failed_claims["jti"] = json!("signer-failure-jti");
-        let failed_token = fixture.token(failed_claims);
+        let failed_token = fixture.token(&failed_claims);
         assert!(
             sign_offline_release_attempt(
                 &failed_token,
@@ -1648,10 +1620,6 @@ mod tests {
                 &expected,
                 &facts,
                 statements.clone(),
-                |bytes| Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect()),
             )
             .is_err()
         );
@@ -1665,7 +1633,7 @@ mod tests {
         failed_gate_facts.verdicts.release_verified = false;
         let mut failed_gate_claims = token_claims(now);
         failed_gate_claims["jti"] = json!("release-gate-failure-jti");
-        let failed_gate_token = fixture.token(failed_gate_claims);
+        let failed_gate_token = fixture.token(&failed_gate_claims);
         assert!(
             sign_offline_release_attempt(
                 &failed_gate_token,
@@ -1675,10 +1643,6 @@ mod tests {
                 &expected,
                 &failed_gate_facts,
                 statements.clone(),
-                |bytes| Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect()),
             )
             .is_err()
         );
@@ -1697,19 +1661,7 @@ mod tests {
             .insert("unexpected".to_owned(), json!(true));
         assert!(
             sign_offline_release_attempt(
-                &token,
-                &policy,
-                CONFIG_SHA,
-                &signer,
-                &expected,
-                &facts,
-                changed,
-                |bytes| {
-                    Ok(Sha256::digest(bytes)
-                        .iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect())
-                },
+                &token, &policy, CONFIG_SHA, &signer, &expected, &facts, changed,
             )
             .is_err(),
             "changed input under the same jti must be refused"
@@ -1729,10 +1681,7 @@ mod tests {
         )
         .expect("receiver computes artifact subject");
         assert_eq!(expected.artifact_subjects[0].name, "release.zip");
-        let digest = Sha256::digest(b"release bytes")
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let digest = digest_hex(b"release bytes");
         assert_eq!(expected.artifact_subjects[0].digest["sha256"], digest);
         assert!(
             expected_release_subjects(
@@ -1749,7 +1698,8 @@ mod tests {
         fs::write(&nested, b"windows").unwrap();
         fs::write(&other, b"linux").unwrap();
         assert!(
-            expected_release_subjects(CONFIG_SHA, directory.path(), &[nested.clone()]).is_err(),
+            expected_release_subjects(CONFIG_SHA, directory.path(), std::slice::from_ref(&nested))
+                .is_err(),
             "the caller cannot omit another file in the release root"
         );
         let nested_set = expected_release_subjects(
@@ -1791,7 +1741,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let token = fixture.token(token_claims(now));
+        let token = fixture.token(&token_claims(now));
         let facts = summary_facts();
         let statements = release_statements();
         let expected = OfflineReleaseExpectations {
@@ -1812,19 +1762,7 @@ mod tests {
         )
         .unwrap();
         let result = sign_offline_release_attempt(
-            &token,
-            &policy,
-            CONFIG_SHA,
-            &signer,
-            &expected,
-            &facts,
-            statements,
-            |bytes| {
-                Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect())
-            },
+            &token, &policy, CONFIG_SHA, &signer, &expected, &facts, statements,
         )
         .expect("identical reservation resumes");
         assert_eq!(result.envelopes.len(), 4);
@@ -1841,7 +1779,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let token = fixture.token(token_claims(now));
+        let token = fixture.token(&token_claims(now));
         let facts = summary_facts();
         let statements = release_statements();
         let expected = OfflineReleaseExpectations {
@@ -1858,12 +1796,6 @@ mod tests {
                     &expected,
                     &facts,
                     statements.clone(),
-                    |bytes| {
-                        Ok(Sha256::digest(bytes)
-                            .iter()
-                            .map(|byte| format!("{byte:02x}"))
-                            .collect())
-                    },
                 )
             });
             let second = scope.spawn(|| {
@@ -1875,12 +1807,6 @@ mod tests {
                     &expected,
                     &facts,
                     statements.clone(),
-                    |bytes| {
-                        Ok(Sha256::digest(bytes)
-                            .iter()
-                            .map(|byte| format!("{byte:02x}"))
-                            .collect())
-                    },
                 )
             });
             (first.join().unwrap(), second.join().unwrap())
@@ -2125,13 +2051,14 @@ mod tests {
                 .expect("OpenSSL modulus output");
             let modulus_bytes = modulus_hex
                 .as_bytes()
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| {
                     u8::from_str_radix(std::str::from_utf8(pair).expect("hex modulus byte"), 16)
                         .expect("valid hex modulus byte")
                 })
                 .collect::<Vec<_>>();
-            use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
             let modulus = URL_SAFE_NO_PAD.encode(modulus_bytes);
             let exponent = URL_SAFE_NO_PAD.encode([1_u8, 0, 1]);
             let der_path = directory.path().join("test-rsa.der");
@@ -2169,15 +2096,19 @@ mod tests {
             }
         }
 
-        fn token(&self, claims: serde_json::Value) -> String {
+        fn token(&self, claims: &serde_json::Value) -> String {
             let mut header = Header::new(Algorithm::RS256);
             header.kid = Some("gitlab-fixture-key".to_owned());
-            encode(&header, &claims, &self.signing_key).expect("signed fixture token")
+            encode(&header, claims, &self.signing_key).expect("signed fixture token")
         }
     }
 
     #[test]
     #[trace("FR-111-AC-4", "FR-111-AC-5")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one repository fixture carried through every gate outcome"
+    )]
     fn production_entrypoint_runs_all_gates_and_constructs_statements_from_files() {
         let fixture = Fixture::new();
         let (signer, _signer_dir) = ssh_signer();
@@ -2215,7 +2146,7 @@ mod tests {
             "release":{"id":"fixture","sbom_artifact":{
                 "artifact_ref":"docs/sbom.cdx.json",
                 "media_type":"application/vnd.cyclonedx+json",
-                "digest":format!("sha256:{}", sha256_hex(sbom_bytes).unwrap())
+                "digest":format!("sha256:{}", digest_hex(sbom_bytes))
             }}
         });
         let now = SystemTime::now()
@@ -2290,7 +2221,7 @@ mod tests {
         fs::write(&test_result, serde_json::to_vec(&test_evidence).unwrap()).unwrap();
         let request = OfflineReleaseProductionRequest {
             protocol: OFFLINE_RELEASE_REQUEST_PROTOCOL.to_owned(),
-            token: fixture.token(claims),
+            token: fixture.token(&claims),
             repository,
             artifact_paths: vec![artifact, windows_artifact],
             sbom_path: sbom,
@@ -2321,25 +2252,16 @@ mod tests {
             signer: signer.clone(),
         };
         let mut called = 0;
-        let result = produce_offline_release_attempt_with_gates(
-            &request,
-            &receiver,
-            |bytes| {
-                Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect())
-            },
-            |gate_request| {
+        let result =
+            produce_offline_release_attempt_with_gates(&request, &receiver, |gate_request| {
                 called += 1;
                 assert_eq!(
                     gate_request["protocol"],
                     "engineering-assurance.release-verify-request/v1"
                 );
                 Ok(release_gate_result.clone())
-            },
-        )
-        .expect("protected production route creates release set");
+            })
+            .expect("protected production route creates release set");
         assert!(
             verify_signed_release_sbom_binding(
                 &release_gate_result,
@@ -2367,15 +2289,9 @@ mod tests {
         let mut mismatched_release = release_gate_result.clone();
         mismatched_release["release_commit"] = json!("f".repeat(40));
         assert!(
-            produce_offline_release_attempt_with_gates(
-                &request,
-                &receiver,
-                |bytes| Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect()),
-                |_| Ok(mismatched_release.clone()),
-            )
+            produce_offline_release_attempt_with_gates(&request, &receiver, |_| Ok(
+                mismatched_release.clone()
+            ))
             .is_err(),
             "the verified release commit must equal the admitted token and checkout commit"
         );
@@ -2433,18 +2349,11 @@ mod tests {
         beyond_safe["issued_at"] = json!(9_007_199_254_740_992_u64);
         assert!(!schema_validator.is_valid(&beyond_safe));
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        let retry_after_clock_tick = produce_offline_release_attempt_with_gates(
-            &request,
-            &receiver,
-            |bytes| {
-                Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect())
-            },
-            |_| Ok(release_gate_result.clone()),
-        )
-        .expect("production retry reuses its first admitted time after clock advances");
+        let retry_after_clock_tick =
+            produce_offline_release_attempt_with_gates(&request, &receiver, |_| {
+                Ok(release_gate_result.clone())
+            })
+            .expect("production retry reuses its first admitted time after clock advances");
         assert_eq!(retry_after_clock_tick, result);
 
         let mut swapped_run_claims = token_claims(now);
@@ -2453,17 +2362,11 @@ mod tests {
         swapped_run_claims["pipeline_id"] = json!("502");
         swapped_run_claims["job_id"] = json!("7002");
         let mut swapped_run = request.clone();
-        swapped_run.token = fixture.token(swapped_run_claims.clone());
+        swapped_run.token = fixture.token(&swapped_run_claims);
         assert!(
-            produce_offline_release_attempt_with_gates(
-                &swapped_run,
-                &receiver,
-                |bytes| Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect()),
-                |_| Ok(release_gate_result.clone()),
-            )
+            produce_offline_release_attempt_with_gates(&swapped_run, &receiver, |_| Ok(
+                release_gate_result.clone()
+            ))
             .is_err(),
             "role evidence from the original pipeline/job cannot authorize a changed run"
         );
@@ -2490,15 +2393,9 @@ mod tests {
         }).to_string()).unwrap();
         swapped_run.role_evidence_path = swapped_role_path;
         assert!(
-            produce_offline_release_attempt_with_gates(
-                &swapped_run,
-                &receiver,
-                |bytes| Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect()),
-                |_| Ok(release_gate_result.clone()),
-            )
+            produce_offline_release_attempt_with_gates(&swapped_run, &receiver, |_| Ok(
+                release_gate_result.clone()
+            ))
             .is_err(),
             "test evidence from the original pipeline/job cannot be rebound to a changed run"
         );
@@ -2506,17 +2403,11 @@ mod tests {
         let mut changed_claims = token_claims(now);
         changed_claims["sha"] = json!(commit);
         changed_claims["jti"] = json!("production-evidence-mismatch");
-        replay_mismatch.token = fixture.token(changed_claims);
+        replay_mismatch.token = fixture.token(&changed_claims);
         assert!(
-            produce_offline_release_attempt_with_gates(
-                &replay_mismatch,
-                &receiver,
-                |bytes| Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect()),
-                |_| Ok(release_gate_result.clone()),
-            )
+            produce_offline_release_attempt_with_gates(&replay_mismatch, &receiver, |_| Ok(
+                release_gate_result.clone()
+            ))
             .is_err(),
             "signed retained evidence cannot be replayed under another token id"
         );
@@ -2524,17 +2415,11 @@ mod tests {
         let mut denied_claims = token_claims(now);
         denied_claims["sha"] = json!(commit);
         denied_claims["jti"] = json!("production-release-gate-denial");
-        denied_request.token = fixture.token(denied_claims);
+        denied_request.token = fixture.token(&denied_claims);
         assert!(
-            produce_offline_release_attempt_with_gates(
-                &denied_request,
-                &receiver,
-                |bytes| Ok(Sha256::digest(bytes)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect()),
-                |_| Ok(json!({"status":"not_released"})),
-            )
+            produce_offline_release_attempt_with_gates(&denied_request, &receiver, |_| Ok(
+                json!({"status":"not_released"})
+            ))
             .is_err()
         );
         assert!(

@@ -392,13 +392,29 @@ fn tc_112_npm_lifecycle_hooks_are_exact_declarative_rust_dispatch() {
     )
     .expect("package manifest must be JSON");
     assert_eq!(package["private"], true);
+    let scripts = package["scripts"].as_object().expect("package scripts");
     assert_eq!(
-        package["scripts"],
+        serde_json::Value::Object(
+            scripts
+                .iter()
+                .filter(|(name, _)| name.as_str() != "schemas:release:generate"
+                    && name.as_str() != "schemas:release:check")
+                .map(|(name, script)| (name.clone(), script.clone()))
+                .collect(),
+        ),
         serde_json::json!({
             "prepack": "cargo run --locked --quiet --features full -- package-lifecycle stage --root . --npm-hook",
             "postpack": "cargo run --locked --quiet --features full -- package-lifecycle clean --root . --npm-hook",
             "prepublishOnly": "cargo run --locked --quiet --features full -- package-lifecycle refuse-publication --npm-hook",
         })
+    );
+    assert_eq!(
+        scripts["schemas:release:generate"],
+        "node scripts/generate-release-record-schemas.mjs"
+    );
+    assert_eq!(
+        scripts["schemas:release:check"],
+        "node scripts/generate-release-record-schemas.mjs --check"
     );
     assert!(!root.join("scripts/stage-npm.mjs").exists());
     assert!(!root.join("scripts/refuse-publication.mjs").exists());

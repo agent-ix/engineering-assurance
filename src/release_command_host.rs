@@ -168,6 +168,10 @@ fn git_failed(_: ApprovalTagError) -> ReleaseError {
     "FR-094-AC-9",
     "FR-098-AC-8"
 )]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the release steps run in one fixed order"
+)]
 pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     let here = std::env::current_dir().map_err(|_| ReleaseError::NotARepository)?;
     let git = Git { repository: &here };

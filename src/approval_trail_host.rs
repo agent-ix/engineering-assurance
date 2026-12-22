@@ -836,6 +836,7 @@ fn cell(text: Option<&str>) -> String {
 }
 
 #[implements("FR-043-AC-35")]
+#[allow(clippy::too_many_lines, reason = "one table, written top to bottom")]
 fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
     let mut rows = vec![
         [

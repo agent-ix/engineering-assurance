@@ -436,13 +436,14 @@ impl From<GitFailure> for VerifyError {
 
 #[implements("FR-047-AC-20")]
 fn encode_with_report(result: &ResultLine<'_>) -> Result<(Vec<u8>, String), VerifyError> {
+    use std::fmt::Write as _;
+
     let line = serde_json::to_vec(result).map_err(|_| VerifyError::Encoding)?;
     let mut report = String::new();
     let status = match result.status {
         Status::Released => "released",
         Status::NotReleased => "not_released",
     };
-    use std::fmt::Write as _;
     writeln!(report, "Engineering Assurance release verification")
         .map_err(|_| VerifyError::Encoding)?;
     writeln!(report, "Tag: {}", result.tag).map_err(|_| VerifyError::Encoding)?;
@@ -593,6 +594,10 @@ fn sbom_matches(
 }
 
 #[implements("FR-047-AC-5", "FR-047-AC-25", "FR-047-AC-22", "FR-047-AC-24")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the release checks run in one fixed order over one reading"
+)]
 fn verify(
     request: &Request,
     reading: TrustReading<'_>,

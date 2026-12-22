@@ -207,7 +207,7 @@ fn policy_files(
     identities: &[u8],
     required_roles: &[&str],
     unstaffed: &[&str],
-    sink: Value,
+    sink: &Value,
 ) -> [(&'static str, Vec<u8>); 4] {
     let mut roles = serde_json::Map::new();
     let mut individuals = serde_json::Map::new();
@@ -256,7 +256,7 @@ impl Release {
         Self::with_sink(
             required_roles,
             unstaffed,
-            json!({
+            &json!({
                 "protocol": "engineering-assurance.sink-config/v1",
                 "sink": "private_store",
                 "private_store": {"destination": "fictional/private-records"}
@@ -264,7 +264,7 @@ impl Release {
         )
     }
 
-    fn with_sink(required_roles: &[&str], unstaffed: &[&str], sink: Value) -> Self {
+    fn with_sink(required_roles: &[&str], unstaffed: &[&str], sink: &Value) -> Self {
         let root = tempfile::tempdir().expect("fixture root");
         let key = root.path().join("key");
         run(
@@ -796,7 +796,7 @@ fn no_sink() -> Value {
 #[trace("FR-067-AC-11", "FR-068-AC-7", "FR-071-AC-5")]
 #[test]
 fn a_sink_none_release_attests_on_the_signed_tag_without_statements() {
-    let release = Release::with_sink(&["release_owner"], &[], no_sink());
+    let release = Release::with_sink(&["release_owner"], &[], &no_sink());
     // No pull request lookup and no private store read: the lookup would fail.
     assert_eq!(
         release.outcome(None),

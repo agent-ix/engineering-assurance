@@ -280,6 +280,10 @@ fn inherited_group_host(arguments: &mut impl Iterator<Item = OsString>) {
 }
 
 #[cfg(all(target_os = "linux", feature = "full"))]
+#[allow(
+    clippy::zombie_processes,
+    reason = "in exit mode the subreaper under test must adopt and reap the live descendant"
+)]
 fn inherited_group_tool(arguments: &mut impl Iterator<Item = OsString>) {
     let mode = argument(arguments);
     let pid_path = argument(arguments);

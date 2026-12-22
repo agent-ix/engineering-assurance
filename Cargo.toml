@@ -562,7 +562,7 @@ claim-strength = [
 # by `cargo check --lib --no-default-features --features <f>` alone; the
 # `make rust-features` matrix re-checks that) and any other capability whose
 # module it imports. Only `evidence`, `semantics` (and so `evaluation` and
-# `evaluation-reports`), `exact-numbers` and `full` turn on
+# `evaluation-reports`), `exact-numbers`, `full` and `guided-approval` turn on
 # `serde_json/arbitrary_precision`, through `exact-numbers`.
 content-rights = [
   "dep:ix-trace-rs",
@@ -800,7 +800,7 @@ full = [
 ]
 
 [dependencies]
-ix-signet = { git = "https://github.com/agent-ix/signet", rev = "f091dbc80ccc1adc5f7419a5aaa5658a55c06049", default-features = false, optional = true }
+ix-signet = { version = "0.1.0", git = "https://github.com/agent-ix/signet", rev = "f091dbc80ccc1adc5f7419a5aaa5658a55c06049", default-features = false, optional = true }
 ssh-key = { version = "0.6.7", default-features = false, features = ["ecdsa", "std"], optional = true }
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }

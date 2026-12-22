@@ -5,7 +5,6 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Output},
 };
@@ -81,24 +80,32 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
     let runner_temp = temp.path().join("runner-temp");
     let tooling = runner_temp.join("ea-tooling");
     fs::create_dir_all(&tooling).expect("tooling directory");
-    let observed_policy = temp.path().join("observed-policy");
+    let observed_request = temp.path().join("observed-request.json");
     let executable = tooling.join("engineering-assurance");
+    let fake_source = temp.path().join("fake-verifier.rs");
     fs::write(
-        &executable,
-        format!(
-            "#!/usr/bin/env python3\n\
-             import json, pathlib, sys\n\
-             request = json.loads(sys.argv[sys.argv.index('--request') + 1])\n\
-             pathlib.Path({observed_policy:?}).write_bytes(pathlib.Path(request['allowed_signers']).read_bytes())\n\
-             print('{{\"status\":\"released\"}}')\n",
-        ),
+        &fake_source,
+        "use std::{env, fs};\n\
+         fn main() {\n\
+             let args = env::args().collect::<Vec<_>>();\n\
+             let request_index = args.iter().position(|arg| arg == \"--request\").expect(\"request flag\");\n\
+             fs::write(env::var_os(\"OBSERVED_REQUEST\").expect(\"observed request path\"), &args[request_index + 1]).expect(\"write request\");\n\
+             println!(\"{{\\\"status\\\":\\\"released\\\"}}\");\n\
+         }\n",
     )
-    .expect("fake verifier");
-    let mut permissions = fs::metadata(&executable)
-        .expect("fake verifier metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&executable, permissions).expect("fake verifier executable");
+    .expect("Rust fake verifier source");
+    let compilation = Command::new("rustc")
+        .args(["--edition=2024"])
+        .arg(&fake_source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("rustc starts for fake verifier");
+    assert!(
+        compilation.status.success(),
+        "fake verifier compilation failed: {}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
 
     let output = Command::new("bash")
         .arg("-euo")
@@ -112,6 +119,7 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
         .env("ALLOWED_SIGNERS_PATH", "allowed_signers")
         .env("GITHUB_WORKSPACE", temp.path())
         .env("GITHUB_OUTPUT", temp.path().join("github-output"))
+        .env("OBSERVED_REQUEST", &observed_request)
         .output()
         .expect("release-verify workflow step starts");
     assert!(
@@ -119,8 +127,29 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
         "workflow step failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let request: Value =
+        serde_json::from_slice(&fs::read(observed_request).expect("request received by verifier"))
+            .expect("verifier request JSON");
+    let base_commit = String::from_utf8(git(&protected_base, &["rev-parse", "HEAD"]).stdout)
+        .expect("base commit is UTF-8")
+        .trim()
+        .to_owned();
     assert_eq!(
-        fs::read(observed_policy).expect("policy received by verifier"),
+        request["allowed_signers"],
+        format!("{base_commit}:allowed_signers")
+    );
+    // The address resolves to the protected bytes in the repository the request
+    // names, whose own `allowed_signers` differs. `release_verify_cli` runs this
+    // step with the real verifier.
+    let requested = Path::new(
+        request["repository"]
+            .as_str()
+            .expect("requested repository"),
+    );
+    assert_eq!(requested, source);
+    let address = request["allowed_signers"].as_str().expect("trust address");
+    assert_eq!(
+        git(requested, &["show", address]).stdout,
         b"protected signer\n"
     );
 }

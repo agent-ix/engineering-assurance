@@ -410,7 +410,7 @@ mod tests {
 
     impl Fixture {
         fn new(role: &str) -> Self {
-            Self::with_identities(json!([{
+            Self::with_identities(&json!([{
                 "role": role,
                 "issuer": "fictional-issuer",
                 "repository": REPOSITORY,
@@ -419,7 +419,7 @@ mod tests {
             }]))
         }
 
-        fn with_identities(identities: Value) -> Self {
+        fn with_identities(identities: &Value) -> Self {
             let root = tempfile::tempdir().expect("fixture root");
             let repository = root.path().join("repo");
             fs::create_dir_all(repository.join(".engineering-assurance")).expect("policy dir");
@@ -670,7 +670,7 @@ mod tests {
         }
     }
 
-    fn tag_observer(extra: Value) -> Value {
+    fn tag_observer(extra: &Value) -> Value {
         let mut entry = json!({
             "role": "execution_observer",
             "issuer": "fictional-issuer",
@@ -705,7 +705,7 @@ mod tests {
     #[trace("FR-092-AC-5")]
     #[test]
     fn a_tag_push_observation_verifies_against_a_source_ref_prefix_entry() {
-        let fixture = Fixture::with_identities(json!([tag_observer(json!({}))]));
+        let fixture = Fixture::with_identities(&json!([tag_observer(&json!({}))]));
         let result = run(
             &fixture.request(PREDICATE_TYPE, 1),
             &fixture.gh(true),
@@ -719,7 +719,7 @@ mod tests {
     #[trace("FR-092-AC-5")]
     #[test]
     fn a_prefix_entry_refuses_other_refs_and_other_events() {
-        let fixture = Fixture::with_identities(json!([tag_observer(json!({}))]));
+        let fixture = Fixture::with_identities(&json!([tag_observer(&json!({}))]));
         let request = fixture.request(PREDICATE_TYPE, 1);
         let gh = fixture.gh(true);
         for (reference, event) in [
@@ -748,7 +748,7 @@ mod tests {
             "untrusted_signer",
         );
         let both =
-            Fixture::with_identities(json!([tag_observer(json!({"ref": "refs/heads/main"}))]));
+            Fixture::with_identities(&json!([tag_observer(&json!({"ref": "refs/heads/main"}))]));
         assert_refused(
             &run(
                 &both.request(PREDICATE_TYPE, 1),

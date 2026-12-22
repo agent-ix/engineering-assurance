@@ -21,7 +21,7 @@ pub const MAX_SBOM_BYTES: u64 = 8 * 1024 * 1024;
 /// The media type of a release SBOM in the signed Release record.
 pub const SBOM_MEDIA_TYPE: &str = "application/vnd.cyclonedx+json";
 
-/// A signed Release record's identity for a CycloneDX JSON artifact.
+/// A signed Release record's identity for a `CycloneDX` JSON artifact.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SbomArtifact {

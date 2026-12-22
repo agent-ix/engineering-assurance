@@ -228,7 +228,7 @@ impl Assessment {
                     &time::format_description::well_known::Rfc3339,
                 )
                 .ok()
-                .map(|time| time.unix_timestamp());
+                .map(time::OffsetDateTime::unix_timestamp);
                 let time_skew = trusted_seconds.and_then(|seconds| match &approval.signing_time {
                     SigningTime::Known { signed_at, .. } => skew(seconds, signed_at),
                     SigningTime::Missing { .. } => None,

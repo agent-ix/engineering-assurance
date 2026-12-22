@@ -5,6 +5,7 @@
 #![cfg(all(feature = "full", unix))]
 
 use std::{
+    fmt::Write as _,
     fs,
     path::PathBuf,
     process::{Command, Output},
@@ -71,14 +72,12 @@ impl Repository {
     }
 
     fn signers(&self, keys: &[&str]) {
-        let allowed = keys
-            .iter()
-            .map(|key| {
-                let public = fs::read_to_string(self.key(key).with_extension("pub"))
-                    .expect("fixture public key");
-                format!("{key}@example.invalid {public}")
-            })
-            .collect::<String>();
+        let mut allowed = String::new();
+        for key in keys {
+            let public = fs::read_to_string(self.key(key).with_extension("pub"))
+                .expect("fixture public key");
+            write!(allowed, "{key}@example.invalid {public}").expect("write to a String");
+        }
         self.write(SIGNERS, &allowed);
     }
 
@@ -202,12 +201,12 @@ fn roles(role: &str) -> Value {
     })
 }
 
-fn status(output: Output) -> Value {
+fn status(output: &Output) -> Value {
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice::<Value>(&output.stdout).expect("result")["status"].clone()
 }
 
-fn assert_refused(output: Output, code: &str) {
+fn assert_refused(output: &Output, code: &str) {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let result = serde_json::from_slice::<Value>(&output.stdout).expect("machine refusal");
     assert_eq!(result["code"], code, "{output:?}");
@@ -228,7 +227,7 @@ fn signed_and_reviewed_changes_add_rotate_and_remove_at_squash_merge() {
         let digest = repo.digest(&head, false);
         repo.tag(&base, &head, &head, &digest, Some(authorizer));
         assert_eq!(
-            status(repo.gate(&head, &preview, Some((&head, "security")))),
+            status(&repo.gate(&head, &preview, Some((&head, "security")))),
             "satisfied"
         );
         assert_eq!(repo.git(&["rev-parse", BASE]), base);
@@ -250,7 +249,7 @@ fn approvals_must_be_signed_by_a_previous_key_and_bind_the_exact_proposal() {
     let wrong_digest = repo.digest(&base, false);
     let check = || {
         assert_refused(
-            repo.gate(&head, &preview, Some((&head, "security"))),
+            &repo.gate(&head, &preview, Some((&head, "security"))),
             "review_gate_signer_policy_approval_required",
         );
     };
@@ -283,7 +282,7 @@ fn repeat_evaluation_of_the_same_preview_observes_new_approvals() {
     let base = repo.git(&["rev-parse", BASE]);
     let head = repo.proposal(&base, &["first", "second"]);
     let preview = repo.preview(&base, &head, &head);
-    assert_eq!(status(repo.gate(&head, &preview, None)), "unsatisfied");
+    assert_eq!(status(&repo.gate(&head, &preview, None)), "unsatisfied");
 
     repo.tag(
         &base,
@@ -292,9 +291,9 @@ fn repeat_evaluation_of_the_same_preview_observes_new_approvals() {
         &repo.digest(&head, false),
         Some("first"),
     );
-    assert_eq!(status(repo.gate(&head, &preview, None)), "unsatisfied");
+    assert_eq!(status(&repo.gate(&head, &preview, None)), "unsatisfied");
     assert_eq!(
-        status(repo.gate(&head, &preview, Some((&head, "security")))),
+        status(&repo.gate(&head, &preview, Some((&head, "security")))),
         "satisfied"
     );
     assert_eq!(repo.git(&["rev-parse", BASE]), base);
@@ -321,10 +320,10 @@ fn a_policy_tag_does_not_fill_roles_or_make_a_stale_review_current() {
         Some((earlier.as_str(), "security")),
         Some((head.as_str(), "candidate")),
     ] {
-        assert_eq!(status(repo.gate(&head, &preview, review)), "unsatisfied");
+        assert_eq!(status(&repo.gate(&head, &preview, review)), "unsatisfied");
     }
     assert_eq!(
-        status(repo.gate(&head, &preview, Some((&head, "security")))),
+        status(&repo.gate(&head, &preview, Some((&head, "security")))),
         "satisfied"
     );
 }
@@ -346,7 +345,7 @@ fn moving_the_protected_base_or_altering_the_preview_policy_refuses_the_change()
     let changed = repo.preview(&base, &head, &base);
     let review = Some((head.as_str(), "security"));
     assert_refused(
-        repo.gate(&head, &changed, review),
+        &repo.gate(&head, &changed, review),
         "review_gate_signer_policy_merge_mismatch",
     );
 
@@ -355,12 +354,12 @@ fn moving_the_protected_base_or_altering_the_preview_policy_refuses_the_change()
     let next_base = repo.commit("concurrent policy change");
     repo.git(&["update-ref", BASE, &next_base, &base]);
     assert_refused(
-        repo.gate(&head, &preview, review),
+        &repo.gate(&head, &preview, review),
         "review_gate_signer_policy_stale_preview",
     );
     let refreshed_preview = repo.preview(&next_base, &head, &head);
     assert_refused(
-        repo.gate(&head, &refreshed_preview, review),
+        &repo.gate(&head, &refreshed_preview, review),
         "review_gate_signer_policy_base_changed",
     );
 }
@@ -373,14 +372,14 @@ fn unchanged_policy_needs_no_signature_and_invalid_files_refuse_activation() {
     let same = repo.proposal(&base, &["first"]);
     let preview = repo.preview(&base, &same, &same);
     assert_eq!(
-        status(repo.gate(&same, &preview, Some((&same, "security")))),
+        status(&repo.gate(&same, &preview, Some((&same, "security")))),
         "satisfied"
     );
 
     fs::remove_file(repo.path.join(SIGNERS)).expect("remove signers");
     let missing = repo.commit("remove the signer file");
     assert_refused(
-        repo.gate(
+        &repo.gate(
             &missing,
             &repo.preview(&base, &missing, &missing),
             Some((&missing, "security")),
@@ -390,7 +389,7 @@ fn unchanged_policy_needs_no_signature_and_invalid_files_refuse_activation() {
     std::os::unix::fs::symlink("other", repo.path.join(SIGNERS)).expect("symbolic link");
     let symlink = repo.commit("symbolic signer file");
     assert_refused(
-        repo.gate(
+        &repo.gate(
             &symlink,
             &repo.preview(&base, &symlink, &symlink),
             Some((&symlink, "security")),
@@ -417,7 +416,7 @@ fn unchanged_policy_needs_no_signature_and_invalid_files_refuse_activation() {
         Some("first"),
     );
     assert_refused(
-        repo.gate(
+        &repo.gate(
             &invalid,
             &repo.preview(&base, &invalid, &invalid),
             Some((&invalid, "security")),

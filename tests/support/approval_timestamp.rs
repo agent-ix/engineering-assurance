@@ -6,7 +6,7 @@ use std::{fs, path::Path, process::Command};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
-const CONFIG: &str = r#"
+const CONFIG: &str = r"
 [req]
 distinguished_name = dn
 [dn]
@@ -28,7 +28,7 @@ signer_digest = sha256
 default_policy = 1.3.6.1.4.1.55555.1
 digests = sha256
 ess_cert_id_chain = no
-"#;
+";
 
 fn openssl(directory: &Path, args: &[&str]) -> Vec<u8> {
     let output = Command::new("openssl")
@@ -121,7 +121,7 @@ pub(super) fn issuer(directory: &Path) -> Value {
     })
 }
 
-/// Have the fictional TSA stamp the exact bytes, returning a DER TimeStampResp.
+/// Have the fictional TSA stamp the exact bytes, returning a DER `TimeStampResp`.
 pub(super) fn response(directory: &Path, artifact: &[u8]) -> Vec<u8> {
     fs::write(directory.join("artifact"), artifact).expect("timestamp subject");
     openssl(

@@ -53,8 +53,8 @@ fn artifact_subjects_binary_preserves_distinct_unix_relative_names() {
     );
     let result: Value = serde_json::from_slice(&command.stdout).expect("command result JSON");
     assert_eq!(result["status"], "written");
-    let subjects: Value = serde_json::from_slice(&fs::read(output).expect("subject file"))
-        .expect("subject JSON");
+    let subjects: Value =
+        serde_json::from_slice(&fs::read(output).expect("subject file")).expect("subject JSON");
     assert_eq!(
         subjects,
         serde_json::json!([
@@ -585,6 +585,10 @@ fn reusable_workflow_downloads_named_release_and_evidence_artifacts_without_an_e
 #[cfg(unix)]
 #[trace("FR-070-AC-11", "FR-070-AC-10")]
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one workflow step run and its outputs"
+)]
 fn nonempty_invalid_evidence_is_refused_before_the_role_source_failure() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -708,6 +712,10 @@ fn nonempty_invalid_evidence_is_refused_before_the_role_source_failure() {
     "FR-070-AC-10"
 )]
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one workflow step run and its outputs"
+)]
 fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -835,6 +843,10 @@ fn tc_553_failed_quoin_result_is_copied_to_attestation_inputs_without_rewriting(
 #[cfg(unix)]
 #[trace("FR-069-AC-2", "FR-069-AC-4", "FR-070-AC-19")]
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one workflow step run per export variant"
+)]
 fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
     use std::os::unix::fs::PermissionsExt;
 

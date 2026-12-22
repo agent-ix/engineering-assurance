@@ -1610,6 +1610,10 @@ fn capture_process(
 }
 
 #[cfg(unix)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "capture setup, supervision and reader cleanup form one resource-lifetime boundary"
+)]
 fn capture_command(
     mut command: Command,
     budget: KernelBudget,

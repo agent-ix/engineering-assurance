@@ -564,6 +564,10 @@ fn statement_payload(bundle: &Value) -> Vec<u8> {
 
 #[trace("FR-074-AC-1", "FR-076-AC-5", "FR-113-AC-2")]
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one receipt and the assertions on its linked statements"
+)]
 fn passing_input_produces_three_public_log_signed_statements_with_linked_summary() {
     let subject = subject();
     let retained_input = input();
@@ -677,6 +681,10 @@ fn passing_input_produces_three_public_log_signed_statements_with_linked_summary
 
 #[trace("FR-074-AC-3", "FR-075-AC-1", "FR-113-AC-2", "FR-113-AC-4")]
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one merged pull request fixture and its assertions"
+)]
 fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_commit() {
     let (subject, head, mut retained_input) = make_squash_merge_subject();
     let issue = &retained_input.ticket.as_ref().unwrap().id;
