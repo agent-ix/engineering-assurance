@@ -43,6 +43,12 @@ that `gitsign` does not accept is `unverifiable` (FR-040). OpenPGP signatures
 are not verified; they yield `unverifiable`. The requirements below that speak
 of "the signature" describe SSH signatures unless FR-040 is named.
 
+This requirement governs the existing `signature-verify` command and its
+Git/OpenSSH adapters. The separate portable `offline-verify` route uses the
+native verifier boundary and parity contract of
+[FR-102](./FR-102-portable-offline-verifier.md); it does not change the
+existing command's delegation behavior or result protocol.
+
 ## Inputs
 
 - For the pure classifier: a target kind (`commit` or `tag`) and the observed
@@ -258,7 +264,8 @@ of "the signature" describe SSH signatures unless FR-040 is named.
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
 | FR-036-CON-1 | An SSH-signature result SHALL NOT be `signed_valid` unless git itself reported the signature accepted for a key the allowed-signers file names, being grade `G` for a commit and `git verify-tag` exit 0 for a tag. | Safety | Test |
-| FR-036-CON-2 | The implementation SHALL contain no signature-parsing or cryptographic code, other than the SHA-256 content digest of trust-input bytes that FR-037-CON-3 allows. | Architecture | Inspection |
+| FR-036-CON-2 | The `signature-verify` implementation SHALL contain no signature-parsing or cryptographic code, other than the SHA-256 content digest of trust-input bytes that FR-037-CON-3 allows. | Architecture | Inspection |
+| FR-036-CON-3 | The separate `offline-verify` implementation SHALL follow FR-102's native signature adapter contract. | Architecture | Inspection |
 
 ## Acceptance Criteria
 

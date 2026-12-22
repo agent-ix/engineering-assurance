@@ -53,10 +53,14 @@ produce the same signature block. One rule covers all of them: every CMS block
 is delegated to gitsign, and a CMS signature that gitsign does not accept is
 `unverifiable` with reason `gitsign_verification_failed`.
 
-Verification by gitsign is not hermetic: it contacts the Sigstore TUF
+The existing gitsign command route is not hermetic: it contacts the Sigstore TUF
 repository and the Rekor transparency log, so a gitsign run needs network
 access. This is accepted for gitsign signatures only; the SSH path of FR-036
-stays offline.
+stays offline. The separate client-facing `offline-verify` route is defined by
+[FR-102](./FR-102-portable-offline-verifier.md); it uses receiver-supplied
+local Sigstore roots and the native CMS/hashedrekord bindings specified there,
+and makes no network request. It does not change this existing command's
+behavior or result protocol.
 
 Out of scope: Fulcio, Rekor and transparency-log checks beyond what `gitsign`
 itself performs, except that FR-041 verifies the Rekor entry embedded in an

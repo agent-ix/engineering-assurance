@@ -28,7 +28,9 @@ alone.
 This requirement covers the GitHub instance only. The compiled-in production (public-good) root stays in use, including
 the transparency-log time of [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md) and
 [FR-040](./FR-040-gitsign-sigstore-keyless-commit-and-tag-verification.md). Commands that take the caller's trusted-root
-file are not covered.
+file are not covered. The separate `offline-verify` command of
+[FR-102](./FR-102-portable-offline-verifier.md) requires a receiver-supplied
+local root and SHALL NOT call this TUF provider.
 
 ## Behavior
 
