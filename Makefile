@@ -1,4 +1,4 @@
-.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
+.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration cedar-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
 
 EVAL_AGENT ?= codex
 EVAL_RUN ?= canary
@@ -105,6 +105,15 @@ osv-scanner-integration:
 		exit 2; \
 	}
 	$(call real_tool_cargo_test,$(CURDIR)/target) --test osv_scanner_producer_cli -- --test-threads=4
+
+# FR-112. Any Cedar release; the target reports which one it runs.
+cedar-integration:
+	@case "$$EA_TEST_CEDAR" in /*) test -f "$$EA_TEST_CEDAR" && test -x "$$EA_TEST_CEDAR" ;; *) false ;; esac || { \
+		echo "EA_TEST_CEDAR must name the absolute path of an executable Cedar CLI" >&2; \
+		exit 2; \
+	}
+	@"$$EA_TEST_CEDAR" --version
+	$(call real_tool_cargo_test,$(CURDIR)/target) --test cedar_validate_producer_cli -- --test-threads=4
 
 converter-integration:
 	@case "$$EA_TEST_PANDOC" in /*) test -x "$$EA_TEST_PANDOC" ;; *) false ;; esac || { \

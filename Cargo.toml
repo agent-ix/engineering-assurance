@@ -69,6 +69,11 @@ path = "tests/campaign.rs"
 required-features = ["campaign"]
 
 [[test]]
+name = "cedar_validate_producer_cli"
+path = "tests/cedar_validate_producer_cli.rs"
+required-features = ["full"]
+
+[[test]]
 name = "claim_strength"
 path = "tests/claim_strength.rs"
 required-features = ["semantics"]
