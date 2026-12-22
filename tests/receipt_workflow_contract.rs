@@ -663,7 +663,7 @@ fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job(
     let jobs = &workflow["jobs"];
     assert_permission(
         &jobs["gates"],
-        &serde_json::json!({"contents":"read"}),
+        &serde_json::json!({"contents":"read", "checks":"read", "actions":"read"}),
         "gates",
     );
     assert_permission(
@@ -685,6 +685,29 @@ fn receipt_workflow_jobs_have_exact_permissions_and_keep_code_out_of_record_job(
     assert!(!format!("{workflow}").contains("statements_not_retained"));
 
     let gate_text = assert_gate_job_boundary(jobs);
+    let gate_steps = jobs["gates"]["steps"].as_array().expect("gate steps");
+    assert!(
+        gate_steps.iter().any(|step| {
+            step["name"] == "Download the exact merged pull request decision"
+                && step["run"].as_str().is_some_and(|run| {
+                    run.contains("review-gate / review-gate")
+                        && run.contains("reviewer-decision-attestation")
+                        && run.contains("attestation.bundle.json")
+                })
+        }),
+        "the receipt workflow fetches the signed decision for the merged PR head"
+    );
+    let record = jobs["record"]["steps"]
+        .as_array()
+        .expect("record steps")
+        .iter()
+        .find(|step| step["name"] == "Build and sign the receipt from published tooling and data")
+        .expect("receipt record step");
+    assert!(
+        record["run"]
+            .as_str()
+            .is_some_and(|run| run.contains("gate_decision"))
+    );
     assert!(
         gate_text.contains("producer-execute --request \"$(cat \"$request_path\")\""),
         "producer-execute receives the serialized request content, not its path"

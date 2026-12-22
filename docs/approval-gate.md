@@ -69,6 +69,14 @@ select the check when a changed file matches. Renames match both old and new
 paths. Omitting `paths` or using an empty list selects the check for every
 change. The protected adapter reads changed paths from the base/head
 comparison; an unavailable or malformed comparison fails closed.
+Checks may additionally declare `impact_ids`. When present, the exact
+authorized check run must include a JSON impact report in its GitHub output
+text with protocol `engineering-assurance.change-impact-report/v1`, the exact
+repository, base, head and policy digest, plus a non-empty `impacted_ids`
+array drawn only from that check's protected `impact_ids`. Missing, malformed,
+wrong-origin or unassigned impact reports make that check unknown and block
+the gate. The authorized GitHub App and exact check-run subject bind the
+report's origin, and the full output remains retained by digest.
 
 The trusted adapter reads this policy from the pull request's protected base,
 not from its candidate head. It asks GitHub for check runs on the exact head
@@ -87,11 +95,10 @@ repository, PR, base, head, attempt, and exact result digest. Its bundle is
 retained with the workflow run for receipt verification against
 the protected review-workflow identity policy.
 
-The policy can select producer checks by changed path, then binds each result
-to the exact head and authorized GitHub App. It does not yet parse producer
-reports to derive requirement, clause or API/schema impact. Such report
-contents require origin-bound adapters before they can drive a policy
-decision.
+The policy selects configured checks by changed path and can require
+origin-bound producer impact reports for their assigned requirement, clause
+or API/schema identifiers. Policy changes remain sourced only from the
+protected base.
 
 The reusable agent-step workflow signs an output binding before it opens the
 draft pull request. The predicate records the base and output commits and

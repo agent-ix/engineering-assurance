@@ -152,7 +152,7 @@ jobs:
             exit 0
           fi
           mkdir -p reviewer-decision
-          decision_digest="sha256:$(sha256sum result.json | cut -d ' ' -f 1)"
+          decision_digest="sha256:$(jq -cS . result.json | sha256sum | cut -d ' ' -f 1)"
           jq -n \
             --arg repository "$GITHUB_REPOSITORY" \
             --arg pull_request "$PR_NUMBER" \
@@ -184,10 +184,17 @@ jobs:
           predicate-path: reviewer-decision/predicate.json
           create-storage-record: false
 
+      - name: Place the signature bundle with its decision
+        if: ${{ always() && steps.reviewer-attestation.outputs.bundle-path != '' }}
+        shell: bash
+        env:
+          BUNDLE_PATH: ${{ steps.reviewer-attestation.outputs.bundle-path }}
+        run: cp "$BUNDLE_PATH" reviewer-decision/attestation.bundle.json
+
       - name: Retain the signed reviewer decision
         if: ${{ always() && steps.reviewer-attestation.outputs.bundle-path != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reviewer-decision-attestation
-          path: ${{ steps.reviewer-attestation.outputs.bundle-path }}
+          path: reviewer-decision/
           if-no-files-found: error

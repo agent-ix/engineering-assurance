@@ -217,6 +217,8 @@ struct RecordRequest {
     base_branch: String,
     commit: String,
     merged_pull_request: Option<String>,
+    #[serde(default)]
+    gate_decision: Option<engineering_assurance::receipt_record::GateDecisionReference>,
     gate_results: PathBuf,
     test_result: PathBuf,
     record_id: String,
@@ -347,6 +349,41 @@ struct ReceiptRecordEvidence {
     )>,
 }
 
+fn verified_gate_decision_for_merge(
+    decision: &engineering_assurance::receipt_record::GateDecisionReference,
+    pull_request: &str,
+    subject: &ExpectedReceiptSubject,
+    verifier: &SigstoreBundleVerifier,
+    signer_policy: &engineering_assurance::attestation_signing::WorkflowIdentityPolicy,
+) -> bool {
+    let Some((repository, number)) = pull_request.split_once('#') else {
+        return false;
+    };
+    if repository != subject.repository
+        || decision.subject.repository != repository
+        || decision.subject.pull_request.to_string() != number
+    {
+        return false;
+    }
+    let Ok(number) = number.parse::<u64>() else {
+        return false;
+    };
+    let Ok(pull) = gh_api_json(&format!("repos/{repository}/pulls/{number}")) else {
+        return false;
+    };
+    pull["number"].as_u64() == Some(number)
+        && pull["merged_at"].as_str().is_some()
+        && pull["merge_commit_sha"].as_str() == Some(subject.commit.as_str())
+        && pull["base"]["sha"].as_str() == Some(decision.subject.base.as_str())
+        && pull["head"]["sha"].as_str() == Some(decision.subject.head.as_str())
+        && engineering_assurance::receipt_record::verify_gate_decision_reference(
+            decision,
+            pull_request,
+            verifier,
+            signer_policy,
+        )
+}
+
 fn load_record_evidence(
     request: &RecordRequest,
     protected: &ProtectedReceiptPolicy,
@@ -403,11 +440,37 @@ fn load_record_evidence(
     let receipt_input = if pull_request.is_empty() {
         None
     } else {
-        store
+        let retained = store
             .read_receipt_input(private_destination, &subject.repository, &pull_request)
             .ok()
             .flatten()
-            .and_then(|bytes| ReceiptInput::parse(&bytes, &pull_request).ok())
+            .and_then(|bytes| ReceiptInput::parse(&bytes, &pull_request).ok());
+        retained
+            .and_then(|mut input| {
+                if let Some(decision) = request.gate_decision.clone() {
+                    if input
+                        .gate_decision
+                        .as_ref()
+                        .is_some_and(|existing| existing != &decision)
+                    {
+                        return None;
+                    }
+                    input.gate_decision = Some(decision);
+                }
+                Some(input)
+            })
+            .filter(|input| {
+                let Some(decision) = input.gate_decision.as_ref() else {
+                    return !protected.change_gate_required;
+                };
+                verified_gate_decision_for_merge(
+                    decision,
+                    &pull_request,
+                    &subject,
+                    verifier,
+                    &protected.approval_signer,
+                )
+            })
     };
     let approvals = verified_receipt_approvals(
         store,
@@ -498,6 +561,7 @@ struct ProtectedReceiptPolicy {
     receipt_signer: engineering_assurance::attestation_signing::WorkflowIdentityPolicy,
     receipt_source: engineering_assurance::attestation_signing::SourceWorkflowPolicy,
     approval_signer: engineering_assurance::attestation_signing::WorkflowIdentityPolicy,
+    change_gate_required: bool,
 }
 
 fn load_protected_record_policy(
@@ -583,6 +647,22 @@ fn load_protected_record_policy(
             transparency,
         )
         .ok_or(ReceiptHostError::RecordRequest)?;
+    let change_gate_bytes = git_show_base_file(
+        &request.repository,
+        &source.base_commit,
+        ".engineering-assurance/change-gate-policy.json",
+    )
+    .ok();
+    let change_gate_required = if let Some(bytes) = change_gate_bytes {
+        let policy: Value =
+            serde_json::from_slice(&bytes).map_err(|_| ReceiptHostError::RecordRequest)?;
+        if policy["protocol"] != "engineering-assurance.change-gate-policy/v1" {
+            return Err(ReceiptHostError::RecordRequest);
+        }
+        true
+    } else {
+        false
+    };
     Ok(ProtectedReceiptPolicy {
         source,
         expected_gate_names,
@@ -592,6 +672,7 @@ fn load_protected_record_policy(
         receipt_signer,
         receipt_source,
         approval_signer,
+        change_gate_required,
     })
 }
 

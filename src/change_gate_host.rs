@@ -51,6 +51,9 @@ struct RequiredCheck {
     app_id: u64,
     #[serde(default)]
     paths: Vec<String>,
+    /// Impact identifiers this exact producer check is permitted to report.
+    #[serde(default)]
+    impact_ids: Vec<String>,
 }
 
 /// Collect the protected-base selection and GitHub check-run observations.
@@ -101,7 +104,7 @@ fn collect_with_gh(source: &Source<'_>, gh: &OsStr) -> Result<ResultView, &'stat
         pull_request: *pull_request,
         base: (*base).to_owned(),
         head: (*head).to_owned(),
-        policy_digest,
+        policy_digest: policy_digest.clone(),
         attempt: (*attempt).to_owned(),
     };
     if policy.required_checks.is_empty() {
@@ -192,7 +195,16 @@ fn collect_with_gh(source: &Source<'_>, gh: &OsStr) -> Result<ResultView, &'stat
                 )
             });
         if let Some(run) = selected {
-            let outcome = if run["status"] != "completed" {
+            let report_valid = check.impact_ids.is_empty()
+                || valid_impact_report(
+                    &run["output"]["text"],
+                    repository,
+                    base,
+                    head,
+                    &policy_digest,
+                    &check.impact_ids,
+                );
+            let outcome = if !report_valid || run["status"] != "completed" {
                 Outcome::Unknown
             } else if run["conclusion"] == "success" {
                 Outcome::Passed
@@ -263,13 +275,46 @@ fn changed_paths(
     Ok(paths)
 }
 
+/// Require producer-reported impact to name the exact protected revision pair
+/// and only IDs assigned to this publisher by the protected policy.
+fn valid_impact_report(
+    output_text: &Value,
+    repository: &str,
+    base: &str,
+    head: &str,
+    policy_digest: &str,
+    allowed_impact_ids: &[String],
+) -> bool {
+    let Some(text) = output_text.as_str() else {
+        return false;
+    };
+    let Ok(report) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let Some(impacted_ids) = report["impacted_ids"].as_array() else {
+        return false;
+    };
+    !impacted_ids.is_empty()
+        && report["protocol"] == "engineering-assurance.change-impact-report/v1"
+        && report["repository"].as_str() == Some(repository)
+        && report["base"].as_str() == Some(base)
+        && report["head"].as_str() == Some(head)
+        && report["policy_digest"].as_str() == Some(policy_digest)
+        && impacted_ids.iter().all(|id| {
+            id.as_str()
+                .is_some_and(|id| allowed_impact_ids.iter().any(|allowed| allowed == id))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
     use ix_trace_rs::trace;
 
-    use super::{POLICY_PATH, POLICY_PROTOCOL, Source, collect_with_gh};
+    use super::{
+        POLICY_PATH, POLICY_PROTOCOL, Source, Value, collect_with_gh, valid_impact_report,
+    };
 
     #[trace("FR-110-AC-1", "FR-110-AC-2", "FR-110-AC-3")]
     #[test]
@@ -340,6 +385,49 @@ mod tests {
         assert_eq!(result.settled_checks, vec!["FR-110-AC-1"]);
         assert_eq!(result.subject.head, head);
     }
+
+    #[trace("FR-110-AC-3")]
+    #[test]
+    fn producer_impact_report_is_bound_to_origin_revision_and_policy() {
+        let report = serde_json::json!({
+            "protocol": "engineering-assurance.change-impact-report/v1",
+            "repository": "fictional/project",
+            "base": "a".repeat(40),
+            "head": "b".repeat(40),
+            "policy_digest": format!("sha256:{}", "c".repeat(64)),
+            "impacted_ids": ["API-7"]
+        });
+        let text = Value::String(report.to_string());
+        let allowed = vec!["API-7".to_owned(), "SC-9".to_owned()];
+        assert!(valid_impact_report(
+            &text,
+            "fictional/project",
+            &"a".repeat(40),
+            &"b".repeat(40),
+            &format!("sha256:{}", "c".repeat(64)),
+            &allowed
+        ));
+        let mut wrong_head = report.clone();
+        wrong_head["head"] = Value::String("d".repeat(40));
+        assert!(!valid_impact_report(
+            &Value::String(wrong_head.to_string()),
+            "fictional/project",
+            &"a".repeat(40),
+            &"b".repeat(40),
+            &format!("sha256:{}", "c".repeat(64)),
+            &allowed
+        ));
+        let mut unassigned_impact = report;
+        unassigned_impact["impacted_ids"] = serde_json::json!(["SC-10"]);
+        assert!(!valid_impact_report(
+            &Value::String(unassigned_impact.to_string()),
+            "fictional/project",
+            &"a".repeat(40),
+            &"b".repeat(40),
+            &format!("sha256:{}", "c".repeat(64)),
+            &allowed
+        ));
+    }
 }
 
 fn valid_policy(checks: &[RequiredCheck]) -> bool {
@@ -349,6 +437,8 @@ fn valid_policy(checks: &[RequiredCheck]) -> bool {
             !check.id.is_empty()
                 && !check.context.is_empty()
                 && check.paths.iter().all(|path| valid_path_prefix(path))
+                && check.impact_ids.iter().all(|id| !id.trim().is_empty())
+                && check.impact_ids.iter().collect::<HashSet<_>>().len() == check.impact_ids.len()
                 && check.app_id != 0
                 && ids.insert(&check.id)
         })

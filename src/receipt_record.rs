@@ -84,12 +84,93 @@ pub struct GateDecisionReference {
     pub decision_id: String,
     /// SHA-256 digest of the canonical gate decision bytes.
     pub digest: String,
+    /// SHA-256 of the attestation subject file bytes.
+    pub attestation_subject_digest: String,
     /// Canonical JSON bytes of the complete gate decision.
     pub artifact: String,
+    /// Sigstore bundle for the protected reviewer workflow's statement.
+    pub bundle: String,
     /// Exact repository, PR, revision pair, policy and attempt.
     pub subject: ChangeGateSubject,
     /// Gate status, which must be satisfied for a receipt reference.
     pub status: String,
+}
+
+/// Verify a retained reviewer decision under the protected review-workflow identity.
+pub fn verify_gate_decision_reference(
+    decision: &GateDecisionReference,
+    pull_request: &str,
+    verifier: &dyn crate::attestation_signing::BundleVerifier,
+    signer_policy: &crate::attestation_signing::WorkflowIdentityPolicy,
+) -> bool {
+    use crate::attestation_signing::{
+        ExpectedSubject, SubjectKind, VerificationStatus, verify_statement,
+    };
+
+    if !valid_gate_decision(decision, pull_request)
+        || !valid_sha256(&decision.attestation_subject_digest)
+        || decision.bundle.is_empty()
+    {
+        return false;
+    }
+    let Ok(bundle) = sigstore_types::Bundle::from_json(&decision.bundle) else {
+        return false;
+    };
+    let sigstore_types::SignatureContent::DsseEnvelope(envelope) = bundle.content else {
+        return false;
+    };
+    let payload = envelope.payload.as_ref();
+    let Some(attestation_subject_hex) = decision.attestation_subject_digest.strip_prefix("sha256:")
+    else {
+        return false;
+    };
+    if verify_statement(
+        verifier,
+        payload,
+        &decision.bundle,
+        signer_policy,
+        ExpectedSubject {
+            kind: SubjectKind::Sha256,
+            value: attestation_subject_hex,
+        },
+    ) != Ok(VerificationStatus::Verified)
+    {
+        return false;
+    }
+    let Ok(statement) = serde_json::from_slice::<StatementV1>(payload) else {
+        return false;
+    };
+    let Ok(decision_value) = serde_json::from_str::<Value>(&decision.artifact) else {
+        return false;
+    };
+    let expected_pull_request_number = decision.subject.pull_request.to_string();
+    statement.predicate_type == "https://schemas.agent-ix.ai/attestation/change-gate-decision/v1"
+        && statement
+            .predicate
+            .get("repository")
+            .and_then(Value::as_str)
+            == Some(decision.subject.repository.as_str())
+        && statement
+            .predicate
+            .get("pull_request")
+            .and_then(Value::as_str)
+            == Some(expected_pull_request_number.as_str())
+        && statement.predicate.get("base").and_then(Value::as_str)
+            == Some(decision.subject.base.as_str())
+        && statement.predicate.get("head").and_then(Value::as_str)
+            == Some(decision.subject.head.as_str())
+        && statement
+            .predicate
+            .get("decision_digest")
+            .and_then(Value::as_str)
+            == Some(decision.digest.as_str())
+        && statement.predicate.get("result") == Some(&decision_value)
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value
+        .strip_prefix("sha256:")
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 impl ReceiptInput {

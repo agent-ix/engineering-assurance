@@ -17,8 +17,9 @@ use engineering_assurance::{
     approval_gate::{AccountRef, RolePolicy},
     attestation_signing::{
         AuthenticatedWorkflowClaims, BundleVerifier, ExpectedSubject, STATEMENT_V1_TYPE,
-        SourceWorkflowPolicy, SubjectKind, TransparencyRequirement, VerificationFailure,
-        VerificationStatus, WorkflowIdentityPolicy, verify_statement_with_source,
+        SourceWorkflowPolicy, StatementV1, SubjectKind, SubjectV1, TransparencyRequirement,
+        VerificationFailure, VerificationStatus, WorkflowIdentityPolicy,
+        verify_statement_with_source,
     },
     attestation_verify::TEST_RESULT_PREDICATE,
     change_gate::Subject as ChangeGateSubject,
@@ -159,6 +160,106 @@ fn receipt_signer_policy(
         issuer: "https://token.actions.githubusercontent.com".to_owned(),
         transparency,
     }
+}
+
+fn review_signer_policy() -> WorkflowIdentityPolicy {
+    WorkflowIdentityPolicy {
+        repository: REPO.to_owned(),
+        workflow_path: ".github/workflows/review-gate.yml".to_owned(),
+        references: BTreeSet::from(["refs/heads/main".to_owned()]),
+        reference_prefixes: std::collections::BTreeSet::new(),
+        issuer: "https://token.actions.githubusercontent.com".to_owned(),
+        transparency: TransparencyRequirement::TimestampOnly,
+    }
+}
+
+fn signed_gate_decision() -> (GateDecisionReference, TestVerifier, WorkflowIdentityPolicy) {
+    use std::collections::BTreeMap;
+
+    let subject = ChangeGateSubject {
+        repository: REPO.to_owned(),
+        pull_request: 17,
+        base: "b".repeat(40),
+        head: "c".repeat(40),
+        policy_digest: format!("sha256:{}", "d".repeat(64)),
+        attempt: "run-7/attempt-2".to_owned(),
+    };
+    let result = json!({
+        "protocol": "engineering-assurance.review-gate-result/v1",
+        "status": "satisfied",
+        "change_gate": {"subject": subject.clone(), "passed": true}
+    });
+    let artifact = serde_json_canonicalizer::to_vec(&result).expect("result canonicalizes");
+    let digest = engineering_assurance::change_record::canonical_digest(&result)
+        .expect("result digest computes");
+    let mut subject_file = serde_json::to_vec(&json!({
+        "repository": REPO,
+        "pull_request": "17",
+        "base": subject.base.clone(),
+        "head": subject.head.clone(),
+        "decision_digest": digest.clone()
+    }))
+    .expect("attestation subject serializes");
+    subject_file.push(b'\n');
+    let attestation_subject_digest = format!(
+        "sha256:{}",
+        sigstore_verify::crypto::sha256(&subject_file).to_hex()
+    );
+    let predicate = json!({
+        "version": 1,
+        "repository": REPO,
+        "pull_request": "17",
+        "base": subject.base.clone(),
+        "head": subject.head.clone(),
+        "decision_digest": digest.clone(),
+        "run_id": "41",
+        "run_attempt": "2",
+        "result": result
+    });
+    let statement = StatementV1 {
+        type_: STATEMENT_V1_TYPE.to_owned(),
+        subject: vec![SubjectV1 {
+            name: "reviewer-decision/subject.json".to_owned(),
+            digest: BTreeMap::from([(
+                "sha256".to_owned(),
+                attestation_subject_digest
+                    .strip_prefix("sha256:")
+                    .expect("SHA-256 prefix")
+                    .to_owned(),
+            )]),
+        }],
+        predicate_type: "https://schemas.agent-ix.ai/attestation/change-gate-decision/v1"
+            .to_owned(),
+        predicate: serde_json::from_value(predicate).expect("predicate object"),
+    };
+    let signer_policy = review_signer_policy();
+    let signer_identity = github_url(format_args!(
+        "{}/{}@{}",
+        signer_policy.repository, signer_policy.workflow_path, "refs/heads/main"
+    ));
+    let (signer, verifier) = TestSigner::new(Rc::new(RefCell::new(Vec::new())), &signer_identity);
+    let bundle = signer
+        .bundle(
+            &statement
+                .canonical_bytes()
+                .expect("statement canonicalizes"),
+            "gate",
+        )
+        .expect("statement bundle signs");
+    (
+        GateDecisionReference {
+            protocol: "engineering-assurance.change-gate-decision/v1".to_owned(),
+            decision_id: "decision-7-attempt-2".to_owned(),
+            digest,
+            attestation_subject_digest,
+            artifact: String::from_utf8(artifact).expect("canonical result is UTF-8"),
+            bundle,
+            subject,
+            status: "satisfied".to_owned(),
+        },
+        verifier,
+        signer_policy,
+    )
 }
 
 fn receipt_source_policy() -> SourceWorkflowPolicy {
@@ -694,7 +795,9 @@ fn passing_gate_reference_is_bound_to_exact_pr_and_projected_by_digest() {
         protocol: "engineering-assurance.change-gate-decision/v1".to_owned(),
         decision_id: "decision-7-attempt-2".to_owned(),
         digest: gate_digest,
+        attestation_subject_digest: format!("sha256:{}", "e".repeat(64)),
         artifact: String::from_utf8(gate_bytes).expect("canonical gate JSON is UTF-8"),
+        bundle: "fixture-attestation-bundle".to_owned(),
         subject: gate_subject,
         status: "satisfied".to_owned(),
     });
@@ -715,6 +818,78 @@ fn passing_gate_reference_is_bound_to_exact_pr_and_projected_by_digest() {
     retained.gate_decision.as_mut().expect("decision").status = "failed".to_owned();
     let invalid = serde_json::to_vec(&retained).expect("invalid input encodes");
     assert!(ReceiptInput::parse(&invalid, PR).is_err());
+}
+
+#[trace("FR-110-AC-8")]
+#[test]
+fn gate_decision_reference_verifies_signature_and_exact_subject() {
+    let (decision, verifier, signer_policy) = signed_gate_decision();
+    assert!(
+        engineering_assurance::receipt_record::verify_gate_decision_reference(
+            &decision,
+            PR,
+            &verifier,
+            &signer_policy,
+        )
+    );
+
+    let mut wrong_subject = decision.clone();
+    wrong_subject.subject.head = "f".repeat(40);
+    assert!(
+        !engineering_assurance::receipt_record::verify_gate_decision_reference(
+            &wrong_subject,
+            PR,
+            &verifier,
+            &signer_policy,
+        )
+    );
+
+    let mut wrong_workflow = signer_policy.clone();
+    wrong_workflow.workflow_path = ".github/workflows/change-receipt.yml".to_owned();
+    assert!(
+        !engineering_assurance::receipt_record::verify_gate_decision_reference(
+            &decision,
+            PR,
+            &verifier,
+            &wrong_workflow,
+        )
+    );
+}
+
+#[trace("FR-110-AC-8")]
+#[test]
+fn gate_decision_requires_a_valid_exact_subject_sigstore_bundle() {
+    let (decision, verifier, signer_policy) = signed_gate_decision();
+    assert!(
+        engineering_assurance::receipt_record::verify_gate_decision_reference(
+            &decision,
+            PR,
+            &verifier,
+            &signer_policy,
+        )
+    );
+
+    let mut wrong_subject = decision.clone();
+    wrong_subject.subject.head = "f".repeat(40);
+    assert!(
+        !engineering_assurance::receipt_record::verify_gate_decision_reference(
+            &wrong_subject,
+            PR,
+            &verifier,
+            &signer_policy,
+        )
+    );
+
+    let mut wrong_workflow = signer_policy.clone();
+    wrong_workflow.workflow_path = ".github/workflows/change-receipt.yml".to_owned();
+    assert!(
+        !engineering_assurance::receipt_record::verify_gate_decision_reference(
+            &decision,
+            PR,
+            &verifier,
+            &wrong_workflow,
+        )
+    );
 }
 
 #[trace("FR-075-AC-1")]
