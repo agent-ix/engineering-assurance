@@ -1271,7 +1271,7 @@ fn run_release_tool_resolve(arguments: &ArgMatches) -> ExitCode {
     }
 }
 
-#[implements("FR-102-AC-2")]
+#[implements("FR-111-AC-2")]
 fn run_release_tool_install(arguments: &ArgMatches) -> ExitCode {
     let (Some(archive), Some(checksums), Some(destination)) = (
         arguments.get_one::<PathBuf>("archive"),
@@ -2015,7 +2015,7 @@ fn run_release_evidence_verify(arguments: &ArgMatches) -> ExitCode {
     )
 }
 
-#[implements("FR-102-AC-4", "FR-102-AC-5", "FR-102-AC-6")]
+#[implements("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6")]
 fn run_gitlab_release_sign(arguments: &ArgMatches) -> ExitCode {
     run_request_line(
         arguments,

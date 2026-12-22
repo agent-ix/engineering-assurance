@@ -10,12 +10,20 @@
             "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ProviderRunAssertion.json"
         },
         "result": {
-            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SignedReleaseAttempt.json"
+            "anyOf": [
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SignedReleaseAttempt.json"
+                },
+                {
+                    "type": "null"
+                }
+            ]
         }
     },
     "required": [
         "input_digest",
-        "assertion"
+        "assertion",
+        "result"
     ],
     "unevaluatedProperties": {
         "not": {}

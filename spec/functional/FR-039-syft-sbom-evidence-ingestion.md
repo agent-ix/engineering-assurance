@@ -25,6 +25,11 @@ no CycloneDX parser, no quoin dependency and no launch path for quoin. The test
 that the adapter turns the artifact into one entry per component belongs to the
 quoin ticket PLAT-1430, not here.
 
+The Windows release-attestation adapter in FR-019 retains the exact CycloneDX
+bytes it produced as the workflow artifact consumed by the attestation job.
+This transport does not make Engineering Assurance an evidence ingester: the
+consumer still passes those retained bytes to the Quoin adapter.
+
 ## Inputs
 
 Fictional fixtures authored in this repository, each placed under `scan/`:

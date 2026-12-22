@@ -15,6 +15,7 @@ use crate::identifiers::{
 use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use unicode_casefold::UnicodeCaseFold;
 
@@ -1106,7 +1107,8 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
     });
     let registered_release_tool_download = path == RELEASE_TOOL_DOWNLOAD_REGISTRY_PATH
         && line.contains("source_url")
-        && release_tool_registry_is_valid(RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes());
+        && release_tool_registry_is_valid(RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes())
+        && release_registry_contains_url(url);
     let pinned_openssh_release = path == ".github/workflows/release-attestation.yml"
         && APPROVED_OPENSSH_RELEASE_URLS.contains(&url);
     (source || workflow) && IDENTIFIER_URLS.contains(&url)
@@ -1149,12 +1151,31 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
             && (url == plugin_setup_url || url == marketplace_url || url == discord_invite)
 }
 
-#[implements("FR-102-AC-1")]
+#[implements("FR-017-AC-5", "FR-111-AC-1")]
 fn release_tool_registry_is_valid(bytes: &[u8]) -> bool {
-    // The registry is a closed repository-owned document. Exact byte matching
-    // keeps its approved URLs available to the minimal content-rights feature
-    // without pulling in the full archive installer and its dependencies.
-    bytes == RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes()
+    // This independently reviewed digest is the minimal-feature classifier's
+    // source of truth; comparing a file to its own include would accept a
+    // modified registry after rebuilding the scanner from that tree.
+    let expected = concat!(
+        "2575248a362222b78d7c9e202fe56a6cfa87f2d8cce4d2033575cdd8a0d88aa9"
+    );
+    let actual = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    actual == expected && bytes == RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes()
+}
+
+fn release_registry_contains_url(url: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON)
+        .ok()
+        .and_then(|registry| registry.get("entries").cloned())
+        .and_then(|entries| entries.as_array().cloned())
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry.get("source_url").and_then(serde_json::Value::as_str) == Some(url)
+            })
+        })
 }
 
 fn is_license_path(path: &str) -> bool {

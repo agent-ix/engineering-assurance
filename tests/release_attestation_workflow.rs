@@ -1508,7 +1508,7 @@ fn step_script(workflow: &Value, job: &str, name: &str) -> String {
         .to_owned()
 }
 
-#[trace("FR-102-AC-3")]
+#[trace("FR-111-AC-3")]
 #[test]
 fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
     let workflow = reusable_workflow();
@@ -1531,6 +1531,8 @@ fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
     assert!(script.contains("--checksums $checksums"));
     assert!(script.contains("WaitForExit(120000)"));
     assert!(script.contains("$process.Kill($true)"));
+    assert!(script.contains("$sbom.bomFormat -ne \"CycloneDX\""));
+    assert!(script.contains("Copy-Item $sbomPath"));
     assert!(!script.contains("producer-execute"));
     let attest = workflow["jobs"]["attest"]["steps"]
         .as_array()

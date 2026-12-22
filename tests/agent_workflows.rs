@@ -124,7 +124,7 @@ fn the_agent_step_takes_the_contract_inputs() {
 }
 
 #[test]
-#[trace("FR-102-AC-2")]
+#[trace("FR-111-AC-2")]
 fn release_attestation_uses_one_source_built_windows_syft_sbom_without_linux_executor() {
     let text = workflow("release-attestation.yml");
     assert!(text.contains("runs-on: windows-2025"));

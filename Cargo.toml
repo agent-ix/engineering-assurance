@@ -532,6 +532,7 @@ content-rights = [
   "dep:regex",
   "dep:serde",
   "dep:serde_json",
+  "dep:sha2",
   "dep:thiserror",
   "dep:unicode-casefold",
 ]

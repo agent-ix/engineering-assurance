@@ -302,7 +302,7 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
 }
 
 #[test]
-#[trace("FR-102-AC-1")]
+#[trace("FR-017-AC-5", "FR-111-AC-1")]
 fn release_tool_registry_is_closed_to_the_reviewed_platform_assets() {
     assert!(
         findings(
@@ -314,6 +314,15 @@ fn release_tool_registry_is_closed_to_the_reviewed_platform_assets() {
     );
     let changed = RELEASE_TOOL_REGISTRY.replace("syft_1.57.1_windows_amd64.zip", "changed.zip");
     assert!(!findings("spec/release-tool-downloads.json", changed.as_bytes(), &[]).is_empty());
+    assert!(
+        !findings(
+            "spec/release-tool-downloads.json",
+            concat!("source_url: https:", "//example.invalid/unreviewed.zip").as_bytes(),
+            &[]
+        )
+        .is_empty(),
+        "a source_url-shaped row does not authorize a URL outside the pinned registry"
+    );
 }
 
 fn assert_unreviewed_registry_mutations_are_rejected(original: &serde_json::Value) {

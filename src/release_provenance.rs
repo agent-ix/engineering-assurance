@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Offline verification of authenticated GitLab release-job context (FR-102).
+//! Offline verification of authenticated GitLab release-job context (FR-111).
 
 use ix_trace_rs::implements;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
@@ -182,7 +182,7 @@ pub struct SignedTestResultEvidence {
 
 /// Run all protected release gates and internally assemble/sign one release set.
 /// The request contains no verdict booleans or caller-created in-toto statements.
-#[implements("FR-102-AC-4", "FR-102-AC-5", "FR-102-AC-6")]
+#[implements("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6")]
 pub fn produce_offline_release_attempt(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
@@ -197,7 +197,7 @@ fn sha256_hex(bytes: &[u8]) -> Result<String, ()> {
         .collect())
 }
 
-#[implements("FR-102-AC-4")]
+#[implements("FR-111-AC-4")]
 fn verify_gitlab_role_evidence(
     path: &Path,
     allowed_signers_path: &Path,
@@ -320,7 +320,7 @@ fn verify_ssh_signature_bytes(
     Ok(())
 }
 
-#[implements("FR-102-AC-4")]
+#[implements("FR-111-AC-4")]
 fn verify_gitlab_test_evidence(
     path: &Path,
     allowed_signers_path: &Path,
@@ -438,13 +438,13 @@ fn produce_offline_release_attempt_with_gates(
         &admitted,
     )?;
 
-    let expected = expected_release_subjects(&admitted.commit_sha, &request.artifact_paths)?;
-    let sbom: serde_json::Value =
-        serde_json::from_slice(&read_bounded(&request.sbom_path, 64 * 1024 * 1024)?)
-            .map_err(|_| OfflineReleaseError)?;
-    if sbom.get("bomFormat").and_then(serde_json::Value::as_str) != Some("CycloneDX") {
-        return Err(OfflineReleaseError);
-    }
+    let expected = expected_release_subjects(
+        &admitted.commit_sha,
+        &request.repository.join("release-artifacts"),
+        &request.artifact_paths,
+    )?;
+    let sbom_bytes = read_bounded(&request.sbom_path, 64 * 1024 * 1024)?;
+    let sbom = verify_signed_release_sbom_binding(&release, &request.repository, &sbom_bytes)?;
     let test_predicate = verify_gitlab_test_evidence(
         &request.test_result_path,
         &receiver.allowed_signers_path,
@@ -463,15 +463,28 @@ fn produce_offline_release_attempt_with_gates(
         statement(
             crate::attestation_verify::PROVENANCE_PREDICATE,
             serde_json::json!({
-                "buildType": concat!("https:", "//slsa.dev/buildType/test"),
-                "builder": {"id": admitted.config_uri},
-                "invocation": {"parameters": {
-                    "project_id": admitted.project_id,
-                    "pipeline_id": admitted.pipeline_id,
-                    "job_id": admitted.job_id,
-                    "config_sha": admitted.config_sha,
-                }},
-                "metadata": {"sourceCommit": admitted.commit_sha, "protectedRef": admitted.ref_path},
+                "buildDefinition": {
+                    "buildType": concat!("https:", "//slsa.dev/buildType/gitlab-release/v1"),
+                    "externalParameters": {
+                        "project_id": admitted.project_id,
+                        "project_path": admitted.project_path,
+                        "source_commit": admitted.commit_sha,
+                        "protected_ref": admitted.ref_path,
+                        "config_uri": admitted.config_uri,
+                        "config_sha": admitted.config_sha,
+                    },
+                    "internalParameters": {},
+                    "resolvedDependencies": []
+                },
+                "runDetails": {
+                    "builder": {"id": admitted.config_uri},
+                    "metadata": {
+                        "invocationId": format!("{}:{}", admitted.pipeline_id, admitted.job_id),
+                        "completeness": {"parameters": true, "environment": false, "materials": true},
+                        "reproducible": false
+                    },
+                    "byproducts": []
+                }
             }),
         ),
         statement(crate::attestation_verify::CYCLONEDX_PREDICATE, sbom),
@@ -500,7 +513,7 @@ fn produce_offline_release_attempt_with_gates(
             admitted.project_path, tag
         )),
         time_verified: time::OffsetDateTime::from_unix_timestamp(
-            i64::try_from(now).map_err(|_| OfflineReleaseError)?,
+            i64::try_from(admitted.admitted_at).map_err(|_| OfflineReleaseError)?,
         )
         .map_err(|_| OfflineReleaseError)?
         .format(&time::format_description::well_known::Rfc3339)
@@ -521,6 +534,70 @@ fn produce_offline_release_attempt_with_gates(
         source_statements,
         digest_canonical_bytes,
     )
+}
+
+#[implements("FR-111-AC-5")]
+fn verify_signed_release_sbom_binding(
+    release_result: &serde_json::Value,
+    repository: &Path,
+    supplied_bytes: &[u8],
+) -> Result<serde_json::Value, OfflineReleaseError> {
+    let commit = release_result
+        .get("release_commit")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or(OfflineReleaseError)?;
+    let binding = release_result
+        .get("release")
+        .and_then(|release| release.get("sbom_artifact"))
+        .ok_or(OfflineReleaseError)?;
+    let artifact_ref = binding
+        .get("artifact_ref")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(OfflineReleaseError)?;
+    let media_type = binding
+        .get("media_type")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(OfflineReleaseError)?;
+    let digest = binding
+        .get("digest")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(OfflineReleaseError)?;
+    if artifact_ref.is_empty()
+        || artifact_ref.starts_with('/')
+        || artifact_ref.contains('\\')
+        || artifact_ref
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        || media_type != "application/vnd.cyclonedx+json"
+    {
+        return Err(OfflineReleaseError);
+    }
+    let committed = Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(["show", "--no-ext-diff"])
+        .arg(format!("{commit}:{artifact_ref}"))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| OfflineReleaseError)?;
+    if !committed.status.success() || committed.stdout != supplied_bytes {
+        return Err(OfflineReleaseError);
+    }
+    let actual_digest = format!(
+        "sha256:{}",
+        sha256_hex(supplied_bytes).map_err(|_| OfflineReleaseError)?
+    );
+    if digest != actual_digest {
+        return Err(OfflineReleaseError);
+    }
+    let sbom: serde_json::Value =
+        serde_json::from_slice(supplied_bytes).map_err(|_| OfflineReleaseError)?;
+    if sbom.get("bomFormat").and_then(serde_json::Value::as_str) != Some("CycloneDX") {
+        return Err(OfflineReleaseError);
+    }
+    Ok(sbom)
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, OfflineReleaseError> {
@@ -641,7 +718,7 @@ fn checked_test_predicate(
 /// Returns [`GitLabIdentityError`] for malformed policy, missing keys, an
 /// invalid signature, a time-invalid token, or any project/ref/config mismatch.
 #[must_use]
-#[implements("FR-102-AC-3")]
+#[implements("FR-111-AC-3")]
 pub fn verify_gitlab_release_token(
     token: &str,
     policy: &ProviderRunPolicy,
@@ -805,29 +882,36 @@ pub struct OfflineReleaseExpectations {
 }
 
 /// Compute receiver-owned expected subjects directly from regular artifact files.
-#[implements("FR-102-AC-5")]
+#[implements("FR-111-AC-5")]
 pub fn expected_release_subjects(
     commit_sha: &str,
+    artifact_root: &Path,
     artifact_paths: &[PathBuf],
 ) -> Result<OfflineReleaseExpectations, OfflineReleaseError> {
     use crate::attestation_signing::SubjectV1;
     use std::collections::BTreeSet;
 
-    if commit_sha.is_empty() || artifact_paths.is_empty() {
+    if commit_sha.is_empty() || !artifact_root.is_absolute() || artifact_paths.is_empty() {
         return Err(OfflineReleaseError);
     }
     let mut names = BTreeSet::new();
     let mut artifact_subjects = Vec::with_capacity(artifact_paths.len());
     for path in artifact_paths {
         let metadata = fs::symlink_metadata(path).map_err(|_| OfflineReleaseError)?;
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
+        let relative = path.strip_prefix(artifact_root).map_err(|_| OfflineReleaseError)?;
+        if relative.components().any(|component| {
+            !matches!(component, std::path::Component::Normal(_))
+        }) {
+            return Err(OfflineReleaseError);
+        }
+        let name = relative
+            .to_str()
+            .map(|name| name.replace('\\', "/"))
             .ok_or(OfflineReleaseError)?;
         if metadata.file_type().is_symlink()
             || !metadata.is_file()
             || metadata.len() > 8 * 1024 * 1024 * 1024
-            || !names.insert(name.to_owned())
+            || !names.insert(name.clone())
         {
             return Err(OfflineReleaseError);
         }
@@ -851,7 +935,7 @@ pub fn expected_release_subjects(
             .map(|byte| format!("{byte:02x}"))
             .collect();
         artifact_subjects.push(SubjectV1 {
-            name: name.to_owned(),
+            name,
             digest: [("sha256".to_owned(), digest)].into(),
         });
     }
@@ -891,7 +975,7 @@ struct UnsignedEnvelope<'a> {
 ///
 /// Returns an error for invalid token or release gates, a changed replay,
 /// signing or verification failure, or an unavailable durable store.
-#[implements("FR-102-AC-4", "FR-102-AC-5", "FR-102-AC-6")]
+#[implements("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6")]
 fn sign_offline_release_attempt(
     token: &str,
     run_policy: &ProviderRunPolicy,
@@ -1001,7 +1085,12 @@ fn sign_offline_release_attempt(
         policy_uri: facts.policy_uri.clone(),
         verifier_id: format!("opensshssig:provider:{}", run.project_id),
         resource_uri: facts.resource_uri.clone(),
-        time_verified: facts.time_verified.clone(),
+        time_verified: time::OffsetDateTime::from_unix_timestamp(
+            i64::try_from(run.admitted_at).map_err(|_| OfflineReleaseError)?,
+        )
+        .map_err(|_| OfflineReleaseError)?
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| OfflineReleaseError)?,
         verdicts: facts.verdicts.clone(),
     };
     let summary = build_verification_summary_with(
@@ -1053,7 +1142,7 @@ fn sign_offline_release_attempt(
 }
 
 /// Verify an archived private release attempt without the original token or ledger.
-#[implements("FR-102-AC-4", "FR-102-AC-5")]
+#[implements("FR-111-AC-4", "FR-111-AC-5")]
 pub fn verify_offline_release_attempt(
     result: &SignedReleaseAttempt,
     run_policy: &ProviderRunPolicy,
@@ -1211,7 +1300,6 @@ fn attempt_input_digest(
             "policy_uri": facts.policy_uri,
             "verifier_id": facts.verifier_id,
             "resource_uri": facts.resource_uri,
-            "time_verified": facts.time_verified,
             "release_verified": facts.verdicts.release_verified,
             "roles_satisfied": facts.verdicts.roles_satisfied,
             "approval_source": facts.verdicts.approval_source.as_str(),
@@ -1396,6 +1484,7 @@ fn verify_envelope_with_policy(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+    use jsonschema::{Retrieve, Uri};
     use jsonwebtoken::{EncodingKey, Header, encode};
     use serde_json::json;
     use std::{
@@ -1411,8 +1500,51 @@ mod tests {
     );
     const CONFIG_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
+    struct ReleaseSchemaRetriever;
+
+    impl Retrieve for ReleaseSchemaRetriever {
+        fn retrieve(
+            &self,
+            uri: &Uri<String>,
+        ) -> Result<serde_json::Value, Box<dyn std::error::Error + Send + Sync>> {
+            let name = uri.as_str().rsplit('/').next().unwrap_or_default();
+            let contents = match name {
+                "ArtifactSubject.json" => include_str!("../engineering_assurance/schemas/release-records/ArtifactSubject.json"),
+                "AttestationStatement.json" => include_str!("../engineering_assurance/schemas/release-records/AttestationStatement.json"),
+                "OfflineReleaseEnvelope.json" => include_str!("../engineering_assurance/schemas/release-records/OfflineReleaseEnvelope.json"),
+                "SignedReleaseAttempt.json" => include_str!("../engineering_assurance/schemas/release-records/SignedReleaseAttempt.json"),
+                "ProviderRunAssertion.json" => include_str!("../engineering_assurance/schemas/release-records/ProviderRunAssertion.json"),
+                _ => return Err(format!("unknown schema ref {uri}").into()),
+            };
+            let schema: serde_json::Value = serde_json::from_str(contents)?;
+            Ok(schema)
+        }
+    }
+
+    fn assert_release_record_schema(schema: &str, value: &impl Serialize) {
+        let schema: serde_json::Value = match schema {
+            "ReleaseAttemptLedger" => serde_json::from_str(include_str!(
+                "../engineering_assurance/schemas/release-records/ReleaseAttemptLedger.json"
+            )),
+            "ProviderRunAssertion" => serde_json::from_str(include_str!(
+                "../engineering_assurance/schemas/release-records/ProviderRunAssertion.json"
+            )),
+            "OfflineReleaseEnvelope" => serde_json::from_str(include_str!(
+                "../engineering_assurance/schemas/release-records/OfflineReleaseEnvelope.json"
+            )),
+            _ => panic!("unknown release record schema"),
+        }
+        .expect("generated schema JSON");
+        let instance = serde_json::to_value(value).expect("serialized wire value");
+        let validator = jsonschema::options()
+            .with_retriever(ReleaseSchemaRetriever)
+            .build(&schema)
+            .expect("generated schema compiles");
+        assert!(validator.is_valid(&instance), "{schema:?} rejects {instance:#}");
+    }
+
     #[test]
-    #[trace("FR-102-AC-3")]
+    #[trace("FR-111-AC-3")]
     fn gitlab_token_is_authenticated_and_reduced_to_non_secret_run_claims() {
         let fixture = Fixture::new();
         let now = SystemTime::now()
@@ -1441,7 +1573,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-3")]
+    #[trace("FR-111-AC-3")]
     fn gitlab_token_refuses_wrong_project_checkout_run_and_pipeline_config() {
         let fixture = Fixture::new();
         let now = SystemTime::now()
@@ -1488,7 +1620,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-4", "FR-102-AC-5", "FR-102-AC-6", "FR-102-AC-7")]
+    #[trace("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6", "FR-111-AC-7")]
     fn offline_signing_is_one_atomic_four_statement_replay_unit() {
         let fixture = Fixture::new();
         let (signer, _ssh_dir) = ssh_signer();
@@ -1552,36 +1684,53 @@ mod tests {
             policy_uri: facts.policy_uri.clone(),
             verifier_id: format!("opensshssig:provider:{}", policy.project_id),
             resource_uri: facts.resource_uri.clone(),
-            time_verified: facts.time_verified.clone(),
+            time_verified: time::OffsetDateTime::from_unix_timestamp(
+                i64::try_from(first.envelopes[0].run.admitted_at).unwrap(),
+            )
+            .unwrap()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap(),
             verdicts: facts.verdicts.clone(),
         };
         let payloads = statements
             .iter()
             .map(|statement| statement.canonical_bytes().unwrap())
             .collect::<Vec<_>>();
-        let hosted_contract = crate::attestation_verify::build_verification_summary_with(
+        let private_bundles = first
+            .envelopes
+            .iter()
+            .take(3)
+            .map(|envelope| serde_json::to_string(envelope).unwrap())
+            .collect::<Vec<_>>();
+        let shared_contract = crate::attestation_verify::build_verification_summary_with(
             &private_facts,
             crate::attestation_verify::ReleaseInputs {
                 provenance: crate::attestation_verify::SignedStatement {
                     payload: &payloads[0],
-                    bundle_json: "fixture",
+                    bundle_json: &private_bundles[0],
                 },
                 sbom: crate::attestation_verify::SignedStatement {
                     payload: &payloads[1],
-                    bundle_json: "fixture",
+                    bundle_json: &private_bundles[1],
                 },
                 test_result: crate::attestation_verify::SignedStatement {
                     payload: &payloads[2],
-                    bundle_json: "fixture",
+                    bundle_json: &private_bundles[2],
                 },
             },
             sha256_hex,
             |document, predicate| {
+                let envelope: OfflineReleaseEnvelope = serde_json::from_str(document.bundle_json)
+                    .map_err(|_| {
+                        crate::attestation_verify::AttestationVerificationError::PredicateInvalid
+                    })?;
                 let statement: crate::attestation_signing::StatementV1 =
                     serde_json::from_slice(document.payload).map_err(|_| {
                         crate::attestation_verify::AttestationVerificationError::PredicateInvalid
                     })?;
-                if statement.predicate_type != predicate {
+                if statement.predicate_type != predicate
+                    || verify_envelope(document.payload, &envelope, &signer).is_err()
+                {
                     return Err(
                         crate::attestation_verify::AttestationVerificationError::PredicateInvalid,
                     );
@@ -1589,10 +1738,10 @@ mod tests {
                 Ok(statement)
             },
         )
-        .expect("shared hosted summary contract accepts private inputs");
+        .expect("shared summary verifies signed statements under explicit fixture trust");
         let private_summary: crate::attestation_signing::StatementV1 =
             serde_json::from_value(first.envelopes[3].statement.clone()).unwrap();
-        assert_eq!(private_summary, hosted_contract);
+        assert_eq!(private_summary, shared_contract);
         verify_offline_release_attempt(
             &first,
             &policy,
@@ -1753,12 +1902,16 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-5")]
+    #[trace("FR-111-AC-5")]
     fn receiver_expectations_hash_regular_artifact_files_and_refuse_links() {
         let directory = tempfile::tempdir().unwrap();
         let artifact = directory.path().join("release.zip");
         fs::write(&artifact, b"release bytes").unwrap();
-        let expected = expected_release_subjects(CONFIG_SHA, std::slice::from_ref(&artifact))
+        let expected = expected_release_subjects(
+            CONFIG_SHA,
+            directory.path(),
+            std::slice::from_ref(&artifact),
+        )
             .expect("receiver computes artifact subject");
         assert_eq!(expected.artifact_subjects[0].name, "release.zip");
         let digest = Sha256::digest(b"release bytes")
@@ -1767,12 +1920,33 @@ mod tests {
             .collect::<String>();
         assert_eq!(expected.artifact_subjects[0].digest["sha256"], digest);
         assert!(
-            expected_release_subjects(CONFIG_SHA, &[directory.path().join("missing")]).is_err()
+            expected_release_subjects(
+                CONFIG_SHA,
+                directory.path(),
+                &[directory.path().join("missing")],
+            )
+            .is_err()
+        );
+        let nested = directory.path().join("windows/release.zip");
+        let other = directory.path().join("linux/release.zip");
+        fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::write(&nested, b"windows").unwrap();
+        fs::write(&other, b"linux").unwrap();
+        let nested_set = expected_release_subjects(CONFIG_SHA, directory.path(), &[nested, other])
+            .expect("nested artifacts with equal basenames remain distinct");
+        assert_eq!(
+            nested_set
+                .artifact_subjects
+                .iter()
+                .map(|subject| subject.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["linux/release.zip", "windows/release.zip"]
         );
     }
 
     #[test]
-    #[trace("FR-102-AC-6")]
+    #[trace("FR-111-AC-6")]
     fn identical_reserved_attempt_resumes_after_interruption_before_result_commit() {
         let fixture = Fixture::new();
         let (signer, _ssh_dir) = ssh_signer();
@@ -1822,7 +1996,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-6")]
+    #[trace("FR-111-AC-6")]
     fn concurrent_identical_attempts_return_the_same_complete_signed_set() {
         let fixture = Fixture::new();
         let (signer, _ssh_dir) = ssh_signer();
@@ -2079,7 +2253,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-4", "FR-102-AC-5")]
+    #[trace("FR-111-AC-4", "FR-111-AC-5")]
     fn production_entrypoint_runs_all_gates_and_constructs_statements_from_files() {
         let fixture = Fixture::new();
         let (signer, _signer_dir) = ssh_signer();
@@ -2100,13 +2274,26 @@ mod tests {
         git(&["config", "user.name", "Fixture"]);
         git(&["config", "user.email", "fixture@example.test"]);
         fs::write(repository.join("README.md"), "release").unwrap();
-        git(&["add", "README.md"]);
+        let sbom = repository.join("release-artifacts/sbom.cdx.json");
+        fs::create_dir_all(sbom.parent().unwrap()).unwrap();
+        let sbom_bytes = br#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#;
+        fs::write(&sbom, sbom_bytes).unwrap();
+        git(&["add", "."]);
         git(&["commit", "-q", "-m", "release"]);
         git(&["tag", "v1.2.3"]);
         let commit = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout)
             .unwrap()
             .trim()
             .to_owned();
+        let release_gate_result = json!({
+            "status":"released",
+            "release_commit":commit,
+            "release":{"id":"fixture","sbom_artifact":{
+                "artifact_ref":"release-artifacts/sbom.cdx.json",
+                "media_type":"application/vnd.cyclonedx+json",
+                "digest":format!("sha256:{}", sha256_hex(sbom_bytes).unwrap())
+            }}
+        });
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -2114,11 +2301,9 @@ mod tests {
         let mut claims = token_claims(now);
         claims["sha"] = json!(commit);
         claims["jti"] = json!("production-entrypoint-jti");
-        let artifact = root.path().join("release.zip");
-        let sbom = root.path().join("sbom.json");
-        let test_result = root.path().join("test-result.json");
+        let artifact = repository.join("release-artifacts/release.zip");
         fs::write(&artifact, b"release artifact").unwrap();
-        fs::write(&sbom, r#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#).unwrap();
+        let test_result = root.path().join("test-result.json");
         let role_evidence_path = root.path().join("roles.json");
         let role_unsigned = json!({
             "protocol":"provider-role-evidence/v1",
@@ -2145,7 +2330,12 @@ mod tests {
             serde_json::to_vec(&role_evidence).unwrap(),
         )
         .unwrap();
-        let expected = expected_release_subjects(&commit, std::slice::from_ref(&artifact)).unwrap();
+        let expected = expected_release_subjects(
+            &commit,
+            &repository.join("release-artifacts"),
+            std::slice::from_ref(&artifact),
+        )
+        .unwrap();
         let test_statement = json!({
             "_type":crate::attestation_signing::STATEMENT_V1_TYPE,
             "subject":expected.artifact_subjects,
@@ -2200,7 +2390,7 @@ mod tests {
             record_path: "docs/release.md".to_owned(),
             allowed_signers_path: signer.allowed_signers_path.clone(),
             identity_registry: None,
-            signer,
+            signer: signer.clone(),
         };
         let mut called = Vec::new();
         let result = produce_offline_release_attempt_with_gates(
@@ -2216,12 +2406,44 @@ mod tests {
                 called.push(name.to_owned());
                 assert_eq!(name, "release-verify");
                 Ok(match name {
-                    "release-verify" => json!({"status":"released","release":{"id":"fixture"}}),
+                    "release-verify" => release_gate_result.clone(),
                     _ => panic!("unexpected internal gate {name}"),
                 })
             },
         )
         .expect("protected production route creates release set");
+        assert!(verify_signed_release_sbom_binding(
+            &release_gate_result,
+            &request.repository,
+            sbom_bytes
+        )
+        .is_ok());
+        assert!(verify_signed_release_sbom_binding(
+            &release_gate_result,
+            &request.repository,
+            br#"{"bomFormat":"CycloneDX","specVersion":"1.7"}"#
+        )
+        .is_err());
+        assert!(verify_signed_release_sbom_binding(
+            &json!({"status":"released","release_commit":commit,"release":{"id":"fixture"}}),
+            &request.repository,
+            sbom_bytes
+        )
+        .is_err());
+        let pending_ledger = AttemptLedgerEntry {
+            input_digest: "0".repeat(64),
+            assertion: result.envelopes[0].run.clone(),
+            result: None,
+        };
+        assert_release_record_schema("ReleaseAttemptLedger", &pending_ledger);
+        let completed_ledger = AttemptLedgerEntry {
+            input_digest: "0".repeat(64),
+            assertion: result.envelopes[0].run.clone(),
+            result: Some(result.clone()),
+        };
+        assert_release_record_schema("ReleaseAttemptLedger", &completed_ledger);
+        assert_release_record_schema("ProviderRunAssertion", &result.envelopes[0].run);
+        assert_release_record_schema("OfflineReleaseEnvelope", &result.envelopes[0]);
         assert_eq!(called, ["release-verify"]);
         assert_eq!(result.envelopes.len(), 4);
         assert_eq!(
@@ -2231,6 +2453,79 @@ mod tests {
         assert_eq!(
             result.envelopes[2].statement["predicate"]["result"],
             "PASSED"
+        );
+        let provenance = &result.envelopes[0].statement["predicate"];
+        assert_eq!(
+            provenance["buildDefinition"]["buildType"],
+            concat!("https:", "//slsa.dev/buildType/gitlab-release/v1")
+        );
+        assert_eq!(
+            provenance["runDetails"]["metadata"]["invocationId"],
+            "501:7001"
+        );
+        assert!(provenance["buildDefinition"]["externalParameters"]["source_commit"].is_string());
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let retry_after_clock_tick = produce_offline_release_attempt_with_gates(
+            &request,
+            &receiver,
+            |bytes| {
+                Ok(Sha256::digest(bytes)
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect())
+            },
+            |_, _| Ok(release_gate_result.clone()),
+        )
+        .expect("production retry reuses its first admitted time after clock advances");
+        assert_eq!(retry_after_clock_tick, result);
+
+        let mut swapped_run_claims = token_claims(now);
+        swapped_run_claims["sha"] = json!(commit);
+        swapped_run_claims["pipeline_id"] = json!("502");
+        swapped_run_claims["job_id"] = json!("7002");
+        let mut swapped_run = request.clone();
+        swapped_run.token = fixture.token(swapped_run_claims.clone());
+        assert!(
+            produce_offline_release_attempt_with_gates(
+                &swapped_run,
+                &receiver,
+                |bytes| Ok(Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()),
+                |_, _| Ok(release_gate_result.clone()),
+            )
+            .is_err(),
+            "role evidence from the original pipeline/job cannot authorize a changed run"
+        );
+        let swapped_role_path = root.path().join("roles-swapped-run.json");
+        let swapped_role_unsigned = json!({
+            "protocol":"provider-role-evidence/v1",
+            "project_id":"42", "project_path":"agent-ix/demo", "commit_sha":commit,
+            "pipeline_id":"502", "job_id":"7002", "jti":"production-entrypoint-jti",
+            "approval":{"principal":signer.principal,"role":"release","meaning":"approved",
+                "timestamp":"2026-12-21T12:00:00Z","change_reference":"example-project/change-1"}
+        });
+        let swapped_role_signature = sign_fixture_bytes(
+            &signer.private_key_path,
+            "provider-role-approval-v1",
+            &serde_json_canonicalizer::to_vec(&swapped_role_unsigned).unwrap(),
+        );
+        fs::write(&swapped_role_path, json!({
+            "protocol":"provider-role-evidence/v1",
+            "project_id":"42", "project_path":"agent-ix/demo", "commit_sha":commit,
+            "pipeline_id":"502", "job_id":"7002", "jti":"production-entrypoint-jti",
+            "approvals":[{"principal":signer.principal,"role":"release","meaning":"approved",
+                "timestamp":"2026-12-21T12:00:00Z","change_reference":"example-project/change-1",
+                "signature":swapped_role_signature}]
+        }).to_string()).unwrap();
+        swapped_run.role_evidence_path = swapped_role_path;
+        assert!(
+            produce_offline_release_attempt_with_gates(
+                &swapped_run,
+                &receiver,
+                |bytes| Ok(Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()),
+                |_, _| Ok(release_gate_result.clone()),
+            )
+            .is_err(),
+            "test evidence from the original pipeline/job cannot be rebound to a changed run"
         );
         let mut replay_mismatch = request.clone();
         let mut changed_claims = token_claims(now);
@@ -2245,7 +2540,7 @@ mod tests {
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
                     .collect()),
-                |_, _| Ok(json!({"status":"released","release":{"id":"fixture"}})),
+                |_, _| Ok(release_gate_result.clone()),
             )
             .is_err(),
             "signed retained evidence cannot be replayed under another token id"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Closed platform selection and archive verification for release tools (FR-102).
+//! Closed platform selection and archive verification for release tools (FR-111).
 
 use std::{
     fs::{self, File},
@@ -90,7 +90,7 @@ pub enum ReleaseToolError {
 }
 
 /// Validate the reviewed release tool registry as a closed, exact document.
-#[implements("FR-102-AC-1")]
+#[implements("FR-111-AC-1")]
 pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolError> {
     let registry: Registry =
         serde_json::from_slice(bytes).map_err(|_| ReleaseToolError::InvalidRegistry)?;
@@ -129,7 +129,7 @@ pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolErr
 }
 
 /// Resolve exactly one reviewed release tool for a runner tuple.
-#[implements("FR-102-AC-1", "FR-102-AC-2")]
+#[implements("FR-111-AC-1", "FR-111-AC-2")]
 pub fn resolve_release_tool(
     os: &str,
     architecture: &str,
@@ -145,13 +145,13 @@ pub fn resolve_release_tool(
 }
 
 /// Resolve the tool from the operating system and architecture of this process.
-#[implements("FR-102-AC-2")]
+#[implements("FR-111-AC-2")]
 pub fn resolve_current_release_tool() -> Result<ReleaseToolEntry, ReleaseToolError> {
     resolve_release_tool(std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// Verify and extract only the pinned Syft executable from one downloaded archive.
-#[implements("FR-102-AC-2")]
+#[implements("FR-111-AC-2")]
 pub fn install_release_tool(
     archive_path: &Path,
     checksums_path: &Path,
@@ -286,7 +286,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    #[trace("FR-102-AC-1")]
+    #[trace("FR-111-AC-1")]
     fn registry_is_closed_exact_and_covers_only_linux_and_windows_x86_64() {
         assert!(validate_release_tool_registry(REGISTRY_JSON.as_bytes()).is_ok());
         assert_eq!(
@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-2")]
+    #[trace("FR-111-AC-2")]
     fn installer_extracts_only_the_expected_member_after_digest_matches() {
         use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -372,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-2")]
+    #[trace("FR-111-AC-2")]
     fn installer_refuses_bad_digest_before_creating_destination() {
         let directory = tempdir().unwrap();
         let archive = directory.path().join("fixture.zip");
@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-2")]
+    #[trace("FR-111-AC-2")]
     fn installer_requires_authenticated_checksum_row_for_exact_asset_name() {
         use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -427,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-2")]
+    #[trace("FR-111-AC-2")]
     fn installer_refuses_unsupported_tuple_before_touching_archive_or_destination() {
         let directory = tempdir().unwrap();
         let destination = directory.path().join("install");

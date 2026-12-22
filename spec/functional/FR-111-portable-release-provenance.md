@@ -1,9 +1,13 @@
 ---
-id: FR-102
+id: FR-111
 title: "Produce release provenance and SBOMs across build platforms and CI providers"
 type: FR
 relationships:
+  - target: "ix://agent-ix/engineering-assurance/FR-019"
+    type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-066"
+    type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-039"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-070"
     type: "references"
@@ -11,7 +15,7 @@ relationships:
     type: "references"
 ---
 
-# FR-102: Produce release provenance and SBOMs across build platforms and CI providers
+# FR-111: Produce release provenance and SBOMs across build platforms and CI providers
 
 ## Description
 
@@ -84,14 +88,14 @@ for machine provenance or CI attestations.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-102-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64 and Windows x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
-| FR-102-AC-2 | The installer detects the actual runner tuple, verifies the archive bytes and authenticated exact filename/digest checksum row from the same immutable input, and publishes extraction atomically without reopening a replaceable path. | Test, Inspection |
-| FR-102-AC-3 | The release workflow uses a source-built pinned Engineering Assurance CLI on `windows-2025`, runs Syft with a bounded timeout, produces exactly one SBOM, and attests exactly the four FR-066 statements with the Windows SBOM as the sole CycloneDX input. Existing release, role, signed-tag and test gates remain. The Windows job never invokes Linux-only `producer-execute`. | Test, Inspection |
-| FR-102-AC-4 | The `gitlab-release-sign` CI entrypoint verifies RS256 tokens against receiver-pinned JWKs and exact issuer, audience, project, protected tag and configuration identity; source commit, pipeline, job and token identity are derived from signed claims. It runs the local signed-tag gate, validates canonical OpenSSH-signed role evidence against receiver-pinned principals and role policy, and verifies a complete OpenSSH-signed Test Result statement bound to the same job and receiver-computed subjects before constructing any signed statement. Missing or mismatched evidence fails closed. | Test |
-| FR-102-AC-5 | The private transaction runs release, role and retained test-evidence gates inside the signer boundary, hashes receiver-supplied release files to construct expected subjects, and checks all four statements against receiver-held subjects and source commit. Caller booleans or statements cannot create a passing summary; absent trust, gate, signer or subject mismatch fails without a success result. | Test |
-| FR-102-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
-| FR-102-AC-7 | GitHub and GitLab fixture release sets preserve identical predicate types and artifact subject digests and verify under explicitly selected trust roots; private signing does not contact a public signing service. | Test |
-| FR-102-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |
+| FR-111-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64 and Windows x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
+| FR-111-AC-2 | The installer detects the actual runner tuple, verifies the archive bytes and authenticated exact filename/digest checksum row from the same immutable input, and publishes extraction atomically without reopening a replaceable path. | Test, Inspection |
+| FR-111-AC-3 | The release workflow uses a source-built pinned Engineering Assurance CLI on `windows-2025`, runs the FR-019 bounded producer executor through a supported Windows process adapter, ingests its result under FR-039, produces exactly one SBOM, and attests exactly the four FR-066 statements with the Windows SBOM as the sole CycloneDX input. Existing release, role, signed-tag and test gates remain. | Test, Inspection |
+| FR-111-AC-4 | The `gitlab-release-sign` CI entrypoint verifies RS256 tokens against receiver-pinned JWKs and exact issuer, audience, project, protected tag and configuration identity; source commit, pipeline, job and token identity are derived from signed claims. It runs the local signed-tag gate, validates canonical OpenSSH-signed role evidence against receiver-pinned principals and role policy, and verifies a complete OpenSSH-signed Test Result statement bound to the same job and receiver-computed subjects before constructing any signed statement. Missing or mismatched evidence fails closed. | Test |
+| FR-111-AC-5 | The private transaction runs release, role and retained test-evidence gates inside the signer boundary, hashes receiver-supplied release files to construct expected subjects, and checks all four statements against receiver-held subjects and source commit. Caller booleans or statements cannot create a passing summary; absent trust, gate, signer or subject mismatch fails without a success result. | Test |
+| FR-111-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
+| FR-111-AC-7 | GitHub and GitLab fixture release sets preserve identical predicate types and artifact subject digests and verify under explicitly selected trust roots; private signing does not contact a public signing service. | Test |
+| FR-111-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |
 
 ## Dependencies
 

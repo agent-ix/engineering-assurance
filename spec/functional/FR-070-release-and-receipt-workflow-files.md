@@ -41,7 +41,11 @@ A repository that adopts the features adds its own callers. `ci.yml` is unchange
 
 Each caller uploads the release files produced by its `build` job with `actions/upload-artifact`; the common `artifact_name` input default is `release-artifacts`. The common `evidence_artifact` input default is `release-evidence`. The reusable workflow downloads the named artifacts in its `verify` job. The `attest` job invokes no caller or repository code. In `verify`, the workflow passes the caller's exact published Quoin package version in `quoin_tooling_tag` through `env` and installs it with `npm install --ignore-scripts --registry="$NPMJS_REGISTRY" "@agent-ix/quoin@$QUOIN_TOOLING_TAG"`, where `NPMJS_REGISTRY` is explicitly set to the HTTPS registry origin with host `registry.npmjs.org`; it does not use the runner's ambient npm registry configuration, `latest`, or a caller-built Quoin binary.
 
-The `verify` job generates the SBOM with the Syft release named in its install step, run through `producer-execute` over a copy of the artifact files only.
+The Linux `verify` job generates the SBOM with the Syft release named in its
+install step, run through `producer-execute` over a copy of the artifact files
+only. The Windows x86-64 release-attestation job uses the bounded
+runner-native process adapter defined in FR-019 and hands its retained
+CycloneDX output to the common attestation job.
 
 The optional package handoff is uploaded by the caller's unprivileged producer
 as one immutable artifact containing only the prepared package tree and the

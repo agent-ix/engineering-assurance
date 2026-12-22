@@ -36,8 +36,10 @@ model ProviderRunAssertion {
   jti: string;
   config_uri: string;
   config_sha: string;
-  issued_at: uint64;
-  admitted_at: uint64;
+  @minValue(0)
+  issued_at: int32;
+  @minValue(0)
+  admitted_at: int32;
   ...Record<never>;
 }
 
@@ -155,6 +157,6 @@ model SignedReleaseAttempt {
 model ReleaseAttemptLedger {
   input_digest: string;
   assertion: ProviderRunAssertion;
-  result?: SignedReleaseAttempt;
+  result: SignedReleaseAttempt | null;
   ...Record<never>;
 }
