@@ -16,6 +16,7 @@ use engineering_assurance::{
     identifiers::STATEMENT_V1_TYPE,
     producer_execution::private_git_store::{
         ApprovalStatementIdentity, approval_statement_identity, receipt_input_path,
+        statement_matches,
     },
     receipt_record::{ReceiptInput, ReceiptInputReadError, ReceiptInputReader, ReceiptInputWriter},
     record_sink::{
@@ -529,16 +530,15 @@ impl ApprovalStatementReader for CloudPrivateStore<'_> {
             let statement_bytes = statement
                 .canonical_bytes()
                 .map_err(|_| ApprovalStatementReadError)?;
-            match approval_statement_identity(&statement_bytes, lookup.repository)
-                .map_err(|_| ApprovalStatementReadError)?
+            if !statement_matches(
+                &statement_bytes,
+                lookup.repository,
+                lookup.merged_pull_request,
+                lookup.merged_commit,
+            )
+            .map_err(|_| ApprovalStatementReadError)?
             {
-                ApprovalStatementIdentity::Approval {
-                    pull_request: Some(pull_request),
-                    merged_commit: Some(merged_commit),
-                    subject_matches: true,
-                } if pull_request == lookup.merged_pull_request
-                    && merged_commit == lookup.merged_commit => {}
-                _ => return Err(ApprovalStatementReadError),
+                return Err(ApprovalStatementReadError);
             }
             statements.push(RetainedApprovalStatement {
                 statement_bytes,

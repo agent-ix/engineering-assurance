@@ -953,7 +953,7 @@ pub fn approval_statement_identity(
 ///
 /// This is shared by private-store adapters to keep the approval-match rules in
 /// one place.
-fn statement_matches(
+pub fn statement_matches(
     bytes: &[u8],
     repository: &str,
     pull_request: &str,
