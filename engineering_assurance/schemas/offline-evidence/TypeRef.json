@@ -1,0 +1,22 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/semantic-core/0.4.5/TypeRef.json",
+    "type": "object",
+    "properties": {
+        "target": {
+            "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/TypeRefTarget.json"
+        },
+        "multiplicity": {
+            "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/Multiplicity.json"
+        },
+        "unit": {
+            "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/UnitSymbol.json"
+        },
+        "decimal": {
+            "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/DecimalPolicy.json"
+        }
+    },
+    "required": [
+        "target"
+    ]
+}

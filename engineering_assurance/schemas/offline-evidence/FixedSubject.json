@@ -1,0 +1,20 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/FixedSubject.json",
+    "type": "object",
+    "properties": {
+        "kind": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SubjectKind.json"
+        },
+        "value": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        }
+    },
+    "required": [
+        "kind",
+        "value"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

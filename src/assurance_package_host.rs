@@ -2132,6 +2132,16 @@ fn package_signature_check(
     }
 }
 
+/// Verify a sealed package using only the receiver's local request and trust root.
+#[implements("FR-102-AC-9")]
+pub(crate) fn verify_offline_package(
+    root: &Path,
+    request: &VerifyPayload,
+) -> Result<serde_json::Value, AssurancePackageError> {
+    let (receipt, _) = verify_package(root, request)?;
+    serde_json::to_value(receipt).map_err(|_| AssurancePackageError::Encoding)
+}
+
 #[implements("FR-099-AC-5")]
 fn verify_package_trust(
     root: &Path,

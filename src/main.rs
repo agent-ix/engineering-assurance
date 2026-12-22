@@ -23,6 +23,9 @@ mod feature_risk_rating_host;
 mod github_trust_root_host;
 mod integration_evidence_host;
 mod manifest_host;
+mod offline_git;
+mod offline_signet_host;
+mod offline_verify_host;
 mod onboard_report;
 mod onboarding_host;
 mod package_archive;
@@ -89,6 +92,7 @@ const INTEGRATION_EVIDENCE_CAPABILITY: &str = "integration-evidence";
 const MANIFEST_VALIDATE_CAPABILITY: &str = "manifest-validate";
 const ONBOARDING_CAPABILITY: &str = "onboarding";
 const ONBOARD_REPORT_CAPABILITY: &str = "onboard-report";
+const OFFLINE_VERIFY_CAPABILITY: &str = "offline-verify";
 const PACKAGE_AUDIT_CAPABILITY: &str = "package-audit";
 const PACKAGE_LIFECYCLE_CAPABILITY: &str = "package-lifecycle";
 const PRODUCER_EXECUTE_CAPABILITY: &str = "producer-execute";
@@ -518,11 +522,15 @@ fn rating_acceptance_command() -> Command {
 }
 
 /// The release commands, the release verification commands and the observation verifier.
-fn release_commands() -> [Command; 9] {
+fn release_commands() -> [Command; 10] {
     [
         release_setup_command(),
         release_cut_command(),
         release_verify_command(),
+        request_command(
+            OFFLINE_VERIFY_CAPABILITY,
+            "Offline local release and assurance evidence verification",
+        ),
         release_evidence_verify_command(),
         release_roles_command(),
         release_summary_command(),
@@ -699,13 +707,24 @@ fn release_evidence_verify_command() -> Command {
 
 /// A command whose only argument is its JSON request.
 fn request_command(name: &'static str, about: &'static str) -> Command {
-    Command::new(name).about(about).arg(
+    let command = Command::new(name).about(about).arg(
         Arg::new("request")
             .long("request")
             .value_name("JSON")
             .help("Request document, or - to read it from stdin")
             .required(true),
-    )
+    );
+    if name == OFFLINE_VERIFY_CAPABILITY {
+        command.arg(
+            Arg::new("report")
+                .long("report")
+                .value_name("PATH")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("Write a plain-text report without replacing an existing file"),
+        )
+    } else {
+        command
+    }
 }
 
 fn execution_observation_verify_command() -> Command {
@@ -864,6 +883,7 @@ fn main() -> ExitCode {
         Some((PRODUCER_EXECUTE_CAPABILITY, arguments)) => run_producer_execute(arguments),
         Some((SCOPE_FOOTPRINT_CAPABILITY, arguments)) => run_scope_footprint(arguments),
         Some((SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_signature_verify(arguments),
+        Some((OFFLINE_VERIFY_CAPABILITY, arguments)) => run_offline_verify(arguments),
         Some((PROOF_CHECKPOINT_VERIFY_CAPABILITY, arguments)) => {
             run_proof_checkpoint_verify(arguments)
         }
@@ -1399,6 +1419,31 @@ fn run_signature_verify(arguments: &ArgMatches) -> ExitCode {
         "signature_verify_request_unreadable",
         |bytes| {
             signature_verify_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+        },
+    )
+}
+
+#[implements("FR-102-AC-1", "FR-102-AC-3", "FR-102-AC-6")]
+fn run_offline_verify(arguments: &ArgMatches) -> ExitCode {
+    let report = arguments.get_one::<PathBuf>("report").cloned();
+    run_request_line_with_postprocess(
+        arguments,
+        OFFLINE_VERIFY_CAPABILITY,
+        "offline_verify_request_unreadable",
+        |bytes| {
+            offline_verify_host::execute_with_report(bytes)
+                .map_err(|error| ("offline_verify_request_invalid", error.to_string()))
+        },
+        move |plain| {
+            if let Some(path) = report {
+                engineering_assurance::atomic_publish::write_file_atomic_no_replace(
+                    &path,
+                    plain.as_bytes(),
+                    "offline verifier report collision",
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(())
         },
     )
 }

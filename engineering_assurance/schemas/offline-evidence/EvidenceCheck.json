@@ -1,0 +1,38 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/EvidenceCheck.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/CheckId.json"
+        },
+        "route": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/RouteKind.json"
+        },
+        "artifact": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "trust": {
+            "anyOf": [
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignatureTrust.json"
+                },
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignerSetTrust.json"
+                },
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/BundleTrust.json"
+                }
+            ]
+        }
+    },
+    "required": [
+        "id",
+        "route",
+        "artifact",
+        "trust"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

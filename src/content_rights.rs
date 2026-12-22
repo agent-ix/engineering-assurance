@@ -22,7 +22,7 @@ const MAX_TEXT_BYTES: usize = 512_000;
 
 const TEXT_SUFFIXES: &[&str] = &[
     "", ".cfg", ".css", ".html", ".js", ".json", ".lock", ".md", ".mod", ".mjs", ".py", ".rs",
-    ".sh", ".toml", ".ts", ".txt", ".yaml", ".yml",
+    ".sh", ".toml", ".ts", ".tsp", ".txt", ".yaml", ".yml",
 ];
 
 const FORBIDDEN_SUFFIXES: &[&str] = &[
@@ -779,7 +779,18 @@ fn append_policy_findings(
 ) {
     let generated_duration_label = context.path == "campaign/generated/rust/src/support.rs"
         && line.trim() == concat!("\"an ISO ", "8601 duration\",");
-    if context.patterns.external_identifier.is_match(line) && !generated_duration_label {
+    let generated_semantic_description = context
+        .path
+        .starts_with("engineering_assurance/schemas/offline-evidence/")
+        && line.trim()
+            == concat!(
+                "\"description\": \"`min`: an exact numeric literal or ISO ",
+                "8601 string for temporal scalars.\""
+            );
+    if context.patterns.external_identifier.is_match(line)
+        && !generated_duration_label
+        && !generated_semantic_description
+    {
         findings.push(finding(
             context.path,
             line_number,
@@ -1026,10 +1037,13 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
             | "client-evidence-service/Cargo.toml"
             | "client-evidence-service/Cargo.lock"
     );
-    let campaign_schema = path.starts_with("campaign/generated/json-schema/")
+    let offline_evidence_schema = path
+        .starts_with("engineering_assurance/schemas/offline-evidence/")
         && std::path::Path::new(path)
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
+    let campaign_schema = path.starts_with("campaign/generated/json-schema/")
+        || offline_evidence_schema
         || path
             .strip_prefix("engineering_assurance/schemas/")
             .or_else(|| path.strip_prefix("schemas/"))
@@ -1041,10 +1055,23 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
     );
     let authored_schema_prefix =
         "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/";
+    let offline_schema_prefix = concat!(
+        "https:",
+        "//schemas.agent-ix.org/agent-ix/offline-evidence/"
+    );
     let campaign_schema_url = url.starts_with(generated_schema_prefix)
         || url.starts_with(authored_schema_prefix)
         || url.starts_with(SEMANTIC_CORE_PREFIX)
+        || url.starts_with(offline_schema_prefix)
         || url == "https://json-schema.org/draft/2020-12/schema";
+    let offline_schema_source = path.starts_with("typespec/")
+        && path.ends_with(".tsp")
+        && url.starts_with(offline_schema_prefix);
+    let npm_registry_prefix = concat!("https:", "//registry.npmjs.org/");
+    let npm_lock_metadata = path == "package-lock.json"
+        && (url.starts_with(npm_registry_prefix)
+            || url.starts_with("https://github.com/")
+            || url.starts_with(concat!("https:", "//opencollective.com/")));
     let campaign_license_url = [
         concat!("https:", "//fsf.org/"),
         concat!("https:", "//www.gnu.org/licenses/"),
@@ -1065,6 +1092,8 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || url.starts_with(schema_prefix)
         || url.starts_with(attestation_schema_prefix)
         || campaign_schema && campaign_schema_url
+        || offline_schema_source
+        || npm_lock_metadata
         || campaign_license && campaign_license_url
         || cargo_manifest && url == cargo_registry
         || (cargo_manifest

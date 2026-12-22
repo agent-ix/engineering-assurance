@@ -17,6 +17,7 @@ use der::{Decode, Encode, asn1::OctetString};
 use ix_trace_rs::implements;
 use prost::Message;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use sigstore_types::Bundle;
 
 const CMS_BEGIN: &str = "-----BEGIN SIGNED MESSAGE-----";
@@ -41,6 +42,17 @@ pub(crate) enum EmbeddedEntry {
 /// optional Rekor entry from an armored CMS block.
 #[implements("FR-041-AC-28")]
 pub(crate) fn extract(tag_object: &[u8]) -> EmbeddedEntry {
+    extract_inner(tag_object, false)
+}
+
+/// Extract a CMS/Rekor bundle only when the CMS signed attributes also bind
+/// the exact canonical Git object payload.
+#[implements("FR-102-AC-5")]
+pub(crate) fn extract_bound(tag_object: &[u8]) -> EmbeddedEntry {
+    extract_inner(tag_object, true)
+}
+
+fn extract_inner(tag_object: &[u8], bind_payload: bool) -> EmbeddedEntry {
     let Some(split) = engineering_assurance::signature_verify::split_tag_object(tag_object) else {
         return EmbeddedEntry::Invalid;
     };
@@ -65,6 +77,15 @@ pub(crate) fn extract(tag_object: &[u8]) -> EmbeddedEntry {
     let Some(signed_attrs) = signer.signed_attrs.as_ref() else {
         return EmbeddedEntry::Invalid;
     };
+    if bind_payload
+        && !cms_attributes_bind_payload(
+            signed_attrs,
+            signer.digest_alg.oid.to_string().as_str(),
+            split.payload,
+        )
+    {
+        return EmbeddedEntry::Invalid;
+    }
 
     let entries: Vec<_> = signer
         .unsigned_attrs
@@ -134,6 +155,68 @@ pub(crate) fn verify(bundle: &Bundle, artifact: &[u8], trusted_root_json: &str) 
         trusted_root_json,
         &sigstore_verify::VerificationPolicy::any_identity(),
     )
+}
+
+/// Verify a Rekor bundle with receiver-selected certificate identity and issuer.
+#[implements("FR-102-AC-5")]
+pub(crate) fn verify_for_identity(
+    bundle: &Bundle,
+    artifact: &[u8],
+    trusted_root_json: &str,
+    identity: &str,
+    issuer: &str,
+) -> Option<i64> {
+    verify_with_policy(
+        bundle,
+        artifact,
+        trusted_root_json,
+        &sigstore_verify::VerificationPolicy::new(identity, issuer),
+    )
+}
+
+fn cms_attributes_bind_payload(
+    attributes: &cms::signed_data::SignedAttributes,
+    digest_oid: &str,
+    payload: &[u8],
+) -> bool {
+    const SHA256_OID: &str = "2.16.840.1.101.3.4.2.1";
+    const CONTENT_TYPE_OID: &str = "1.2.840.113549.1.9.3";
+    const MESSAGE_DIGEST_OID: &str = "1.2.840.113549.1.9.4";
+    const DATA_OID: &str = "1.2.840.113549.1.7.1";
+    if digest_oid != SHA256_OID {
+        return false;
+    }
+    let content_types = attributes
+        .iter()
+        .filter(|attribute| attribute.oid.to_string() == CONTENT_TYPE_OID)
+        .collect::<Vec<_>>();
+    let message_digests = attributes
+        .iter()
+        .filter(|attribute| attribute.oid.to_string() == MESSAGE_DIGEST_OID)
+        .collect::<Vec<_>>();
+    let [content_type] = content_types.as_slice() else {
+        return false;
+    };
+    let [message_digest] = message_digests.as_slice() else {
+        return false;
+    };
+    let [content_type_value] = content_type.values.as_slice() else {
+        return false;
+    };
+    let [digest_value] = message_digest.values.as_slice() else {
+        return false;
+    };
+    let Ok(content_type_oid) = content_type_value
+        .clone()
+        .decode_as::<der::asn1::ObjectIdentifier>()
+    else {
+        return false;
+    };
+    let Ok(digest_bytes) = digest_value.clone().decode_as::<OctetString>() else {
+        return false;
+    };
+    content_type_oid.to_string() == DATA_OID
+        && digest_bytes.as_bytes() == Sha256::digest(payload).as_slice()
 }
 
 fn verify_with_policy(
@@ -282,7 +365,9 @@ struct RekorInclusionProof {
     reason = "in a test, a panic IS the failure report; the production lints stand"
 )]
 pub(crate) mod tests {
-    use super::{DER_SET_OF_TAG, EmbeddedEntry, bundle_signature, extract, verify_with_policy};
+    use super::{
+        DER_SET_OF_TAG, EmbeddedEntry, bundle_signature, extract, extract_bound, verify_with_policy,
+    };
     use base64::{Engine, engine::general_purpose::STANDARD};
     use der::asn1::OctetString;
     use ix_trace_rs::trace;
@@ -409,6 +494,29 @@ pub(crate) mod tests {
             Some(1_767_225_600),
             "successful SET, inclusion, checkpoint, artifact and signature verification yields integratedTime"
         );
+    }
+
+    #[test]
+    #[trace("FR-102-AC-5")]
+    fn cms_signed_attributes_must_bind_the_exact_git_payload() {
+        assert!(matches!(
+            extract(VERIFIED_TAG),
+            EmbeddedEntry::Bundle { .. }
+        ));
+        let altered = VERIFIED_TAG
+            .windows(b"tag fixture".len())
+            .position(|window| window == b"tag fixture")
+            .map(|offset| {
+                let mut bytes = VERIFIED_TAG.to_vec();
+                bytes[offset + 4] = b'X';
+                bytes
+            })
+            .expect("fixture tag name");
+        assert!(matches!(
+            extract_bound(VERIFIED_TAG),
+            EmbeddedEntry::Invalid
+        ));
+        assert!(matches!(extract_bound(&altered), EmbeddedEntry::Invalid));
     }
 
     #[test]

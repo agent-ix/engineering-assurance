@@ -815,6 +815,41 @@ fn whole_file_boundaries_are_typed_and_short_circuit_content() {
 
 #[test]
 #[trace("FR-017-AC-5", "FR-017-CON-3")]
+fn first_party_typespec_and_pinned_npm_metadata_are_reviewable_text() {
+    let tokens: Vec<String> = Vec::new();
+    let typespec = concat!(
+        "@jsonSchema(\"https:",
+        "//schemas.agent-ix.org/agent-ix/offline-evidence/\")\n"
+    );
+    let package_lock = concat!(
+        "{\"packages\":{\"node_modules/example\":{\"version\":\"1.0.0\",",
+        "\"resolved\":\"https:",
+        "//registry.npmjs.org/example/-/example-1.0.0.tgz\"}}}"
+    );
+    assert!(findings("typespec/main.tsp", typespec.as_bytes(), &tokens).is_empty());
+    assert!(findings("package-lock.json", package_lock.as_bytes(), &tokens).is_empty());
+    assert!(
+        findings(
+            "engineering_assurance/schemas/offline-evidence/MinConstraintValue.json",
+            include_bytes!(
+                "../engineering_assurance/schemas/offline-evidence/MinConstraintValue.json"
+            ),
+            &tokens
+        )
+        .is_empty()
+    );
+    assert!(
+        !findings(
+            "package-lock.json",
+            b"https://registry.npmjs.org.evil.invalid/example.tgz",
+            &tokens
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn unsafe_paths_refuse_before_classification_and_findings_leak_no_match() {
     let unsafe_paths = [
         "",

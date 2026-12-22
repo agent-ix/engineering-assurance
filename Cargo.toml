@@ -349,6 +349,11 @@ path = "tests/signature_verify_cli.rs"
 required-features = ["full"]
 
 [[test]]
+name = "offline_verify_contract"
+path = "tests/offline_verify_contract.rs"
+required-features = ["full"]
+
+[[test]]
 name = "proof_checkpoint_verify_cli"
 path = "tests/proof_checkpoint_verify_cli.rs"
 required-features = ["full"]
@@ -584,7 +589,7 @@ package-membership = ["dep:serde", "dep:thiserror"]
 scope-footprint = ["content-rights", "dep:serde", "dep:thiserror"]
 # FR-036, FR-040: pure classification of git's and `gitsign`'s verdict on a signed
 # commit or tag; the git, `ssh-keygen` and `gitsign` adapter lives in the binary.
-signature-verify = ["dep:serde", "dep:ix-trace-rs", "dep:ix-signet"]
+signature-verify = ["dep:serde", "dep:ix-trace-rs", "ix-signet/runtime"]
 # FR-041: pure decision of whether a signed tag approves a record; the trailer
 # reading and every signature rule stay in `signature-verify`.
 approval-verify = ["signature-verify", "dep:serde"]
@@ -721,6 +726,8 @@ full = [
   "scope-footprint",
   "semantics",
   "signature-verify",
+  "ix-signet/runtime",
+  "dep:ssh-key",
   "source-audit",
   "structured-yaml",
   "workflow",
@@ -733,6 +740,7 @@ full = [
   "dep:child-tree-windows",
   "dep:der",
   "dep:ix-cli-kit",
+  "dep:git2",
   "dep:prost",
   "dep:flate2",
   "dep:sigstore-sign",
@@ -744,12 +752,14 @@ full = [
 ]
 
 [dependencies]
-ix-signet = { git = "https://github.com/agent-ix/signet", rev = "c779b717f650a50857cb8c8d62cff01ef938fd52", default-features = false, optional = true }
+ix-signet = { git = "https://github.com/agent-ix/signet", rev = "f091dbc80ccc1adc5f7419a5aaa5658a55c06049", default-features = false, features = ["runtime"], optional = true }
+ssh-key = { version = "0.6.7", default-features = false, features = ["crypto", "std"], optional = true }
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }
 der = { version = "0.7", optional = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", rev = "2ce4ebf47f726b9d76388220545cd0abda8a5cfb", version = "0.1.0", optional = true }
 ix-cli-kit = { git = "https://github.com/agent-ix/ix-cli-kit", branch = "main", version = "0.1.0", optional = true }
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"], optional = true }
 agent-ix-engineering-assurance-campaign = { path = "campaign/generated/rust", version = "0.0.0", optional = true }
 cap-std = { version = "4", optional = true }
 clap = { version = "4.5", default-features = false, features = ["error-context", "help", "std", "usage"], optional = true }
@@ -783,6 +793,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"], 
 child-tree-windows = { version = "0.2.4", optional = true }
 
 [dev-dependencies]
+ed25519-dalek = "2.2.0"
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", rev = "2ce4ebf47f726b9d76388220545cd0abda8a5cfb", version = "0.1.0" }
 tempfile = "3.27"
 serde_json = "1.0"

@@ -1,0 +1,21 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/RefusedOutcome.json",
+    "type": "object",
+    "properties": {
+        "kind": {
+            "type": "string",
+            "const": "refused"
+        },
+        "code": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        }
+    },
+    "required": [
+        "kind",
+        "code"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

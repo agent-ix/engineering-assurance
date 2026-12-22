@@ -118,6 +118,8 @@ pub mod integrator_package_store;
 pub mod manifest;
 #[cfg(feature = "measurement")]
 pub mod measurement;
+#[cfg(feature = "full")]
+pub mod offline_verify;
 #[cfg(feature = "onboarding")]
 pub mod onboarding;
 #[cfg(feature = "package-audit")]

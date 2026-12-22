@@ -1,0 +1,28 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/semantic-core/0.4.5/RelationDecl.json",
+    "type": "object",
+    "properties": {
+        "verb": {
+            "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/Identifier.json"
+        },
+        "category": {
+            "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/EdgeCategory.json"
+        },
+        "composite": {
+            "type": "boolean"
+        },
+        "target": {
+            "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
+        },
+        "multiplicity": {
+            "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/Multiplicity.json"
+        }
+    },
+    "required": [
+        "verb",
+        "category",
+        "target"
+    ],
+    "description": "A relationship declaration (FR-028). Absent multiplicity lowers to 0..1; absent composite to false."
+}

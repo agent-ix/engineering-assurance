@@ -1,0 +1,44 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SourceWorkflowInput.json",
+    "type": "object",
+    "properties": {
+        "repository": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "workflow_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "event": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "source_ref": {
+            "anyOf": [
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "source_ref_prefix": {
+            "anyOf": [
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        }
+    },
+    "required": [
+        "repository",
+        "workflow_path",
+        "event"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}
