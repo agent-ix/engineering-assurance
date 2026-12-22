@@ -104,19 +104,38 @@ document for a non-empty question set.
   stderr, and exactly one `✓ <label>: VERIFIED` line with no other stdout
   content except its final LF. A `does_not_hold` child requires exit 0, empty
   stderr, exactly one `✗ <label>: DOES NOT HOLD` line, then the literal
-  `  Counterexample found:\n` marker and exactly this Cedar 4.14.1 block
-  grammar through EOF: one line `principal: <EntityUID>, action: <EntityUID>,
-  resource: <EntityUID>`, one opaque Cedar display line beginning `context: `,
-  then an `entities: [` line, one or more lines each containing exactly two
-  spaces and one Cedar EntityUID, and a closing `]` line. The entity list
-  accepts either measured punctuation style: every entity line has a trailing
-  comma, including the last, or no entity line has a trailing comma. No mixed
-  punctuation style is accepted. Each line ends in LF, including the closing
-  line; the closing line is the final bytes of stdout. `<EntityUID>` uses
-  Cedar's canonical EntityUID syntax. The context display is opaque but must
-  occupy exactly one line. This grammar rejects blank, extra, or interleaved
-  lines, and any bytes after the closing `]` plus LF. FR-019 retains exact
-  stdout; this result retains the exact bounded block.
+  `  Counterexample found:\n` marker, followed by the measured Cedar 4.14.1
+  envelope: one `principal: <EntityUID>, action: <EntityUID>, resource:
+  <EntityUID>` line, one single-line Cedar context display beginning `context: `,
+  then the exact line `entities: [` and an opaque, non-empty solver-witness
+  body terminated by a standalone `]` line. The standalone closer plus its LF
+  is the final stdout content; any byte after it or before the marker outside
+  the exact verdict/marker framing is `unrecognized_output`. The body is
+  retained verbatim and may contain Cedar's multiline attributed-entity display
+  (including nested braces, attribute lines and trailing commas). The classifier
+  does not parse or normalize body bytes and makes no claim to detect arbitrary
+  corruption confined to that opaque body; it validates only the surrounding
+  envelope and final structural boundary. FR-019 retains exact stdout; this
+  result retains the exact bounded block.
+
+  The required attributed-entity fixture is the exact measured stdout below.
+  Its Cedar schema declares `ClinicApp::User.approved: Bool`; both policy sets
+  permit the view action only when `principal.approved == true`. It verifies
+  the framing and preserves the multiline body as one witness:
+
+  ```text
+  ✗ Policy sets are disjoint: DOES NOT HOLD
+    Counterexample found:
+  principal: ClinicApp::User::"", action: ClinicApp::Action::"view", resource: ClinicApp::Document::""
+  context: {}
+  entities: [
+    ClinicApp::User::"" {
+      approved: true,
+    },
+    ClinicApp::Action::"view",
+    ClinicApp::Document::"",
+  ]
+  ```
 - Before parsing a verdict line, the classifier removes ANSI control sequences,
   strips a leading Cedar terminal-wrap glyph `│` from continuation lines, and
   folds all ASCII whitespace in stderr to one space. It recognizes both
@@ -145,7 +164,7 @@ document for a non-empty question set.
 |----|----------|--------------|
 | FR-115-AC-1 | The generated TypeSpec schema accepts every declared question and child-step field and refuses missing required fields, unknown properties, unknown kinds/verdicts, and an empty question or step array. It does not claim to enforce uniqueness by an `id` property. | Test |
 | FR-115-AC-2 | The measured disjoint fixture's exact stdout and exit 0 in the FR-019 observation classify as `holds`; the overlapping fixture's exact stdout, counterexample block, and exit 0 classify as `does_not_hold` in the result document. | Test |
-| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. The measured overlapping disjoint fixture with a trailing comma on every entity line and a measured equivalent fixture with no entity commas both classify as `does_not_hold`; a valid witness followed by interleaved bytes, a blank line, mixed comma style, or any bytes after the final closing `]` plus LF is rejected. | Test |
+| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. The measured overlapping fixture with a multiline attributed entity is accepted as `does_not_hold` with its body preserved byte-for-byte; missing/extra outer framing and any byte after the final closing `]` plus LF are rejected. The classifier makes no corruption claim about content within the opaque witness body. | Test |
 | FR-115-AC-4 | Analysis failure, unavailable tools, and timeout each map to the exact closed verdict; no non-holds verdict becomes a passing result. | Test |
 | FR-115-AC-5 | Serializing identical question-set inputs and exact FR-019 evidence twice yields byte-identical result documents with stable question order. | Test |
 | FR-115-AC-6 | An ordinary question contains one `:run` child step whose verdict equals the question verdict; its `id` matches the stable id held by the current-operation orchestrator beside that FR-019 observation, and the id is absent from the FR-019 request/result fields. | Test |
