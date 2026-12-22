@@ -22,7 +22,8 @@ document for a non-empty question set.
 - The initiating FR-019 request and retained process evidence for each
   question, including stdout, stderr, exit code, timeout, and unavailable
   state.
-- The exact Cedar CLI and cvc5 versions recorded in each request.
+- The exact Cedar CLI release recorded in each FR-019 producer and the cvc5
+  release selected by the orchestration caller for this operation.
 
 ## Outputs
 
@@ -41,9 +42,9 @@ document for a non-empty question set.
   child primitive results; every child contains `id`, `primitive`, `verdict`,
   `inputs`, `exit_code` when FR-019 has a completed observation, nullable verbatim
   `counterexample`, and bounded `stdout_excerpt` and `stderr_excerpt`.
-  The child `id` is the stable caller step id carried in FR-019 domain-request
-  context; it associates the result with the existing FR-019 observation and
-  is unique within the document. No executor request id or storage is added.
+  The child `id` is the stable caller step id held by the current-operation
+  orchestrator beside the returned process observation. It is not an FR-019
+  request or executor field and is unique within the document.
 - An ordinary question has exactly one child step, with id
   `<question-id>:run`; its question-level `verdict` equals the child verdict.
   A `change_impact` question has the ordered child steps specified in FR-116.
@@ -60,14 +61,22 @@ document for a non-empty question set.
   child verdicts; and every child `id` and primitive has the kind-specific
   shape from FR-114/FR-116. A contradiction is `analysis_failed`, with no
   change-impact classification, and cannot be serialized as a passing result.
-- The closed `inputs` object contains `policy_path` and `schema_path` for all
-  questions; `policies2_path` for `never_permits`; no extra policy path for
-  `action_closed`; and `source_policy_path`, `source_schema_path`, `from`, and
-  `to` for `change_impact`. Each child step's closed `inputs` object contains
-  `policies1_path`, `policies2_path`, and `schema_path`. Paths are normalized
-  repository-relative paths from the question set; revision fields contain
-  only caller-supplied expressions. No object contains a digest or copied
-  policy source.
+- The closed question-level `inputs` object is a kind-specific union:
+  `never_permits` has `policy_path`, `schema_path`, `policies2_path`;
+  `action_closed` has `policy_path`, `schema_path`; and `change_impact` has
+  `source_policy_path`, `source_schema_path`, `from_policy_path`,
+  `to_policy_path`, `schema_path`, `from`, and `to`. Each child step's closed
+  `inputs` is also a union: `never_permits` and change-impact children have
+  `policies1_path`, `policies2_path`, `schema_path`; `action_closed` has only
+  `policies_path`, `schema_path`. Paths are normalized root-relative names
+  from the validated protocol or the private comparison staging root; revision
+  fields contain only caller-supplied expressions. No object contains a digest
+  or copied policy source.
+- `traces` on `never_permits` and `action_closed` questions are the authored
+  trace ids from that exact question. A `change_impact` question receives trace
+  ids only from the unique explicit top-level `change_impact_binding` whose
+  complete request environment matches exactly. Without that binding, its
+  `traces` are empty; trace ids from another question kind never transfer.
 - The external `schema` value is exactly
   `authorization-policy-analysis-result/v1`; the TypeSpec model and all field
   names remain generic. Cedar versions and execution identity remain evidence
@@ -83,17 +92,28 @@ document for a non-empty question set.
   `Policy set 1 implies policy set 2`; and `always-denies` accepts only
   `Policy set always denies`. A `holds` child requires exit 0, empty
   stderr, and exactly one `✓ <label>: VERIFIED` line with no other stdout
-  content except its final newline. A `does_not_hold` child requires exit 0,
-  empty stderr, exactly one `✗ <label>: DOES NOT HOLD` line, and one non-empty
-  counterexample block beginning `  Counterexample found:` after the verdict.
-  The complete block is retained verbatim; trailing or interleaved output is
-  rejected.
-- Before parsing a verdict line, the classifier checks the exact measured
-  template warning `first policy set contains <n> policy template(s), which
-  will be ignored by analysis` on stderr; any such warning is
-  `analysis_failed`, even if stdout says `VERIFIED` and exit is 0. The exact
+  content except its final LF. A `does_not_hold` child requires exit 0, empty
+  stderr, exactly one `✗ <label>: DOES NOT HOLD` line, then the literal
+  `  Counterexample found:\n` marker and one or more non-empty witness lines.
+  The complete block is the exact stdout suffix from that marker through the
+  single final LF. It contains one or more non-empty UTF-8 witness lines and
+  no blank line; Cedar's measured `principal:` and `context:` lines begin at
+  column zero, and indentation in the `entities` list follows Cedar's own
+  formatting. No bytes may follow the witness block. FR-019 retains exact
+  stdout; this result retains the exact bounded block. Trailing or interleaved
+  output is rejected.
+- Before parsing a verdict line, the classifier removes ANSI control sequences,
+  strips a leading Cedar terminal-wrap glyph `│` from continuation lines, and
+  folds all ASCII whitespace in stderr to one space. It recognizes both
+  measured diagnostics `first policy set contains <n> policy template(s),
+  which will be ignored by analysis` and `second policy set contains <n>
+  policy template(s), which will be ignored by analysis`; for the single-set
+  `always-denies` request, a first-policy-set warning applies to its sole
+  policy input. Any recognized template warning is `analysis_failed`, even if
+  stdout says `VERIFIED` and exit is 0. The exact
   missing-cvc5 diagnostic and unsupported-`--cvc5-path` exit-2 diagnostic are
-  `unavailable`. Exit 1 is `analysis_failed`; any other non-completed FR-019
+  `unavailable`. Any other non-empty stderr is `analysis_failed`, never pass.
+  Exit 1 is `analysis_failed`; any other non-completed FR-019
   state maps to `timed_out`, `unavailable`, or `analysis_failed` by its exact
   state, and a completed unexpected exit is `analysis_failed`.
 - Exit 0 with no verdict line, multiple verdict lines, a malformed line, any
@@ -110,16 +130,19 @@ document for a non-empty question set.
 |----|----------|--------------|
 | FR-115-AC-1 | The generated TypeSpec schema accepts every declared question and child-step field and refuses missing required fields, unknown properties, unknown kinds/verdicts, and an empty question or step array. It does not claim to enforce uniqueness by an `id` property. | Test |
 | FR-115-AC-2 | The measured disjoint fixture's exact stdout and exit 0 in the FR-019 observation classify as `holds`; the overlapping fixture's exact stdout, counterexample block, and exit 0 classify as `does_not_hold` in the result document. | Test |
-| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. | Test |
+| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. A failing verdict followed by a valid witness plus any interleaved bytes, blank witness line, or bytes after the final LF is rejected. | Test |
 | FR-115-AC-4 | Analysis failure, unavailable tools, and timeout each map to the exact closed verdict; no non-holds verdict becomes a passing result. | Test |
-| FR-115-AC-5 | Serializing identical question-set inputs and exact process evidence twice yields byte-identical result documents with stable question order. | Test |
-| FR-115-AC-6 | An ordinary question contains one `:run` child step whose verdict equals the question verdict; its `id` matches the stable child id carried in that request's FR-019 caller context. | Test |
-| FR-115-AC-7 | A change-impact question contains the exact ordered child steps run by FR-116, retains each step's distinct stable caller step id and process evidence, and has only the aggregate `change_impact` classification and verdict. | Test |
+| FR-115-AC-5 | Serializing identical question-set inputs and exact FR-019 evidence twice yields byte-identical result documents with stable question order. | Test |
+| FR-115-AC-6 | An ordinary question contains one `:run` child step whose verdict equals the question verdict; its `id` matches the stable id held by the current-operation orchestrator beside that FR-019 observation, and the id is absent from the FR-019 request/result fields. | Test |
+| FR-115-AC-7 | A change-impact question contains the exact ordered child steps run by FR-116, retains each step's distinct caller-owned stable step id and FR-019 evidence, and has only the aggregate `change_impact` classification and verdict; it contains no FR-019 request id. | Test |
 | FR-115-AC-8 | Inspection finds no policy text, digest, or invented source path in the result; source attribution uses the initiating request, and the generated schema comes from TypeSpec. | Inspection |
 | FR-115-AC-9 | A real Cedar 4.14.1 template-only policy set emits the measured ignored-template warning on stderr plus a `VERIFIED` line and exit 0; the classifier returns `analysis_failed`, never `holds`. | Test |
 | FR-115-AC-10 | A normal exit 2 with exact unsupported-option diagnostic is retained by the FR-019 completed observation and classifies as `unavailable`; an FR-019 `failed` state that happens to retain exit 0 and a `VERIFIED` line cannot classify as `holds`. | Test |
 | FR-115-AC-11 | The question-set reader and Quoin result reader each check question/step id uniqueness by value before launch or evidence write, respectively; two objects with the same id and different verdicts are refused even though each object independently passes JSON Schema shape validation. | Test |
 | FR-115-AC-12 | When an internally contradictory change-impact child sequence cannot establish a classification, the producer emits `analysis_failed` with no `change_impact` classification; it never serializes a passing aggregate that disagrees with its child results. | Test |
+| FR-115-AC-13 | A full `action_closed` result validates with one child whose closed inputs contain only `policies_path` and `schema_path`; the `always-denies` invocation has one policy input and no invented `policies2_path`. | Test |
+| FR-115-AC-14 | Real first-set and second-set template warnings, including wrapped stderr after whitespace normalization, yield `analysis_failed` even alongside `VERIFIED`; every other non-empty stderr also yields `analysis_failed`, never a passing result. | Test |
+| FR-115-AC-15 | A change-impact result copies trace ids only from the unique exact-environment `change_impact_binding`; another environment's binding or a never-permits/action-closed question with the same environment cannot supply them. No matching binding yields empty traces. | Test |
 
 ## Dependencies
 
