@@ -72,6 +72,7 @@ on: pull_request
 permissions:
   contents: read
   pull-requests: read
+  checks: read
 jobs:
   review:
     uses: agent-ix/engineering-assurance/.github/workflows/review-gate.yml@APPROVED_COMMIT
