@@ -19,6 +19,8 @@ When a private caller supplies retained control, collection and assessment evide
 - The private launcher SHALL authenticate the approved definition and separately pin its RFC 8785 canonical JSON SHA-256 via `--control-definition-sha256`. The private caller authenticates source records, collection manifests and acquisition records and retains their evidence. The collector establishes provider completion, pagination, cutoff and late-arrival semantics.
 - The closed `engineering-assurance.control-period-request/v1` request SHALL carry that definition, event rows, collection receipts, assessment acquisitions, supporting review acquisitions and optional retained selection. Event rows identify kind, stream, stable native ID, exact UTC occurrence, scope-specific facts and immutable source evidence. Evidence references carry SHA-256 digests. The reporter SHALL check exact bytes when the request includes a retained JSON artifact. All digests use `sha256:` and 64 lowercase hexadecimal digits.
 
+The module SHALL generate the private JSON contracts from [TypeSpec](../../engineering_assurance/typespec/main.tsp). The request, retained selection, report and retained review projection schemas are file contracts under `engineering_assurance/schemas/`, with local schema references. The Release archetype retains its existing registered schema. The private period contracts have no Markdown archetypes.
+
 ## Outputs
 
 The private `controls-period-report` command SHALL accept a request via standard input and emit a single canonical `engineering-assurance.control-period-report/v1` record with a final newline. The record SHALL retain the definition and binding, population identity, ordered events and receipt evidence, incomplete coverage, sample and its evidence, unresolved assessments and known exceptions, and open deficiency directives. Valid incomplete or failed assessments exit 0. Refusals exit 2 with a stable error and no report. Input and encoded output, including the final newline, SHALL each be limited to 8 MiB. The CLI SHALL stage the bounded encoded record before writing it.
@@ -58,6 +60,7 @@ The reporter SHALL group all confirmed findings for each source event, including
 | FR-110-AC-5 | A review corroborates only when its digest-checked FR-106 result, system, period, signed tag and access facts match. Substituted, unrelated or unverified review evidence cannot corroborate. | Test |
 | FR-110-AC-6 | Confirmed failures open one stable deficiency per exact source event even outside the sample. Multiple findings are grouped, equal native IDs in distinct streams are distinct, and insufficient evidence alone does not open a deficiency. | Test |
 | FR-110-AC-7 | Equivalent population replays yield deterministic canonical evidence. An oversized request or export is refused without writing a partial report. | Test |
+| FR-110-AC-8 | The generated file contracts accept valid request and retained payload fixtures and the CLI's actual output offline. Unknown alternatives and missing required nullable report members are refused. | Test |
 
 ## Constraints
 
