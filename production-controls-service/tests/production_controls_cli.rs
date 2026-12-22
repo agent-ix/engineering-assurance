@@ -14,6 +14,9 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+#[path = "support/control_period_cli.rs"]
+mod control_period;
+
 const AUTHOR: &str = "ix://example-org/governance/person-author";
 const APPROVER: &str = "ix://example-org/governance/person-approver";
 const DEPLOYER: &str = "ix://example-org/governance/person-deployer";

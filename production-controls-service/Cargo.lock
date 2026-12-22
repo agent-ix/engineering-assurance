@@ -201,6 +201,7 @@ dependencies = [
  "engineering-assurance",
  "ix-cli-kit",
  "ix-trace-rs",
+ "jsonschema",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
@@ -341,7 +342,7 @@ dependencies = [
 [[package]]
 name = "ix-signet"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/signet?rev=c779b717f650a50857cb8c8d62cff01ef938fd52#c779b717f650a50857cb8c8d62cff01ef938fd52"
+source = "git+https://github.com/agent-ix/signet?rev=1396973d2c3334eeba2e6550f37d233263a18d93#1396973d2c3334eeba2e6550f37d233263a18d93"
 dependencies = [
  "ix-trace-rs",
  "serde",

@@ -1,0 +1,35 @@
+{
+  "protocol": "engineering-assurance.release-tool-download-registry/v1",
+  "entries": [
+    {
+      "id": "syft-linux-x86_64",
+      "os": "linux",
+      "architecture": "x86_64",
+      "source_repository": "anchore/syft",
+      "version": "1.57.1",
+      "release_tag": "v1.57.1",
+      "asset_name": "syft_1.57.1_linux_amd64.tar.gz",
+      "source_url": "https://github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz",
+      "artifact_sha256": "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c",
+      "archive_member": "syft",
+      "license": "Apache-2.0",
+      "rights_owner": "Anchore",
+      "consumer_path": ".github/workflows/release-attestation.yml"
+    },
+    {
+      "id": "syft-windows-x86_64",
+      "os": "windows",
+      "architecture": "x86_64",
+      "source_repository": "anchore/syft",
+      "version": "1.57.1",
+      "release_tag": "v1.57.1",
+      "asset_name": "syft_1.57.1_windows_amd64.zip",
+      "source_url": "https://github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_windows_amd64.zip",
+      "artifact_sha256": "3a01fe865076bb548352195b77e88fa4649277861ea458efe165c3a810b6dcc7",
+      "archive_member": "syft.exe",
+      "license": "Apache-2.0",
+      "rights_owner": "Anchore",
+      "consumer_path": ".github/workflows/release-attestation.yml"
+    }
+  ]
+}

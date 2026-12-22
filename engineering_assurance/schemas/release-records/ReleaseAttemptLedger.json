@@ -1,0 +1,31 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ReleaseAttemptLedger.json",
+    "type": "object",
+    "properties": {
+        "input_digest": {
+            "type": "string"
+        },
+        "assertion": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ProviderRunAssertion.json"
+        },
+        "result": {
+            "anyOf": [
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SignedReleaseAttempt.json"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        }
+    },
+    "required": [
+        "input_digest",
+        "assertion",
+        "result"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

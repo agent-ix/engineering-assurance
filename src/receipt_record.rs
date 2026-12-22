@@ -26,7 +26,7 @@ use crate::{
         },
         sink::{ApprovalStatementReader, SinkLayer},
     },
-    release_history::{ChangeRequest, LINEAR_TRACKER, is_linear_issue, is_linear_workspace},
+    release_history::{ChangeRequest, is_linear_issue, is_linear_workspace},
 };
 
 /// Closed private-store receipt-input protocol.
@@ -674,8 +674,7 @@ fn linear_change_request(url: &str, ticket_id: &str) -> Option<ChangeRequest> {
     {
         return None;
     }
-    Some(ChangeRequest {
-        tracker: LINEAR_TRACKER.to_owned(),
+    Some(ChangeRequest::Linear {
         workspace: workspace.to_owned(),
         issue: ticket_id.to_owned(),
     })

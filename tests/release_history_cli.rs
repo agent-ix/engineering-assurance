@@ -661,7 +661,11 @@ fn linked(issue: &str) -> Value {
     json!({ "tracker": "linear", "workspace": "example-co", "issue": issue })
 }
 
-#[trace("FR-052-AC-18")]
+fn jira_linked(issue: &str) -> Value {
+    json!({ "tracker": "jira", "site": "example-co", "issue": issue })
+}
+
+#[trace("FR-052-AC-18", "FR-052-AC-19")]
 #[test]
 fn tc_518_each_record_carries_the_change_requests_committed_at_the_baseline() {
     let repo = Repo::new();
@@ -671,19 +675,19 @@ fn tc_518_each_record_carries_the_change_requests_committed_at_the_baseline() {
         (&record("a", 1), &original.to_string()),
         (&record("b", 1), r#"{"record_id":"b"}"#),
     ]);
-    let two = json!({ "record_id": "a", "change_requests": [linked("APP-2"), linked("ENG-9")] });
+    let two = json!({ "record_id": "a", "change_requests": [linked("APP-2"), jira_linked("ENG-9"), linked("ENG-9")] });
     let baseline = repo.commit(&[(&record("a", 1), &two.to_string())]);
     let request = request(&repo, &baseline, Some("v1"));
     let result = listed(&request);
     assert_eq!(
         result["records"][0]["change_requests"],
-        json!([linked("APP-2"), linked("ENG-9")])
+        json!([linked("APP-2"), jira_linked("ENG-9"), linked("ENG-9")])
     );
     assert_eq!(result["records"][0]["commit"], json!(adding));
     assert_eq!(result["records"][1]["change_requests"], json!([]));
 
     let before = run(&request).stdout;
-    let edited = json!({ "change_requests": [linked("OPS-1")] });
+    let edited = json!({ "change_requests": [jira_linked("OPS-1")] });
     fs::write(repo.path().join(record("b", 1)), edited.to_string()).expect("edit");
     assert_eq!(run(&request).stdout, before, "the working tree is not read");
     repo.git(&["checkout", "-q", "--", "."]);
@@ -695,7 +699,7 @@ fn tc_518_each_record_carries_the_change_requests_committed_at_the_baseline() {
     );
     assert_eq!(
         listed(&self::request(&repo, &later, Some("v1")))["records"][0]["change_requests"],
-        json!([linked("OPS-1")])
+        json!([jira_linked("OPS-1")])
     );
 
     for member in [
@@ -703,7 +707,16 @@ fn tc_518_each_record_carries_the_change_requests_committed_at_the_baseline() {
         json!(null),
         json!(linked("ENG-1")),
         json!([["linear", "example-co", "ENG-1"]]),
+        json!([{ "tracker": "other", "site": "example-co", "issue": "ENG-1" }]),
         json!([{ "tracker": "jira", "workspace": "example-co", "issue": "ENG-1" }]),
+        json!([{ "tracker": "jira", "site": "Example", "issue": "ENG-1" }]),
+        json!([{ "tracker": "jira", "site": "example-co-", "issue": "ENG-1" }]),
+        json!([{ "tracker": "jira", "site": "example-co" }]),
+        json!([{ "tracker": "jira", "site": "example-co", "issue": "eng-1" }]),
+        json!([{ "tracker": "jira", "site": "example-co", "issue": "ENG-1", "url": "x" }]),
+        json!([{ "tracker": "jira", "site": "example-co", "issue": "ENG-1", "workspace": null }]),
+        json!([jira_linked("ENG-1"), jira_linked("ENG-1")]),
+        json!([linked("ENG-1"), jira_linked("ENG-1")]),
         json!([{ "tracker": "linear", "workspace": "example-co", "issue": "ENG-1", "url": "x" }]),
         json!([{ "tracker": "linear", "workspace": "example-co", "issue": "eng-1" }]),
         json!([{ "tracker": "linear", "workspace": "example-co", "issue": "ENG-01" }]),

@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const schemaDir = resolve(root, "engineering_assurance/schemas/release-records");
+const names = [
+  "ArtifactSubject",
+  "AttestationStatement",
+  "OfflineReleaseEnvelope",
+  "OfflineReleaseProductionRequest",
+  "OfflineReleaseReceiverConfig",
+  "OfflineSignerConfig",
+  "ProviderRunAssertion",
+  "ProviderRunPolicy",
+  "ReleaseAttemptLedger",
+  "RoleAccountRef",
+  "RoleEvidenceRecord",
+  "RolePolicy",
+  "SignedReleaseAttempt",
+  "SignedRoleApproval",
+  "SignedTestResultEvidence",
+  "SlsaBuilder",
+  "SlsaBuildDefinition",
+  "SlsaResourceDescriptor",
+  "SlsaRunDetails",
+  "SlsaRunMetadata",
+  "SlsaProvenancePredicate",
+];
+
+const scratch = mkdtempSync(join(tmpdir(), "ea-release-record-schemas-"));
+try {
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        resolve(root, "node_modules/@typespec/compiler/entrypoints/cli.js"),
+        "compile",
+        resolve(root, "typespec"),
+        "--output-dir",
+        scratch,
+      ],
+      { cwd: root, stdio: "inherit" },
+    );
+  } catch {
+    process.exitCode = 1;
+    throw new Error("release record TypeSpec compilation failed");
+  }
+
+  const expected = new Map(
+    names.map((name) => [
+      `${name}.json`,
+      readFileSync(join(scratch, `${name}.json`), "utf8"),
+    ]),
+  );
+  if (process.argv.includes("--check")) {
+    for (const [name, contents] of expected) {
+      const path = join(schemaDir, name);
+      if (!existsSync(path) || readFileSync(path, "utf8") !== contents) {
+        throw new Error(`${path} is stale; run pnpm schemas:release:generate`);
+      }
+    }
+    const stale = readdirSync(schemaDir).filter(
+      (name) => name.endsWith(".json") && !expected.has(name),
+    );
+    if (stale.length) throw new Error(`unrecognized generated schemas: ${stale.join(", ")}`);
+    process.stdout.write("release record schemas are current\n");
+  } else {
+    mkdirSync(schemaDir, { recursive: true });
+    for (const [name, contents] of expected) {
+      writeFileSync(join(schemaDir, name), contents);
+    }
+    for (const name of readdirSync(schemaDir)) {
+      if (name.endsWith(".json") && !expected.has(name)) rmSync(join(schemaDir, name));
+    }
+    process.stdout.write("release record schemas generated from TypeSpec\n");
+  }
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}

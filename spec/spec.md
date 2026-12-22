@@ -282,14 +282,29 @@ same canonical bundle and do not redefine these responsibilities.
   declare package custody, explicit publication, and derivative lineage.
 - [FR-101](./functional/FR-101-github-instance-trusted-root.md) — obtain the
   GitHub-instance trusted root through TUF at run time and fail closed.
+- [FR-102](./functional/FR-102-release-changes-since-the-previous-release.md) — list
+  the paths changed and the evidence runs added since the previous release, as data
+  for Dossier's carry-forward classification.
+- [FR-103](./functional/FR-103-signed-change-report-in-the-release-commit.md) —
+  optionally place the standalone change report in the release commit, bound by the
+  signed release tag, and check it in `release-verify`.
 - [FR-104](./functional/FR-104-agent-step-from-a-dispatch.md) — run one agent
   step from a dispatch and propose its output as a draft pull request.
 - [FR-105](./functional/FR-105-deliver-record-events.md) — deliver record events
   to a workflow engine after a push.
+- [FR-106](./functional/FR-106-production-controls-evidence.md) — retain production
+  deployment and periodic access review control evidence.
+- [FR-107](./functional/FR-107-client-hosted-evidence-and-identity.md) — client-hosted
+  private evidence and federated organizational identity.
 - [FR-108](./functional/FR-108-first-signed-release-guide.md) — guide an existing
   repository through onboarding, traceable evidence, and its first signed release.
 - [FR-109](./functional/FR-109-manage-signer-policy-through-protected-review.md) —
   require a signed approval and protected review to change the signer policy.
+- [FR-110](./functional/FR-110-control-period-report.md) — export private control
+  period population, sampling evidence and deficiencies.
+- [FR-111](./functional/FR-111-portable-release-provenance.md) — produce the
+  existing release attestation set across CI providers and supported build
+  platforms, with an explicit private signer boundary.
 
 ### Non-Functional Requirements
 

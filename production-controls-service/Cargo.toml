@@ -32,6 +32,9 @@ tempfile = "3.27"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 
+[dev-dependencies]
+jsonschema = { version = "0.56", default-features = false }
+
 [lints.rust]
 missing_docs = "deny"
 unsafe_code = "forbid"

@@ -28,6 +28,8 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           version: "10.33.4"
+      - name: Check generated TypeSpec schemas
+        run: pnpm --dir engineering_assurance/typespec check
       - name: Install Rust toolchain
         shell: bash
         run: rustup show active-toolchain || rustup toolchain install

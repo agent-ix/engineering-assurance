@@ -1,0 +1,20 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SlsaProvenancePredicate.json",
+    "type": "object",
+    "properties": {
+        "buildDefinition": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SlsaBuildDefinition.json"
+        },
+        "runDetails": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SlsaRunDetails.json"
+        }
+    },
+    "required": [
+        "buildDefinition",
+        "runDetails"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

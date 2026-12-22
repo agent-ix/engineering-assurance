@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod host;
+mod period;
 
 use std::{
     io::{self, Read},
@@ -18,7 +19,7 @@ use host::ControlsError;
 use ix_trace_rs::implements;
 use serde_json::json;
 
-const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
+const MAX_REQUEST_BYTES: usize = period::MAX_BYTES;
 
 fn request_command(name: &'static str, about: &'static str) -> Command {
     Command::new(name).about(about).arg(
@@ -58,12 +59,26 @@ fn command() -> Command {
                     ),
             ),
         )
+        .subcommand(
+            request_command("controls-period-report", "Export a private control-period report")
+                .arg(
+                    Arg::new("control-definition-sha256")
+                        .long("control-definition-sha256")
+                        .required(true)
+                        .value_name("DIGEST")
+                        .help("Digest pinned by the trusted launcher for the approved control-period definition"),
+                ),
+        )
 }
 
-fn request_bytes(args: &ArgMatches) -> Result<Vec<u8>, ControlsError> {
+#[implements("FR-110-AC-7")]
+fn request_bytes(args: &ArgMatches, is_period: bool) -> Result<Vec<u8>, ControlsError> {
     let request = args
         .get_one::<String>("request")
         .ok_or(ControlsError::Request)?;
+    if is_period && request != "-" {
+        return Err(period::PeriodError::Invalid.into());
+    }
     let mut bytes = Vec::new();
     if request == "-" {
         io::stdin()
@@ -75,14 +90,18 @@ fn request_bytes(args: &ArgMatches) -> Result<Vec<u8>, ControlsError> {
         bytes.extend_from_slice(request.as_bytes());
     }
     if bytes.len() > MAX_REQUEST_BYTES {
-        return Err(ControlsError::Request);
+        return Err(if is_period {
+            period::PeriodError::TooLarge.into()
+        } else {
+            ControlsError::Request
+        });
     }
     Ok(bytes)
 }
 
-#[implements("FR-106-AC-7", "FR-106-AC-8")]
+#[implements("FR-106-AC-7", "FR-106-AC-8", "FR-110-AC-1", "FR-110-AC-7")]
 fn execute(operation: &str, args: &ArgMatches) -> Result<Vec<u8>, ControlsError> {
-    let input = request_bytes(args)?;
+    let input = request_bytes(args, operation == "controls-period-report")?;
     match operation {
         "controls-deploy" => host::deploy(&input),
         "controls-access-review" => host::review(&input),
@@ -91,6 +110,11 @@ fn execute(operation: &str, args: &ArgMatches) -> Result<Vec<u8>, ControlsError>
             args.get_one::<PathBuf>("approval-verifier")
                 .ok_or(ControlsError::Request)?,
         ),
+        "controls-period-report" => Ok(period::report(
+            &input,
+            args.get_one::<String>("control-definition-sha256")
+                .ok_or(ControlsError::Request)?,
+        )?),
         _ => Err(ControlsError::Request),
     }
 }
@@ -103,6 +127,16 @@ fn main() -> ExitCode {
     let (bytes, status) = match execute(operation, args) {
         Ok(bytes) => (bytes, ExitCode::SUCCESS),
         Err(error) => {
+            if operation == "controls-period-report" {
+                eprintln!(
+                    "{}",
+                    json!({
+                        "protocol": "engineering-assurance.error/v1", "capability": operation,
+                        "code": error.code(), "message": error.to_string(),
+                    })
+                );
+                return ExitCode::from(2);
+            }
             eprintln!("{error}");
             let Ok(mut bytes) = serde_json::to_vec(&json!({
                 "protocol": "engineering-assurance.error/v1", "capability": operation,

@@ -844,8 +844,7 @@ fn assert_release_attribution(
     );
     assert_eq!(
         change_requests_of(&serde_json::to_vec(private_change).unwrap()),
-        Some(vec![ChangeRequest {
-            tracker: "linear".to_owned(),
+        Some(vec![ChangeRequest::Linear {
             workspace: "fictional".to_owned(),
             issue: "EA-108".to_owned(),
         }])

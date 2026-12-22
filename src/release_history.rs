@@ -106,20 +106,58 @@ pub fn record_of_path<'a>(records_dir: &str, path: &'a [u8]) -> RecordPath<'a> {
     }
 }
 
-/// The one tracker a change request may name.
+/// The Linear tracker identifier.
 pub const LINEAR_TRACKER: &str = "linear";
+/// The Jira Cloud tracker identifier.
+pub const JIRA_TRACKER: &str = "jira";
 
 /// One tracker issue a change-assurance record links
-/// (`ix://agent-ix/quoin/FR-063`, Change requests). Linear is the one tracker.
+/// (`ix://agent-ix/quoin/FR-063`, Change requests).
 #[derive(Debug, Clone, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChangeRequest {
-    /// Always `linear`.
-    pub tracker: String,
-    /// The Linear workspace URL key.
-    pub workspace: String,
-    /// The Linear issue identifier, `TEAM-N`.
-    pub issue: String,
+#[serde(tag = "tracker", rename_all = "lowercase", deny_unknown_fields)]
+pub enum ChangeRequest {
+    /// A Linear issue.
+    Linear {
+        /// Linear workspace URL key.
+        workspace: String,
+        /// Tracker issue identifier.
+        issue: String,
+    },
+    /// A Jira Cloud issue.
+    Jira {
+        /// Site label preceding `.atlassian.net`.
+        site: String,
+        /// Tracker issue identifier.
+        issue: String,
+    },
+}
+
+impl ChangeRequest {
+    #[implements("FR-052-AC-18", "FR-052-AC-19")]
+    fn valid(&self) -> bool {
+        match self {
+            Self::Linear { workspace, issue } => {
+                is_linear_workspace(workspace) && is_linear_issue(issue)
+            }
+            Self::Jira { site, issue } => is_jira_site(site) && is_linear_issue(issue),
+        }
+    }
+
+    #[implements("FR-052-AC-18", "FR-052-AC-19")]
+    fn order_key(&self) -> (&str, &str, &str) {
+        match self {
+            Self::Linear { workspace, issue } => (issue, LINEAR_TRACKER, workspace),
+            Self::Jira { site, issue } => (issue, JIRA_TRACKER, site),
+        }
+    }
+}
+
+/// Whether `value` is a Jira Cloud site label of 1 to 63 lowercase ASCII
+/// letters, digits and interior hyphens.
+#[must_use]
+#[implements("FR-052-AC-19")]
+pub fn is_jira_site(value: &str) -> bool {
+    value.len() <= 63 && !value.ends_with('-') && is_linear_workspace(value)
 }
 
 /// Whether `value` is a Linear workspace URL key: 1 to 64 characters from
@@ -134,11 +172,11 @@ pub fn is_linear_workspace(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-/// Whether `value` is a Linear issue identifier `TEAM-N`: `TEAM` of 1 to 10
+/// Whether `value` is a tracker issue identifier `KEY-N`: `KEY` of 1 to 10
 /// characters from `A-Z` and `0-9` starting with a letter, `N` of 1 to 9 digits
 /// without a leading zero.
 #[must_use]
-#[implements("FR-052-AC-18")]
+#[implements("FR-052-AC-18", "FR-052-AC-19")]
 pub fn is_linear_issue(value: &str) -> bool {
     value.split_once('-').is_some_and(|(team, number)| {
         (1..=10).contains(&team.len())
@@ -160,7 +198,7 @@ pub fn is_linear_issue(value: &str) -> bool {
 /// bytes are not a JSON object, contain duplicate object names or the member
 /// breaks the grammar. No other member of the record is interpreted.
 #[must_use]
-#[implements("FR-052-AC-6", "FR-052-AC-14", "FR-052-AC-18")]
+#[implements("FR-052-AC-6", "FR-052-AC-14", "FR-052-AC-18", "FR-052-AC-19")]
 pub fn change_requests_of(bytes: &[u8]) -> Option<Vec<ChangeRequest>> {
     let RecordLinks(requests) = serde_json::from_slice(bytes).ok()?;
     Some(requests)
@@ -192,15 +230,11 @@ impl<'de> Deserialize<'de> for RecordLinks {
                         let entries: Vec<ChangeRequestObject> = map.next_value()?;
                         requests = entries.into_iter().map(|entry| entry.0).collect();
                         let valid = !requests.is_empty()
-                            && requests.iter().all(|request| {
-                                request.tracker == LINEAR_TRACKER
-                                    && is_linear_workspace(&request.workspace)
-                                    && is_linear_issue(&request.issue)
-                            })
-                            // Strict ordering also excludes repeated pairs.
+                            && requests.iter().all(ChangeRequest::valid)
+                            // Strict ordering also excludes repeated links.
                             && requests.windows(2).all(|pair| {
                                 matches!(pair, [left, right]
-                                    if (&left.issue, &left.workspace) < (&right.issue, &right.workspace))
+                                    if left.order_key() < right.order_key())
                             });
                         if !valid {
                             return Err(A::Error::custom("malformed change_requests"));

@@ -42,6 +42,8 @@ pub(crate) enum ControlsError {
     Approval,
     #[error("control evidence encoding failed")]
     Encoding,
+    #[error(transparent)]
+    Period(#[from] crate::period::PeriodError),
 }
 
 impl ControlsError {
@@ -58,6 +60,7 @@ impl ControlsError {
             },
             Self::Approval => "controls_approval_unavailable",
             Self::Encoding => "controls_encoding_failed",
+            Self::Period(error) => error.code(),
         }
     }
 }
