@@ -53,11 +53,11 @@ Approval status of a record is not part of this list (the trail of
 
 Each listed record also carries the tracker issues it links, so a release's change report can list the change
 requests the release implements. Change requests live in the client's own tracker, and a change-assurance record
-names its issues in its optional `change_requests` member (`ix://agent-ix/quoin/FR-063`, Change requests); Linear is
-the one tracker. The command reads that one member from the record's blob at the baseline commit, by git object
+names its Linear and Jira Cloud issues in its optional `change_requests` member (`ix://agent-ix/quoin/FR-063`, Change
+requests). The command reads that one member from the record's blob at the baseline commit, by git object
 access, and copies it into the entry. It checks the JSON for duplicate object member names and checks
 `change_requests` against FR-063's grammar for stored entries, including order and uniqueness. It does not
-interpret any other record member, contact Linear, validate the rest of the record's schema, or compute a digest.
+interpret any other record member, contact a tracker, validate the rest of the record's schema, or compute a digest.
 A record without the member gets an empty list. Reading the blob at the baseline commit keeps the answer what
 was merged.
 
@@ -81,8 +81,10 @@ beyond its `change_requests`, confirming that a linked issue exists, and any git
 - One line of JSON, protocol `engineering-assurance.release-history/v1`, exit status 0, with `protocol`,
   `baseline_commit` (the request's value, byte for byte), `previous_release` (`{ tag, commit }`, the commit being the release commit the tag peels to, or
   `null`) and `records`, each `{ record_id, revision, path, commit, change_requests }`, where `commit` is the commit
-  that added the file and `change_requests` is the record's list of `{ tracker, workspace, issue }` at the baseline
-  commit, in the record's order, or `[]` when the record has no such member. `records` is ordered by `record_id`, then `revision` ascending, then `commit`.
+  that added the file and `change_requests` is the record's list of `{ tracker, workspace, issue }` for Linear and
+  `{ tracker, site, issue }` for Jira Cloud at the baseline commit, in the record's order, or `[]` when the record
+  has no such member. Neither entry contains a URL. `records` is ordered by `record_id`, then `revision` ascending,
+  then `commit`.
 - A request that yields no result writes the `engineering-assurance.error/v1` machine error and exits 2, with the
   codes `release_history_request_invalid`, `release_history_baseline_commit_unknown`,
   `release_history_previous_tag_unknown`, `release_history_previous_not_a_release_commit`,
@@ -130,7 +132,8 @@ beyond its `change_requests`, confirming that a linked issue exists, and any git
   `[]` for a record without the member.
 - If a listed record's blob is not a JSON object, contains duplicate object member names at any depth, or has a
   `change_requests` member that violates the stored-entry grammar of FR-063 (a non-empty list of closed
-  `{ tracker, workspace, issue }` objects with valid Linear links, strictly ordered by `issue` then `workspace`),
+  objects containing the respective Linear or Jira Cloud coordinates, strictly ordered by `issue`, `tracker`,
+  then `workspace` or `site`),
   then the command SHALL report `release_history_record_unreadable` and no partial list.
 - The command SHALL NOT interpret any member of a record other than `change_requests`, and SHALL NOT hash a record file.
 - The command SHALL NOT create, move, push or delete any ref.
@@ -163,6 +166,7 @@ beyond its `change_requests`, confirming that a linked issue exists, and any git
 | FR-052-AC-16 | A git that cannot read the repository yields `release_history_git_failed` at exit 2 and no list, and a replace ref or a graft in the repository changes neither the commits walked nor the records listed. | Test |
 | FR-052-AC-17 | A listed path with a revision above 18446744073709551615 or a non-UTF-8 `record_id` yields `release_history_record_unrepresentable`, and the same path deleted before the baseline commit does not. | Test |
 | FR-052-AC-18 | A listed record committed with two Linear `change_requests` is listed with both in the record's canonical order; a record without the member is listed with `[]`; a working-tree edit or a later commit to the member does not change the result for the requested baseline; and a record whose committed member is empty, has a non-object entry, names another tracker, has an undeclared or duplicate member name, a lower-case team, a leading zero, a repeated link or out-of-order links yields `release_history_record_unreadable`. | Test |
+| FR-052-AC-19 | A listed record containing Jira Cloud and Linear links, including links sharing an issue identifier, retains the exact entries in canonical order at the requested baseline. A Jira entry with a missing or invalid `site` or `issue`, an extra member (including a URL or `workspace`), a repeated link, or an out-of-order mixed-tracker list yields `release_history_record_unreadable`. | Test |
 
 ## Dependencies
 
