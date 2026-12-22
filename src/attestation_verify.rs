@@ -296,7 +296,7 @@ pub fn build_verification_summary(
 ///
 /// Returns a typed failure when an input is not an authenticated statement of
 /// its required predicate type over the same artifacts.
-#[implements("FR-111-AC-5", "FR-111-AC-7")]
+#[implements("FR-111-AC-5")]
 pub fn build_verification_summary_with(
     facts: &SummaryFacts,
     inputs: ReleaseInputs<'_>,
@@ -766,7 +766,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-111-AC-7")]
     fn hosted_summary_accepts_authentic_raw_payload_json_ordering() {
         let subjects = r#"[{"name":"release.tar.gz","digest":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]"#;
         let payloads = [

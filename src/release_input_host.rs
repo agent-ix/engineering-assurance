@@ -5,10 +5,7 @@
 //! list of the downloaded artifacts (FR-066) and the signed checksum file of
 //! the SBOM tool.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 use engineering_assurance::{
     attestation_signing::{BundleVerifier, TransparencyRequirement, WorkflowIdentityPolicy},
@@ -19,14 +16,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
 
-use crate::{attestation_verify_host::sha256_file, receipt_host};
+use crate::{receipt_host, release_provenance};
 
 const SUBJECTS_REQUEST_PROTOCOL: &str = "engineering-assurance.artifact-subjects-request/v1";
 const SUBJECTS_RESULT_PROTOCOL: &str = "engineering-assurance.artifact-subjects-result/v1";
 const SIGNATURE_REQUEST_PROTOCOL: &str = "engineering-assurance.blob-signature-verify-request/v1";
 const SIGNATURE_RESULT_PROTOCOL: &str = "engineering-assurance.blob-signature-verify-result/v1";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
-const MAX_ARTIFACTS: usize = 10_000;
 const MAX_SIGNED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -82,27 +78,16 @@ pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputErr
     if request.protocol != SUBJECTS_REQUEST_PROTOCOL {
         return Err(ReleaseInputError::Request);
     }
-    let mut files = Vec::new();
-    collect_files(&request.directory, &mut files)?;
-    if files.is_empty() {
-        return Err(ReleaseInputError::Subjects);
-    }
-    files.sort();
-    let subjects = files
-        .iter()
-        .map(|file| {
-            let name = file
-                .strip_prefix(&request.directory)
-                .ok()
-                .and_then(Path::to_str)
-                .ok_or(ReleaseInputError::Subjects)?;
-            let digest = sha256_file(file).map_err(|()| ReleaseInputError::Subjects)?;
-            Ok(ArtifactSubject {
-                name: name.to_owned(),
-                digest: ArtifactSubjectDigest { sha256: digest },
-            })
+    let subjects = release_provenance::release_artifact_subjects(&request.directory)
+        .map_err(|_| ReleaseInputError::Subjects)?
+        .into_iter()
+        .map(|subject| ArtifactSubject {
+            name: subject.name,
+            digest: ArtifactSubjectDigest {
+                sha256: subject.digest.get("sha256").cloned().ok_or(ReleaseInputError::Subjects)?,
+            },
         })
-        .collect::<Result<Vec<_>, ReleaseInputError>>()?;
+        .collect::<Vec<_>>();
     let document = serde_json::to_vec(&subjects).map_err(|_| ReleaseInputError::Subjects)?;
     fs::write(&request.output_path, document).map_err(|_| ReleaseInputError::Subjects)?;
     line(&json!({
@@ -110,23 +95,6 @@ pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputErr
         "status": "written",
         "count": subjects.len(),
     }))
-}
-
-fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), ReleaseInputError> {
-    let entries = fs::read_dir(directory).map_err(|_| ReleaseInputError::Subjects)?;
-    for entry in entries {
-        let entry = entry.map_err(|_| ReleaseInputError::Subjects)?;
-        // The entry's own type: a symlink is never followed.
-        let kind = entry.file_type().map_err(|_| ReleaseInputError::Subjects)?;
-        if kind.is_dir() {
-            collect_files(&entry.path(), files)?;
-        } else if kind.is_file() && files.len() < MAX_ARTIFACTS {
-            files.push(entry.path());
-        } else {
-            return Err(ReleaseInputError::Subjects);
-        }
-    }
-    Ok(())
 }
 
 #[derive(Deserialize)]

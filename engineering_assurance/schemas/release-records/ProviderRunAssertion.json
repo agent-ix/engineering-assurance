@@ -42,12 +42,12 @@
         "issued_at": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647
+            "maximum": 9007199254740991
         },
         "admitted_at": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647
+            "maximum": 9007199254740991
         }
     },
     "required": [

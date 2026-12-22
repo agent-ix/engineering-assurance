@@ -31,6 +31,12 @@ const names = [
   "SignedReleaseAttempt",
   "SignedRoleApproval",
   "SignedTestResultEvidence",
+  "SlsaBuilder",
+  "SlsaBuildDefinition",
+  "SlsaResourceDescriptor",
+  "SlsaRunDetails",
+  "SlsaRunMetadata",
+  "SlsaProvenancePredicate",
 ];
 
 const scratch = mkdtempSync(join(tmpdir(), "ea-release-record-schemas-"));

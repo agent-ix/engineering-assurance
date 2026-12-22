@@ -75,6 +75,19 @@ SHALL load from the receiver-configured file named by
 GitHub continues to use its existing hosted identity and protected workflow
 gates; GitLab-specific issuer and pipeline claims do not apply to it.
 
+The GitLab SLSA Provenance v1 build type is
+`https:` followed by
+`//schemas.agent-ix.org/agent-ix/engineering-assurance-release-build/v1`.
+Its `externalParameters` are exactly `project_id`, `project_path`,
+`source_commit`, `protected_ref`, `config_uri`, and `config_sha`, copied from
+the authenticated token and receiver policy. Its sole `resolvedDependencies`
+entry identifies the GitLab source repository and the authenticated commit
+with a `gitCommit` digest. `runDetails.builder.id` is the authenticated top
+level configuration URI, `runDetails.metadata.invocationId` is the
+`pipeline_id:job_id` pair, and `byproducts` is empty. This build type describes
+admission and release attestation; it does not claim that the attestation job
+compiled the artifacts or that all build environment inputs were captured.
+
 The replay key SHALL durably reserve a complete release attempt digest before
 signing. An identical retry SHALL return the full four-envelope signed set,
 including after interruption before result commit. A changed request under
@@ -90,9 +103,9 @@ for machine provenance or CI attestations.
 | --- | --- | --- |
 | FR-111-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64 and Windows x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
 | FR-111-AC-2 | The installer detects the actual runner tuple, verifies the archive bytes and authenticated exact filename/digest checksum row from the same immutable input, and publishes extraction atomically without reopening a replaceable path. | Test, Inspection |
-| FR-111-AC-3 | The release workflow uses a source-built pinned Engineering Assurance CLI on `windows-2025`, runs the FR-019 bounded producer executor through a supported Windows process adapter, ingests its result under FR-039, produces exactly one SBOM, and attests exactly the four FR-066 statements with the Windows SBOM as the sole CycloneDX input. Existing release, role, signed-tag and test gates remain. | Test, Inspection |
+| FR-111-AC-3 | The reusable workflow's `windows-sbom` job source-builds the pinned Engineering Assurance CLI, authenticates and installs the pinned Windows Syft asset, invokes it directly through the bounded FR-019 runner-native `Start-Process` adapter, validates and retains its CycloneDX output, and uploads the sole SBOM consumed by `attest`. The Linux `verify` job retains release, role, signed-tag and test gates and does not produce a second SBOM. | Test, Inspection |
 | FR-111-AC-4 | The `gitlab-release-sign` CI entrypoint verifies RS256 tokens against receiver-pinned JWKs and exact issuer, audience, project, protected tag and configuration identity; source commit, pipeline, job and token identity are derived from signed claims. It runs the local signed-tag gate, validates canonical OpenSSH-signed role evidence against receiver-pinned principals and role policy, and verifies a complete OpenSSH-signed Test Result statement bound to the same job and receiver-computed subjects before constructing any signed statement. Missing or mismatched evidence fails closed. | Test |
-| FR-111-AC-5 | The private transaction runs release, role and retained test-evidence gates inside the signer boundary, hashes receiver-supplied release files to construct expected subjects, and checks all four statements against receiver-held subjects and source commit. Caller booleans or statements cannot create a passing summary; absent trust, gate, signer or subject mismatch fails without a success result. | Test |
+| FR-111-AC-5 | The private transaction runs release, role and retained test-evidence gates inside the signer boundary, recursively inventories every regular file under the receiver-fixed release root, rejects symlinked roots, parents or entries, and requires the caller path set to equal that complete inventory before hashing subjects. It checks all four statements against receiver-held subjects and source commit. Caller booleans or statements cannot create a passing summary; absent trust, gate, signer or subject mismatch fails without a success result. | Test |
 | FR-111-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
 | FR-111-AC-7 | GitHub and GitLab fixture release sets preserve identical predicate types and artifact subject digests and verify under explicitly selected trust roots; private signing does not contact a public signing service. | Test |
 | FR-111-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |

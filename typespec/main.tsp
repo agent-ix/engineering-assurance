@@ -37,9 +37,47 @@ model ProviderRunAssertion {
   config_uri: string;
   config_sha: string;
   @minValue(0)
-  issued_at: int32;
+  @maxValue(9007199254740991)
+  issued_at: safeint;
   @minValue(0)
-  admitted_at: int32;
+  @maxValue(9007199254740991)
+  admitted_at: safeint;
+  ...Record<never>;
+}
+
+model SlsaResourceDescriptor {
+  uri: string;
+  digest: Record<string>;
+  ...Record<never>;
+}
+
+model SlsaBuildDefinition {
+  buildType: string;
+  externalParameters: Record<unknown>;
+  resolvedDependencies: SlsaResourceDescriptor[];
+  ...Record<never>;
+}
+
+model SlsaBuilder {
+  id: string;
+  ...Record<never>;
+}
+
+model SlsaRunMetadata {
+  invocationId: string;
+  ...Record<never>;
+}
+
+model SlsaRunDetails {
+  builder: SlsaBuilder;
+  metadata: SlsaRunMetadata;
+  byproducts: unknown[];
+  ...Record<never>;
+}
+
+model SlsaProvenancePredicate {
+  buildDefinition: SlsaBuildDefinition;
+  runDetails: SlsaRunDetails;
   ...Record<never>;
 }
 
