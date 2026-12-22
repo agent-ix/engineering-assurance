@@ -255,8 +255,14 @@ impl SigningTime {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrustedAtMissing {
-    /// An SSH signature has no transparency-log entry, so no trusted time.
+    /// No timestamp evidence was requested for this SSH signature.
     SshSignature,
+    /// No detached response exists for the immutable SSH tag object.
+    #[serde(rename = "rfc3161_missing")]
+    Rfc3161Missing,
+    /// The detached RFC 3161 response could not be read or verified.
+    #[serde(rename = "rfc3161_unverified")]
+    Rfc3161Unverified,
     /// A gitsign signature with no embedded transparency-log entry.
     NoLogEntry,
     /// An embedded gitsign transparency-log entry did not verify into a
@@ -264,16 +270,19 @@ pub enum TrustedAtMissing {
     LogEntryUnverified,
 }
 
-/// Why a trusted time is missing, or the time independently attested by Rekor.
+/// Why a trusted time is missing, or the time an independent service attested.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum TrustedTime {
-    /// A UTC instant attested by a verified transparency-log entry.
+    /// A UTC instant attested by verified timestamp evidence.
     Known {
-        /// The verified Rekor integrated time, formatted in UTC.
+        /// The authenticated instant, formatted in UTC.
         trusted_at: String,
         /// The source of the trusted time.
         trusted_at_source: TrustedAtSource,
+        /// Exact verified response digest, present for RFC 3161 evidence.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp_response_sha256: Option<String>,
         /// Signed time minus trusted time, in seconds, when they differ.
         #[serde(skip_serializing_if = "Option::is_none")]
         time_skew: Option<i64>,
@@ -291,6 +300,9 @@ pub enum TrustedTime {
 pub enum TrustedAtSource {
     /// Rekor transparency log.
     TransparencyLog,
+    /// An RFC 3161 timestamp authority.
+    #[serde(rename = "rfc3161")]
+    Rfc3161,
 }
 
 /// The trusted time of an approval: the explicit statement that none is

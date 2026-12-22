@@ -23,6 +23,9 @@ use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{
     Reason, SignatureKind, SignedAt, Verdict, is_plain_revision, trailer_values,
 };
+use ix_signet::timestamp::{
+    EvidenceMissing, InvalidTimestampTrust, TimestampEvidence, TimestampTrust,
+};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -48,6 +51,36 @@ struct Request {
     allowed_signers: String,
     gitsign: Option<GitsignRequest>,
     identity_registry: Option<String>,
+    timestamp_evidence: Option<TimestampRequest>,
+}
+
+/// Receiver-owned RFC 3161 evidence and trust-file locations shared by verify and trail.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TimestampRequest {
+    directory: PathBuf,
+    trusted_root: PathBuf,
+}
+
+impl TimestampRequest {
+    #[implements("FR-041-AC-41")]
+    pub(crate) fn is_absolute(&self) -> bool {
+        self.directory.is_absolute() && self.trusted_root.is_absolute()
+    }
+
+    #[implements("FR-041-AC-41", "FR-043-AC-35")]
+    pub(crate) fn capture(&self) -> Result<Timestamps, InvalidTimestampTrust> {
+        TimestampTrust::read(&self.trusted_root).map(|trust| Timestamps {
+            directory: self.directory.clone(),
+            trust,
+        })
+    }
+}
+
+/// The detached proof location and the TSA authorities captured for one request.
+pub(crate) struct Timestamps {
+    directory: PathBuf,
+    trust: TimestampTrust,
 }
 
 /// The trust input a verdict was made against: the request's members, the
@@ -70,6 +103,8 @@ pub(crate) struct Trust<'a> {
     pub(crate) identity_registry: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) identity_registry_commit: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timestamp_trusted_root_sha256: Option<&'a str>,
 }
 
 /// The `gitsign` trust of a request as the `trust` member echoes it.
@@ -122,7 +157,14 @@ impl<'a> Trust<'a> {
             gitsign: echo.gitsign,
             identity_registry: echo.identity_registry,
             identity_registry_commit: loaded.map(LoadedGitsign::commit),
+            timestamp_trusted_root_sha256: None,
         }
+    }
+
+    #[implements("FR-041-AC-40", "FR-043-AC-35")]
+    pub(crate) fn with_timestamps(mut self, timestamps: Option<&'a Timestamps>) -> Self {
+        self.timestamp_trusted_root_sha256 = timestamps.map(|snapshot| snapshot.trust.sha256());
+        self
     }
 }
 
@@ -154,6 +196,62 @@ impl Assessment {
     pub(crate) const fn approval(&self) -> Option<&Approval> {
         self.approval.as_ref()
     }
+
+    #[implements("FR-041-AC-40", "FR-043-AC-35")]
+    pub(crate) fn attach_timestamp(
+        &mut self,
+        checked: &CheckedTag,
+        timestamps: Option<&Timestamps>,
+    ) {
+        let Some((approval, timestamps)) = self
+            .approval
+            .as_mut()
+            .filter(|approval| approval.signature_kind == SignatureKind::Ssh)
+            .zip(timestamps)
+        else {
+            return;
+        };
+        let Some((object, bytes)) = checked
+            .tag_object_id
+            .as_deref()
+            .zip(checked.tag_object.as_deref())
+        else {
+            approval.trusted_time = timestamp_missing(TrustedAtMissing::Rfc3161Unverified);
+            return;
+        };
+        let path = timestamps.directory.join(format!("{object}.tsr"));
+        let evidence = timestamps.trust.verify(&path, bytes);
+        approval.trusted_time = match evidence {
+            TimestampEvidence::Verified(verified) => {
+                let trusted_seconds = time::OffsetDateTime::parse(
+                    &verified.trusted_at,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .ok()
+                .map(|time| time.unix_timestamp());
+                let time_skew = trusted_seconds.and_then(|seconds| match &approval.signing_time {
+                    SigningTime::Known { signed_at, .. } => skew(seconds, signed_at),
+                    SigningTime::Missing { .. } => None,
+                });
+                TrustedTime::Known {
+                    trusted_at: verified.trusted_at,
+                    trusted_at_source: TrustedAtSource::Rfc3161,
+                    timestamp_response_sha256: Some(verified.timestamp_response_sha256),
+                    time_skew,
+                }
+            }
+            TimestampEvidence::Missing { trusted_at_missing } => {
+                timestamp_missing(match trusted_at_missing {
+                    EvidenceMissing::Missing => TrustedAtMissing::Rfc3161Missing,
+                    EvidenceMissing::Unverified => TrustedAtMissing::Rfc3161Unverified,
+                })
+            }
+        };
+    }
+}
+
+const fn timestamp_missing(trusted_at_missing: TrustedAtMissing) -> TrustedTime {
+    TrustedTime::Missing { trusted_at_missing }
 }
 
 /// The verification of one extracted log entry against a trust root.
@@ -320,7 +418,7 @@ impl<'a> ResultLine<'a> {
     }
 
     /// Verifies `tag` of `repository` against the record and the trust input.
-    #[implements("FR-041-AC-28", "FR-097-AC-4")]
+    #[implements("FR-041-AC-28", "FR-041-AC-40", "FR-097-AC-4")]
     #[allow(
         clippy::too_many_arguments,
         reason = "each argument is one input a command fixes before verifying"
@@ -334,6 +432,7 @@ impl<'a> ResultLine<'a> {
         loaded: Option<&'a LoadedGitsign>,
         producer: ProducerIdentity,
         kind: ApprovalKind,
+        timestamps: Option<&'a Timestamps>,
     ) -> Self {
         let log = LogLookup::production();
         let log_time = |object: &[u8]| log.integrated_seconds(object);
@@ -347,9 +446,10 @@ impl<'a> ResultLine<'a> {
             &checked,
             tag,
             record,
-            Some(Trust::new(reading, echo, loaded)),
+            Some(Trust::new(reading, echo, loaded).with_timestamps(timestamps)),
             producer,
             &log,
+            timestamps,
         )
     }
 
@@ -361,9 +461,11 @@ impl<'a> ResultLine<'a> {
         trust: Option<Trust<'a>>,
         producer: ProducerIdentity,
         log: &LogLookup<'_>,
+        timestamps: Option<&Timestamps>,
     ) -> Self {
         let (record_id, record_digest) = record;
-        let assessment = assess(checked, record_id, record_digest, log);
+        let mut assessment = assess(checked, record_id, record_digest, log);
+        assessment.attach_timestamp(checked, timestamps);
         Self {
             protocol: RESULT_PROTOCOL,
             tag: tag.strip_prefix("refs/tags/").unwrap_or(tag),
@@ -400,20 +502,22 @@ fn trusted_time(trusted_seconds: i64, signed_at: Option<&SignedAt>) -> TrustedTi
             trusted_at_missing: TrustedAtMissing::LogEntryUnverified,
         };
     };
-    let skew = signed_at.and_then(|signed_at| {
-        let parsed = time::OffsetDateTime::parse(
-            signed_at.as_str(),
-            &time::format_description::well_known::Rfc3339,
-        )
-        .ok()?;
-        let difference = parsed.unix_timestamp().checked_sub(trusted_seconds)?;
-        (difference != 0).then_some(difference)
-    });
     TrustedTime::Known {
         trusted_at: formatted,
         trusted_at_source: TrustedAtSource::TransparencyLog,
-        time_skew: skew,
+        timestamp_response_sha256: None,
+        time_skew: signed_at.and_then(|signed| skew(trusted_seconds, signed)),
     }
+}
+
+fn skew(trusted_seconds: i64, signed_at: &SignedAt) -> Option<i64> {
+    let parsed = time::OffsetDateTime::parse(
+        signed_at.as_str(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .ok()?;
+    let difference = parsed.unix_timestamp().checked_sub(trusted_seconds)?;
+    (difference != 0).then_some(difference)
 }
 
 #[cfg(test)]
@@ -524,6 +628,9 @@ pub(crate) enum ApprovalVerifyError {
     /// The identity registry source is invalid or its content is unusable.
     #[error("approval-verify identity registry is not a usable committed registry")]
     IdentityRegistry,
+    /// The supplied TSA trust root is unavailable or invalid.
+    #[error(transparent)]
+    TimestampTrust(InvalidTimestampTrust),
     /// The result cannot be encoded.
     #[error("approval-verify result cannot be encoded")]
     ResultEncoding,
@@ -538,6 +645,7 @@ impl ApprovalVerifyError {
             Self::AllowedSigners => "approval_verify_allowed_signers_invalid",
             Self::GitsignPrincipal => "approval_verify_gitsign_principal_refused",
             Self::IdentityRegistry => "approval_verify_identity_registry_invalid",
+            Self::TimestampTrust(_) => "approval_verify_timestamp_trust_invalid",
             Self::ResultEncoding => "approval_verify_result_encoding_failed",
         }
     }
@@ -566,6 +674,7 @@ fn load_registry(
 }
 
 /// Runs one request document and returns the result line.
+#[implements("FR-041-AC-41")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
     let producer = ProducerIdentity::sample().ok_or(ApprovalVerifyError::ResultEncoding)?;
     let value: serde_json::Value =
@@ -577,11 +686,21 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
         || !is_plain_revision(&request.tag)
         || !is_record_value(&request.record_id)
         || !is_record_value(&request.record_digest)
+        || request
+            .timestamp_evidence
+            .as_ref()
+            .is_some_and(|timestamp| !timestamp.is_absolute())
     {
         return Err(ApprovalVerifyError::Invalid);
     }
     let source = AllowedSignersSource::parse(&request.allowed_signers)
         .ok_or(ApprovalVerifyError::Invalid)?;
+    let timestamps = request
+        .timestamp_evidence
+        .as_ref()
+        .map(TimestampRequest::capture)
+        .transpose()
+        .map_err(ApprovalVerifyError::TimestampTrust)?;
     let input = validate_gitsign(
         request.gitsign.as_ref(),
         request.identity_registry.as_deref(),
@@ -606,6 +725,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
                 None,
                 producer,
                 &LogLookup::production(),
+                None,
             );
             return encode(&result);
         }
@@ -631,15 +751,17 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
             loaded.as_ref(),
             producer.clone(),
             ApprovalKind::ChangeApproval,
+            timestamps.as_ref(),
         ),
         // Git could not answer while the registry was read: no verifier starts.
         Registry::GitFailed(reason) => ResultLine::from_checked(
             &CheckedTag::unread(*reason),
             &request.tag,
             record,
-            Some(Trust::new(reading, echo, None)),
+            Some(Trust::new(reading, echo, None).with_timestamps(timestamps.as_ref())),
             producer,
             &LogLookup::production(),
+            None,
         ),
     };
     encode(&result)

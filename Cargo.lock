@@ -1612,7 +1612,7 @@ dependencies = [
 [[package]]
 name = "ix-signet"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/signet?rev=c779b717f650a50857cb8c8d62cff01ef938fd52#c779b717f650a50857cb8c8d62cff01ef938fd52"
+source = "git+https://github.com/agent-ix/signet?rev=1396973d2c3334eeba2e6550f37d233263a18d93#1396973d2c3334eeba2e6550f37d233263a18d93"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
@@ -1620,6 +1620,7 @@ dependencies = [
  "crossterm",
  "ix-cli-kit 0.1.0 (git+https://github.com/agent-ix/ix-cli-kit?rev=122327973e992944aa484f878dbbf13b82d1f587)",
  "ix-trace-rs",
+ "libc",
  "p256",
  "ratatui",
  "rustix",
@@ -1629,12 +1630,17 @@ dependencies = [
  "sha2 0.10.9",
  "signal-hook",
  "signet-win32",
+ "sigstore-trust-root",
+ "sigstore-tsa",
+ "sigstore-types",
  "sysinfo",
  "tempfile",
  "thiserror",
  "uuid",
  "windows",
  "windows-future",
+ "x509-cert",
+ "zeroize",
 ]
 
 [[package]]
@@ -3050,7 +3056,7 @@ dependencies = [
 [[package]]
 name = "signet-win32"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/signet?rev=c779b717f650a50857cb8c8d62cff01ef938fd52#c779b717f650a50857cb8c8d62cff01ef938fd52"
+source = "git+https://github.com/agent-ix/signet?rev=1396973d2c3334eeba2e6550f37d233263a18d93#1396973d2c3334eeba2e6550f37d233263a18d93"
 dependencies = [
  "ix-trace-rs",
  "windows-sys 0.61.2",
@@ -4381,9 +4387,9 @@ dependencies = [
 
 [[package]]
 name = "zeroize"
-version = "1.9.1"
+version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
  "zeroize_derive",
 ]

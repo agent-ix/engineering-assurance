@@ -556,6 +556,7 @@ fn verify(
         gitsign,
         producer.clone(),
         ApprovalKind::Release,
+        None,
     );
     let status = approval.assessment().status();
     let approved = approval.assessment().approval().cloned();
