@@ -643,11 +643,14 @@ fn assert_workflow_rejects_release_verdict(result: &Value) {
         verify_index < upload_index,
         "verification precedes input upload"
     );
-    // A failed `verify` stops both signing jobs: each depends on it and neither
-    // has a condition that would run it anyway.
+    // The Windows SBOM is prepared independently, but a failed `verify`
+    // still prevents packaging and attestation.
     let jobs = &workflow["jobs"];
     assert_eq!(jobs["package"]["needs"], "verify");
-    assert_eq!(jobs["attest"]["needs"], json!(["verify", "package"]));
+    assert_eq!(
+        jobs["attest"]["needs"],
+        json!(["verify", "package", "windows-sbom"])
+    );
     for job in ["package", "attest"] {
         assert!(jobs[job].get("if").is_none(), "{job} runs unconditionally");
     }

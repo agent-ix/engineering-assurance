@@ -52,7 +52,7 @@ const ROOT_DATA_FILES: [&str; 14] = [
     "pilots/assurance-workflows/workflows/change-assurance/def.yaml",
     "pilots/assurance-workflows/workflows/measurement-promotion/def.yaml",
 ];
-const NPM_ROOT_FILES: [&str; 7] = [
+const NPM_ROOT_FILES: [&str; 11] = [
     "CONTENT_RIGHTS.md",
     "LICENSE",
     "README.md",
@@ -60,8 +60,17 @@ const NPM_ROOT_FILES: [&str; 7] = [
     "engineering_assurance/INSTALL.md",
     "engineering_assurance/manifest.yaml",
     "manifest.yaml",
+    "scripts/generate-release-record-schemas.mjs",
+    "typespec/main.tsp",
+    "typespec/offline-evidence.tsp",
+    "typespec/tspconfig.yaml",
 ];
 const NPM_MODULE_SUBTREES: [&str; 4] = ["contracts/", "fixtures/", "schemas/", "skeletons/"];
+const NPM_RETAINED_MODULE_SUBTREES: [&str; 3] = [
+    "schemas/offline-evidence/",
+    "schemas/release-records/",
+    "skills/assurance-onboarding/",
+];
 
 #[derive(Debug, Error)]
 pub(crate) enum PackageAuditHostError {
@@ -674,7 +683,10 @@ fn npm_allowlist(root: &Path) -> Result<Vec<String>, PackageAuditHostError> {
         {
             expected.insert(path.clone());
         }
-        if path.starts_with("skills/assurance-onboarding/") {
+        if NPM_RETAINED_MODULE_SUBTREES
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
+        {
             expected.insert(format!("engineering_assurance/{path}"));
         }
     }
@@ -987,9 +999,12 @@ mod tests {
             "engineering_assurance/contracts/".to_owned(),
             "engineering_assurance/fixtures/".to_owned(),
             "engineering_assurance/schemas/".to_owned(),
+            "engineering_assurance/schemas/offline-evidence/".to_owned(),
+            "engineering_assurance/schemas/release-records/".to_owned(),
             "engineering_assurance/skeletons/".to_owned(),
             "engineering_assurance/skills/assurance-onboarding/SKILL.md".to_owned(),
             "engineering_assurance/skills/assurance-onboarding/workflows/".to_owned(),
+            "engineering_assurance/typespec/main.tsp".to_owned(),
             format!("{data_root}/.claude-plugin/plugin.json"),
             format!("{data_root}/.codex-plugin/plugin.json"),
             format!("{data_root}/pilots/assurance-workflows/workflows/"),
@@ -1009,8 +1024,14 @@ mod tests {
             "engineering_assurance/manifest.yaml",
             "contracts/",
             "fixtures/",
-            "schemas/",
+            "schemas/offline-evidence/",
+            "schemas/release-records/",
+            "engineering_assurance/schemas/offline-evidence/",
+            "engineering_assurance/schemas/release-records/",
+            "scripts/generate-release-record-schemas.mjs",
             "skeletons/",
+            "typespec/main.tsp",
+            "typespec/offline-evidence.tsp",
         ] {
             assert!(
                 npm_members

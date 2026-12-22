@@ -12,6 +12,9 @@
 #[cfg(feature = "private-git-store")]
 pub mod private_git_store;
 
+#[cfg(feature = "guided-approval")]
+mod git_ref_transaction;
+
 #[cfg(all(target_os = "linux", feature = "full"))]
 mod inherited_group;
 
@@ -2469,6 +2472,9 @@ fn captured_stream(captured: CapturedBytes) -> CapturedStream {
 /// promised for anything beneath this namespace.
 #[doc(hidden)]
 pub mod __private {
+    #[cfg(feature = "guided-approval")]
+    pub use super::git_ref_transaction::GitRefTransaction;
+
     use std::{ffi::OsStr, path::Path, process::ExitStatus, time::Duration};
 
     use thiserror::Error;

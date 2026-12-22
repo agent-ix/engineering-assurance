@@ -770,6 +770,7 @@ struct ChildProgramUse {
 #[derive(Default)]
 struct AllowedSignersDigestCalls {
     inputs_are_bytes: Vec<bool>,
+    snapshot_calls: usize,
 }
 
 impl<'ast> Visit<'ast> for AllowedSignersDigestCalls {
@@ -792,9 +793,12 @@ impl<'ast> Visit<'ast> for AllowedSignersDigestCalls {
         if is_allowed_signers_digest {
             self.inputs_are_bytes.push(matches!(
                 call.args.first(),
-                Some(syn::Expr::Reference(reference))
-                    if matches!(reference.expr.as_ref(), syn::Expr::Path(value) if value.path.is_ident("bytes"))
+                Some(syn::Expr::Path(value)) if value.path.is_ident("bytes")
             ));
+        }
+        if matches!(call.func.as_ref(), syn::Expr::Path(function) if function.path.is_ident("snapshot_allowed_signers"))
+        {
+            self.snapshot_calls += 1;
         }
         syn::visit::visit_expr_call(self, call);
     }
@@ -815,6 +819,21 @@ fn tc_1060_allowed_signers_digest_is_computed_once_for_the_shared_snapshot() {
         .expect("the shared trust-input reader exists");
     let mut calls = AllowedSignersDigestCalls::default();
     calls.visit_block(&capture.block);
+    assert_eq!(calls.snapshot_calls, 1);
+    assert!(calls.inputs_are_bytes.is_empty());
+
+    let build_snapshot = syntax
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Fn(function) if function.sig.ident == "snapshot_allowed_signers" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("the shared trust-input snapshot builder exists");
+    let mut calls = AllowedSignersDigestCalls::default();
+    calls.visit_block(&build_snapshot.block);
     assert_eq!(calls.inputs_are_bytes, [true]);
 
     let snapshot = syntax
@@ -839,6 +858,18 @@ fn tc_1060_allowed_signers_digest_is_computed_once_for_the_shared_snapshot() {
 }
 
 impl<'ast> Visit<'ast> for ChildProgramUse {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        let fixture = item.attrs.iter().any(|attribute| {
+            attribute.path().is_ident("cfg")
+                && attribute
+                    .parse_args::<syn::Path>()
+                    .is_ok_and(|condition| condition.is_ident("test"))
+        });
+        if !fixture {
+            syn::visit::visit_item_mod(self, item);
+        }
+    }
+
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         self.found |= use_tree_imports_child_program(&item.tree, &mut Vec::new());
         syn::visit::visit_item_use(self, item);
@@ -1122,6 +1153,8 @@ fn audit_signature_adapter_delegation() {
         adapter_audit.external_roots,
         BTreeSet::from([
             "engineering_assurance".to_owned(),
+            // The guided approval adapter consumes Signet's typed public enrollment.
+            "ix_signet".to_owned(),
             // Compile-time-only requirement markers; ix-trace-rs is a proc-macro crate.
             "ix_trace_rs".to_owned(),
             "serde".to_owned(),

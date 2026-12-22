@@ -572,26 +572,23 @@ fn release_record_typespec_and_emitted_schemas_have_exact_url_scope() {
     );
     let schema =
         include_str!("../engineering_assurance/schemas/release-records/ProviderRunPolicy.json");
-    assert!(
-        findings(
-            "engineering_assurance/schemas/release-records/ProviderRunPolicy.json",
-            schema.as_bytes(),
-            &tokens
-        )
-        .is_empty()
-    );
     let lookalike = schema.replace(
         "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/",
         "https://schemas.agent-ix.org.evil.invalid/agent-ix/engineering-assurance-release-records/",
     );
-    assert!(
-        !findings(
-            "engineering_assurance/schemas/release-records/ProviderRunPolicy.json",
-            lookalike.as_bytes(),
-            &tokens
-        )
-        .is_empty()
-    );
+    for path in [
+        "engineering_assurance/schemas/release-records/ProviderRunPolicy.json",
+        "schemas/release-records/ProviderRunPolicy.json",
+    ] {
+        assert!(
+            findings(path, schema.as_bytes(), &tokens).is_empty(),
+            "{path}"
+        );
+        assert!(
+            !findings(path, lookalike.as_bytes(), &tokens).is_empty(),
+            "{path}"
+        );
+    }
     assert!(
         !findings(
             "candidate.tsp",
@@ -609,17 +606,27 @@ fn offline_evidence_typespec_and_emitted_schemas_have_exact_url_scope() {
     let tokens: Vec<String> = Vec::new();
     let source = include_str!("../typespec/offline-evidence.tsp");
     assert!(findings("typespec/offline-evidence.tsp", source.as_bytes(), &tokens).is_empty());
-    let path = "engineering_assurance/schemas/offline-evidence/EvidenceRequest.json";
     let schema =
         include_str!("../engineering_assurance/schemas/offline-evidence/EvidenceRequest.json");
-    assert!(findings(path, schema.as_bytes(), &tokens).is_empty());
 
     let schema_base = "https://schemas.agent-ix.org/agent-ix/offline-evidence/";
     let lookalike = schema.replace(
         schema_base,
         "https://schemas.agent-ix.org.evil.invalid/agent-ix/offline-evidence/",
     );
-    assert!(!findings(path, lookalike.as_bytes(), &tokens).is_empty());
+    for path in [
+        "engineering_assurance/schemas/offline-evidence/EvidenceRequest.json",
+        "schemas/offline-evidence/EvidenceRequest.json",
+    ] {
+        assert!(
+            findings(path, schema.as_bytes(), &tokens).is_empty(),
+            "{path}"
+        );
+        assert!(
+            !findings(path, lookalike.as_bytes(), &tokens).is_empty(),
+            "{path}"
+        );
+    }
     for elsewhere in [
         "candidate.tsp",
         "typespec/main.tsp",
@@ -1160,6 +1167,7 @@ fn only_public_first_party_repositories_and_reserved_hosts_are_admitted_in_sourc
     for path in [
         "src/content_rights.rs",
         "src/release_provenance.rs",
+        "src/release_provenance_host.rs",
         "tests/content_rights_parity.rs",
         "tests/content_rights_tree_cli.rs",
     ] {

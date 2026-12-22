@@ -6,14 +6,13 @@
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
-    io::{Read, Seek, Write},
+    io::{Seek, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use engineering_assurance::producer_execution::__private::GitRefTransaction;
 use ix_trace_rs::implements;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::{
     process_host::{self, CompletedProcess, ProcessLimits},
@@ -155,38 +154,34 @@ impl<'a> Publication<'a> {
         &self,
         reference: &str,
         oid: &str,
-        acknowledged: impl FnOnce(&mut Transaction) -> bool,
+        acknowledged: impl FnOnce(&mut GitRefTransaction) -> bool,
     ) -> Result<(), GuidedError> {
-        let mut command = Command::new(&self.executable);
-        command
-            .args(self.args(&["update-ref", "--stdin"].map(OsStr::new)))
-            .current_dir(self.repository)
-            .envs(self.environment())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        for name in REMOVED_ENVIRONMENT {
-            command.env_remove(name);
-        }
-        let child = command.spawn().map_err(|_| GuidedError::Publication)?;
-        let mut transaction = Transaction {
-            child,
-            deadline: Instant::now() + GIT_LIMITS.timeout,
-        };
-        transaction.send("start\n")?;
-        transaction.expect(b"start: ok\n")?;
-        transaction.send(&format!(
-            "option no-deref\ncreate {reference} {oid}\nprepare\n"
-        ))?;
-        transaction.expect(b"prepare: ok\n")?;
+        let failed = |_| GuidedError::Publication;
+        let mut transaction = GitRefTransaction::start(
+            &self.executable,
+            &self.args(&[]),
+            self.repository,
+            &self.environment(),
+            &REMOVED_ENVIRONMENT,
+            GIT_LIMITS.timeout,
+        )
+        .map_err(failed)?;
+        transaction.send("start\n").map_err(failed)?;
+        transaction.expect(b"start: ok\n").map_err(failed)?;
+        transaction
+            .send(&format!(
+                "option no-deref\ncreate {reference} {oid}\nprepare\n"
+            ))
+            .map_err(failed)?;
+        transaction.expect(b"prepare: ok\n").map_err(failed)?;
         // Git's create checks the old object ID. A dangling symref can look
         // absent to that check. Inspect the direct ref while Git holds its lock.
         if self.is_symbolic(reference)? {
-            transaction.send("abort\n")?;
-            transaction.expect(b"abort: ok\n")?;
+            transaction.send("abort\n").map_err(failed)?;
+            transaction.expect(b"abort: ok\n").map_err(failed)?;
             return Err(GuidedError::Publication);
         }
-        transaction.send("commit\n")?;
+        transaction.send("commit\n").map_err(failed)?;
         let confirmed = acknowledged(&mut transaction);
         drop(transaction);
         if confirmed || self.names_direct(reference, oid) {
@@ -238,82 +233,6 @@ impl<'a> Publication<'a> {
     }
 }
 
-struct Transaction {
-    child: Child,
-    deadline: Instant,
-}
-
-impl Transaction {
-    fn send(&mut self, command: &str) -> Result<(), GuidedError> {
-        if Instant::now() >= self.deadline {
-            return Err(GuidedError::Publication);
-        }
-        self.child
-            .stdin
-            .as_mut()
-            .ok_or(GuidedError::Publication)?
-            .write_all(command.as_bytes())
-            .map_err(|_| GuidedError::Publication)
-    }
-
-    fn expect(&mut self, expected: &[u8]) -> Result<(), GuidedError> {
-        let stdout = self.child.stdout.as_mut().ok_or(GuidedError::Publication)?;
-        let mut scratch = [0];
-        for byte in expected {
-            let remaining = self.deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(GuidedError::Publication);
-            }
-            let timeout = Timespec::try_from(remaining).map_err(|_| GuidedError::Publication)?;
-            let mut fds = [PollFd::new(&*stdout, PollFlags::IN)];
-            if poll(&mut fds, Some(&timeout)).ok() != Some(1) {
-                return Err(GuidedError::Publication);
-            }
-            stdout
-                .read_exact(&mut scratch)
-                .map_err(|_| GuidedError::Publication)?;
-            if scratch[0] != *byte {
-                return Err(GuidedError::Publication);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Transaction {
-    fn drop(&mut self) {
-        // Closing input aborts an uncommitted transaction. Allow Git to clean up
-        // its lock before escalating to a signal.
-        drop(self.child.stdin.take());
-        if wait_briefly(&mut self.child) {
-            return;
-        }
-        if let Some(pid) = i32::try_from(self.child.id())
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-        {
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-        }
-        if wait_briefly(&mut self.child) {
-            return;
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn wait_briefly(child: &mut Child) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline {
-        match child.try_wait() {
-            Ok(Some(_)) => return true,
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(_) => break,
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
@@ -328,7 +247,7 @@ mod tests {
         git.initialize_fixture().expect("initial commit");
         let head = git.capture(&["rev-parse", "HEAD"]).expect("object ID");
         let oid = std::str::from_utf8(&head).expect("Git text").trim_end();
-        let acknowledge = |transaction: &mut Transaction| {
+        let acknowledge = |transaction: &mut GitRefTransaction| {
             transaction.expect(b"commit: ok\n").expect("Git committed");
             false
         };
