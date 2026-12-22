@@ -315,7 +315,7 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-114](./functional/FR-114-portable-offline-verifier.md) — check approval tags,
   Signet responses, receipts, release attestations and sealed packages offline in one
   binary and write a plain report.
-- [FR-114](./functional/FR-114-cedar-symbolic-analysis-producer.md) — invoke one real Cedar symbolic-analysis question through producer-execute.
+- [FR-117](./functional/FR-117-cedar-symbolic-analysis-producer.md) — invoke one real Cedar symbolic-analysis question through producer-execute.
 - [FR-115](./functional/FR-115-policy-analysis-result-and-classifier.md) — classify policy-analysis output and write a deterministic result document.
 - [FR-116](./functional/FR-116-policy-change-impact.md) — compare a policy at two git revisions using symbolic analysis.
 

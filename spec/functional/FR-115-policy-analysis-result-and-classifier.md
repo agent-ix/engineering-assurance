@@ -3,7 +3,7 @@ id: FR-115
 title: "Classify policy-analysis output and write one result document per question set"
 type: FR
 relationships:
-  - target: "ix://agent-ix/engineering-assurance/FR-114"
+  - target: "ix://agent-ix/engineering-assurance/FR-117"
     type: depends_on
 ---
 
@@ -37,8 +37,10 @@ document for a non-empty question set.
 
 - Each question result SHALL contain `id`, `kind`,
   `request_env { principal_type, action, resource_type }`, `inputs`, `verdict`,
-  `steps`, `traces` (requirement or acceptance-criterion ids), and optional
-  `change_impact` classification. `steps` is a non-empty ordered array of
+  `steps`, and `traces` (requirement or acceptance-criterion ids), with an
+  optional `change_impact` classification. Only a `change_impact` question may
+  contain `trace_binding`; other kinds reject that property. `steps` is a
+  non-empty ordered array of
   child primitive results; every child contains `id`, `primitive`, `verdict`,
   `inputs`, `exit_code` when FR-019 has a completed observation, nullable verbatim
   `counterexample`, and bounded `stdout_excerpt` and `stderr_excerpt`.
@@ -59,7 +61,7 @@ document for a non-empty question set.
   ordinary aggregate verdict equals its single child verdict; a change-impact
   verdict and classification agree with the ordered equivalent and directional
   child verdicts; and every child `id` and primitive has the kind-specific
-  shape from FR-114/FR-116. A contradiction is `analysis_failed`, with no
+  shape from FR-117/FR-116. A contradiction is `analysis_failed`, with no
   change-impact classification, and cannot be serialized as a passing result.
 - The closed question-level `inputs` object is a kind-specific union:
   `never_permits` has `policy_path`, `schema_path`, `policies2_path`;
@@ -77,6 +79,14 @@ document for a non-empty question set.
   ids only from the unique explicit top-level `change_impact_binding` whose
   complete request environment matches exactly. Without that binding, its
   `traces` are empty; trace ids from another question kind never transfer.
+- A `change_impact` question has `trace_binding`, either `null` or the exact
+  selected closed binding `{principal_type, action, resource_type, trace_ids}`.
+  When non-null, its tuple equals the question's `request_env` and its sorted
+  `trace_ids` equal the question's sorted `traces`; when null, `traces` is
+  empty. Only a `change_impact_binding` can populate this field. Ordinary
+  question kinds have no `trace_binding` field. This retains source provenance
+  for Quoin to validate from result bytes without rereading policy or object
+  state.
 - The external `schema` value is exactly
   `authorization-policy-analysis-result/v1`; the TypeSpec model and all field
   names remain generic. Cedar versions and execution identity remain evidence
@@ -94,14 +104,17 @@ document for a non-empty question set.
   stderr, and exactly one `✓ <label>: VERIFIED` line with no other stdout
   content except its final LF. A `does_not_hold` child requires exit 0, empty
   stderr, exactly one `✗ <label>: DOES NOT HOLD` line, then the literal
-  `  Counterexample found:\n` marker and one or more non-empty witness lines.
-  The complete block is the exact stdout suffix from that marker through the
-  single final LF. It contains one or more non-empty UTF-8 witness lines and
-  no blank line; Cedar's measured `principal:` and `context:` lines begin at
-  column zero, and indentation in the `entities` list follows Cedar's own
-  formatting. No bytes may follow the witness block. FR-019 retains exact
-  stdout; this result retains the exact bounded block. Trailing or interleaved
-  output is rejected.
+  `  Counterexample found:\n` marker and exactly this Cedar 4.14.1 block
+  grammar through EOF: one line `principal: <EntityUID>, action: <EntityUID>,
+  resource: <EntityUID>`, one line `context: <JSON object>`, then `entities: [`,
+  one or more lines each containing exactly two spaces and one Cedar EntityUID
+  (a comma follows every item except the last), and a closing `]` line. Each
+  line ends in LF, including the closing line; the closing line is the final
+  bytes of stdout. `<EntityUID>` uses Cedar's canonical EntityUID syntax and
+  `<JSON object>` must parse as one JSON object. This grammar rejects blank,
+  extra, or interleaved lines, including a valid witness followed by output
+  that might otherwise be mistaken for a longer witness. FR-019 retains exact
+  stdout; this result retains the exact bounded block.
 - Before parsing a verdict line, the classifier removes ANSI control sequences,
   strips a leading Cedar terminal-wrap glyph `│` from continuation lines, and
   folds all ASCII whitespace in stderr to one space. It recognizes both
@@ -130,7 +143,7 @@ document for a non-empty question set.
 |----|----------|--------------|
 | FR-115-AC-1 | The generated TypeSpec schema accepts every declared question and child-step field and refuses missing required fields, unknown properties, unknown kinds/verdicts, and an empty question or step array. It does not claim to enforce uniqueness by an `id` property. | Test |
 | FR-115-AC-2 | The measured disjoint fixture's exact stdout and exit 0 in the FR-019 observation classify as `holds`; the overlapping fixture's exact stdout, counterexample block, and exit 0 classify as `does_not_hold` in the result document. | Test |
-| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. A failing verdict followed by a valid witness plus any interleaved bytes, blank witness line, or bytes after the final LF is rejected. | Test |
+| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. A failing verdict followed by a valid witness plus any interleaved bytes, blank witness line, or bytes after the final closing `]` plus LF is rejected. | Test |
 | FR-115-AC-4 | Analysis failure, unavailable tools, and timeout each map to the exact closed verdict; no non-holds verdict becomes a passing result. | Test |
 | FR-115-AC-5 | Serializing identical question-set inputs and exact FR-019 evidence twice yields byte-identical result documents with stable question order. | Test |
 | FR-115-AC-6 | An ordinary question contains one `:run` child step whose verdict equals the question verdict; its `id` matches the stable id held by the current-operation orchestrator beside that FR-019 observation, and the id is absent from the FR-019 request/result fields. | Test |
@@ -143,8 +156,9 @@ document for a non-empty question set.
 | FR-115-AC-13 | A full `action_closed` result validates with one child whose closed inputs contain only `policies_path` and `schema_path`; the `always-denies` invocation has one policy input and no invented `policies2_path`. | Test |
 | FR-115-AC-14 | Real first-set and second-set template warnings, including wrapped stderr after whitespace normalization, yield `analysis_failed` even alongside `VERIFIED`; every other non-empty stderr also yields `analysis_failed`, never a passing result. | Test |
 | FR-115-AC-15 | A change-impact result copies trace ids only from the unique exact-environment `change_impact_binding`; another environment's binding or a never-permits/action-closed question with the same environment cannot supply them. No matching binding yields empty traces. | Test |
+| FR-115-AC-16 | A change-impact result carries its selected closed `trace_binding`; its tuple equals `request_env`, its sorted ids equal `traces`, and `null` requires empty `traces`. The result reader refuses a mismatched tuple or trace set without source-object access. | Test |
 
 ## Dependencies
 
-- **Upstream**: [FR-114](./FR-114-cedar-symbolic-analysis-producer.md).
+- **Upstream**: [FR-117](./FR-117-cedar-symbolic-analysis-producer.md).
 - **Downstream**: Quoin's `cedar-analysis` adapter consumes this result.

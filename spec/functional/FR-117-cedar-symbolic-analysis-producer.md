@@ -1,5 +1,5 @@
 ---
-id: FR-114
+id: FR-117
 title: "Run one Cedar symbolic-analysis primitive through the bounded producer executor"
 type: FR
 relationships:
@@ -13,7 +13,7 @@ relationships:
     type: references
 ---
 
-# FR-114: Run one Cedar symbolic-analysis primitive through the bounded producer executor
+# FR-117: Run one Cedar symbolic-analysis primitive through the bounded producer executor
 
 ## Description
 
@@ -207,14 +207,14 @@ and are not committed to the repository.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-114-AC-1 | Each Cedar request validates against the published FR-019 request schema with the exact producer, closed caller `{kind,version}`, ordered literal/input-artifact bindings, unique matching input roles, environment, stdin, outputs, containment, cancellation, all eight budget fields, response binding and exact admitted exits, and invokes one primitive. | Test |
-| FR-114-AC-2 | With official Cedar CLI 4.14.1/analyze and cvc5 1.3.1, the fictional disjoint policy sets produce stdout `✓ Policy sets are disjoint: VERIFIED` and exit 0. | Test |
-| FR-114-AC-3 | With the same tools, overlapping fictional policy sets produce stdout `✗ Policy sets are disjoint: DOES NOT HOLD`, a non-empty counterexample block, and exit 0; FR-019 process evidence retains exact stdout and exit code while FR-115 stores only bounded excerpts and the parsed counterexample. | Test |
-| FR-114-AC-4 | `never_permits` uses `disjoint`, `action_closed` uses `always-denies`, and each change-impact step uses a distinct `equivalent` or `implies` request; every vector matches Cedar 4.14.1 help and measured invocation. A full `action_closed` result has only `policies` and `schema` paths and validates without an invented second policy. | Test |
-| FR-114-AC-5 | A missing Cedar executable, standard binary rejecting `--cvc5-path`, or the measured missing-cvc5 diagnostic is unavailable; analysis errors are `analysis_failed`; timeout is `timed_out`; none is reported as `holds`. | Test |
-| FR-114-AC-6 | The guarded integration target names and refuses invalid `EA_TEST_CEDAR` or `EA_TEST_CVC5`; default tests pass without either binary. | Test |
-| FR-114-AC-7 | Inspection finds no Cedar parser, policy evaluator, or SMT encoder in Engineering Assurance; Cedar analysis invokes the configured executable only through the bounded producer executor. | Inspection |
-| FR-114-AC-8 | A hand-authored fixture conforming to the shared closed question-set protocol runs successfully through the producer even when Quoin's FR-275 generator is unavailable; a malformed or unknown-field document is refused before Cedar launch. | Test |
+| FR-117-AC-1 | Each Cedar request validates against the published FR-019 request schema with the exact producer, closed caller `{kind,version}`, ordered literal/input-artifact bindings, unique matching input roles, environment, stdin, outputs, containment, cancellation, all eight budget fields, response binding and exact admitted exits, and invokes one primitive. | Test |
+| FR-117-AC-2 | With official Cedar CLI 4.14.1/analyze and cvc5 1.3.1, the fictional disjoint policy sets produce stdout `✓ Policy sets are disjoint: VERIFIED` and exit 0. | Test |
+| FR-117-AC-3 | With the same tools, overlapping fictional policy sets produce stdout `✗ Policy sets are disjoint: DOES NOT HOLD`, a non-empty counterexample block, and exit 0; FR-019 process evidence retains exact stdout and exit code while FR-115 stores only bounded excerpts and the parsed counterexample. | Test |
+| FR-117-AC-4 | `never_permits` uses `disjoint`, `action_closed` uses `always-denies`, and each change-impact step uses a distinct `equivalent` or `implies` request; every vector matches Cedar 4.14.1 help and measured invocation. A full `action_closed` result has only `policies` and `schema` paths and validates without an invented second policy. | Test |
+| FR-117-AC-5 | A missing Cedar executable, standard binary rejecting `--cvc5-path`, or the measured missing-cvc5 diagnostic is unavailable; analysis errors are `analysis_failed`; timeout is `timed_out`; none is reported as `holds`. | Test |
+| FR-117-AC-6 | The guarded integration target names and refuses invalid `EA_TEST_CEDAR` or `EA_TEST_CVC5`; default tests pass without either binary. | Test |
+| FR-117-AC-7 | Inspection finds no Cedar parser, policy evaluator, or SMT encoder in Engineering Assurance; Cedar analysis invokes the configured executable only through the bounded producer executor. | Inspection |
+| FR-117-AC-8 | A hand-authored fixture conforming to the shared closed question-set protocol runs successfully through the producer even when Quoin's FR-275 generator is unavailable; a malformed or unknown-field document is refused before Cedar launch. | Test |
 
 ## Dependencies
 
