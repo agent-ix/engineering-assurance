@@ -540,6 +540,7 @@ mod tests {
         WorkflowIdentityPolicy,
     };
     use engineering_assurance::change_record::canonical_digest;
+    use engineering_assurance::identifiers::github_url;
     use ix_trace_rs::trace;
 
     use super::{POLICY_PATH, POLICY_PROTOCOL, Source, collect_with_gh, valid_sha256};
