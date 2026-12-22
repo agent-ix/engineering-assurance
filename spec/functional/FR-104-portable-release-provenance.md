@@ -31,11 +31,15 @@ service. A private signer result SHALL carry the same in-toto statement bytes
 and subject digests as the hosted signer result; a verifier SHALL select its
 trust roots explicitly and SHALL fail closed when they are absent.
 
-The Syft release asset SHALL be selected from a closed, reviewed registry by
-the actual runner operating-system and architecture. Each registry entry SHALL
-pin the version, exact asset name and URL, SHA-256 digest, license, rights
-owner, and consumer. Unsupported platform tuples SHALL fail before download or
-attestation. Every downloaded asset SHALL be digest-checked before execution.
+The Syft release asset SHALL be selected from a closed, reviewed release-tool
+registry by the actual runner operating-system and architecture. The initial
+supported tuples SHALL be Linux x86-64 and Windows x86-64. The release-tool
+registry SHALL remain separate from the single-entry test-tool registry in
+FR-091. Each release-tool entry SHALL pin the version, release tag, exact asset
+name and URL, SHA-256 digest, archive member, license, rights owner, and
+consumer. Unsupported platform tuples SHALL fail before download or
+attestation. Every downloaded asset SHALL be digest-checked before extraction
+or execution.
 
 Provider adapters SHALL only translate authenticated provider context into the
 shared inputs. They SHALL bind the attestation to the exact source revision,
@@ -49,8 +53,8 @@ Signet SHALL NOT be used for machine provenance or CI attestations.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-104-AC-1 | The Syft registry has a reviewed entry for each supported OS/architecture tuple, rejects duplicate and unsupported tuples, and rejects any changed version, asset, URL, digest, license, rights owner, or consumer. | Test |
-| FR-104-AC-2 | The installer chooses only the entry matching the detected runner tuple, verifies the exact archive digest before extraction, and refuses a missing, mismatched, or unsupported tuple without executing an artifact. | Test |
+| FR-104-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64 and Windows x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
+| FR-104-AC-2 | The installer detects the actual runner tuple, chooses only its matching entry, verifies the exact archive digest before extraction, and refuses a missing, mismatched, or unsupported tuple without executing an artifact. The release workflow generates and attests a Windows-runner SBOM while retaining its Linux release gates. | Test, Inspection |
 | FR-104-AC-3 | A GitLab or Azure DevOps provider adapter derives source revision, pipeline identity, run and attempt from authenticated provider context; caller-supplied replacements are rejected. The adapter emits the shared release inputs without changing the FR-066 predicate set. | Test |
 | FR-104-AC-4 | The private signer adapter accepts the shared attestation bytes and returns a verifiable bundle using only explicitly configured private trust material; an absent trust root, signer failure, or subject mismatch fails closed and emits no successful verification summary. | Test |
 | FR-104-AC-5 | A fixture release set produced through each supported provider and signer adapter preserves identical predicate types and subject digests and verifies under an explicitly selected trust root, with no network dependency in the private-signer path. | Test |

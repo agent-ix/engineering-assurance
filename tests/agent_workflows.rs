@@ -86,7 +86,7 @@ fn job_permissions(text: &str) -> Vec<String> {
         .collect()
 }
 
-#[trace("FR-104-AC-2", "FR-105-AC-3")]
+#[trace("FR-105-AC-3")]
 #[test]
 fn no_script_interpolates_an_expression() {
     for name in ["agent-step.yml", "record-events.yml"] {
@@ -104,7 +104,6 @@ fn no_script_interpolates_an_expression() {
     }
 }
 
-#[trace("FR-104-AC-1")]
 #[test]
 fn the_agent_step_takes_the_contract_inputs() {
     let text = workflow("agent-step.yml");
@@ -122,6 +121,20 @@ fn the_agent_step_takes_the_contract_inputs() {
             "missing {input}"
         );
     }
+}
+
+#[test]
+#[trace("FR-104-AC-2")]
+fn release_attestation_checks_linux_and_windows_syft_before_sbom_use() {
+    let text = workflow("release-attestation.yml");
+    assert!(text.contains("runs-on: windows-2025"));
+    assert!(text.contains("release_tool=\"$($EA_TOOLING release-tool-resolve)\""));
+    assert!(text.contains("$entry = (& $ea release-tool-resolve | ConvertFrom-Json)"));
+    assert!(text.contains("release-tool-install"));
+    assert!(text.contains("Build the pinned Windows release-tool verifier"));
+    assert!(text.contains("windows-release-sbom"));
+    assert!(text.contains("Verify the signed release tag against protected policy"));
+    assert!(text.contains("Verify exact merged-commit approval roles"));
 }
 
 #[trace("FR-104-AC-3")]

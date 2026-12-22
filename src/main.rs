@@ -103,6 +103,8 @@ const RELEASE_CAPABILITY: &str = "release";
 const RELEASE_SETUP_CAPABILITY: &str = "release-setup";
 const RELEASE_ROLES_CAPABILITY: &str = "release-roles";
 const RELEASE_SUMMARY_CAPABILITY: &str = "release-summary";
+const RELEASE_TOOL_RESOLVE_CAPABILITY: &str = "release-tool-resolve";
+const RELEASE_TOOL_INSTALL_CAPABILITY: &str = "release-tool-install";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
 const ARTIFACT_SUBJECTS_CAPABILITY: &str = "artifact-subjects";
 const BLOB_SIGNATURE_VERIFY_CAPABILITY: &str = "blob-signature-verify";
@@ -146,6 +148,8 @@ fn command() -> Command {
                         .required(true),
                 ),
         )
+        .subcommand(release_tool_resolve_command())
+        .subcommand(release_tool_install_command())
         .subcommand(
             Command::new(EVALUATION_AGGREGATE_CAPABILITY)
                 .about("Build a complete-only aggregate of retained evaluation reports")
@@ -872,6 +876,8 @@ fn main() -> ExitCode {
         Some((AGENT_EVALS_PROVIDER_CAPABILITY, arguments)) => run_agent_evals_provider(arguments),
         Some((ASSURANCE_PACKAGE_CAPABILITY, arguments)) => run_assurance_package(arguments),
         Some((CONTENT_RIGHTS_TREE_CAPABILITY, arguments)) => run_content_rights_tree(arguments),
+        Some((RELEASE_TOOL_RESOLVE_CAPABILITY, arguments)) => run_release_tool_resolve(arguments),
+        Some((RELEASE_TOOL_INSTALL_CAPABILITY, arguments)) => run_release_tool_install(arguments),
         Some((EVALUATION_AGGREGATE_CAPABILITY, arguments)) => run_evaluation_aggregate(arguments),
         Some((INTEGRATION_EVIDENCE_CAPABILITY, arguments)) => run_integration_evidence(arguments),
         Some((MANIFEST_VALIDATE_CAPABILITY, arguments)) => run_manifest_validate(arguments),
@@ -1212,6 +1218,72 @@ fn run_content_rights_tree(arguments: &ArgMatches) -> ExitCode {
         Err(error) => emit_error(
             CONTENT_RIGHTS_TREE_CAPABILITY,
             error.code(),
+            &error.to_string(),
+        ),
+    }
+}
+
+fn release_tool_resolve_command() -> Command {
+    Command::new(RELEASE_TOOL_RESOLVE_CAPABILITY).about(
+        "Resolve one pinned release tool from this runner's operating system and architecture",
+    )
+}
+
+fn release_tool_install_command() -> Command {
+    Command::new(RELEASE_TOOL_INSTALL_CAPABILITY)
+        .about("Verify and extract the pinned release tool archive for this runner tuple")
+        .arg(required_path_arg("archive"))
+        .arg(required_path_arg("destination"))
+}
+
+fn run_release_tool_resolve(arguments: &ArgMatches) -> ExitCode {
+    let _ = arguments;
+    match engineering_assurance::release_tool_registry::resolve_current_release_tool().and_then(
+        |entry| {
+            serde_json::to_vec(&entry).map_err(|_| {
+                engineering_assurance::release_tool_registry::ReleaseToolError::InvalidRegistry
+            })
+        },
+    ) {
+        Ok(encoded) => match ix_cli_kit::streams::write_primary_stdout(&encoded) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("failed to write release-tool resolution: {error}");
+                ExitCode::from(2)
+            }
+        },
+        Err(error) => emit_error(
+            RELEASE_TOOL_RESOLVE_CAPABILITY,
+            "resolution_refused",
+            &error.to_string(),
+        ),
+    }
+}
+
+fn run_release_tool_install(arguments: &ArgMatches) -> ExitCode {
+    let (Some(archive), Some(destination)) = (
+        arguments.get_one::<PathBuf>("archive"),
+        arguments.get_one::<PathBuf>("destination"),
+    ) else {
+        return emit_error(
+            RELEASE_TOOL_INSTALL_CAPABILITY,
+            "install_request_invalid",
+            "archive or destination is missing",
+        );
+    };
+    match engineering_assurance::release_tool_registry::install_release_tool(archive, destination) {
+        Ok(path) => {
+            match ix_cli_kit::streams::write_primary_stdout(path.to_string_lossy().as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("failed to write release-tool install path: {error}");
+                    ExitCode::from(2)
+                }
+            }
+        }
+        Err(error) => emit_error(
+            RELEASE_TOOL_INSTALL_CAPABILITY,
+            "install_refused",
             &error.to_string(),
         ),
     }

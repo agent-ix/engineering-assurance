@@ -742,6 +742,7 @@ full = [
   "dep:tempfile",
   "dep:tokio",
   "dep:zip",
+  "dep:jsonwebtoken",
 ]
 
 [dependencies]
@@ -779,6 +780,7 @@ unicode-casefold = { version = "0.2", optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
 yaml_serde = { version = "0.10", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"], optional = true }
+jsonwebtoken = { version = "11.1.0", default-features = false, features = ["aws_lc_rs"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 child-tree-windows = { version = "0.2.4", optional = true }

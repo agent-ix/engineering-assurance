@@ -142,6 +142,10 @@ pub mod release_assurance_contracts;
 pub mod release_attestation_record;
 #[cfg(feature = "release-history")]
 pub mod release_history;
+#[cfg(feature = "full")]
+pub mod release_provenance;
+#[cfg(feature = "full")]
+pub mod release_tool_registry;
 #[cfg(feature = "scope-footprint")]
 pub mod scope_footprint;
 #[cfg(feature = "signature-verify")]

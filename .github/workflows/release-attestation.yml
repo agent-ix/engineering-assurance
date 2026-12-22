@@ -343,12 +343,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          EA_TOOLING: ${{ runner.temp }}/ea-tooling/engineering-assurance
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/syft"
-          gh release download v1.57.1 \
+          release_tool="$($EA_TOOLING release-tool-resolve)"
+          syft_asset="$(jq -r '.asset_name' <<<"$release_tool")"
+          syft_tag="$(jq -r '.release_tag' <<<"$release_tool")"
+          gh release download "$syft_tag" \
             --repo anchore/syft \
-            --pattern syft_1.57.1_linux_amd64.tar.gz \
+            --pattern "$syft_asset" \
             --pattern syft_1.57.1_checksums.txt \
             --pattern syft_1.57.1_checksums.txt.sigstore.json \
             --dir "$RUNNER_TEMP/syft"
@@ -361,10 +365,9 @@ jobs:
             echo "::error::syft_checksums_unverified"
             exit 1
           fi
-          (cd "$RUNNER_TEMP/syft" &&
-            awk '$2 == "syft_1.57.1_linux_amd64.tar.gz"' syft_1.57.1_checksums.txt |
-              shasum -a 256 --check --strict --status)
-          tar -xzf "$RUNNER_TEMP/syft/syft_1.57.1_linux_amd64.tar.gz" -C "$RUNNER_TEMP/syft" syft
+          "$EA_TOOLING" release-tool-install \
+            --archive "$RUNNER_TEMP/syft/$syft_asset" \
+            --destination "$RUNNER_TEMP/syft"
 
       - name: Generate the Syft CycloneDX SBOM
         shell: bash
@@ -454,10 +457,107 @@ jobs:
           path: attestation-inputs/
           if-no-files-found: error
 
+  windows-sbom:
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    steps:
+      - name: Check out pinned Engineering Assurance source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: agent-ix/engineering-assurance
+          ref: ${{ inputs.ea_tooling_tag }}
+          path: ea-tooling-source
+          persist-credentials: false
+
+      - name: Build the pinned Windows release-tool verifier
+        shell: pwsh
+        run: |
+          Push-Location ea-tooling-source
+          cargo build --locked --release --features full --bin engineering-assurance -j 4
+          if ($LASTEXITCODE -ne 0) { throw "Engineering Assurance source build failed" }
+          Pop-Location
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: release-artifacts
+
+      - name: Resolve and install pinned Windows Syft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ea = Join-Path $PWD "ea-tooling-source/target/release/engineering-assurance.exe"
+          $entry = (& $ea release-tool-resolve | ConvertFrom-Json)
+          $download = Join-Path $env:RUNNER_TEMP "syft-download"
+          New-Item -ItemType Directory -Force -Path $download | Out-Null
+          gh release download $entry.release_tag --repo $entry.source_repository --pattern $entry.asset_name --dir $download
+          if ($LASTEXITCODE -ne 0) { throw "Pinned Syft download failed" }
+          $archive = Join-Path $download $entry.asset_name
+          $install = Join-Path $env:RUNNER_TEMP "syft"
+          & $ea release-tool-install --archive $archive --destination $install
+          if ($LASTEXITCODE -ne 0) { throw "Pinned Syft digest verification or extraction failed" }
+          $syft = Join-Path $install "syft.exe"
+          $root = Join-Path $env:RUNNER_TEMP "syft-root"
+          $out = Join-Path $root "out"
+          $home = Join-Path $out "home"
+          $xdg = Join-Path $out "xdg"
+          $tmp = Join-Path $out "tmp"
+          New-Item -ItemType Directory -Force -Path $home, $xdg, $tmp, (Join-Path $root "scan") | Out-Null
+          New-Item -ItemType File -Force -Path (Join-Path $out "empty-config.yaml") | Out-Null
+          Copy-Item -Recurse -Force release-artifacts (Join-Path $root "scan/release-artifacts")
+          $literal = { param($value) @{ kind = "literal"; value = $value } }
+          $arguments = @(
+            (& $literal "scan"),
+            (& $literal "dir:scan/release-artifacts"),
+            (& $literal "-o"),
+            (& $literal "cyclonedx-json=out/sbom.cdx.json"),
+            (& $literal "-q"),
+            (& $literal "--config"),
+            (& $literal "out/empty-config.yaml")
+          )
+          $request = @{
+            protocol = "engineering-assurance.producer-execution-request/v1"
+            producer = @{ name = "syft"; version = $entry.version; executable = $syft }
+            caller = @{ kind = "engineering-assurance.sbom-generation"; version = "1" }
+            procedure = "direct"
+            capabilityRoot = $root
+            arguments = $arguments
+            environment = @{
+              SYFT_CHECK_FOR_APP_UPDATE = "false"
+              SYFT_CACHE_DIR = (Join-Path $out "cache")
+              SYFT_FILE_METADATA_SELECTION = "none"
+              HOME = $home
+              XDG_CONFIG_HOME = $home
+              XDG_CONFIG_DIRS = $xdg
+              TMPDIR = $tmp
+            }
+            inputs = @()
+            stdin = @{ kind = "null" }
+            outputs = @(@{ role = "sbom"; path = "out/sbom.cdx.json"; required = $true })
+            containment = @{ profile = "process-group-v1"; contract = @{ kind = "engineering-assurance.syft-containment"; version = "1" } }
+            cancellation = @{ kind = "disabled" }
+            budget = @{ timeoutMillis = 120000; maxStdoutBytes = 65536; maxStderrBytes = 65536; maxInputBytes = 1024; maxOutputArtifacts = 1; maxOutputBytes = 67108864; maxDescendants = 64; maxConcurrency = 4 }
+            response = @{ protocol = @{ kind = "engineering-assurance.process-evidence"; version = "1" }; adapter = @{ kind = "engineering-assurance.cli-process-evidence-adapter"; version = "1" }; exitCodes = @{ kind = "exact"; codes = @(0) } }
+          } | ConvertTo-Json -Depth 20 -Compress
+          $result = (& $ea producer-execute --request $request | ConvertFrom-Json)
+          if ($LASTEXITCODE -ne 0 -or $result.state.kind -ne "completed") { throw "Windows Syft SBOM generation failed" }
+          Copy-Item (Join-Path $out "sbom.cdx.json") (Join-Path $PWD "windows-sbom.cdx.json")
+
+      - name: Upload Windows-generated SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release-sbom
+          path: windows-sbom.cdx.json
+          if-no-files-found: error
+
   attest:
     needs:
       - verify
       - package
+      - windows-sbom
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -476,6 +576,12 @@ jobs:
           name: ${{ needs.verify.outputs.attestation_inputs_artifact }}
           path: attestation-inputs
 
+      - name: Download Windows-generated SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-release-sbom
+          path: windows-attestation-inputs
+
       - name: Attest SLSA provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -489,6 +595,14 @@ jobs:
         with:
           subject-path: release-artifacts/**
           sbom-path: attestation-inputs/sbom.cdx.json
+          create-storage-record: false
+
+      - name: Attest Windows-generated CycloneDX SBOM
+        id: windows-sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-artifacts/**
+          sbom-path: windows-attestation-inputs/windows-sbom.cdx.json
           create-storage-record: false
 
       - name: Attest Quoin test result

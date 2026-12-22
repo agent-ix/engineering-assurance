@@ -17,6 +17,7 @@ fn findings(path: &str, bytes: &[u8], tokens: &[String]) -> Vec<ContentRightsFin
 const FR_017_SPEC: &str =
     include_str!("../spec/functional/FR-017-rust-evaluation-and-qualification.md");
 const TEST_TOOL_REGISTRY: &str = include_str!("../spec/test-tool-downloads.json");
+const RELEASE_TOOL_REGISTRY: &str = include_str!("../spec/release-tool-downloads.json");
 const SYFT_INSTALLER: &str = include_str!("../scripts/install-test-syft.sh");
 const TEST_TOOL_GUIDE: &str = include_str!("../docs/installing-pinned-test-tools.md");
 
@@ -298,6 +299,21 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
     );
 
     assert_unreviewed_registry_mutations_are_rejected(&original);
+}
+
+#[test]
+#[trace("FR-104-AC-1")]
+fn release_tool_registry_is_closed_to_the_reviewed_platform_assets() {
+    assert!(
+        findings(
+            "spec/release-tool-downloads.json",
+            RELEASE_TOOL_REGISTRY.as_bytes(),
+            &[]
+        )
+        .is_empty()
+    );
+    let changed = RELEASE_TOOL_REGISTRY.replace("syft_1.57.1_windows_amd64.zip", "changed.zip");
+    assert!(!findings("spec/release-tool-downloads.json", changed.as_bytes(), &[]).is_empty());
 }
 
 fn assert_unreviewed_registry_mutations_are_rejected(original: &serde_json::Value) {
@@ -1051,10 +1067,11 @@ fn only_public_first_party_repositories_and_reserved_hosts_are_admitted_in_sourc
     ] {
         assert!(!admitted(refused), "{refused}");
     }
-    // The files that hold refused addresses are exempt from the split-literal
-    // rule only: a whole address in one of them is still refused.
+    // These sources deliberately split address literals. The split spelling is
+    // admitted, while a whole address still has to pass the normal allowlist.
     for path in [
         "src/content_rights.rs",
+        "src/release_provenance.rs",
         "tests/content_rights_parity.rs",
         "tests/content_rights_tree_cli.rs",
     ] {
