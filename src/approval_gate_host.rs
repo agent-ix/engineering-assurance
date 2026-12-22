@@ -72,7 +72,7 @@ impl RequestError {
 }
 
 /// Evaluate one normalized GitHub review request.
-#[implements("FR-109-AC-3", "FR-110-AC-1")]
+#[implements("FR-109-AC-3", "FR-113-AC-1")]
 pub(crate) fn execute(
     bytes: &[u8],
     managed_source: Option<ManagedSource<'_>>,
@@ -181,7 +181,7 @@ enum HumanSignoff<'a> {
     Error { reason: GateErrorCode },
 }
 
-#[implements("FR-110-AC-3")]
+#[implements("FR-113-AC-3")]
 fn encode(
     mut result: GateResult,
     technical_blockers: Option<Vec<Blocker>>,

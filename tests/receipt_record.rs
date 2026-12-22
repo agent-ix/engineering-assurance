@@ -562,7 +562,7 @@ fn statement_payload(bundle: &Value) -> Vec<u8> {
     envelope.payload.as_ref().to_vec()
 }
 
-#[trace("FR-074-AC-1", "FR-076-AC-5")]
+#[trace("FR-074-AC-1", "FR-076-AC-5", "FR-113-AC-2")]
 #[test]
 fn passing_input_produces_three_public_log_signed_statements_with_linked_summary() {
     let subject = subject();
@@ -610,6 +610,10 @@ fn passing_input_produces_three_public_log_signed_statements_with_linked_summary
     assert_eq!(public_records.len(), 1);
     let public = &public_records[0];
     let private = &private_records[0];
+    assert!(
+        private.agent_bom.is_some(),
+        "ordinary session retains its BOM"
+    );
     assert_eq!(
         public.kind,
         engineering_assurance::record_sink::form::RecordKind::ChangeRecord
@@ -671,7 +675,7 @@ fn passing_input_produces_three_public_log_signed_statements_with_linked_summary
     );
 }
 
-#[trace("FR-075-AC-1", "FR-110-AC-2", "FR-110-AC-4")]
+#[trace("FR-074-AC-3", "FR-075-AC-1", "FR-113-AC-2", "FR-113-AC-4")]
 #[test]
 fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_commit() {
     let (subject, head, mut retained_input) = make_squash_merge_subject();
@@ -741,23 +745,47 @@ fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_comm
         .unwrap()
         .facts
         .remove("initiated_by");
-    assert!(matches!(
-        build(&incomplete, &head, approvals.clone()),
-        Err(ReceiptRecordError::ReceiptInput)
-    ));
-    assert!(matches!(
-        build(&retained_input, &subject.commit, approvals.clone()),
-        Err(ReceiptRecordError::ReceiptInput)
-    ));
-    assert!(matches!(
-        build(&retained_input, &head, Vec::new()),
-        Err(ReceiptRecordError::ApprovalEvidence)
-    ));
+    let mut invalid_bom = retained_input.clone();
+    invalid_bom.session.as_mut().unwrap().model.clear();
+    let mut invalid_contract = retained_input.clone();
+    invalid_contract.criteria = vec!["not-a-criterion".to_owned()];
     let stale_approvals = verified_squash_merge_approvals(&subject, &policy, &subject.commit);
-    assert!(matches!(
-        build(&retained_input, &head, stale_approvals),
-        Err(ReceiptRecordError::ApprovalEvidence)
-    ));
+    for (result, reason) in [
+        (
+            build(&invalid_bom, &head, approvals.clone()),
+            "contract_missing",
+        ),
+        (
+            build(&invalid_contract, &head, approvals.clone()),
+            "contract_missing",
+        ),
+        (
+            build(&retained_input, &head, approvals[..2].to_vec()),
+            "approvals_incomplete",
+        ),
+        (
+            build(&incomplete, &head, approvals.clone()),
+            "contract_missing",
+        ),
+        (
+            build(&retained_input, &subject.commit, approvals.clone()),
+            "contract_missing",
+        ),
+        (
+            build(&retained_input, &head, Vec::new()),
+            "approvals_incomplete",
+        ),
+        (
+            build(&retained_input, &head, stale_approvals),
+            "approvals_incomplete",
+        ),
+    ] {
+        assert_failed_attribution(
+            &subject,
+            result.expect("failure still yields a receipt"),
+            reason,
+        );
+    }
 
     let statements = build(&retained_input, &head, approvals)
         .expect("receipt statements build from the squash-merged subject");
@@ -1614,4 +1642,36 @@ fn absent_receipt_input_and_approvals_yield_a_failed_record() {
     );
     let direct_result = publish_private_receipt(&direct_push, direct_statements);
     assert_eq!(direct_result.status, Status::Failed);
+}
+
+fn assert_failed_attribution(
+    subject: &ExpectedReceiptSubject,
+    statements: engineering_assurance::receipt_record::ReceiptStatements,
+    reason: &str,
+) {
+    let (receipt, private, _) = publish_private_receipt_with_evidence(subject, statements);
+    assert_eq!(receipt.status, Status::Failed);
+    assert_eq!(receipt.commit, subject.commit);
+    assert_receipt_summary_links(&receipt);
+    let change: Value =
+        serde_json::from_slice(&statement_payload(&receipt.bundles.change_record)).unwrap();
+    let summary: Value =
+        serde_json::from_slice(&statement_payload(&receipt.bundles.summary)).unwrap();
+    assert_eq!(summary["predicate"]["verificationResult"], "FAILED");
+    let failures = change["predicate"]["failures"]
+        .as_array()
+        .expect("failure codes");
+    assert!(failures.contains(&json!(reason)), "{failures:?}");
+    assert!(!failures.contains(&json!("gate_failed")));
+    let retained = private[0]
+        .change_record
+        .as_ref()
+        .expect("private change record");
+    assert!(retained.get("attribution").is_none());
+    assert!(retained.get("change_requests").is_none());
+    assert!(
+        !serde_json::to_string(&private[0])
+            .unwrap()
+            .contains("fixture-instruction-17")
+    );
 }

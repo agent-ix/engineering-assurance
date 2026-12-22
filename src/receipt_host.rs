@@ -30,7 +30,7 @@ use engineering_assurance::{
     },
     receipt_record::{
         RECEIPT_GATE_RESULTS_PROTOCOL, ReceiptGateResults, ReceiptInput, ReceiptInputReader,
-        ReceiptPublishContext, ReceiptRecordError, ReceiptRecordInput, build_receipt_statements,
+        ReceiptPublishContext, ReceiptRecordInput, build_receipt_statements,
         build_receipt_statements_for_merged_head, publish_receipt, verified_receipt_approvals,
     },
     record_sink::{
@@ -401,20 +401,11 @@ fn load_record_evidence(
         .private_store_destination
         .as_deref()
         .ok_or(ReceiptHostError::RecordRequest)?;
-    let receipt_input = if pull_request.is_empty() {
-        None
-    } else {
-        store
-            .read_receipt_input(private_destination, &subject.repository, &pull_request)
-            .map_err(|_| ReceiptRecordError::ReceiptInput)?
-            .map(|bytes| ReceiptInput::parse(&bytes, &pull_request))
-            .transpose()?
-    };
+    let receipt_input = load_private_receipt_input(store, private_destination, &subject);
     let merged_head = receipt_input
         .as_ref()
         .filter(|retained| retained.requests_attribution())
-        .map(|_| merged_pull_request_head(request, &pull_request))
-        .transpose()?;
+        .and_then(|_| merged_pull_request_head(request, &pull_request));
     let approvals = verified_receipt_approvals(
         store,
         private_destination,
@@ -433,20 +424,32 @@ fn load_record_evidence(
     })
 }
 
-fn merged_pull_request_head(
-    request: &RecordRequest,
-    pull_request: &str,
-) -> Result<String, ReceiptRecordError> {
+#[implements("FR-074-AC-3", "FR-075-AC-2")]
+fn load_private_receipt_input(
+    reader: &dyn ReceiptInputReader,
+    destination: &str,
+    subject: &ExpectedReceiptSubject,
+) -> Option<ReceiptInput> {
+    let pull_request = &subject.merged_pull_request;
+    if pull_request.is_empty() {
+        return None;
+    }
+    let bytes = reader
+        .read_receipt_input(destination, &subject.repository, pull_request)
+        .ok()??;
+    ReceiptInput::parse(&bytes, pull_request).ok()
+}
+
+fn merged_pull_request_head(request: &RecordRequest, pull_request: &str) -> Option<String> {
     let number = pull_request
         .split_once('#')
         .and_then(|(_, number)| number.parse::<u64>().ok())
-        .filter(|number| *number > 0)
-        .ok_or(ReceiptRecordError::ReceiptInput)?;
+        .filter(|number| *number > 0)?;
     let response = gh_api_json(&format!(
         "repos/{}/pulls/{number}",
         request.github_repository
     ))
-    .map_err(|()| ReceiptRecordError::ReceiptInput)?;
+    .ok()?;
     observed_merged_head(
         &response,
         &request.github_repository,
@@ -455,10 +458,9 @@ fn merged_pull_request_head(
         number,
     )
     .map(str::to_owned)
-    .ok_or(ReceiptRecordError::ReceiptInput)
 }
 
-#[implements("FR-110-AC-2")]
+#[implements("FR-113-AC-2")]
 fn observed_merged_head<'a>(
     response: &'a Value,
     repository: &str,
@@ -2091,7 +2093,123 @@ mod tests {
 
     use super::*;
 
-    #[trace("FR-110-AC-2")]
+    #[trace("FR-074-AC-3", "FR-075-AC-2", "FR-113-AC-2")]
+    #[test]
+    fn unavailable_receipt_input_still_produces_failed_receipt() {
+        use engineering_assurance::{
+            approval_gate::{POLICY_PROTOCOL, RolePolicy},
+            attestation_signing::STATEMENT_V1_TYPE,
+            attestation_verify::TEST_RESULT_PREDICATE,
+            change_record::{ChangeStatement, Failure, Status},
+            receipt_record::{RECEIPT_INPUT_PROTOCOL, ReceiptGateResult, ReceiptInputReadError},
+        };
+
+        struct PrivateInput(Result<Option<Vec<u8>>, ReceiptInputReadError>);
+
+        impl ReceiptInputReader for PrivateInput {
+            fn read_receipt_input(
+                &self,
+                destination: &str,
+                repository: &str,
+                merged_pull_request: &str,
+            ) -> Result<Option<Vec<u8>>, ReceiptInputReadError> {
+                assert_eq!(destination, "fictional/private-store");
+                assert_eq!(repository, "fictional/project");
+                assert_eq!(merged_pull_request, "fictional/project#3");
+                self.0.clone()
+            }
+        }
+
+        let subject = ExpectedReceiptSubject {
+            repository: "fictional/project".to_owned(),
+            commit: "a".repeat(40),
+            tree: "b".repeat(40),
+            commit_sha256: MERGED_SHA256.to_owned(),
+            merged_pull_request: "fictional/project#3".to_owned(),
+        };
+        let gates = ReceiptGateResults {
+            protocol: RECEIPT_GATE_RESULTS_PROTOCOL.to_owned(),
+            commit: subject.commit.clone(),
+            results: vec![ReceiptGateResult {
+                name: "focused".to_owned(),
+                exit_code: 1,
+            }],
+        };
+        let test = json!({
+            "_type": STATEMENT_V1_TYPE,
+            "subject": [{
+                "name": subject.repository,
+                "digest": {"gitCommit": subject.commit, "gitTree": subject.tree, "sha256": subject.commit_sha256}
+            }],
+            "predicateType": TEST_RESULT_PREDICATE,
+            "predicate": {
+                "result": "FAILED",
+                "configuration": {},
+                "passedTests": [],
+                "warnedTests": [],
+                "failedTests": ["tc_receipt"]
+            }
+        });
+        let role_policy = RolePolicy {
+            protocol: POLICY_PROTOCOL.to_owned(),
+            required_roles: vec!["engineer".to_owned()],
+            individuals: BTreeMap::new(),
+            roles: BTreeMap::from([("engineer".to_owned(), Vec::new())]),
+            agents: Vec::new(),
+        };
+        let invalid_contract = json!({
+            "protocol": RECEIPT_INPUT_PROTOCOL,
+            "pullRequest": subject.merged_pull_request,
+            "ticket": {"kind": "linear_issue", "id": "INVALID"},
+            "criteria": [],
+            "specCriteria": [],
+            "reviews": [],
+            "session": null
+        });
+        for input in [
+            Err(ReceiptInputReadError),
+            Ok(None),
+            Ok(Some(b"{".to_vec())),
+            Ok(Some(serde_json::to_vec(&invalid_contract).unwrap())),
+        ] {
+            let retained = load_private_receipt_input(
+                &PrivateInput(input),
+                "fictional/private-store",
+                &subject,
+            );
+            let statements = build_receipt_statements(ReceiptRecordInput {
+                subject: &subject,
+                gate_results: &gates,
+                expected_gate_names: &["focused"],
+                test_result: &test,
+                receipt_input: retained.as_ref(),
+                role_policy: &role_policy,
+                approvals: Vec::new(),
+                record_id: RecordId::try_from("00000000-0000-4000-8000-000000000001").unwrap(),
+                created_at: "2026-11-14T12:00:00Z",
+                verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml",
+                policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
+            })
+            .expect("retained input failure still yields receipt statements");
+            let change: ChangeStatement =
+                serde_json::from_slice(&statements.change_record).unwrap();
+            assert_eq!(change.predicate.status, Status::Failed);
+            assert!(
+                change
+                    .predicate
+                    .failures
+                    .contains(&Failure::ContractMissing)
+            );
+            assert!(change.predicate.failures.contains(&Failure::GateFailed));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&statements.test_result).unwrap(),
+                test
+            );
+            assert!(statements.private_form.agent_bom.is_none());
+        }
+    }
+
+    #[trace("FR-113-AC-2")]
     #[test]
     fn merged_head_must_belong_to_the_exact_pull_request_and_merge() {
         let merge = "a".repeat(40);
