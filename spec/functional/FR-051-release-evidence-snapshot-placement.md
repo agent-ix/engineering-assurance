@@ -42,8 +42,9 @@ reason: the tag can bind only what its commit contains. A snapshot placed in the
 baseline it describes and would be a file of the baseline it reports on. A snapshot
 placed in a second commit after the release commit would break the single-parent rule and leave the tag pointing
 before it. A snapshot bound by a digest in the record would add the digest this repository refuses to keep. A single
-release commit that adds the record and the snapshot keeps one parent, leaves the baseline untouched, and lets the
-tag's tree equal the baseline plus those two files and nothing else.
+release commit that adds the record and the snapshot keeps one parent and leaves the baseline untouched. Its tree
+is the baseline plus those two files, and the standalone change report when one is named under
+[FR-103](./FR-103-signed-change-report-in-the-release-commit.md).
 
 The snapshot path must not exist at the baseline commit, so that the release commit adds it and the snapshot is never
 a file of the baseline it reports on. This excludes reusing a fixed path across releases when an
@@ -69,6 +70,8 @@ git write.
 - `release-verify` SHALL test `snapshot_path` at the baseline commit with git object access.
 - If `snapshot_path` exists at the baseline commit, then `release-verify` SHALL report `snapshot_path_present_at_baseline`.
 - If `snapshot_path` equals `record_path`, then `release-verify` SHALL report `record_invalid`.
+- If the record names `change_report_path` equal to `snapshot_path`, then `release-verify` SHALL report `record_invalid`.
+- The release commit SHALL contain only the additions allowed by FR-047, including the named report if present under FR-103.
 - `release-verify` SHALL NOT parse the snapshot.
 - `release-verify` SHALL NOT read the snapshot from the working tree.
 - `release-verify` SHALL NOT record, compute or accept a digest, hash or manifest of the snapshot.
@@ -81,7 +84,7 @@ git write.
 | --- | --- | --- |
 | FR-051-AC-1 | A release commit that is the single child of the baseline commit and adds exactly the record and the snapshot yields `released` with `release.snapshot_path`, and the tag's tree differs from the baseline tree by those two paths only. | Test |
 | FR-051-AC-2 | A release commit that adds the record but not `snapshot_path` yields `release_commit_snapshot_not_added`, with the other checks still evaluated. | Test |
-| FR-051-AC-3 | A release commit that adds the record, the snapshot and one further path yields `release_commit_changes_other_paths`; a snapshot present only in the working tree, or added in a later commit, yields `release_commit_snapshot_not_added`. | Test |
+| FR-051-AC-3 | A release commit that adds the record, the snapshot and an unnamed further path yields `release_commit_changes_other_paths`, including when a named change report is also added. A snapshot present only in the working tree, or added in a later commit, yields `release_commit_snapshot_not_added`. A commit adding the record, snapshot and distinct change report named by a valid Release document passes the path allowance when all three are absent from the baseline. | Test |
 | FR-051-AC-4 | A Release document whose `snapshot_path` equals the request's `record_path`, breaks the repository path rules (absolute, `..`, glob, control character, space-leading segment), or is missing is refused as `record_invalid`. | Test |
 | FR-051-AC-5 | A snapshot whose bytes are not valid JSON, committed at `snapshot_path`, does not change the verdict. | Test |
 | FR-051-AC-6 | The result carries no member that Engineering Assurance computed from the snapshot's content. | Test |
@@ -94,4 +97,5 @@ git write.
 - **Upstream**: [FR-047](./FR-047-release-record-and-signed-release-tag.md),
   [FR-049](./FR-049-release-ownership-split-and-data-contract.md); `ix://agent-ix/quoin/FR-166` and
   `ix://agent-ix/quoin/FR-167` for the file.
-- **Downstream**: [FR-053](./FR-053-snapshot-and-attestations-never-replace-the-decision.md).
+- **Downstream**: [FR-053](./FR-053-snapshot-and-attestations-never-replace-the-decision.md),
+  [FR-103](./FR-103-signed-change-report-in-the-release-commit.md).

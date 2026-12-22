@@ -111,8 +111,9 @@ scheduled, or agent-made release choice; signing; pushing the tag.
   acknowledged and a repeated `release` choice returns them unchanged. The
   workflow ends there. The owner commits the record in a release commit whose
   single parent is the baseline commit and whose only changes are the record and
-  the release evidence snapshot ([FR-051](./FR-051-release-evidence-snapshot-placement.md)),
-  then signs the annotated tag with `git tag -s` and their own signing
+  the release evidence snapshot ([FR-051](./FR-051-release-evidence-snapshot-placement.md)), plus any distinct
+  change report the release owner elects to name in the record before signing under FR-103. The owner
+  signs the annotated tag with `git tag -s` and their own signing
   configuration; `release-verify` ([FR-047](./FR-047-release-record-and-signed-release-tag.md))
   later reports whether that tag is the release.
 - On `reject`: the rejection outcome and no Release document and no tag.
@@ -150,11 +151,13 @@ scheduled, or agent-made release choice; signing; pushing the tag.
   workflow SHALL refuse it with `release_decision_changed` and change no state.
 - If a `decide` request names a run that does not exist, then the workflow SHALL refuse it with
   `workflow_run_not_found` and create no run.
-- The workflow SHALL NOT accept a release choice for a run that has no retained presentation, and the gate into
-  `released` SHALL NOT open for a run that has no stored release outcome, whether the run is driven by the workflow
+- The workflow SHALL NOT accept a release choice for a run that has no retained presentation.
+- The gate into `released` SHALL NOT open for a run that has no stored release outcome, whether the run is driven by the workflow
   command or by the generic workflow host.
-- A refused `release` choice SHALL change no state, and the outcome SHALL be stored only while the gate is unacknowledged.
-- The `release` command SHALL apply the same bound to its `--snapshot` file and to the anomaly report it collects, and SHALL refuse a `--snapshot` file that is not a regular file or is larger than 8 MiB with `release_input_unreadable`.
+- A refused `release` choice SHALL change no state.
+- The workflow SHALL store the outcome only while the gate is unacknowledged.
+- The `release` command SHALL apply the same bound to its `--snapshot` file and to the anomaly report it collects.
+- The `release` command SHALL refuse a `--snapshot` file that is not a regular file or is larger than 8 MiB with `release_input_unreadable`.
 - If a supplied input file is not a regular file, is larger than 8 MiB (8388608 bytes), or would make the printed presentation larger
   than its bound, then the workflow SHALL refuse with `release_input_unreadable` naming the file, or with
   `release_presentation_too_large`, before it changes the run.
