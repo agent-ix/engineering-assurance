@@ -58,8 +58,8 @@ directions.
 - The CLI accepts the FR-117 command form
   `engineering-assurance cedar-analysis --change-impact --questions
   <question-set.json> --repository <repo-dir> --from <revision> --to
-  <revision> --result <result.json>`. It requires at least one
-  `question-set.environments` entry; an empty list returns typed
+  <revision> --result <result.json>` with the FR-117 tool options. It requires
+  at least one `question-set.environments` entry; an empty list returns typed
   `cedar_analysis_no_environments` before any Git or Cedar launch.
 - The command resolves each caller ref exactly once using
   `git rev-parse --verify --end-of-options <revision>^{commit}`. It uses only
@@ -70,19 +70,22 @@ directions.
 - Git runs locally under the selected repository root with an allowlisted
   environment: absolute `git` executable path, `GIT_CONFIG_NOSYSTEM=1`,
   `GIT_CONFIG_GLOBAL` set to the platform null device,
-  `GIT_TERMINAL_PROMPT=0`, and `GIT_NO_REPLACE_OBJECTS=1`. No credential helper,
-  remote URL, network protocol or inherited Git environment variable is
-  available. The command uses `git ls-tree` to check modes and
-  `git show <resolved-commit>:<source-path>` to read bytes.
+  `GIT_TERMINAL_PROMPT=0`, `GIT_NO_REPLACE_OBJECTS=1`, `GIT_NO_LAZY_FETCH=1`,
+  and an empty `GIT_ALLOW_PROTOCOL`. The last two stop a partial clone from
+  fetching a missing object from its remote; such an object is a typed path
+  refusal. No credential helper, remote URL, network protocol or inherited Git
+  environment variable is available. The command uses `git ls-tree` on the
+  resolved commit to check the mode and find the blob, and `git cat-file blob`
+  to read its stored bytes, which applies no text conversion or other program
+  that the repository configures.
 - It compares exact schema bytes and regular-file modes from the two resolved
   commits before launching Cedar. A changed schema returns typed
   `schema_changed` refusal, no producer invocation and no result file. It
   creates a new comparison root with private permissions and exclusive
   creation, separate from the question-set root and all other comparisons.
   Each child FR-019 request gets its own exclusively created private capability
-  root beneath that comparison root. The runner stages the validated question
-  set, from/to policy bytes and schema into the child root using
-  `inputs/question-set.json`, `inputs/policies-from.cedar`,
+  root beneath that comparison root. The runner stages the from/to policy bytes
+  and schema into the child root using `inputs/policies-from.cedar`,
   `inputs/policies-to.cedar`, and `inputs/schema.cedarschema` or
   `inputs/schema.cedarschema.json` according to the original suffix. No fixed
   staging path is written beneath the shared question-set directory. Each
@@ -98,6 +101,8 @@ directions.
   its environment. No matching binding yields `traces: []`. Bindings for
   never-permits or action-closed questions are not eligible: an unchanged
   policy may still violate a never-permits predicate on the same tuple.
+- The FR-117 environment guard checks every environment before the first
+  comparison.
 - For each environment, the aggregate runs one `equivalent` FR-117 request
   with caller-owned step id `<question-id>:equivalent`, `policies1=from`, and
   `policies2=to`. If
@@ -126,6 +131,12 @@ directions.
   a typed refusal naming the revision and path before Cedar launches. The
   result includes revision strings only as question inputs; no repository file
   stores them or any policy/schema digest.
+- A `holds` verdict covers only requests and entities that conform to the
+  supplied schema. It says nothing about a service that does not validate its
+  entities against that schema. [FR-112](./FR-112-cedar-policy-validation-producer.md)
+  validation is the separate check that finds a policy which does not fit its
+  schema, and it is not complete either. A change that Cedar cannot tell apart
+  under the schema is `unchanged`.
 - Widening is a failing “no access widened” question and does not auto-accept a
   policy change. Unchanged and narrowed are passing results for that question.
 
@@ -141,7 +152,7 @@ directions.
 | FR-116-AC-6 | Inspection finds no persisted revision id or digest in repository content; both revisions are only current-operation inputs. | Inspection |
 | FR-116-AC-7 | If any child request returns a failure category, the FR-115 aggregate has that exact top-level verdict, no `change_impact` classification, and all previously completed child steps remain in order with their own caller-owned step ids. | Test |
 | FR-116-AC-8 | A fixture moves a branch ref after the one-time resolution but before the policy/schema reads; the comparison still uses the resolved tree for each side and the result contains only the caller-supplied revision strings, no resolved commit id. | Test |
-| FR-116-AC-9 | Git operations run with only the declared scrubbed environment, absolute executable and local repository root; a hostile global config, inherited `GIT_DIR`, credential helper and remote URL cannot alter the selected tree or trigger a network access. | Test |
+| FR-116-AC-9 | Git operations run with only the declared scrubbed environment, absolute executable and local repository root; a hostile global config, inherited `GIT_DIR`, credential helper and remote URL cannot alter the selected tree or trigger a network access. In a partial clone whose repository configuration sets `core.sshCommand`, a remote and a textconv driver with its attribute, none of the configured programs runs and the bytes read are the stored ones. | Test |
 | FR-116-AC-10 | Two concurrent change-impact comparisons use one unchanged input question-set bundle but create separate private comparison roots and separate child capability roots; each result's retained input snapshots and witnesses match only its own from/to revisions, and neither run overwrites the other's staged files. | Test |
 | FR-116-AC-11 | One environment binding supplies only its exact trace ids and is retained as `trace_binding` beside `traces`; the binding tuple equals `request_env` and its trace ids equal `traces`. A different environment's binding and same-environment never-permits/action-closed question traces are excluded. An environment without an explicit binding has `trace_binding: null` and empty traces. | Test |
 | FR-116-AC-12 | The `to-implies-from` invocation binds `policies1=to` and `policies2=from`; `from-implies-to` binds `policies1=from` and `policies2=to`. Fixtures with opposite inputs produce opposite direction-specific verdicts and witnesses. | Test |

@@ -62,6 +62,11 @@ defines their shared scope and indexes them.
   tools and caller-owned typed response adapters.
 - A Cedar policy validation producer that delegates policy and schema
   validation to the versioned Cedar CLI ([FR-112](./functional/FR-112-cedar-policy-validation-producer.md)).
+- A Cedar symbolic-analysis runner that classifies the versioned Cedar CLI's
+  output into a policy-analysis result document
+  ([FR-115](./functional/FR-115-policy-analysis-result-and-classifier.md),
+  [FR-116](./functional/FR-116-policy-change-impact.md),
+  [FR-117](./functional/FR-117-cedar-symbolic-analysis-producer.md)).
 - A parity-gated Rust port and cutover of this repository's current Python,
   JavaScript, and MJS executable paths.
 

@@ -30,8 +30,11 @@ document for a non-empty question set.
 - One closed result document with `schema`, `cedar_version`, `analysis_feature`,
   `cvc5_version`, and a non-empty `questions` array.
 - A JSON Schema generated from the generic `AuthorizationPolicyAnalysisResult`
-  TypeSpec model on `@agent-ix/semantic-core`. The generated schema is
-  authoritative; the repository does not maintain hand-written schema JSON.
+  TypeSpec model. This repository defines that model and the shared
+  `AuthorizationPolicyQuestionSet` model in `typespec/`, built with
+  `@agent-ix/semantic-core`; semantic-core itself does not hold them. The
+  generated schemas are authoritative, no hand-written schema JSON is
+  maintained, and Quoin consumes the models from this repository.
 
 ## Behavior
 
@@ -43,7 +46,12 @@ document for a non-empty question set.
   non-empty ordered array of
   child primitive results; every child contains `id`, `primitive`, `verdict`,
   `inputs`, `exit_code` when FR-019 has a completed observation, nullable verbatim
-  `counterexample`, and bounded `stdout_excerpt` and `stderr_excerpt`.
+  `counterexample`, and bounded `stdout_excerpt` and `stderr_excerpt`. An
+  excerpt is the first 4096 bytes of the stream, cut at a UTF-8 boundary. When
+  an FR-117 guard or a missing tool decides the verdict and the primitive does
+  not run, the child has no `exit_code`, an empty `stdout_excerpt`, and the
+  guard's diagnostic as `stderr_excerpt`: its stderr, or its stdout when stderr
+  is empty.
   The child `id` is the stable caller step id held by the current-operation
   orchestrator beside the returned process observation. It is not an FR-019
   request or executor field and is unique within the document.
@@ -136,14 +144,15 @@ document for a non-empty question set.
     ClinicApp::Document::"",
   ]
   ```
-- Before parsing a verdict line, the classifier removes ANSI control sequences,
-  strips a leading Cedar terminal-wrap glyph `│` from continuation lines, and
-  folds all ASCII whitespace in stderr to one space. It recognizes both
+- Stdout is compared exactly, without normalization. In stderr only, the
+  classifier removes ANSI control sequences, strips a leading Cedar
+  terminal-wrap glyph `│` from continuation lines, and folds all ASCII
+  whitespace to one space. It recognizes both
   measured diagnostics `first policy set contains <n> policy template(s),
   which will be ignored by analysis` and `second policy set contains <n>
   policy template(s), which will be ignored by analysis`; for the single-set
-  `always-denies` request, a first-policy-set warning applies to its sole
-  policy input. Any recognized template warning is `analysis_failed`, even if
+  `always-denies` request, Cedar prints `policy set contains <n> policy
+  template(s), which will be ignored by analysis`. Any recognized template warning is `analysis_failed`, even if
   stdout says `VERIFIED` and exit is 0. The exact
   missing-cvc5 diagnostic and unsupported-`--cvc5-path` exit-2 diagnostic are
   `unavailable`. Any other non-empty stderr is `analysis_failed`, never pass.
@@ -153,6 +162,11 @@ document for a non-empty question set.
 - Exit 0 with no verdict line, multiple verdict lines, a malformed line, any
   extra stdout, or a line for a different primitive is `unrecognized_output`,
   never pass. Template warnings take precedence as `analysis_failed`.
+- A `holds` verdict covers only requests and entities that conform to the
+  supplied schema. It says nothing about a service that does not validate its
+  entities against that schema. [FR-112](./FR-112-cedar-policy-validation-producer.md)
+  validation is the separate check that finds a policy which does not fit its
+  schema, and it is not complete either.
 - The result preserves question-set order and deterministic JSON field order.
   It does not copy complete Cedar stdout or counterexample bytes into Quoin
   evidence entries; the result file is the retained source and consumers use
