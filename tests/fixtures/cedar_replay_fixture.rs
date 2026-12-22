@@ -7,7 +7,8 @@
 //! fixture files whose bytes it was given. `cedar_analysis/recorded.json` maps
 //! that name to the stdout, stderr and exit code the real program gave for the
 //! same call. Of cvc5's version banner it keeps the first line only. Each call
-//! is appended to `calls` beside the executable.
+//! is appended to `calls` beside the executable, and the private directory it
+//! was given to `roots`.
 
 use std::{env, fs, io::Write as _, path::Path, process::ExitCode};
 
@@ -60,12 +61,17 @@ fn main() -> ExitCode {
     let program = executable.file_name().expect("file name").to_string_lossy();
     let arguments: Vec<String> = env::args().skip(1).collect();
     let call = call_name(&program, &arguments);
-    let mut calls = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(executable.with_file_name("calls"))
-        .expect("call log");
-    writeln!(calls, "{call}").expect("call log entry");
+    let home = env::var("HOME").expect("declared HOME");
+    for (log, line) in [("calls", &call), ("roots", &home)] {
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(executable.with_file_name(log))
+            .expect("call log");
+        // One write, so that parallel calls do not split each other's lines.
+        file.write_all(format!("{line}\n").as_bytes())
+            .expect("call log entry");
+    }
 
     let recorded: serde_json::Value = serde_json::from_str(RECORDED).expect("recorded output");
     let Some(output) = recorded.get(&call) else {

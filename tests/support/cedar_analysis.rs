@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Agent-IX
 
 //! Question-set bundles and the two sets of tools the analysis tests run with.
+//! Each test target uses a part of it.
+
+#![allow(dead_code)]
 
 use std::{
     fs,
@@ -90,6 +93,13 @@ impl Tools {
             }
         };
         Some(text.lines().map(short).collect())
+    }
+
+    /// The private directory each recorded call was given.
+    pub fn roots(&self) -> Vec<String> {
+        let directory = self.directory.as_ref().expect("stand-ins");
+        let log = fs::read_to_string(directory.path().join("roots")).expect("root log");
+        log.lines().map(str::to_owned).collect()
     }
 
     /// Asserts the calls that follow the two version checks.

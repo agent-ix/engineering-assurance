@@ -17,6 +17,7 @@ mod approval_verify_host;
 mod assurance_package_host;
 mod attestation_verify_host;
 mod cedar_analysis_host;
+mod cedar_change_impact_host;
 mod change_gate_host;
 mod content_rights_host;
 mod evaluation_report_host;
@@ -282,6 +283,14 @@ fn cedar_analysis_command() -> Command {
             .help(help)
             .required(true)
     };
+    let revision = |name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .value_name("REVISION")
+            .allow_hyphen_values(true)
+            .requires("change-impact")
+            .help(help)
+    };
     Command::new(CEDAR_ANALYSIS_CAPABILITY)
         .about("Answer a policy-analysis question set with Cedar symbolic analysis")
         .after_help(CEDAR_ANALYSIS_LIMIT)
@@ -294,6 +303,21 @@ fn cedar_analysis_command() -> Command {
         ))
         .arg(required_path_arg("cvc5").help("Absolute path of the cvc5 solver"))
         .arg(version("cvc5-version", "Release that cvc5 must report"))
+        .arg(
+            Arg::new("change-impact")
+                .long("change-impact")
+                .action(clap::ArgAction::SetTrue)
+                .requires_all(["repository", "from", "to"])
+                .help("Report whether access widened between two git revisions instead"),
+        )
+        .arg(
+            required_path_arg("repository")
+                .required(false)
+                .requires("change-impact")
+                .help("Root of the local git repository that holds the policy"),
+        )
+        .arg(revision("from", "Earlier git revision"))
+        .arg(revision("to", "Later git revision"))
 }
 
 fn run_cedar_analysis(arguments: &ArgMatches) -> ExitCode {
@@ -307,13 +331,22 @@ fn run_cedar_analysis(arguments: &ArgMatches) -> ExitCode {
             cedar_version: text("cedar-version")?,
             cvc5: path("cvc5")?,
             cvc5_version: text("cvc5-version")?,
+            change_impact: if arguments.get_flag("change-impact") {
+                Some(cedar_analysis_host::ChangeImpactOptions {
+                    repository: path("repository")?,
+                    from: text("from")?,
+                    to: text("to")?,
+                })
+            } else {
+                None
+            },
         })
     })();
     let Some(options) = options else {
         return emit_error(
             CEDAR_ANALYSIS_CAPABILITY,
             "cedar_analysis_options_missing",
-            "cedar-analysis requires every tool option",
+            "cedar-analysis is missing a required option",
         );
     };
     match cedar_analysis_host::execute(&options) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Host adapter of the `cedar-analysis` command (FR-115, FR-117).
+//! Host adapter of the `cedar-analysis` command (FR-115 to FR-117).
 //!
 //! It reads each input once, stages private capability roots and runs every
 //! Cedar and cvc5 process through the bounded producer executor. The library
@@ -21,6 +21,7 @@ use engineering_assurance::{
         RequestEnvironment, RequestProfile, Tool, Tools, classify, environment_guard,
         question_guard, staged_schema_path,
     },
+    policy_change_impact::{Comparison, Revisions, TO_POLICIES, compare},
     producer_execution::{
         ProducerExecutionRequest, ProducerExecutionResult, ProducerExecutionState,
     },
@@ -30,6 +31,7 @@ use thiserror::Error;
 
 use crate::{
     attestation_verify_host::read_bounded,
+    cedar_change_impact_host::read_revisions,
     producer_execute_host::{self, ExitObservation, ProducerExecuteError},
 };
 
@@ -45,6 +47,15 @@ pub(crate) struct Options {
     pub(crate) cedar_version: String,
     pub(crate) cvc5: PathBuf,
     pub(crate) cvc5_version: String,
+    /// Compares two revisions instead of answering the set's own questions.
+    pub(crate) change_impact: Option<ChangeImpactOptions>,
+}
+
+/// The repository and revisions of a change-impact run.
+pub(crate) struct ChangeImpactOptions {
+    pub(crate) repository: PathBuf,
+    pub(crate) from: String,
+    pub(crate) to: String,
 }
 
 /// Typed refusal that writes no result file.
@@ -56,6 +67,16 @@ pub(crate) enum CedarAnalysisError {
     Input { field: &'static str, path: String },
     #[error("the question set holds no question")]
     NoQuestions,
+    #[error("the question set maps no request environment")]
+    NoEnvironments,
+    #[error("--repository does not name the root of a git repository: {0}")]
+    Repository(String),
+    #[error("revision {revision} names no commit to read {path} from")]
+    Revision { revision: String, path: String },
+    #[error("{path} is not a regular file that can be read at revision {revision}")]
+    Source { revision: String, path: String },
+    #[error("{0} differs between the two revisions")]
+    SchemaChanged(String),
     #[error("--result names a path that already exists: {0}")]
     ResultExists(String),
     #[error("cannot write the result file: {0}")]
@@ -87,6 +108,11 @@ impl CedarAnalysisError {
             Self::QuestionSet(_) => "cedar_analysis_question_set_invalid",
             Self::Input { .. } => "cedar_analysis_input_invalid",
             Self::NoQuestions => "cedar_analysis_no_questions",
+            Self::NoEnvironments => "cedar_analysis_no_environments",
+            Self::Repository(_) => "cedar_analysis_repository_invalid",
+            Self::Revision { .. } => "cedar_analysis_revision_unresolved",
+            Self::Source { .. } => "cedar_analysis_source_invalid",
+            Self::SchemaChanged(_) => "schema_changed",
             Self::ResultExists(_) => "cedar_analysis_result_exists",
             Self::ResultUnwritable(_) => "cedar_analysis_result_unwritable",
             Self::ResultInvalid(_) => "cedar_analysis_result_invalid",
@@ -268,23 +294,21 @@ impl<'a> Runner<'a> {
         )
     }
 
-    fn disjoint(
+    /// Runs one primitive over two policy sets, each a staged path and its bytes.
+    fn compare(
         &self,
+        primitive: Primitive,
         environment: &RequestEnvironment,
-        policies1: &[u8],
-        policies2: &[u8],
+        first: (&str, &[u8]),
+        second: (&str, &[u8]),
     ) -> Result<Run, CedarAnalysisError> {
         self.run(
-            &[
-                (POLICIES1, policies1),
-                (POLICIES2, policies2),
-                (self.schema_path, self.schema),
-            ],
+            &[first, second, (self.schema_path, self.schema)],
             |profile| {
                 profile.symbolic_analysis(
-                    Primitive::Disjoint,
+                    primitive,
                     environment,
-                    PolicyFiles::Two(POLICIES1, POLICIES2),
+                    PolicyFiles::Two(first.0, second.0),
                     self.schema_path,
                 )
             },
@@ -339,7 +363,12 @@ fn answer_questions(
         let observation = match (undecided, policies2) {
             (Some(observation), _) => observation,
             (None, Some(policies2)) => {
-                let run = runner.disjoint(environment, &policy, policies2)?;
+                let run = runner.compare(
+                    Primitive::Disjoint,
+                    environment,
+                    (POLICIES1, &policy),
+                    (POLICIES2, policies2),
+                )?;
                 classify(Primitive::Disjoint, &run.state, run.process.as_ref())
             }
             (None, None) => {
@@ -350,6 +379,57 @@ fn answer_questions(
         results.push(QuestionResult::ordinary(set, question, observation));
     }
     Ok(results)
+}
+
+/// Compares the policy of two revisions in every environment of the set.
+#[implements(
+    "FR-116-AC-1",
+    "FR-116-AC-2",
+    "FR-116-AC-3",
+    "FR-116-AC-10",
+    "FR-116-AC-12"
+)]
+fn compare_revisions(
+    set: &QuestionSet,
+    options: &ChangeImpactOptions,
+    tools: &Tools,
+) -> Result<Vec<QuestionResult>, CedarAnalysisError> {
+    if set.environments.is_empty() {
+        return Err(CedarAnalysisError::NoEnvironments);
+    }
+    let sources = read_revisions(set, &options.repository, &options.from, &options.to)?;
+    let runner = Runner::new(tools, &set.source_schema_path, &sources.schema)?;
+    runner.check_versions()?;
+    let guards = runner.guard_environments(&set.environments)?;
+    let revisions = Revisions {
+        from: &options.from,
+        to: &options.to,
+    };
+    let policy = |path| match path {
+        TO_POLICIES => (path, sources.to.as_slice()),
+        _ => (path, sources.from.as_slice()),
+    };
+    let check = |environment: &RequestEnvironment, comparison: Comparison| {
+        if let Some(undecided) = guards.get(environment).cloned().flatten() {
+            return Ok(undecided);
+        }
+        let (first, second) = comparison.policies();
+        let primitive = comparison.primitive();
+        let run = runner.compare(primitive, environment, policy(first), policy(second))?;
+        Ok(classify(primitive, &run.state, run.process.as_ref()))
+    };
+    set.environments
+        .iter()
+        .map(|environment| {
+            compare(
+                set,
+                environment,
+                revisions,
+                runner.schema_path,
+                |comparison| check(environment, comparison),
+            )
+        })
+        .collect()
 }
 
 /// Runs one invocation and writes its result file.
@@ -376,11 +456,16 @@ pub(crate) fn execute(options: &Options) -> Result<(), CedarAnalysisError> {
             path: options.questions.display().to_string(),
         })?;
     let set = QuestionSet::parse(&bytes).map_err(CedarAnalysisError::QuestionSet)?;
-    if set.status == QuestionSetStatus::NoWork {
-        return Err(CedarAnalysisError::NoQuestions);
-    }
-    let inputs = questions.parent().unwrap_or(Path::new("/"));
-    let results = answer_questions(&set, inputs, &tools)?;
+    let results = match &options.change_impact {
+        Some(change_impact) => compare_revisions(&set, change_impact, &tools)?,
+        None if set.status == QuestionSetStatus::NoWork => {
+            return Err(CedarAnalysisError::NoQuestions);
+        }
+        None => {
+            let inputs = questions.parent().unwrap_or(Path::new("/"));
+            answer_questions(&set, inputs, &tools)?
+        }
+    };
     let document = AnalysisResult::new(&tools, results)
         .encode()
         .map_err(CedarAnalysisError::ResultInvalid)?;

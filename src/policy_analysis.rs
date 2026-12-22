@@ -16,6 +16,9 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::generated_schema::{generated_schemas, violation};
+use crate::policy_change_impact::{
+    ChangeImpact, FROM_POLICIES, TO_POLICIES, binding_is_coherent, steps_are_coherent,
+};
 use crate::producer_execution::{
     ArgumentBinding, CancellationBinding, ContainmentBinding, ContractBinding, ExecutionBudget,
     ExecutionProcedure, ExitCodeBinding, InputBinding, PROCESS_EVIDENCE_ADAPTER_KIND,
@@ -851,6 +854,23 @@ pub struct StepResult {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum QuestionInputs {
+    /// Inputs of a `change_impact` question.
+    ChangeImpact {
+        /// The application policy path in the repository.
+        source_policy_path: String,
+        /// The Cedar schema path in the repository.
+        source_schema_path: String,
+        /// Staged policy of the earlier revision.
+        from_policy_path: String,
+        /// Staged policy of the later revision.
+        to_policy_path: String,
+        /// Staged Cedar schema.
+        schema_path: String,
+        /// The earlier revision as the caller wrote it.
+        from: String,
+        /// The later revision as the caller wrote it.
+        to: String,
+    },
     /// Inputs of a `never_permits` question.
     NeverPermits {
         /// The application policy.
@@ -877,6 +897,8 @@ pub enum QuestionKind {
     NeverPermits,
     /// The application policy permits nothing in the environment.
     ActionClosed,
+    /// The application policy did not widen between two revisions.
+    ChangeImpact,
 }
 
 /// One question and its verdict.
@@ -892,10 +914,30 @@ pub struct QuestionResult {
     pub inputs: QuestionInputs,
     /// The verdict of the question.
     pub verdict: Verdict,
+    /// How access changed, when the steps of a change-impact question show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_impact: Option<ChangeImpact>,
     /// The steps in the order they ran.
     pub steps: Vec<StepResult>,
     /// Trace ids authored for this question.
     pub traces: Vec<String>,
+    /// Absent for an ordinary question. For a change-impact question, the
+    /// binding that supplied `traces`, or null when none is authored.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub trace_binding: Option<Option<ChangeImpactBinding>>,
+}
+
+/// Tells a field that is present and null from an absent one.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 impl QuestionResult {
@@ -904,13 +946,14 @@ impl QuestionResult {
     #[implements("FR-115-AC-6", "FR-115-AC-13")]
     pub fn ordinary(set: &QuestionSet, question: &Question, observation: Observation) -> Self {
         let (policy_path, schema_path) = (set.policy_path.clone(), set.schema_path.clone());
-        let (kind, inputs, traces) = match question {
+        let (kind, policies2, inputs, traces) = match question {
             Question::NeverPermits {
                 policies2_path,
                 traces,
                 ..
             } => (
                 QuestionKind::NeverPermits,
+                Some(policies2_path),
                 QuestionInputs::NeverPermits {
                     policy_path,
                     schema_path,
@@ -920,6 +963,7 @@ impl QuestionResult {
             ),
             Question::ActionClosed { traces, .. } => (
                 QuestionKind::ActionClosed,
+                None,
                 QuestionInputs::ActionClosed {
                     policy_path,
                     schema_path,
@@ -927,71 +971,104 @@ impl QuestionResult {
                 traces,
             ),
         };
-        let (primitive, step_inputs) = ordinary_step(&inputs);
+        let (primitive, step_inputs) = ordinary_step(&set.policy_path, &set.schema_path, policies2);
         Self {
             id: question.id().to_owned(),
             kind,
             request_env: question.request_env().clone(),
+            inputs,
             verdict: observation.verdict,
+            change_impact: None,
             steps: vec![StepResult {
                 id: format!("{}:run", question.id()),
                 primitive,
                 inputs: step_inputs,
                 observation,
             }],
-            inputs,
             traces: traces.clone(),
+            trace_binding: None,
         }
     }
 
     /// Whether the fields of this question agree with each other.
-    #[implements("FR-115-AC-6")]
+    #[implements("FR-115-AC-6", "FR-115-AC-12")]
     fn is_coherent(&self) -> bool {
-        let kind_matches = matches!(
-            (self.kind, &self.inputs),
+        let steps = match (self.kind, &self.inputs) {
             (
                 QuestionKind::NeverPermits,
-                QuestionInputs::NeverPermits { .. }
-            ) | (
+                QuestionInputs::NeverPermits {
+                    policy_path,
+                    schema_path,
+                    policies2_path,
+                },
+            ) => self.runs_once(ordinary_step(
+                policy_path,
+                schema_path,
+                Some(policies2_path),
+            )),
+            (
                 QuestionKind::ActionClosed,
-                QuestionInputs::ActionClosed { .. }
-            )
-        );
+                QuestionInputs::ActionClosed {
+                    policy_path,
+                    schema_path,
+                },
+            ) => self.runs_once(ordinary_step(policy_path, schema_path, None)),
+            (
+                QuestionKind::ChangeImpact,
+                QuestionInputs::ChangeImpact {
+                    from_policy_path,
+                    to_policy_path,
+                    schema_path,
+                    ..
+                },
+            ) => {
+                from_policy_path == FROM_POLICIES
+                    && to_policy_path == TO_POLICIES
+                    && steps_are_coherent(self, schema_path)
+                    && self
+                        .trace_binding
+                        .as_ref()
+                        .is_some_and(|binding| binding_is_coherent(self, binding.as_ref()))
+            }
+            _ => false,
+        };
+        steps && self.steps.iter().all(|step| step.observation.is_coherent())
+    }
+
+    /// Whether an ordinary question has exactly its one step and its verdict.
+    fn runs_once(&self, (primitive, inputs): (Primitive, StepInputs)) -> bool {
         let [step] = self.steps.as_slice() else {
             return false;
         };
-        let (primitive, inputs) = ordinary_step(&self.inputs);
-        kind_matches
-            && step.id == format!("{}:run", self.id)
+        step.id == format!("{}:run", self.id)
             && step.primitive == primitive
             && step.inputs == inputs
             && step.observation.verdict == self.verdict
-            && step.observation.is_coherent()
+            && self.change_impact.is_none()
+            && self.trace_binding.is_none()
     }
 }
 
-/// The primitive and input names that answer a question with these inputs.
-fn ordinary_step(inputs: &QuestionInputs) -> (Primitive, StepInputs) {
-    match inputs.clone() {
-        QuestionInputs::NeverPermits {
-            policy_path,
-            schema_path,
-            policies2_path,
-        } => (
+/// The primitive and input names that answer an ordinary question.
+fn ordinary_step(
+    policy_path: &str,
+    schema_path: &str,
+    policies2_path: Option<&String>,
+) -> (Primitive, StepInputs) {
+    let schema_path = schema_path.to_owned();
+    match policies2_path {
+        Some(policies2_path) => (
             Primitive::Disjoint,
             StepInputs::Pair {
-                policies1_path: policy_path,
-                policies2_path,
+                policies1_path: policy_path.to_owned(),
+                policies2_path: policies2_path.clone(),
                 schema_path,
             },
         ),
-        QuestionInputs::ActionClosed {
-            policy_path,
-            schema_path,
-        } => (
+        None => (
             Primitive::AlwaysDenies,
             StepInputs::Set {
-                policies_path: policy_path,
+                policies_path: policy_path.to_owned(),
                 schema_path,
             },
         ),

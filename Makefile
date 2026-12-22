@@ -126,7 +126,8 @@ cedar-analysis-integration:
 		echo "EA_TEST_CVC5 must name the absolute path of an executable cvc5 solver" >&2; \
 		exit 2; \
 	}
-	$(call real_tool_cargo_test,$(CURDIR)/target) --test cedar_analysis_cli -- --test-threads=4
+	$(call real_tool_cargo_test,$(CURDIR)/target) --test cedar_analysis_cli --test cedar_change_impact_cli \
+		-- --test-threads=4
 
 converter-integration:
 	@case "$$EA_TEST_PANDOC" in /*) test -x "$$EA_TEST_PANDOC" ;; *) false ;; esac || { \

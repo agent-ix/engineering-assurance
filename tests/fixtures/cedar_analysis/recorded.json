@@ -19,6 +19,16 @@
     "stderr": "  × Analysis failed\n  ├─▶ CVC5 solver not found or failed to start at '/opt/absent/cvc5'\n  ├─▶ IO error during a solver operation\n  ╰─▶ No such file or directory (os error 2)\n\n",
     "stdout": ""
   },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"edit\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician.cedar clinician-and-billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are equivalent: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"edit\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician.cedar clinician-restated.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are equivalent: VERIFIED\n"
+  },
   "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document attributes.cedarschema --schema-format cedar --counterexample always-denies approved.cedar": {
     "exit": 0,
     "stderr": "",
@@ -213,6 +223,11 @@
     "exit": 0,
     "stderr": "",
     "stdout": "✓ Policy sets are disjoint: VERIFIED\n"
+  },
+  "cedar validate --deny-warnings environment-edit.cedar --policy-format cedar roles.cedarschema --schema-format cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "  ☞ policy set validation passed\n  ╰─▶ no errors or warnings\n\n"
   },
   "cedar validate --deny-warnings environment-inapplicable.cedar --policy-format cedar roles.cedarschema --schema-format cedar": {
     "exit": 3,

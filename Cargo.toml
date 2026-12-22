@@ -81,6 +81,11 @@ path = "tests/cedar_analysis_cli.rs"
 required-features = ["full"]
 
 [[test]]
+name = "cedar_change_impact_cli"
+path = "tests/cedar_change_impact_cli.rs"
+required-features = ["full"]
+
+[[test]]
 name = "cedar_validate_producer_cli"
 path = "tests/cedar_validate_producer_cli.rs"
 required-features = ["full"]
@@ -148,6 +153,11 @@ required-features = ["manifest"]
 [[test]]
 name = "policy_analysis"
 path = "tests/policy_analysis.rs"
+required-features = ["policy-analysis"]
+
+[[test]]
+name = "policy_change_impact"
+path = "tests/policy_change_impact.rs"
 required-features = ["policy-analysis"]
 
 [[test]]
