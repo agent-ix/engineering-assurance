@@ -555,16 +555,19 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
             artifact("fictional nested grant event", id.as_bytes()),
             facts.clone(),
         );
+        let definition_digest = sha(&canonical(&request["definition"]));
+        let access_policy = request["definition"]["access_policy"].clone();
+        let acquisition = json!({
+            "binding":binding(&definition_digest, &row),
+            "occurred_at":at,"facts":facts,"policy":access_policy,
+            "decision":{"decision":"authorized","evidence":artifact("fictional grant authorization",id.as_bytes())}
+        });
         request["receipts"][2]["members"]
             .as_array_mut()
             .unwrap()
             .push(json!({"id":id,"digest":row["evidence"]["digest"]}));
         request["events"].as_array_mut().unwrap().push(row.clone());
-        request["access"].as_array_mut().unwrap().push(json!({
-            "binding":binding(&sha(&canonical(&request["definition"])), &row),
-            "occurred_at":at,"facts":facts,"policy":request["definition"]["access_policy"],
-            "decision":{"decision":"authorized","evidence":artifact("fictional grant authorization",id.as_bytes())}
-        }));
+        request["access"].as_array_mut().unwrap().push(acquisition);
     }
 
     let (review, _) = review_acquisition(&request, "verified");
