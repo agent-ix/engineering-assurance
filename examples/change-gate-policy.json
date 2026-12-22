@@ -1,0 +1,6 @@
+{
+  "rules": [
+    { "prefix": "", "check": "spec-validation", "app_id": 424242 },
+    { "prefix": "src/", "check": "spec-conformance", "app_id": 424242 }
+  ]
+}

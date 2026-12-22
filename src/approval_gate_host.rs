@@ -3,18 +3,23 @@
 
 //! Request adapter for the opt-in `review-gate` command (FR-059, FR-065).
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use engineering_assurance::approval_gate::{
     AccountRef, AccountType, ApprovalSource, GateErrorCode, GateResult, GateStatus,
-    GitHubReviewAdapter, POLICY_PROTOCOL, ReviewSnapshot, RolePolicy, evaluate, parse_policy,
+    GitHubReviewAdapter, MissingRole, POLICY_PROTOCOL, ReviewSnapshot, RolePolicy, evaluate,
+    parse_policy,
 };
+use engineering_assurance::change_gate::{Blocker, Reason};
 use ix_trace_rs::implements;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::signer_policy_host::{ManagedPolicy, ManagedSource, PolicyError};
+use crate::{
+    change_gate_host::Subject,
+    signer_policy_host::{ManagedPolicy, ManagedSource, PolicyError},
+};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.review-gate-request/v1";
 
@@ -67,15 +72,35 @@ impl RequestError {
 }
 
 /// Evaluate one normalized GitHub review request.
-#[implements("FR-109-AC-3")]
+#[implements("FR-109-AC-3", "FR-110-AC-1")]
 pub(crate) fn execute(
     bytes: &[u8],
     managed_source: Option<ManagedSource<'_>>,
+    change_gate_policy: Option<&Path>,
 ) -> Result<Vec<u8>, RequestError> {
-    let request: Request = serde_json::from_slice(bytes).map_err(|_| RequestError::Unreadable)?;
+    let mut request: Request =
+        serde_json::from_slice(bytes).map_err(|_| RequestError::Unreadable)?;
     if request.protocol != REQUEST_PROTOCOL || request.current_head.is_empty() {
         return Err(RequestError::Invalid);
     }
+    let technical_blockers = change_gate_policy.map(|policy| {
+        Subject::from_environment(&request.current_head).map_or_else(
+            |reason| vec![Blocker::source(reason)],
+            |subject| {
+                let expected = subject.review_subject();
+                if request
+                    .reviews
+                    .iter()
+                    .any(|review| !review.pull_request.eq_ignore_ascii_case(&expected))
+                {
+                    request.source_unavailable = true;
+                    vec![Blocker::source(Reason::SubjectMismatch)]
+                } else {
+                    subject.collect(policy)
+                }
+            },
+        )
+    });
     let managed = managed_source
         .map(|source| ManagedPolicy::capture(source, &request.current_head))
         .transpose()?;
@@ -93,7 +118,7 @@ pub(crate) fn execute(
             error: Some(GateErrorCode::ApprovalPolicyInvalid),
             unavailable_accounts: Vec::new(),
         };
-        return encode(&result);
+        return encode(result, technical_blockers);
     };
     if policy.protocol != POLICY_PROTOCOL {
         return Err(RequestError::Invalid);
@@ -108,7 +133,7 @@ pub(crate) fn execute(
             error: Some(GateErrorCode::ApprovalSourceUnavailable),
             unavailable_accounts: Vec::new(),
         };
-        return encode(&result);
+        return encode(result, technical_blockers);
     }
     let mut account_types = BTreeMap::new();
     for classification in request.account_types {
@@ -127,7 +152,7 @@ pub(crate) fn execute(
     {
         managed.verify()?;
     }
-    encode(&result)
+    encode(result, technical_blockers)
 }
 
 fn sorted_roles(policy: &RolePolicy) -> Vec<String> {
@@ -136,8 +161,52 @@ fn sorted_roles(policy: &RolePolicy) -> Vec<String> {
     roles
 }
 
-fn encode(result: &GateResult) -> Result<Vec<u8>, RequestError> {
-    let mut bytes = serde_json::to_vec(result).map_err(|_| RequestError::Encoding)?;
+#[derive(Serialize)]
+struct CombinedResult<'a> {
+    #[serde(flatten)]
+    approval: &'a GateResult,
+    review_summary: ReviewSummary<'a>,
+}
+
+#[derive(Serialize)]
+struct ReviewSummary<'a> {
+    technical_blockers: Vec<Blocker>,
+    human_signoffs: Vec<HumanSignoff<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum HumanSignoff<'a> {
+    Missing(&'a MissingRole),
+    Error { reason: GateErrorCode },
+}
+
+#[implements("FR-110-AC-3")]
+fn encode(
+    mut result: GateResult,
+    technical_blockers: Option<Vec<Blocker>>,
+) -> Result<Vec<u8>, RequestError> {
+    let mut bytes = if let Some(technical_blockers) = technical_blockers {
+        if result.status != GateStatus::Satisfied || !technical_blockers.is_empty() {
+            result.status = GateStatus::Unsatisfied;
+        }
+        let human_signoffs = result
+            .missing
+            .iter()
+            .map(HumanSignoff::Missing)
+            .chain(result.error.map(|reason| HumanSignoff::Error { reason }))
+            .collect();
+        serde_json::to_vec(&CombinedResult {
+            approval: &result,
+            review_summary: ReviewSummary {
+                technical_blockers,
+                human_signoffs,
+            },
+        })
+    } else {
+        serde_json::to_vec(&result)
+    }
+    .map_err(|_| RequestError::Encoding)?;
     bytes.push(b'\n');
     Ok(bytes)
 }

@@ -22,14 +22,15 @@ use engineering_assurance::{
     },
     attestation_verify::TEST_RESULT_PREDICATE,
     change_record::{
-        AgentSession, ApprovalDecision, Plugin, ReviewKind, ReviewVerdict, Status, Ticket,
-        TicketKind,
+        AgentSession, ApprovalDecision, ChangeStatement, Plugin, ReviewKind, ReviewVerdict, Status,
+        Ticket, TicketKind, verify_private_form_digest,
     },
-    receipt::ExpectedReceiptSubject,
+    receipt::{ExpectedReceiptSubject, ReceiptBundleSet},
     receipt_record::{
         RECEIPT_GATE_RESULTS_PROTOCOL, RECEIPT_INPUT_PROTOCOL, ReceiptGateResult,
         ReceiptGateResults, ReceiptInput, ReceiptPublishContext, ReceiptRecordError,
-        ReceiptRecordInput, ReceiptReview, build_receipt_statements, publish_receipt,
+        ReceiptRecordInput, ReceiptReview, build_receipt_statements,
+        build_receipt_statements_for_merged_head, publish_receipt,
     },
     record_sink::{
         config::{ErrorCode, SelectionSource, SinkKind, SinkSelection, Visibility},
@@ -41,6 +42,7 @@ use engineering_assurance::{
             Signer, SigningFailed, SinkLayer, StoreError, StorePreparation,
         },
     },
+    release_history::{ChangeRequest, change_requests_of},
 };
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
@@ -652,7 +654,14 @@ fn passing_input_produces_three_public_log_signed_statements_with_linked_summary
         private.ticket_text.as_deref(),
         Some("Fictional receipt input")
     );
-    assert!(private.change_record.is_some());
+    assert!(
+        private
+            .change_record
+            .as_ref()
+            .unwrap()
+            .get("attribution")
+            .is_none()
+    );
     assert!(
         result
             .bundles
@@ -662,12 +671,31 @@ fn passing_input_produces_three_public_log_signed_statements_with_linked_summary
     );
 }
 
-#[trace("FR-075-AC-1")]
+#[trace("FR-075-AC-1", "FR-110-AC-2", "FR-110-AC-4")]
 #[test]
 fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_commit() {
-    let (subject, tree, retained_input) = make_squash_merge_subject();
+    let (subject, head, mut retained_input) = make_squash_merge_subject();
+    let issue = &retained_input.ticket.as_ref().unwrap().id;
+    let tracker_url = format!("/fictional/issue/{issue}");
+    let session = retained_input.session.as_mut().expect("fixture session");
+    session.harness = "fictional-receipt-agent".to_owned();
+    session.model = "fictional-receipt-model".to_owned();
+    session.facts = BTreeMap::from([
+        (
+            "instruction".to_owned(),
+            "fixture-instruction-17".to_owned(),
+        ),
+        ("initiated_by".to_owned(), "fictional-initiator".to_owned()),
+        ("tracker_url".to_owned(), tracker_url.clone()),
+        ("head_sha".to_owned(), head.clone()),
+    ]);
+    let retained_input = ReceiptInput::parse(
+        &serde_json::to_vec(&retained_input).expect("retained input bytes"),
+        &subject.merged_pull_request,
+    )
+    .expect("existing receipt input accepts attribution facts");
     let policy = squash_merge_approval_policy();
-    let approvals = verified_squash_merge_approvals(&subject, &policy);
+    let approvals = verified_squash_merge_approvals(&subject, &policy, &head);
     assert_eq!(approvals.len(), 3);
     assert!(
         approvals.iter().all(|(_, decision)| matches!(
@@ -678,7 +706,7 @@ fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_comm
     );
     let mut exported_test_result = test_result(false);
     exported_test_result["subject"][0]["digest"]["gitCommit"] = json!(subject.commit);
-    exported_test_result["subject"][0]["digest"]["gitTree"] = json!(tree);
+    exported_test_result["subject"][0]["digest"]["gitTree"] = json!(subject.tree);
     exported_test_result["subject"][0]["digest"]["sha256"] = json!(subject.commit_sha256);
     let gates = ReceiptGateResults {
         protocol: RECEIPT_GATE_RESULTS_PROTOCOL.to_owned(),
@@ -688,25 +716,56 @@ fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_comm
             exit_code: 0,
         }],
     };
-    let statements = build_receipt_statements(ReceiptRecordInput {
-        subject: &subject,
-        gate_results: &gates,
-        expected_gate_names: &["focused"],
-        test_result: &exported_test_result,
-        receipt_input: Some(&retained_input),
-        role_policy: &policy,
-        approvals,
-        record_id: record_id(),
-        created_at: "2026-11-14T12:00:00Z",
-        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
-        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
-    })
-    .expect("receipt statements build from the squash-merged subject");
+    let build = |input, merged_head, approvals| {
+        build_receipt_statements_for_merged_head(
+            ReceiptRecordInput {
+                subject: &subject,
+                gate_results: &gates,
+                expected_gate_names: &["focused"],
+                test_result: &exported_test_result,
+                receipt_input: Some(input),
+                role_policy: &policy,
+                approvals,
+                record_id: record_id(),
+                created_at: "2026-11-14T12:00:00Z",
+                verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+                policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
+            },
+            merged_head,
+        )
+    };
+    let mut incomplete = retained_input.clone();
+    incomplete
+        .session
+        .as_mut()
+        .unwrap()
+        .facts
+        .remove("initiated_by");
+    assert!(matches!(
+        build(&incomplete, &head, approvals.clone()),
+        Err(ReceiptRecordError::ReceiptInput)
+    ));
+    assert!(matches!(
+        build(&retained_input, &subject.commit, approvals.clone()),
+        Err(ReceiptRecordError::ReceiptInput)
+    ));
+    assert!(matches!(
+        build(&retained_input, &head, Vec::new()),
+        Err(ReceiptRecordError::ApprovalEvidence)
+    ));
+    let stale_approvals = verified_squash_merge_approvals(&subject, &policy, &subject.commit);
+    assert!(matches!(
+        build(&retained_input, &head, stale_approvals),
+        Err(ReceiptRecordError::ApprovalEvidence)
+    ));
+
+    let statements = build(&retained_input, &head, approvals)
+        .expect("receipt statements build from the squash-merged subject");
 
     assert_eq!(statements.status, Status::Passed);
     let change: Value = serde_json::from_slice(&statements.change_record).expect("change record");
     assert_eq!(change["subject"][0]["digest"]["gitCommit"], subject.commit);
-    assert_eq!(change["subject"][0]["digest"]["gitTree"], tree);
+    assert_eq!(change["subject"][0]["digest"]["gitTree"], subject.tree);
     assert_eq!(change["predicate"]["status"], "passed");
     assert_eq!(
         change["predicate"]["approvals"].as_array().map(Vec::len),
@@ -720,8 +779,8 @@ fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_comm
             .all(|approval| approval["verdict"] == "covered")
     );
 
-    let (receipt, _private_records, _events) =
-        publish_private_receipt_with_evidence(&subject, statements);
+    let (receipt, _events, private_records, public_records) =
+        publish_public_receipt(&subject, statements);
     assert_eq!(receipt.status, Status::Passed);
     assert_eq!(receipt.commit, subject.commit);
     let summary_statement: Value =
@@ -735,6 +794,89 @@ fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_comm
         summary_statement["predicate"]["verificationResult"],
         "PASSED"
     );
+    assert_receipt_summary_links(&receipt);
+    let note = receipt.bundles.encode_note().expect("signed receipt note");
+    let groups = ReceiptBundleSet::parse_note_groups(&note).expect("read signed receipt note");
+    assert_release_attribution(
+        &groups[0],
+        &private_records[0],
+        &public_records[0],
+        &head,
+        &tracker_url,
+    );
+}
+
+fn assert_release_attribution(
+    bundles: &ReceiptBundleSet,
+    retained: &PrivateRecord,
+    public: &PublicRecord,
+    head: &str,
+    tracker_url: &str,
+) {
+    let change_payload = statement_payload(&bundles.change_record);
+    let signed_change: ChangeStatement =
+        serde_json::from_slice(&change_payload).expect("signed change record");
+    let private = PrivateRecord::from_json(&serde_json::to_vec(retained).unwrap())
+        .expect("read retained private record");
+    assert_eq!(
+        signed_change.predicate.record_id,
+        private.record_id.as_str()
+    );
+    assert!(verify_private_form_digest(
+        &signed_change.predicate,
+        &private
+    ));
+    let private_change = private
+        .change_record
+        .as_ref()
+        .expect("private change record");
+    assert_eq!(
+        private_change["attribution"],
+        json!({
+            "reportedAgent": "fictional-receipt-agent",
+            "reportedModel": "fictional-receipt-model",
+            "reportedInstruction": "fixture-instruction-17",
+            "reportedInitiator": "fictional-initiator",
+            "headSha": head,
+            "trackerUrl": tracker_url,
+            "approvers": {"engineer": "alice", "reviewer": "bob", "security": "carol"}
+        })
+    );
+    assert_eq!(
+        change_requests_of(&serde_json::to_vec(private_change).unwrap()),
+        Some(vec![ChangeRequest::Linear {
+            workspace: "fictional".to_owned(),
+            issue: "EA-108".to_owned(),
+        }])
+    );
+    assert_eq!(public.record_id, private.record_id);
+    assert_eq!(public.references.as_slice()[0].id(), "EA-108");
+    let summary_digest = format!(
+        "sha256:{}",
+        sigstore_verify::crypto::sha256(&statement_payload(&bundles.summary)).to_hex()
+    );
+    assert_eq!(
+        public.hashes.statement.as_ref().unwrap().as_str(),
+        summary_digest
+    );
+    let public_output =
+        serde_json::to_string(public).unwrap() + std::str::from_utf8(&change_payload).unwrap();
+    for private_value in [
+        "fictional-receipt-agent",
+        "fictional-receipt-model",
+        "fixture-instruction-17",
+        "fictional-initiator",
+        "alice",
+        "bob",
+        "carol",
+        head,
+        tracker_url,
+    ] {
+        assert!(
+            !public_output.contains(&format!("\"{private_value}\"")),
+            "private value leaked"
+        );
+    }
 }
 
 fn make_squash_merge_subject() -> (ExpectedReceiptSubject, String, ReceiptInput) {
@@ -779,6 +921,7 @@ fn make_squash_merge_subject() -> (ExpectedReceiptSubject, String, ReceiptInput)
     git_text(&repository, &["switch", "-qc", "feature/receipt-fixture"]);
     fs::write(repository.join("release.txt"), "squash-merged release\n").expect("feature file");
     git_text(&repository, &["commit", "-qam", "release change"]);
+    let head = git_text(&repository, &["rev-parse", "HEAD"]);
     git_text(&repository, &["switch", "-q", "main"]);
     git_text(
         &repository,
@@ -789,6 +932,10 @@ fn make_squash_merge_subject() -> (ExpectedReceiptSubject, String, ReceiptInput)
         &["commit", "-qm", "squash merge pull request 91"],
     );
     let commit = git_text(&repository, &["rev-parse", "HEAD"]);
+    assert_ne!(
+        commit, head,
+        "the feature head is distinct from the merge commit"
+    );
     let tree = git_text(&repository, &["rev-parse", "HEAD^{tree}"]);
     let parents = git_text(&repository, &["rev-list", "--parents", "-n", "1", "HEAD"]);
     assert_eq!(
@@ -800,13 +947,13 @@ fn make_squash_merge_subject() -> (ExpectedReceiptSubject, String, ReceiptInput)
     let subject = ExpectedReceiptSubject {
         repository: REPO.to_owned(),
         commit,
-        tree: tree.clone(),
+        tree,
         commit_sha256: COMMIT_SHA256.to_owned(),
         merged_pull_request: pull_request.clone(),
     };
     let mut retained_input = input();
     retained_input.pull_request = pull_request;
-    (subject, tree, retained_input)
+    (subject, head, retained_input)
 }
 
 fn squash_merge_approval_policy() -> RolePolicy {
@@ -878,6 +1025,7 @@ impl ApprovalStatementReader for SquashApprovalFixture {
 fn verified_squash_merge_approvals(
     subject: &ExpectedReceiptSubject,
     policy: &RolePolicy,
+    head: &str,
 ) -> Vec<(String, ApprovalDecision)> {
     let approval_identity =
         "https://github.com/fictional/project/.github/workflows/review-gate.yml@refs/heads/main";
@@ -901,7 +1049,7 @@ fn verified_squash_merge_approvals(
                 "role": role,
                 "meaning": "approve",
                 "signed_at": "2026-11-14T11:00:00Z",
-                "head_commit": "cccccccccccccccccccccccccccccccccccccccc",
+                "head_commit": head,
                 "pull_request": subject.merged_pull_request,
                 "merged_commit": subject.commit
             }
