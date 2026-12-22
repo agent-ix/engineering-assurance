@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use engineering_assurance::attestation_verify::verifier_id;
-use git2::{ObjectType, Oid, build::TreeUpdateBuilder};
+use git2::{FileMode, ObjectType, Oid, build::TreeUpdateBuilder};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sigstore_verify::crypto::KeyPair;
@@ -573,9 +573,27 @@ impl Repository {
 
     /// Adds files on top of `parent` and returns the new commit.
     pub fn commit(&self, parent: Option<&str>, files: &[(&str, &[u8])]) -> String {
+        let files: Vec<_> = files
+            .iter()
+            .map(|(path, bytes)| (*path, *bytes, FileMode::Blob))
+            .collect();
+        self.commit_edited(parent.as_slice(), &[], &files)
+    }
+
+    /// Commits the tree of the first parent without `removed` and then with
+    /// `added`. The bytes of a submodule are the id of its commit.
+    pub fn commit_edited(
+        &self,
+        parents: &[&str],
+        removed: &[&str],
+        added: &[(&str, &[u8], FileMode)],
+    ) -> String {
         let git = &self.repository;
-        let parent = parent.map(|id| git.find_commit(id_of(id)).expect("fixture parent"));
-        let base = parent.as_ref().map_or_else(
+        let parents: Vec<_> = parents
+            .iter()
+            .map(|id| git.find_commit(id_of(id)).expect("fixture parent"))
+            .collect();
+        let base = parents.first().map_or_else(
             || {
                 let empty = git.treebuilder(None).and_then(|builder| builder.write());
                 git.find_tree(empty.expect("empty tree"))
@@ -584,14 +602,24 @@ impl Repository {
             |parent| parent.tree().expect("parent tree"),
         );
         let mut update = TreeUpdateBuilder::new();
-        for (path, bytes) in files {
-            let blob = git.blob(bytes).expect("fixture blob");
-            update.upsert(*path, blob, git2::FileMode::Blob);
+        for path in removed {
+            update.remove(*path);
+        }
+        let base = update.create_updated(git, &base).expect("fixture tree");
+        let base = git.find_tree(base).expect("fixture tree");
+        let mut update = TreeUpdateBuilder::new();
+        for (path, bytes, mode) in added {
+            let id = if *mode == FileMode::Commit {
+                id_of(std::str::from_utf8(bytes).expect("commit id is text"))
+            } else {
+                git.blob(bytes).expect("fixture blob")
+            };
+            update.upsert(*path, id, *mode);
         }
         let tree = update.create_updated(git, &base).expect("fixture tree");
         let tree = git.find_tree(tree).expect("fixture tree");
         let author = author();
-        let parents: Vec<_> = parent.iter().collect();
+        let parents: Vec<_> = parents.iter().collect();
         git.commit(None, &author, &author, "fixture\n", &tree, &parents)
             .expect("fixture commit")
             .to_string()
@@ -653,6 +681,17 @@ impl Repository {
         self.repository
             .note(&author, &author, Some(notes_ref), id_of(commit), note, true)
             .expect("fixture note");
+    }
+
+    /// Makes the note of `commit` the only one of `notes_ref`, stored at `path`.
+    pub fn move_note(&self, notes_ref: &str, commit: &str, path: &str) {
+        let git = &self.repository;
+        let note = git.find_note(Some(notes_ref), id_of(commit));
+        let note = note.expect("fixture note").id();
+        let bytes = git.find_blob(note).expect("note content");
+        let notes = self.commit(None, &[(path, bytes.content())]);
+        git.reference(notes_ref, id_of(&notes), true, "fixture")
+            .expect("notes ref");
     }
 }
 

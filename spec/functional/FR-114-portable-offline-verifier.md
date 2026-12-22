@@ -58,8 +58,8 @@ own contracts.
   same order with each status, reason or refusal code, and what was checked: the artifact
   path; the tag, record id, record digest, repository and commit, or the expected response
   or package values, that the route has; and the path of each file the `trust` inputs name
-  with the SHA-256 it had when the check started. A file that cannot be read is listed as
-  `unavailable`.
+  with the SHA-256 it had when the check started. It says once that each file digest was
+  taken just before its check began. A file that cannot be read is listed as `unavailable`.
 - Exit status 0 when every check completed with the positive status of its route; 1 when
   any check is negative, incomplete or refused; 2 when the request is rejected or the
   report cannot be written.
@@ -108,9 +108,11 @@ own contracts.
   a zone is read as UTC.
 - A check whose signing key is on an allowed-signers line that this command does not
   decide or that `ssh-keygen` refuses SHALL be refused. Such a line has a quoted or pattern
-  principal, no principal, options in more than one field, an unknown, repeated or
-  malformed option, a window that does not end after it starts, or a key that is not where the
-  line format puts it.
+  principal, no principal, an empty element in its principal list, options in more than one
+  field, an unknown, repeated or malformed option, a window that does not end after it
+  starts, or a key that is not where the line format puts it.
+- A check whose signing key is on several allowed-signers lines with different principal
+  lists SHALL be refused, whatever the options or validity windows of those lines.
 - A gitsign tag SHALL be accepted only when its CMS signature covers the exact tag payload
   and its embedded log entry verifies against the supplied trusted root. An entry that is
   missing is not looked up.

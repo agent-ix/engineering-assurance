@@ -184,6 +184,10 @@ fn der_value(tag: Tag, content: &[u8]) -> Option<Vec<u8>> {
 impl CheckedSignature {
     /// The first principal the allowed-signers text authorizes this key for, in
     /// `namespace` at `unix_seconds`; when `required` is given, that principal.
+    ///
+    /// Every line that names the key counts, whatever its options permit:
+    /// `ssh-keygen` finds the principal of a key without them, so lines with
+    /// different principals do not say who signed.
     #[implements("FR-114-AC-3", "FR-037-CON-1")]
     pub(crate) fn principal(
         &self,
@@ -192,6 +196,8 @@ impl CheckedSignature {
         unix_seconds: i64,
         required: Option<&str>,
     ) -> Result<Option<String>, UnsupportedEntry> {
+        let mut authorized = None;
+        let mut named = None;
         for line in allowed_signers.split('\n') {
             let line = line.trim_matches([' ', '\t', '\r']);
             if line.starts_with('#') || !line.contains(&self.public_key.1) {
@@ -201,18 +207,20 @@ impl CheckedSignature {
             let permitted = options.map_or(Some(true), |options| {
                 options_permit(options, namespace, unix_seconds)
             });
-            if !permitted.ok_or(UnsupportedEntry)? {
-                continue;
+            let permitted = permitted.ok_or(UnsupportedEntry)?;
+            if *named.get_or_insert(principals) != principals {
+                return Err(UnsupportedEntry);
             }
-            let found = principals
-                .split(',')
-                .filter(|principal| !principal.is_empty())
-                .find(|principal| required.is_none_or(|required| required == *principal));
-            if let Some(principal) = found {
-                return Ok(Some(principal.to_owned()));
+            if permitted {
+                authorized = Some(principals);
             }
         }
-        Ok(None)
+        let principal = authorized.and_then(|principals| {
+            principals
+                .split(',')
+                .find(|principal| required.is_none_or(|required| required == *principal))
+        });
+        Ok(principal.map(str::to_owned))
     }
 
     /// The principals and the one option field of an entry for this key:
@@ -233,7 +241,9 @@ impl CheckedSignature {
             }
             _ => return None,
         };
-        (!principals.contains(['"', '*', '?', '!'])).then_some((principals, options))
+        let plain = !principals.contains(['"', '*', '?', '!'])
+            && principals.split(',').all(|principal| !principal.is_empty());
+        plain.then_some((principals, options))
     }
 }
 
@@ -422,6 +432,16 @@ mod tests {
             ),
             alice
         );
+        assert_eq!(
+            find(
+                &format!(
+                    "alice@example.test namespaces=\"file\" {public}\n\
+                     alice@example.test {public}\nbob {other}"
+                ),
+                noon
+            ),
+            alice
+        );
         for rejected in [
             format!("alice@example.test {other}"),
             format!("alice@example.test namespaces=\"file\" {public}"),
@@ -470,6 +490,15 @@ mod tests {
             format!("alice valid-before=\"soon\" {public}"),
             format!("alice valid-after=\"19700101\" {public}"),
             format!("alice valid-after=\"20300101\",valid-before=\"20200101\" {public}"),
+            // Lines for the key whose principals differ, in either order.
+            format!("bob namespaces=\"file\" {public}\nalice {public}"),
+            format!("alice {public}\nbob namespaces=\"file\" {public}"),
+            format!("bob valid-before=\"20200101\" {public}\nalice {public}"),
+            format!("alice {public}\nalice,bob {public}"),
+            // Principal lists with an empty element.
+            format!(",alice {public}"),
+            format!("alice, {public}"),
+            format!("alice,,bob {public}"),
             // Lines without a principal, or whose key is another one.
             public.clone(),
             format!("alice {other} {public}"),

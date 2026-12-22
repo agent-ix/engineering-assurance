@@ -19,6 +19,8 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+use engineering_assurance::receipt::RECEIPT_NOTES_REF;
+use git2::FileMode;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
@@ -46,6 +48,9 @@ fn run(request: &Value, report: Option<&Path>) -> Output {
     drop(stdin);
     child.wait_with_output().expect("the command ends")
 }
+
+/// Path, content and mode of a committed file.
+type Added<'a> = (&'a str, &'a [u8], FileMode);
 
 /// The slots of a report after its heading, as the lines that state results and
 /// the lines that state what was checked.
@@ -324,6 +329,34 @@ fn a_receipt_is_verified_only_for_its_commit_signer_and_root() {
 }
 
 #[test]
+#[trace("FR-114-AC-6")]
+fn a_receipt_note_below_a_fanout_directory_is_found_only_for_its_commit() {
+    let evidence = Evidence::new();
+    let receipt = evidence.receipt();
+    let commit = receipt["trust"]["commit"].as_str().expect("commit");
+    let (directory, rest) = commit.split_at(2);
+    evidence
+        .repository
+        .move_note(RECEIPT_NOTES_REF, commit, &format!("{directory}/{rest}"));
+    assert_status(&receipt, 0, "verified");
+
+    // The note of another commit, in its own directory and in the same one.
+    let (other_directory, other_rest) = evidence.base.split_at(2);
+    for (note, directory) in [(rest, other_directory), (other_rest, directory)] {
+        let evidence = Evidence::new();
+        let receipt = evidence.receipt();
+        let named = receipt["trust"]["commit"].as_str().expect("commit");
+        assert_eq!(named, commit, "fixture commits are reproducible");
+        evidence
+            .repository
+            .move_note(RECEIPT_NOTES_REF, commit, &format!("{directory}/{note}"));
+        let (code, status, slot) = verify(&receipt);
+        assert_eq!((code, status.as_str()), (1, "unverifiable"), "{slot}");
+        assert_eq!(slot["outcome"]["result"]["reason"], "note_absent");
+    }
+}
+
+#[test]
 #[trace("FR-114-AC-7")]
 fn a_release_is_verified_only_for_its_artifacts_signer_root_and_tag() {
     let evidence = Evidence::new();
@@ -392,19 +425,56 @@ fn a_tag_that_is_not_a_release_is_reported_with_its_reasons() {
     assert_eq!(reasons(&other_owner), json!(["decision_owner_mismatch"]));
 
     let record = evidence.release_record();
-    let wide = evidence.repository.commit(
-        Some(&evidence.base),
-        &[
-            ("releases/one.md", record.as_bytes()),
-            ("releases/one.json", b"{}"),
-            ("src/lib.rs", b"changed"),
-        ],
-    );
     let digest = evidence.record_digest();
-    let tag = evidence.release_tag("wide", &wide, &digest);
+    let reasons_of = |name: &str, parents: &[&str], removed: &[&str], added: &[Added<'_>]| {
+        let mut files = vec![
+            ("releases/one.md", record.as_bytes(), FileMode::Blob),
+            ("releases/one.json", b"{}".as_slice(), FileMode::Blob),
+        ];
+        files.extend(added);
+        let commit = evidence.repository.commit_edited(parents, removed, &files);
+        let tag = evidence.release_tag(name, &commit, &digest);
+        reasons(&with(&verified, "/trust/tag", tag))
+    };
+    let base = evidence.base.as_str();
+    let source = "src/lib.rs";
+    let first = b"first".as_slice();
+    let cases: [(&str, &[&str], &[Added<'_>]); 8] = [
+        ("content", &[], &[(source, b"changed", FileMode::Blob)]),
+        ("mode", &[], &[(source, first, FileMode::BlobExecutable)]),
+        ("deletion", &[source], &[]),
+        (
+            "rename",
+            &[source],
+            &[("src/renamed.rs", first, FileMode::Blob)],
+        ),
+        (
+            "directory",
+            &[source],
+            &[("src/lib.rs/inner", first, FileMode::Blob)],
+        ),
+        ("symlink", &[], &[(source, b"other.rs", FileMode::Link)]),
+        (
+            "submodule",
+            &[],
+            &[("vendored", base.as_bytes(), FileMode::Commit)],
+        ),
+        ("addition", &[], &[("src/new.rs", first, FileMode::Blob)]),
+    ];
+    for (name, removed, added) in cases {
+        assert_eq!(
+            reasons_of(name, &[base], removed, added),
+            json!(["release_commit_changes_other_paths"]),
+            "{name}"
+        );
+    }
+
+    let side = evidence
+        .repository
+        .commit(Some(base), &[(source, b"on a side branch")]);
     assert_eq!(
-        reasons(&with(&verified, "/trust/tag", tag)),
-        json!(["release_commit_changes_other_paths"])
+        reasons_of("merge", &[base, &side], &[], &[]),
+        json!(["release_commit_not_child_of_baseline"])
     );
 }
 
@@ -700,8 +770,8 @@ fn the_report_states_the_tool_the_time_and_what_each_check_checked() {
     let report = fs::read_to_string(&report).expect("report");
     assert_eq!(slots_of(&report).1, expected.concat());
 
-    let heading: Vec<&str> = report.lines().take(5).collect();
-    let [title, purpose, tool, time, blank] = heading.as_slice() else {
+    let heading: Vec<&str> = report.lines().take(6).collect();
+    let [title, purpose, tool, time, digests, blank] = heading.as_slice() else {
         panic!("short report");
     };
     assert_eq!(*title, "Offline verification report");
@@ -718,6 +788,10 @@ fn the_report_states_the_tool_the_time_and_what_each_check_checked() {
     let checked = time::OffsetDateTime::parse(time, format).expect("UTC time");
     let age = time::OffsetDateTime::now_utc() - checked;
     assert!((0..600).contains(&age.whole_seconds()), "{time}");
+    assert_eq!(
+        *digests,
+        "Each file digest was taken just before its check began."
+    );
     assert_eq!(*blank, "");
 }
 
@@ -916,42 +990,93 @@ fn a_tag_is_approved_offline_only_when_git_and_openssh_approve_it() {
     evidence.repository.tag("changed", changed.as_bytes());
 
     let public = evidence.key.public_line();
-    let signers = |name: &str, options: &str| {
-        let line = format!("alice {options} {public}\n");
-        let path = evidence.write(name, line.as_bytes());
+    let signers = |name: &str, lines: &str| {
+        let path = evidence.write(name, lines.replace("KEY", &public).as_bytes());
         with(&valid, "/trust/allowed_signers_path", path)
+    };
+    let with_message = |name: &str, trailers: &str| {
+        let message = format!("Approve the record\n\n{trailers}");
+        tagged(name, Some(&message))
     };
     let record = "Approved-Record-Id: REC-1\nApproved-Record-Digest: sha256:one\n";
     let full = format!("{record}Signed-off-meaning: reviewed\n");
-    let mut cases = vec![
-        (valid.clone(), true),
-        (own, true),
-        (tag_check(&evidence, "tag", "changed"), false),
-        (with(&valid, "/trust/record_id", "REC-2"), false),
-        (signers("expired", "valid-before=\"20251231\""), false),
-        (signers("namespace", "namespaces=\"file\""), false),
+    let unsupported = "refused: allowed_signers_entry_unsupported";
+    // Each check with its offline status and its status by Git and OpenSSH.
+    let cases = [
+        (valid.clone(), "approved", "approved"),
+        (own, "approved", "approved"),
+        (
+            tag_check(&evidence, "tag", "changed"),
+            "signed_bad",
+            "signed_bad",
+        ),
+        (
+            with(&valid, "/trust/record_id", "REC-2"),
+            "wrong_record",
+            "wrong_record",
+        ),
+        (
+            signers("expired", "alice valid-before=\"20251231\" KEY\n"),
+            "untrusted_signer",
+            "untrusted_signer",
+        ),
+        (
+            signers("namespace", "alice namespaces=\"file\" KEY\n"),
+            "untrusted_signer",
+            "untrusted_signer",
+        ),
+        (
+            signers("two-principals", "bob namespaces=\"file\" KEY\nalice KEY\n"),
+            unsupported,
+            "untrusted_signer",
+        ),
+        (
+            signers("empty-principal", ",alice KEY\n"),
+            unsupported,
+            "untrusted_signer",
+        ),
+        (
+            with_message(
+                "empty-meaning",
+                &format!("{record}Signed-off-meaning:\nSigning-Gesture: none\n"),
+            ),
+            "unverifiable",
+            "meaning_missing",
+        ),
+        (
+            with_message(
+                "second-record",
+                &format!("{full}Note:\nApproved-Record-Id: REC-2\n"),
+            ),
+            "unverifiable",
+            "wrong_record",
+        ),
+        (
+            with_message(
+                "continuation",
+                "Approved-Record-Id: REC-1\n\t-draft\nApproved-Record-Digest: sha256:one\n\
+                 Signed-off-meaning: reviewed\n",
+            ),
+            "unverifiable",
+            "wrong_record",
+        ),
+        // Git skips a comment line, which this command does not accept.
+        (
+            with_message("comment", &format!("{full}# comment\n")),
+            "unverifiable",
+            "approved",
+        ),
+        (
+            with_message("text", &format!("{full}text\n")),
+            "unverifiable",
+            "wrong_record",
+        ),
     ];
-    let messages = [
-        format!("{record}Signed-off-meaning:\nSigning-Gesture: none\n"),
-        format!("{full}Note:\nApproved-Record-Id: REC-2\n"),
-        "Approved-Record-Id: REC-1\n\t-draft\nApproved-Record-Digest: sha256:one\n\
-         Signed-off-meaning: reviewed\n"
-            .to_owned(),
-        format!("{full}# comment\n"),
-        format!("{full}text\n"),
-    ];
-    for (index, trailers) in messages.iter().enumerate() {
-        let message = format!("Approve the record\n\n{trailers}");
-        cases.push((tagged(&format!("message-{index}"), Some(&message)), false));
-    }
-    for (check, expected) in cases {
-        let (code, offline, slot) = verify(&check);
-        let online = approve_online(&check);
-        assert_eq!(code == 0, expected, "{slot}");
-        assert_eq!(offline == "approved", expected, "{slot}");
-        assert!(
-            !expected || online == "approved",
-            "offline {offline}, online {online}: {check}"
-        );
+    for (check, offline, online) in cases {
+        let (code, status, slot) = verify(&check);
+        assert_eq!(status, offline, "{slot}");
+        assert_eq!(code == 0, offline == "approved", "{slot}");
+        assert_eq!(approve_online(&check), online, "{check}");
+        assert!(offline != "approved" || online == "approved", "{check}");
     }
 }

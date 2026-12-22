@@ -691,7 +691,8 @@ impl ResultDocument {
             "Offline verification report\n\
              This report records verification results. It makes no decision.\n\
              Tool: engineering-assurance {}\n\
-             Checked at: {}\n\n",
+             Checked at: {}\n\
+             Each file digest was taken just before its check began.\n\n",
             env!("CARGO_PKG_VERSION"),
             one_line(&self.checked_at),
         );
