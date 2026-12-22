@@ -286,16 +286,25 @@ fn collect_with_gh(
                             })
                         })
             })
-            .max_by_key(|run| {
-                (
-                    run["run_id"].as_u64().unwrap_or_default(),
-                    run["run_attempt"].as_u64().unwrap_or_default(),
-                    run["id"].as_u64().unwrap_or_default(),
-                )
-            });
+            .max_by_key(|run| (run_workflow_id(run).unwrap_or_default(), run["id"].as_u64().unwrap_or_default()));
         {
             let Some(run) = selected else {
                 required_ids.push(check.id.clone());
+                continue;
+            };
+            let Some((producer_run_id, producer_run_attempt)) =
+                workflow_run_identity(gh, repository, run, head)
+            else {
+                required_ids.push(check.id.clone());
+                observations.push(Observation {
+                    check_id: check.id.clone(),
+                    subject: subject.clone(),
+                    outcome: Outcome::Unknown,
+                    issuer: None,
+                    output_digest: None,
+                    tool_digest: None,
+                    attested_subject: None,
+                });
                 continue;
             };
             let report = supervisor_policies
@@ -307,6 +316,8 @@ fn collect_with_gh(
                         &subject,
                         &policy_digest,
                         run,
+                        producer_run_id,
+                        producer_run_attempt,
                         base_ref,
                         policies,
                         *verifier,
@@ -354,6 +365,40 @@ fn collect_with_gh(
         &observations,
         &issuers,
     ))
+}
+
+fn run_workflow_id(check_run: &Value) -> Option<u64> {
+    check_run["details_url"]
+        .as_str()?
+        .split("/actions/runs/")
+        .nth(1)?
+        .split('/')
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn workflow_run_identity(
+    gh: &OsStr,
+    repository: &str,
+    check_run: &Value,
+    expected_head: &str,
+) -> Option<(u64, u64)> {
+    let run_id = run_workflow_id(check_run)?;
+    let response = Command::new(gh)
+        .args(["api", &format!("repos/{repository}/actions/runs/{run_id}")])
+        .output()
+        .ok()?;
+    if !response.status.success() {
+        return None;
+    }
+    let run: Value = serde_json::from_slice(&response.stdout).ok()?;
+    let run_attempt = run["run_attempt"].as_u64().filter(|attempt| *attempt > 0)?;
+    (run["id"].as_u64() == Some(run_id)
+        && run["head_sha"].as_str() == Some(expected_head)
+        && run["status"] == "completed"
+        && run["conclusion"] == check_run["conclusion"])
+    .then_some((run_id, run_attempt))
 }
 
 fn changed_paths(
@@ -415,6 +460,8 @@ fn verify_impact_report(
     subject: &Subject,
     policy_digest: &str,
     run: &Value,
+    producer_run_id: u64,
+    producer_run_attempt: u64,
     base_ref: &str,
     supervisor_policies: &[WorkflowIdentityPolicy],
     verifier: &dyn BundleVerifier,
@@ -430,8 +477,8 @@ fn verify_impact_report(
         || report.policy_digest != policy_digest
         || report.attempt != subject.attempt
         || report.check_id != check.id
-        || report.producer_run_id != run["run_id"].as_u64()?
-        || report.producer_run_attempt != run["run_attempt"].as_u64()?
+        || report.producer_run_id != producer_run_id
+        || report.producer_run_attempt != producer_run_attempt
         || report.supervisor_bundle.is_empty()
         || !valid_sha256(&report.tool_digest)
     {
@@ -669,8 +716,7 @@ mod tests {
         let report = serde_json::json!({"protocol":"engineering-assurance.change-impact-report/v1","repository":"fictional/project","base":base,"head":head,"policy_digest":policy_digest,"attempt":"run-9/attempt-1","check_id":"FR-110-AC-1","impacted_ids":["FR-110-AC-1"],"tool_digest":tool_digest,"report_digest":report_digest,"producer_run_id":8,"producer_run_attempt":1,"supervisor_bundle":bundle});
         let checks_json = serde_json::json!([{"check_runs":[{
             "id":9,
-            "run_id":8,
-            "run_attempt":1,
+            "details_url":github_url(format_args!("fictional/project/actions/runs/8")),
             "name":"spec-validation / validate",
             "head_sha":head,
             "status":"completed",
@@ -681,13 +727,14 @@ mod tests {
             "output":{"text":report.to_string()}
         }]}])
         .to_string();
+        let workflow_json = serde_json::json!({"id":8,"run_attempt":1,"head_sha":head,"status":"completed","conclusion":"success"}).to_string();
 
         let gh = temp.path().join("gh");
         fs::write(
             &gh,
             format!(
-                "#!/bin/sh\ncase \"$*\" in\n  *compare*) printf '%s\\n' '{}' ;;\n  *) printf '%s\\n' '{}' ;;\nesac\n",
-                compare_json, checks_json
+                "#!/bin/sh\ncase \"$*\" in\n  *compare*) printf '%s\\n' '{}' ;;\n  *actions/runs/*) printf '%s\\n' '{}' ;;\n  *) printf '%s\\n' '{}' ;;\nesac\n",
+                compare_json, workflow_json, checks_json
             ),
         )
         .expect("fake gh writes");
@@ -726,9 +773,9 @@ mod tests {
         assert_eq!(result.settled_checks, vec!["FR-110-AC-1"]);
         assert_eq!(result.subject.head, head);
 
-        let wrong_run = checks_json.replace("\"run_id\":8", "\"run_id\":7");
+        let wrong_run = checks_json.replace("actions/runs/8", "actions/runs/7");
         let wrong_run_gh = temp.path().join("gh-wrong-run");
-        fs::write(&wrong_run_gh, format!("#!/bin/sh\ncase \"$*\" in\n  *compare*) printf '%s\\n' '{}' ;;\n  *) printf '%s\\n' '{}' ;;\nesac\n", compare_json, wrong_run)).unwrap();
+        fs::write(&wrong_run_gh, format!("#!/bin/sh\ncase \"$*\" in\n  *compare*) printf '%s\\n' '{}' ;;\n  *actions/runs/*) printf '%s\\n' '{}' ;;\n  *) printf '%s\\n' '{}' ;;\nesac\n", compare_json, workflow_json, wrong_run)).unwrap();
         fs::set_permissions(&wrong_run_gh, fs::Permissions::from_mode(0o755)).unwrap();
         let rejected = collect_with_gh(
             &source,
