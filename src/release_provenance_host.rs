@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     process_host::{self, CompletedProcess, ProcessLimits},
+    release_host,
     verifier_tools::resolve_program,
 };
 
@@ -83,7 +84,7 @@ pub(crate) fn produce_offline_release_attempt(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
 ) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
-    produce_offline_release_attempt_with_gates(request, receiver, sha256_hex, run_internal_gate)
+    produce_offline_release_attempt_with_gates(request, receiver, sha256_hex, run_release_gate)
 }
 
 fn sha256_hex(bytes: &[u8]) -> Result<String, ()> {
@@ -270,7 +271,7 @@ fn produce_offline_release_attempt_with_gates(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
     digest_canonical_bytes: impl Fn(&[u8]) -> Result<String, ()>,
-    mut run_gate: impl FnMut(&str, &serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError>,
+    mut run_gate: impl FnMut(&serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError>,
 ) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
     if request.protocol != OFFLINE_RELEASE_REQUEST_PROTOCOL
         || !request.repository.is_absolute()
@@ -329,7 +330,7 @@ fn produce_offline_release_attempt_with_gates(
         "gitsign": null,
         "identity_registry": receiver.identity_registry,
     });
-    let release = run_gate("release-verify", &release_request)?;
+    let release = run_gate(&release_request)?;
     if release.get("status").and_then(serde_json::Value::as_str) != Some("released")
         || release.get("release").is_none()
         || release
@@ -532,22 +533,11 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, OfflineReleaseError>
     Ok(bytes)
 }
 
-fn run_internal_gate(
-    command: &str,
-    request: &serde_json::Value,
-) -> Result<serde_json::Value, OfflineReleaseError> {
-    let executable = std::env::current_exe().map_err(|_| OfflineReleaseError)?;
+#[implements("FR-111-AC-4", "FR-111-AC-5")]
+fn run_release_gate(request: &serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError> {
     let bytes = serde_json::to_vec(request).map_err(|_| OfflineReleaseError)?;
-    let output = run_with_input(
-        &executable,
-        &[command, "--request", "-"].map(OsStr::new),
-        &[],
-        &bytes,
-    )?;
-    if !output.status.success() {
-        return Err(OfflineReleaseError);
-    }
-    serde_json::from_slice(&output.stdout).map_err(|_| OfflineReleaseError)
+    let output = release_host::execute(&bytes).map_err(|_| OfflineReleaseError)?;
+    serde_json::from_slice(&output).map_err(|_| OfflineReleaseError)
 }
 
 fn checked_test_predicate(
@@ -1995,6 +1985,94 @@ mod tests {
         )
     }
 
+    #[test]
+    #[trace("FR-111-AC-4", "FR-111-AC-5")]
+    fn release_gate_preserves_a_large_verified_result() {
+        let (signer, _signer_directory) = ssh_signer();
+        let repository = tempfile::tempdir().expect("release repository");
+        let git =
+            |arguments: &[&str]| crate::test_support::run_in("git", repository.path(), arguments);
+        let commit = |message| {
+            git(&["add", "."]);
+            git(&[
+                "-c",
+                "user.name=Release fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--quiet",
+                "-m",
+                message,
+            ]);
+            String::from_utf8(git(&["rev-parse", "HEAD"]))
+                .expect("commit ID")
+                .trim()
+                .to_owned()
+        };
+        git(&["init", "--quiet"]);
+        fs::write(repository.path().join("README.md"), "Baseline\n").expect("baseline file");
+        let baseline = commit("baseline");
+
+        let anomaly = "x".repeat(1024 * 1024 + 1);
+        let record = json!({
+            "id": "REL-1",
+            "title": "Release one",
+            "type": "Release",
+            "name": "Release one",
+            "baseline_commit": baseline,
+            "snapshot_path": "snapshot.json",
+            "decision_owner": signer.principal,
+            "accepted_anomalies": [&anomaly],
+        });
+        fs::write(
+            repository.path().join("release.md"),
+            format!("---\n{record}\n---\n"),
+        )
+        .expect("release record");
+        fs::write(repository.path().join("snapshot.json"), "{}\n").expect("release snapshot");
+        let release_commit = commit("release");
+        let record_id =
+            String::from_utf8(git(&["rev-parse", "HEAD:release.md"])).expect("record ID");
+        let approval = format!(
+            "Release one\n\nApproved-Record-Id: REL-1\nApproved-Record-Digest: git-blob:{}\nSigned-off-meaning: approved for release",
+            record_id.trim(),
+        );
+        let key = format!("user.signingkey={}", signer.private_key_path.display());
+        git(&[
+            "-c",
+            "user.name=Release fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &key,
+            "tag",
+            "-s",
+            "-m",
+            &approval,
+            "v1.2.3",
+        ]);
+
+        let result = run_release_gate(&json!({
+            "protocol": "engineering-assurance.release-verify-request/v1",
+            "repository": repository.path(),
+            "tag": "v1.2.3",
+            "record_path": "release.md",
+            "allowed_signers": signer.allowed_signers_path,
+        }))
+        .expect("production release gate accepts the full verifier response");
+        assert_eq!(
+            result["status"], "released",
+            "signed release passes the gate"
+        );
+        assert_eq!(result["release_commit"], release_commit);
+        assert!(
+            result["accepted_anomalies"][0].as_str() == Some(anomaly.as_str()),
+            "the gate retains the complete anomaly larger than 1 MiB"
+        );
+    }
+
     fn sign_fixture_bytes(key: &Path, namespace: &str, bytes: &[u8]) -> String {
         let directory = tempfile::tempdir().unwrap();
         let payload = directory.path().join("payload.json");
@@ -2242,7 +2320,7 @@ mod tests {
             identity_registry: None,
             signer: signer.clone(),
         };
-        let mut called = Vec::new();
+        let mut called = 0;
         let result = produce_offline_release_attempt_with_gates(
             &request,
             &receiver,
@@ -2252,13 +2330,13 @@ mod tests {
                     .map(|byte| format!("{byte:02x}"))
                     .collect())
             },
-            |name, _gate_request| {
-                called.push(name.to_owned());
-                assert_eq!(name, "release-verify");
-                Ok(match name {
-                    "release-verify" => release_gate_result.clone(),
-                    _ => panic!("unexpected internal gate {name}"),
-                })
+            |gate_request| {
+                called += 1;
+                assert_eq!(
+                    gate_request["protocol"],
+                    "engineering-assurance.release-verify-request/v1"
+                );
+                Ok(release_gate_result.clone())
             },
         )
         .expect("protected production route creates release set");
@@ -2296,7 +2374,7 @@ mod tests {
                     .iter()
                     .map(|b| format!("{b:02x}"))
                     .collect()),
-                |_, _| Ok(mismatched_release.clone()),
+                |_| Ok(mismatched_release.clone()),
             )
             .is_err(),
             "the verified release commit must equal the admitted token and checkout commit"
@@ -2315,7 +2393,7 @@ mod tests {
         assert_release_record_schema("ReleaseAttemptLedger", &completed_ledger);
         assert_release_record_schema("ProviderRunAssertion", &result.envelopes[0].run);
         assert_release_record_schema("OfflineReleaseEnvelope", &result.envelopes[0]);
-        assert_eq!(called, ["release-verify"]);
+        assert_eq!(called, 1);
         assert_eq!(result.envelopes.len(), 4);
         assert_eq!(
             result.envelopes[1].statement["predicate"]["bomFormat"],
@@ -2364,7 +2442,7 @@ mod tests {
                     .map(|byte| format!("{byte:02x}"))
                     .collect())
             },
-            |_, _| Ok(release_gate_result.clone()),
+            |_| Ok(release_gate_result.clone()),
         )
         .expect("production retry reuses its first admitted time after clock advances");
         assert_eq!(retry_after_clock_tick, result);
@@ -2384,7 +2462,7 @@ mod tests {
                     .iter()
                     .map(|b| format!("{b:02x}"))
                     .collect()),
-                |_, _| Ok(release_gate_result.clone()),
+                |_| Ok(release_gate_result.clone()),
             )
             .is_err(),
             "role evidence from the original pipeline/job cannot authorize a changed run"
@@ -2419,7 +2497,7 @@ mod tests {
                     .iter()
                     .map(|b| format!("{b:02x}"))
                     .collect()),
-                |_, _| Ok(release_gate_result.clone()),
+                |_| Ok(release_gate_result.clone()),
             )
             .is_err(),
             "test evidence from the original pipeline/job cannot be rebound to a changed run"
@@ -2437,7 +2515,7 @@ mod tests {
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
                     .collect()),
-                |_, _| Ok(release_gate_result.clone()),
+                |_| Ok(release_gate_result.clone()),
             )
             .is_err(),
             "signed retained evidence cannot be replayed under another token id"
@@ -2455,10 +2533,7 @@ mod tests {
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
                     .collect()),
-                |name, _| {
-                    assert_eq!(name, "release-verify");
-                    Ok(json!({"status":"not_released"}))
-                },
+                |_| Ok(json!({"status":"not_released"})),
             )
             .is_err()
         );
