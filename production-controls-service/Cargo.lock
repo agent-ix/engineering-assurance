@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "engineering-assurance"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "ix-signet",
  "ix-trace-rs 0.1.3",
