@@ -158,7 +158,7 @@ directory, locale and temporary directory. `PATH` is removed, so
 looks up an interpreter. npm installs the native binary for your platform at
 `node_modules/@agent-ix/quoin-<platform>/bin/quoin`, for example
 `quoin-linux-x64`. Quoin 0.46.0 has native binaries for Linux on x64 and arm64,
-macOS on arm64 and Windows on x64. Print the two values the request needs:
+macOS on arm64 and Windows on x64, where the file is `bin/quoin.exe`. Print the two values the request needs:
 
 ```sh
 sha256sum "$HOME"/.local/share/quoin-0.46.0/node_modules/@agent-ix/quoin-*/bin/quoin
