@@ -681,6 +681,9 @@
         },
         "finding": {
           "$ref": "#/$defs/DeploymentFinding"
+        },
+        "source_event": {
+          "$ref": "#/$defs/SourceActor"
         }
       },
       "required": [
@@ -1074,6 +1077,49 @@
         "not": {}
       }
     },
+    "SourceActor": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/AccountReference"
+        },
+        "account_type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "human"
+            },
+            {
+              "type": "string",
+              "const": "bot_or_app"
+            },
+            {
+              "type": "string",
+              "const": "unknown"
+            },
+            {
+              "type": "string",
+              "const": "unavailable"
+            }
+          ]
+        },
+        "source_reference": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "at": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        }
+      },
+      "required": [
+        "account",
+        "account_type",
+        "source_reference",
+        "at"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
     "DeploymentDuty": {
       "anyOf": [
         {
@@ -1107,6 +1153,10 @@
       "unevaluatedProperties": {
         "not": {}
       }
+    },
+    "Rfc3339Instant": {
+      "type": "string",
+      "format": "date-time"
     }
   }
 }

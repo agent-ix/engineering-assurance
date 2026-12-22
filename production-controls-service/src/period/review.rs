@@ -3,7 +3,7 @@
 
 //! Corroboration from exact retained output of the FR-106 verifier.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use engineering_assurance::release_history::{is_commit_hash, is_tag_name};
 use engineering_assurance_production_controls::controls::{
@@ -137,22 +137,18 @@ fn exact_review(
     Ok(())
 }
 
-#[implements("FR-110-AC-5")]
+#[implements("FR-110-AC-5", "FR-110-AC-7")]
 pub(super) fn corroborate<'a>(
     acquisitions: &'a [ReviewAcquisition],
     population: &Population<'a>,
 ) -> Result<Vec<Corroboration<'a>>, PeriodError> {
-    let mut seen = BTreeSet::new();
-    let mut results = Vec::new();
+    let mut results = BTreeMap::new();
     for acquisition in acquisitions {
         let event = acquisition.binding.resolve(population)?;
         let Facts::Access(facts) = &event.facts else {
             return Err(PeriodError::Association);
         };
         let identity = &acquisition.identity;
-        if !seen.insert((&event.key, &identity.repository, tag_name(&identity.tag))) {
-            return Err(PeriodError::Association);
-        }
         let got: RetainedReview = acquisition.result.decode(PeriodError::Association)?;
         exact_review(&got, acquisition, population)?;
         let entries = match facts.area {
@@ -179,21 +175,18 @@ pub(super) fn corroborate<'a>(
                         _ => false,
                     }
             });
-        results.push(Corroboration {
+        let corroboration = Corroboration {
             event: &event.key,
             acquisition: &acquisition.acquisition,
             result: &acquisition.result.artifact,
             identity,
             status: got.status,
             corroborated,
-        });
+        };
+        let key = (&event.key, acquisition.acquisition.digest.as_str());
+        if results.insert(key, corroboration).is_some() {
+            return Err(PeriodError::Association);
+        }
     }
-    results.sort_unstable_by(|left, right| {
-        (left.event, &left.identity.repository, &left.identity.tag).cmp(&(
-            right.event,
-            &right.identity.repository,
-            &right.identity.tag,
-        ))
-    });
-    Ok(results)
+    Ok(results.into_values().collect())
 }

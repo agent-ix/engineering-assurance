@@ -19,7 +19,7 @@ When a private caller supplies retained control, collection and assessment evide
 - The private launcher SHALL authenticate the approved definition and separately pin its RFC 8785 canonical JSON SHA-256 via `--control-definition-sha256`. The private caller authenticates source records, collection manifests and acquisition records and retains their evidence. The collector establishes provider completion, pagination, cutoff and late-arrival semantics.
 - The closed `engineering-assurance.control-period-request/v1` request SHALL carry that definition, event rows, collection receipts, assessment acquisitions, supporting review acquisitions and optional retained selection. Event rows identify kind, stream, stable native ID, exact UTC occurrence, scope-specific facts and immutable source evidence. Evidence references carry SHA-256 digests. The reporter SHALL check exact bytes when the request includes a retained JSON artifact. All digests use `sha256:` and 64 lowercase hexadecimal digits.
 
-The module SHALL generate the private JSON contracts from [TypeSpec](../../engineering_assurance/typespec/main.tsp). The request, retained selection, report and retained review projection schemas are file contracts under `engineering_assurance/schemas/`, with local schema references. The Release archetype retains its existing registered schema. The private period contracts have no Markdown archetypes.
+The module SHALL generate the private JSON contracts from [TypeSpec](../../engineering_assurance/typespec/main.tsp). The request, retained selection, report and retained review projection schemas are file contracts under `engineering_assurance/schemas/`, with local schema references. The Release archetype retains its existing registered schema. The private period contracts have no Markdown archetypes. The CI workflow SHALL run the locked TypeSpec check and reject a difference between generated and checked-in schemas.
 
 ## Outputs
 
@@ -43,9 +43,13 @@ The reporter SHALL parse the retained digest-checked sample selection, binding t
 
 For a supporting access review, the reporter SHALL check the exact retained FR-106 verification result bytes and bind its derived verdict, reviewed system and period, review ID and canonical digest, and nested approval record and signed tag identity to the caller-authenticated acquisition. Only an exact verified review entry matching area, principal and permission can corroborate the event. A completed removal also requires the same source evidence and instant. Such evidence cannot replace historical occurrence, authorization or coverage. FR-106's trust boundary, including predecessor authentication by the caller, remains applicable.
 
+The reporter SHALL order supporting reviews by the population event and authenticated acquisition digest. It SHALL refuse repeated acquisitions for the same event and allow distinct acquisitions for distinct signed objects under one tag name.
+
 ### Corrective action
 
 The reporter SHALL retain every underlying FR-106 finding. Confirmed overlap, positively identified non-person duty occupancy, unauthorized duty under authenticated effective policy, and positively established absence of mandatory approval are failures. Unknown identities or classifications, unproved approval absence, refused FR-106 assessments, unverified review evidence and unresolved access decisions are insufficient. Both outcomes may coexist for one event.
+
+When an FR-106 finding arises from an actor event, the reporter SHALL retain that occurrence alongside the finding. Non-person classification uses the account type of that occurrence and the finding's governance principal, when resolved.
 
 The reporter SHALL group all confirmed findings for each source event, including events outside the sample, and emit one open deficiency directive with owner, evidence and private corrective-action route. Its ID SHALL be the SHA-256 of the canonical versioned tuple of system, control, period ID and bounds, event kind, stream and native event ID. The private caller SHALL upsert corrective action by that key and owns correction and closure. A replay with a new sample, receipts or findings SHALL preserve the key. An omitted directive does not close corrective action.
 
@@ -57,8 +61,8 @@ The reporter SHALL group all confirmed findings for each source event, including
 | FR-110-AC-2 | Completed empty reads supply coverage. Missing streams or intervals, nonterminal or lagging reads, and unmatched receipts prevent completeness even when a sample passes. A reconciled receipt can fill the hole. | Test |
 | FR-110-AC-3 | FR-106 assesses exact deployment and change associations and the access evaluator uses matching event-level decision evidence. Substituted event, release, scope or period evidence cannot pass. | Test |
 | FR-110-AC-4 | A retained digest-checked selection binds to its population and cites assessed evidence. An absent selection, unresolved evidence or selection for another population cannot pass. | Test |
-| FR-110-AC-5 | A review corroborates only when its digest-checked FR-106 result, system, period, signed tag and access facts match. Substituted, unrelated or unverified review evidence cannot corroborate. | Test |
-| FR-110-AC-6 | Confirmed failures open one stable deficiency per exact source event even outside the sample. Multiple findings are grouped, equal native IDs in distinct streams are distinct, and insufficient evidence alone does not open a deficiency. | Test |
+| FR-110-AC-5 | A review corroborates only when its digest-checked FR-106 result, system, period, signed tag and access facts match. Substituted, unrelated or unverified review evidence cannot corroborate. Distinct authenticated acquisitions of signed objects sharing a tag name remain distinct, and exact duplicate acquisitions for an event are refused. | Test |
+| FR-110-AC-6 | Confirmed failures open one stable deficiency per exact source event even outside the sample. Multiple findings are grouped, equal native IDs in distinct streams are distinct, and insufficient evidence alone does not open a deficiency. Separate unknown and bot approval occurrences for one account retain their different classifications. | Test |
 | FR-110-AC-7 | Equivalent population replays yield deterministic canonical evidence. An oversized request or export is refused without writing a partial report. | Test |
 | FR-110-AC-8 | The generated file contracts accept valid request and retained payload fixtures and the CLI's actual output offline. Unknown alternatives and missing required nullable report members are refused. | Test |
 

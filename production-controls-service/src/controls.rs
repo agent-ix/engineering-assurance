@@ -441,21 +441,57 @@ pub struct Finding {
     /// Source identity, when one is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<AccountRef>,
+    #[serde(skip)]
+    occurrence: Option<ActorOccurrence>,
+}
+
+impl Finding {
+    /// Returns the actor event for this finding from the assessed change and deployment.
+    #[must_use]
+    pub fn source_event<'a>(
+        &self,
+        change: &'a Change,
+        deployment: &'a Deployment,
+    ) -> Option<&'a ActorEvent> {
+        match self.occurrence? {
+            ActorOccurrence::Author => Some(&change.author),
+            ActorOccurrence::Approver(index) => change.approvers.get(index),
+            ActorOccurrence::Deployer => Some(&deployment.deployer),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ActorOccurrence {
+    Author,
+    Approver(usize),
+    Deployer,
+}
+
+impl ActorOccurrence {
+    const fn duty(self) -> Duty {
+        match self {
+            Self::Author => Duty::Author,
+            Self::Approver(_) => Duty::Approver,
+            Self::Deployer => Duty::Deployer,
+        }
+    }
 }
 
 struct CheckedActor<'a> {
     source: &'a ActorEvent,
-    duty: Duty,
+    occurrence: ActorOccurrence,
     principal: Option<&'a Principal>,
 }
 
 fn finding(reason: Exception, actor: &CheckedActor<'_>, other_duty: Option<Duty>) -> Finding {
     Finding {
         reason,
-        duty: actor.duty,
+        duty: actor.occurrence.duty(),
         other_duty,
         principal: actor.principal.map(|principal| principal.id.clone()),
         account: Some(actor.source.account.clone()),
+        occurrence: Some(actor.occurrence),
     }
 }
 
@@ -463,13 +499,13 @@ fn finding(reason: Exception, actor: &CheckedActor<'_>, other_duty: Option<Duty>
 fn check_actor<'a>(
     policy: &Policy<'a>,
     actor: &'a ActorEvent,
-    duty: Duty,
+    occurrence: ActorOccurrence,
     at: OffsetDateTime,
     findings: &mut Vec<Finding>,
 ) -> CheckedActor<'a> {
     let checked = CheckedActor {
         source: actor,
-        duty,
+        occurrence,
         principal: policy.resolve(&actor.account),
     };
     if actor.account_type != AccountType::Human
@@ -480,7 +516,7 @@ fn check_actor<'a>(
         findings.push(finding(Exception::NonPerson, &checked, None));
     }
     if let Some(principal) = checked.principal {
-        let role = match duty {
+        let role = match occurrence.duty() {
             Duty::Author => &policy.governance.roles.author,
             Duty::Approver => &policy.governance.roles.approver,
             Duty::Deployer => &policy.governance.roles.deployer,
@@ -504,7 +540,7 @@ fn compare(left: &CheckedActor<'_>, right: &CheckedActor<'_>, findings: &mut Vec
         findings.push(finding(
             Exception::OverlappingDuties,
             left,
-            Some(right.duty),
+            Some(right.occurrence.duty()),
         ));
     }
 }
@@ -571,14 +607,14 @@ pub fn assess_deployment(
         let author = check_actor(
             &policy,
             &change.author,
-            Duty::Author,
+            ActorOccurrence::Author,
             author_time,
             &mut findings,
         );
         let deployer = check_actor(
             &policy,
             &deployment.deployer,
-            Duty::Deployer,
+            ActorOccurrence::Deployer,
             deploy_time,
             &mut findings,
         );
@@ -590,13 +626,20 @@ pub fn assess_deployment(
                 other_duty: None,
                 principal: None,
                 account: None,
+                occurrence: None,
             });
         }
-        for approval in &change.approvers {
+        for (index, approval) in change.approvers.iter().enumerate() {
             let at = actor_time(approval)
                 .filter(|at| author_time <= *at && *at <= deploy_time)
                 .ok_or(ControlError::Release)?;
-            let approver = check_actor(&policy, approval, Duty::Approver, at, &mut findings);
+            let approver = check_actor(
+                &policy,
+                approval,
+                ActorOccurrence::Approver(index),
+                at,
+                &mut findings,
+            );
             compare(&author, &approver, &mut findings);
             compare(&approver, &deployer, &mut findings);
         }

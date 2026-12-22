@@ -351,6 +351,7 @@ model AssessmentFinding {
   change?: NonEmptyText;
   evidence?: ArtifactReference;
   finding?: DeploymentFinding;
+  source_event?: SourceActor;
 }
 
 model EventAssessment {

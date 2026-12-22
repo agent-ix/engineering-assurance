@@ -770,3 +770,93 @@ fn period_release_schema_preserves_legacy_and_artifact_bound_frontmatter_offline
     bound["sbom_artifact"]["unexpected"] = json!("foreign member");
     assert!(!release_schema.is_valid(&bound));
 }
+
+#[test]
+#[trace("FR-106-AC-3", "FR-110-AC-3", "FR-110-AC-6")]
+fn period_classifies_each_non_person_approval_occurrence_independently() {
+    let mut deploy = deployment();
+    let mut unknown = deploy["release"]["changes"][0]["approvers"][0].clone();
+    unknown["account_type"] = json!("unknown");
+    unknown["source_reference"] = json!("unknown approval occurrence");
+    let mut bot = unknown.clone();
+    bot["account_type"] = json!("bot_or_app");
+    bot["source_reference"] = json!("bot approval occurrence");
+    bot["at"] = json!("2025-02-02T02:00:01Z");
+    deploy["release"]["changes"][0]["approvers"] = json!([unknown, bot]);
+
+    let assessed = run("controls-deploy", &deploy, 0);
+    let underlying = assessed["changes"][0]["findings"].as_array().unwrap();
+    assert_eq!(underlying.len(), 2);
+    assert_eq!(underlying[0], underlying[1], "FR-106 finding wire shape");
+    assert!(underlying[0].get("source_event").is_none());
+
+    let mut request = period_fixture(deploy);
+    select(&mut request, &[1]);
+    let report = period_run(&request, None);
+    assert_eq!(report["sample"]["verdict"], "fail");
+    assert_eq!(report["sample"]["has_insufficient_evidence"], true);
+
+    let deployed = report["assessments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["event"]["kind"] == "deployment")
+        .unwrap();
+    let findings = deployed["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    for (source, expected) in [(unknown, false), (bot, true)] {
+        let observation = findings
+            .iter()
+            .find(|finding| finding["source_event"] == source)
+            .unwrap();
+        assert_eq!(observation["finding"]["reason"], "non_person");
+        assert_eq!(observation["confirmed"], expected);
+    }
+    let directives = report["deficiencies"].as_array().unwrap();
+    assert_eq!(directives.len(), 2);
+    for directive in directives {
+        let failures = directive["findings"].as_array().unwrap();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0]["source_event"]["account_type"], "bot_or_app");
+    }
+}
+
+#[test]
+#[trace("FR-110-AC-5", "FR-110-AC-7")]
+fn period_reviews_distinct_signed_objects_under_the_same_tag_and_refuses_replay() {
+    let mut request = period_fixture(deployment());
+    let (first, mut result) = review_acquisition(&request, "verified");
+    let mut second = first.clone();
+    let new_object = json!("e".repeat(40));
+    second["identity"]["tag_object_id"] = new_object.clone();
+    result["approval"]["tag_object_id"] = new_object.clone();
+    second["acquisition"] = artifact(
+        "second retained invocation",
+        b"invocation after the tag moved",
+    );
+    second["result"] = retained("second retained review result", &result);
+    request["reviews"] = json!([first, second]);
+
+    let report = period_run(&request, None);
+    let corroboration = report["reviews"].as_array().unwrap();
+    assert_eq!(corroboration.len(), 2);
+    assert!(
+        corroboration
+            .iter()
+            .all(|review| review["corroborated"] == true)
+    );
+    assert_eq!(
+        corroboration[0]["identity"]["tag"],
+        corroboration[1]["identity"]["tag"]
+    );
+    assert_ne!(
+        corroboration[0]["identity"]["tag_object_id"],
+        corroboration[1]["identity"]["tag_object_id"]
+    );
+
+    request["reviews"].as_array_mut().unwrap().reverse();
+    assert_eq!(period_run(&request, None), report);
+
+    request["reviews"].as_array_mut().unwrap().push(first);
+    period_run(&request, Some("controls_period_evidence_mismatch"));
+}

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engineering_assurance::approval_gate::AccountType;
 use engineering_assurance_production_controls::controls::{
-    Change, DeploymentEvidence, DeploymentRequest, Duty, Exception, Finding, PrincipalKind,
+    ActorEvent, Change, DeploymentEvidence, DeploymentRequest, Exception, Finding, PrincipalKind,
     assess_deployment,
 };
 use ix_trace_rs::implements;
@@ -72,6 +72,8 @@ struct Observation<'a> {
     evidence: Option<&'a Artifact>,
     #[serde(skip_serializing_if = "Option::is_none")]
     finding: Option<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_event: Option<ActorEvent>,
 }
 
 impl<'a> Observation<'a> {
@@ -82,6 +84,7 @@ impl<'a> Observation<'a> {
             change: None,
             evidence,
             finding: None,
+            source_event: None,
         }
     }
 }
@@ -157,18 +160,11 @@ fn exact_deployment(event: &Event, assessed: &DeploymentEvidence<'_>) -> Result<
 
 fn positively_non_person(
     finding: &Finding,
-    change: &Change,
+    source_event: Option<&ActorEvent>,
     evidence: &DeploymentEvidence<'_>,
 ) -> bool {
-    let actors = match finding.duty {
-        Duty::Author => std::slice::from_ref(&change.author),
-        Duty::Approver => &change.approvers,
-        Duty::Deployer => std::slice::from_ref(&evidence.deployment.deployer),
-    };
-    let classified_account = actors.iter().any(|actor| {
-        finding.account.as_ref() == Some(&actor.account)
-            && actor.account_type == AccountType::BotOrApp
-    });
+    let classified_account =
+        source_event.is_some_and(|actor| actor.account_type == AccountType::BotOrApp);
     let classified_principal = evidence.governance.principals.iter().any(|principal| {
         finding.principal.as_deref() == Some(principal.id.as_str())
             && matches!(
@@ -181,7 +177,7 @@ fn positively_non_person(
 
 fn confirmed(
     finding: &Finding,
-    change: &Change,
+    source_event: Option<&ActorEvent>,
     deployment: &DeploymentEvidence<'_>,
     absence: Option<&ApprovalAbsence>,
 ) -> bool {
@@ -191,7 +187,7 @@ fn confirmed(
             finding.principal.as_deref() == Some(principal.id.as_str())
                 && principal.kind == PrincipalKind::Person
         }),
-        Exception::NonPerson => positively_non_person(finding, change, deployment),
+        Exception::NonPerson => positively_non_person(finding, source_event, deployment),
         Exception::MissingApproval => absence.is_some(),
         Exception::UnknownPrincipal => false,
     }
@@ -241,6 +237,7 @@ fn deployment<'a>(
             .findings
             .iter()
             .map(|finding| {
+                let source_event = finding.source_event(raw_change, &assessed.deployment);
                 let evidence = if finding.reason == Exception::MissingApproval {
                     absence
                         .map(|proof| &proof.evidence)
@@ -250,10 +247,11 @@ fn deployment<'a>(
                 };
                 Observation {
                     reason: "fr106_finding",
-                    confirmed: confirmed(finding, raw_change, &assessed, absence),
+                    confirmed: confirmed(finding, source_event, &assessed, absence),
                     change: Some(raw_change.id.as_str()),
                     evidence: Some(evidence),
                     finding: Some(finding.clone()),
+                    source_event: source_event.cloned(),
                 }
             })
             .collect();
@@ -360,6 +358,7 @@ fn access_check<'a>(
                 change: None,
                 evidence: Some(proof),
                 finding: None,
+                source_event: None,
             });
         }
         Authorization::Unknown => {
