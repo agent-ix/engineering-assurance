@@ -310,6 +310,12 @@ impl<'a> ResultLine<'a> {
 /// Runs one request document and returns the result line.
 #[implements("FR-047-AC-18")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseVerifyError> {
+    execute_with_report(bytes).map(|(line, _)| line)
+}
+
+/// Runs one request and returns its machine line and report from the same typed verdict.
+#[implements("FR-047-AC-20")]
+pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), ReleaseVerifyError> {
     let producer = ProducerIdentity::sample().ok_or(ReleaseVerifyError::ResultEncoding)?;
     let value: Value = serde_json::from_slice(bytes).map_err(|_| ReleaseVerifyError::Unreadable)?;
     let request: Request =
@@ -356,13 +362,13 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseVerifyError> {
     if is_shallow(&request.repository).map_err(|_| ReleaseVerifyError::GitFailed)? {
         return Err(ReleaseVerifyError::Shallow);
     }
-    let mut line = match verify(&request, reading, gitsign.as_ref(), producer) {
+    let (mut line, report) = match verify(&request, reading, gitsign.as_ref(), producer) {
         Ok(line) => line,
         Err(VerifyError::Git) => return Err(ReleaseVerifyError::GitFailed),
         Err(VerifyError::Encoding) => return Err(ReleaseVerifyError::ResultEncoding),
     };
     line.push(b'\n');
-    Ok(line)
+    Ok((line, report))
 }
 
 enum VerifyError {
@@ -376,8 +382,40 @@ impl From<GitFailure> for VerifyError {
     }
 }
 
-fn encode(result: &ResultLine<'_>) -> Result<Vec<u8>, VerifyError> {
-    serde_json::to_vec(result).map_err(|_| VerifyError::Encoding)
+#[implements("FR-047-AC-20")]
+fn encode_with_report(result: &ResultLine<'_>) -> Result<(Vec<u8>, String), VerifyError> {
+    let line = serde_json::to_vec(result).map_err(|_| VerifyError::Encoding)?;
+    let mut report = String::new();
+    let status = match result.status {
+        Status::Released => "released",
+        Status::NotReleased => "not_released",
+    };
+    use std::fmt::Write as _;
+    writeln!(report, "Engineering Assurance release verification")
+        .map_err(|_| VerifyError::Encoding)?;
+    writeln!(report, "Tag: {}", result.tag).map_err(|_| VerifyError::Encoding)?;
+    writeln!(report, "Verdict: {status}").map_err(|_| VerifyError::Encoding)?;
+    writeln!(report, "Generated at: {}", result.producer.generated_at())
+        .map_err(|_| VerifyError::Encoding)?;
+    if result.reasons.is_empty() {
+        writeln!(report, "Failure reasons: none").map_err(|_| VerifyError::Encoding)?;
+    } else {
+        writeln!(report, "Failure reasons:").map_err(|_| VerifyError::Encoding)?;
+        for reason in &result.reasons {
+            writeln!(
+                report,
+                "- {}",
+                serde_json::to_string(reason).map_err(|_| VerifyError::Encoding)?
+            )
+            .map_err(|_| VerifyError::Encoding)?;
+        }
+    }
+    writeln!(
+        report,
+        "This report records the verifier result; it is not an additional decision."
+    )
+    .map_err(|_| VerifyError::Encoding)?;
+    Ok((line, report))
 }
 
 /// The changes a commit makes against its first parent, as `(status, path bytes)`.
@@ -472,7 +510,7 @@ fn verify(
     reading: TrustReading<'_>,
     gitsign: Option<&LoadedGitsign>,
     producer: ProducerIdentity,
-) -> Result<Vec<u8>, VerifyError> {
+) -> Result<(Vec<u8>, String), VerifyError> {
     let echo = GitsignEcho::new(
         request.gitsign.as_ref(),
         request.identity_registry.as_deref(),
@@ -485,11 +523,11 @@ fn verify(
         .unwrap_or(&request.tag);
     let Some(release_commit) = commit_of(repository, &request.tag)? else {
         let reasons = vec![Reason::Check(Check::RecordUnreadable)];
-        return encode(&ResultLine::not_released(tag, trust, reasons, producer));
+        return encode_with_report(&ResultLine::not_released(tag, trust, reasons, producer));
     };
     let early = |check| {
         let reasons = vec![Reason::Check(check)];
-        encode(&ResultLine::not_released(
+        encode_with_report(&ResultLine::not_released(
             tag,
             trust,
             reasons,
@@ -548,5 +586,5 @@ fn verify(
         result.mark_released(&record, baseline_commit, approved);
     }
     result.approval = Some(approval);
-    encode(&result)
+    encode_with_report(&result)
 }

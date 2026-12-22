@@ -663,6 +663,14 @@ fn release_verify_command() -> Command {
     Command::new(RELEASE_VERIFY_CAPABILITY)
         .about("Report whether a signed annotated tag is a named person's release of its parent commit")
         .args(request_schema_args("Release-verify request document"))
+        .arg(
+            Arg::new("report")
+                .long("report")
+                .value_name("PATH")
+                .value_parser(clap::value_parser!(PathBuf))
+                .conflicts_with("schema")
+                .help("Write a plain-text copy of the verdict to this file"),
+        )
 }
 
 fn release_roles_command() -> Command {
@@ -1842,13 +1850,37 @@ fn emit_line(
     }
 }
 
+#[implements("FR-047-AC-20")]
 fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
-    run_request_schema_line(
+    if arguments.get_one::<String>("schema").is_some() {
+        return run_request_schema_line(
+            arguments,
+            RELEASE_VERIFY_CAPABILITY,
+            RELEASE_VERIFY_CAPABILITY,
+            "release_verify_request_unreadable",
+            |bytes| release_host::execute(bytes).map_err(|error| (error.code(), error.to_string())),
+        );
+    };
+    run_request_line_with_postprocess(
         arguments,
         RELEASE_VERIFY_CAPABILITY,
-        RELEASE_VERIFY_CAPABILITY,
         "release_verify_request_unreadable",
-        |bytes| release_host::execute(bytes).map_err(|error| (error.code(), error.to_string())),
+        |bytes| {
+            release_host::execute_with_report(bytes)
+                .map_err(|error| (error.code(), error.to_string()))
+        },
+        |report| {
+            let Some(path) = arguments.get_one::<PathBuf>("report") else {
+                return Ok(());
+            };
+            engineering_assurance::atomic_publish::write_file_atomic_no_replace(
+                path,
+                report.as_bytes(),
+                "release verification report already exists",
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        },
     )
 }
 
@@ -2000,6 +2032,22 @@ fn run_request_line(
     unreadable_code: &str,
     execute: impl FnOnce(&[u8]) -> Result<Vec<u8>, (&'static str, String)>,
 ) -> ExitCode {
+    run_request_line_with_postprocess(
+        arguments,
+        capability,
+        unreadable_code,
+        |bytes| execute(bytes).map(|line| (line, ())),
+        |_| Ok(()),
+    )
+}
+
+fn run_request_line_with_postprocess<T>(
+    arguments: &ArgMatches,
+    capability: &'static str,
+    unreadable_code: &str,
+    execute: impl FnOnce(&[u8]) -> Result<(Vec<u8>, T), (&'static str, String)>,
+    postprocess: impl FnOnce(&T) -> Result<(), String>,
+) -> ExitCode {
     let Some(request) = arguments.get_one::<String>("request") else {
         return emit_error(
             capability,
@@ -2022,13 +2070,19 @@ fn run_request_line(
         request.clone().into_bytes()
     };
     match execute(&bytes) {
-        Ok(line) => match ix_cli_kit::streams::write_primary_stdout(&line) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
+        Ok((line, result)) => {
+            if let Err(error) = ix_cli_kit::streams::write_primary_stdout(&line) {
                 eprintln!("failed to write {capability} output: {error}");
-                ExitCode::from(2)
+                return ExitCode::from(2);
             }
-        },
+            match postprocess(&result) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("failed to write {capability} report: {error}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         Err((code, message)) => emit_error(capability, code, &message),
     }
 }
