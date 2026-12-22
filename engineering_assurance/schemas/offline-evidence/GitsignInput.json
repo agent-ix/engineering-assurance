@@ -1,0 +1,28 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/GitsignInput.json",
+    "type": "object",
+    "properties": {
+        "certificate_identity": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "certificate_oidc_issuer": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "identity_registry_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "trusted_root_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        }
+    },
+    "required": [
+        "certificate_identity",
+        "certificate_oidc_issuer",
+        "identity_registry_path",
+        "trusted_root_path"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

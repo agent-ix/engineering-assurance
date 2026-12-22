@@ -55,3 +55,24 @@ jobs:
       - name: Check Windows process containment
         if: runner.os == 'Windows'
         run: cargo test --locked --features full -j 4 --test windows_process_host -- --test-threads=4
+
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-15, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the release binary and test it with an empty PATH
+        run: cargo test --release --locked --features full -j 4 --test offline_verify_contract -- --test-threads=4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: offline-verifier-${{ matrix.platform }}
+          path: |
+            target/release/engineering-assurance
+            target/release/engineering-assurance.exe
+          if-no-files-found: error
+          retention-days: 7

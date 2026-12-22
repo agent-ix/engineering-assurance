@@ -2132,6 +2132,15 @@ fn package_signature_check(
     }
 }
 
+/// Verifies a sealed package with the receiver's request and trusted root file.
+#[implements("FR-114-AC-8")]
+pub(crate) fn verify_offline_package(
+    root: &Path,
+    request: &VerifyPayload,
+) -> Result<VerificationReceipt, AssurancePackageError> {
+    verify_package(root, request).map(|(receipt, _)| receipt)
+}
+
 #[implements("FR-099-AC-5")]
 fn verify_package_trust(
     root: &Path,
@@ -2640,7 +2649,7 @@ fn compare_expected_subjects(
     Ok(())
 }
 
-fn workflow_policy(
+pub(crate) fn workflow_policy(
     request: &SignerPolicy,
 ) -> Result<WorkflowIdentityPolicy, AssurancePackageError> {
     let repository_parts: Vec<_> = request.repository.split('/').collect();

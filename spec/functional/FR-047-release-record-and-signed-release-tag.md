@@ -44,6 +44,10 @@ what the person decided (FR-037). `release-verify` adds no cryptography and
 restates no signature rule: it runs the `approval-verify` verification of
 FR-041 and adds only what a release needs.
 
+This remains the release-specific local Git and signature-helper route. The
+separate portable `offline-verify` route for release and approval evidence is
+defined by [FR-114](./FR-114-portable-offline-verifier.md).
+
 The release tag is written with the person's own signing configuration, from the
 message the release-decision workflow ([FR-048](./FR-048-human-release-decision-workflow.md))
 supplies, either by hand with `git tag -s` or by the `release` command

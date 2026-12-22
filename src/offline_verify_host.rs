@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Agent-IX
+
+//! Runs the checks of one `offline-verify` request (FR-114): no process, no
+//! network, and no trust input other than the ones the request names.
+
+use std::path::Path;
+
+use engineering_assurance::approval_gate::parse_policy;
+use engineering_assurance::approval_statement::ApprovalStatementLookup;
+use engineering_assurance::attestation_signing::{
+    SigstoreBundleVerifier, SourceWorkflowPolicy, WorkflowIdentityPolicy, git_object_sha256,
+};
+use engineering_assurance::offline_verify::{
+    ALLOWED_SIGNERS, ApprovalTagTrust, Check, CheckResult, ContractError, Fact, GitsignInput,
+    Outcome, ReceiptTrust, Request, ResultDocument, RouteInput,
+};
+use engineering_assurance::receipt::{
+    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus,
+    ReceiptVerificationContext, ReceiptVerificationError, ReceiptVerifyResult, UnverifiableReason,
+    VERIFY_RESULT_PROTOCOL, verify_receipt_groups,
+};
+use engineering_assurance::record_sink::sink::{
+    ApprovalStatementPublishOutcome, ApprovalStatementReadError, ApprovalStatementReader,
+    RetainedApprovalStatement,
+};
+use engineering_assurance::second_signature::{SECOND_SIGNATURE_NAMESPACE, armor};
+use engineering_assurance::signature_grade::{ApprovalKind, SecondEvidence, SshRecord};
+use engineering_assurance::signature_verify::{
+    GitsignIdentity, GitsignTrust, PrincipalLookup, Probe, Reason, Run, SignatureFormat, SplitTag,
+    SshCheck, TagObservation, TargetKind, TrustedKeys, Verdict, classify_gitsign, classify_tag,
+    split_tag_object, tagger_signed_at,
+};
+use ix_trace_rs::implements;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::approval_rekor::{self, EmbeddedEntry};
+use crate::approval_verify_host::{Assessment, LogLookup, assess};
+use crate::assurance_package_host::{verify_offline_package, workflow_policy};
+use crate::attestation_verify_host::{
+    MAX_ARTIFACT_BYTES, absolute_file, read_bounded, sha256_file,
+};
+use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget, tag_trailers};
+use crate::offline_ssh::{UnsupportedEntry, check_signature};
+use crate::producer_identity::ProducerIdentity;
+use crate::signature_verify_host::{
+    AllowedSignersSnapshot, AllowedSignersSource, CheckedTag, ENROLLMENT_SUFFIX, Grading,
+    LoadedTag, POLICY_SUFFIX, TagReading, capture_allowed_signers, parse_registry,
+};
+use crate::{offline_release_host, offline_signet_host};
+
+/// Largest trusted root, identity registry, policy or approval statement read.
+pub(crate) const MAX_TRUST_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The `ssh-keygen -Y` namespace of a Git object signature.
+const GIT_NAMESPACE: &str = "git";
+
+/// Why a check has no domain result.
+pub(crate) type Refusal = &'static str;
+
+/// Runs every check of the request and returns the results in request order.
+#[implements("FR-114-AC-1", "FR-114-AC-9", "FR-114-AC-13")]
+pub(crate) fn execute(bytes: &[u8]) -> Result<ResultDocument, ContractError> {
+    let request = Request::decode(bytes)?;
+    let clock = ProducerIdentity::sample();
+    let host_seconds = clock
+        .as_ref()
+        .map_or(0, ProducerIdentity::generated_seconds);
+    let checks = request
+        .checks
+        .into_iter()
+        .map(|check| {
+            let files = file_facts(&check);
+            let mut facts = check.facts();
+            let outcome = match evaluate(&check, host_seconds, &mut facts) {
+                Ok(result) => Outcome::Domain { result },
+                Err(code) => Outcome::Refused { code },
+            };
+            facts.extend(files);
+            CheckResult {
+                route: check.input.route(),
+                outcome,
+                id: check.id,
+                facts,
+            }
+        })
+        .collect();
+    let checked_at = clock.map_or_else(
+        || "unavailable".to_owned(),
+        |clock| clock.generated_at().to_owned(),
+    );
+    Ok(ResultDocument::new(checks, checked_at))
+}
+
+/// The files a check names, each with the digest it has when the check starts.
+#[implements("FR-114-AC-16")]
+fn file_facts(check: &Check) -> Vec<Fact> {
+    let mut files = Vec::new();
+    for (label, path) in check.files() {
+        if label == ALLOWED_SIGNERS {
+            files.extend(
+                [
+                    ("authenticator enrollment", ENROLLMENT_SUFFIX),
+                    ("verifier policy", POLICY_SUFFIX),
+                ]
+                .map(|(label, suffix)| (label, format!("{path}{suffix}")))
+                .into_iter()
+                .filter(|(_, path)| Path::new(path).exists()),
+            );
+        }
+        files.push((label, path));
+    }
+    files
+        .into_iter()
+        .map(|(label, path)| {
+            let digest = absolute_file(Path::new(&path), MAX_ARTIFACT_BYTES)
+                .and_then(|path| sha256_file(&path))
+                .map_or_else(|()| "unavailable".to_owned(), |hex| format!("sha256:{hex}"));
+            Fact::new(label, format!("{digest} {path}"))
+        })
+        .collect()
+}
+
+/// Reaches the result of one check, and adds what it read to `facts`.
+fn evaluate(check: &Check, host_seconds: u64, facts: &mut Vec<Fact>) -> Result<Value, Refusal> {
+    let artifact = Path::new(&check.artifact);
+    if !artifact.is_absolute() {
+        return Err("artifact_path_invalid");
+    }
+    match &check.input {
+        RouteInput::ApprovalTag(trust) => {
+            let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
+            encode(&approval_tag(&repository, trust, host_seconds, facts)?)
+        }
+        RouteInput::SignedResponse(trust) => offline_signet_host::verify(artifact, trust),
+        RouteInput::Receipt(trust) => {
+            let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
+            encode(&receipt(&repository, trust)?)
+        }
+        RouteInput::ReleaseAttestation(trust) => {
+            let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
+            offline_release_host::verify(&repository, trust, host_seconds, facts)
+        }
+        RouteInput::SignedPackage(trust) => {
+            if !trust.trusted_root_path.is_absolute() {
+                return Err("trusted_root_invalid");
+            }
+            encode(&verify_offline_package(artifact, trust).map_err(|error| error.code())?)
+        }
+    }
+}
+
+pub(crate) fn encode(result: &impl Serialize) -> Result<Value, Refusal> {
+    serde_json::to_value(result).map_err(|_| "result_encoding_failed")
+}
+
+/// Who may sign a tag: the captured allowed signers and, for a gitsign tag, the
+/// expected identity with its registry and trusted root.
+pub(crate) struct TagSigners {
+    allowed: AllowedSignersSnapshot,
+    allowed_text: String,
+    gitsign: Option<(GitsignTrust, String)>,
+}
+
+impl TagSigners {
+    /// Captures the signer inputs a request names.
+    pub(crate) fn capture(
+        allowed_signers_path: &str,
+        gitsign: Option<&GitsignInput>,
+    ) -> Result<Self, Refusal> {
+        let path = Path::new(allowed_signers_path);
+        if !path.is_absolute() {
+            return Err("allowed_signers_invalid");
+        }
+        // The repository argument selects a committed source, which this is not.
+        let allowed =
+            capture_allowed_signers(path, &AllowedSignersSource::File(path.to_path_buf()))
+                .map_err(|_| "allowed_signers_invalid")?;
+        let allowed_text =
+            std::fs::read_to_string(&allowed.path).map_err(|_| "allowed_signers_invalid")?;
+        let gitsign = gitsign
+            .map(|input| {
+                let identity = GitsignIdentity::new(
+                    input.certificate_identity.clone(),
+                    input.certificate_oidc_issuer.clone(),
+                )
+                .ok_or("gitsign_identity_invalid")?;
+                let registry = read_text(&input.identity_registry_path)
+                    .and_then(|text| parse_registry(&text))
+                    .ok_or("identity_registry_invalid")?;
+                let root = read_text(&input.trusted_root_path).ok_or("trusted_root_invalid")?;
+                Ok::<_, Refusal>((GitsignTrust::new(identity, registry), root))
+            })
+            .transpose()?;
+        Ok(Self {
+            allowed,
+            allowed_text,
+            gitsign,
+        })
+    }
+
+    /// Verifies and grades one tag, and decides whether it approves the record.
+    #[implements("FR-114-AC-2", "FR-041-AC-28")]
+    pub(crate) fn check(
+        &self,
+        target: TagTarget,
+        (record_id, record_digest): (&str, &str),
+        kind: ApprovalKind,
+        host_seconds: u64,
+    ) -> Result<Assessment, Refusal> {
+        let root = self.gitsign.as_ref().map_or("", |(_, root)| root.as_str());
+        let log = LogLookup::new(root, approval_rekor::verify);
+        let checked = match target {
+            TagTarget::Commit => {
+                let mut checked = CheckedTag::unread(Reason::LightweightTag);
+                checked.verdict =
+                    classify_tag(&TagObservation::Lightweight, || TrustedKeys::EveryEntryRead);
+                checked
+            }
+            TagTarget::Annotated { id, object, .. } => {
+                let split = split_tag_object(&object);
+                let host_time = i64::try_from(host_seconds).unwrap_or(i64::MAX);
+                let reading = self.reading(&object, split.as_ref(), host_time)?;
+                let trailers = tag_trailers(&object);
+                self.allowed.finish_tag(
+                    Grading {
+                        kind: Some(kind),
+                        host_seconds,
+                        log_time: Some(&|object| log.integrated_seconds(object)),
+                    },
+                    LoadedTag::new(id, object, trailers),
+                    reading,
+                    |payload, value, principal| {
+                        self.second_signature(payload, value, principal, host_time)
+                    },
+                )
+            }
+        };
+        Ok(assess(&checked, record_id, record_digest, &log))
+    }
+
+    /// Classifies the signature of an annotated tag.
+    fn reading(
+        &self,
+        object: &[u8],
+        split: Option<&SplitTag<'_>>,
+        host_time: i64,
+    ) -> Result<Result<TagReading, Reason>, Refusal> {
+        let unnamed = |verdict| TagReading {
+            verdict,
+            record: None,
+            fingerprint: None,
+        };
+        let classify = |observation: &TagObservation| {
+            unnamed(classify_tag(observation, || TrustedKeys::EveryEntryRead))
+        };
+        let Some(split) = split else {
+            return Ok(Ok(classify(&TagObservation::NoSignature)));
+        };
+        let observed = |check, principal| TagObservation::Signature {
+            format: split.format,
+            verify_accepted: matches!(principal, PrincipalLookup::Found(_)),
+            check: Some(check),
+            principal,
+        };
+        if split.format == SignatureFormat::Cms {
+            return Ok(Ok(unnamed(self.gitsign_verdict(object))));
+        }
+        if split.format != SignatureFormat::Ssh {
+            return Ok(Ok(classify(&observed(
+                SshCheck::NotStarted,
+                PrincipalLookup::NotRun,
+            ))));
+        }
+        let Some(signature) = check_signature(split.signature, GIT_NAMESPACE, split.payload) else {
+            return Ok(Err(Reason::UnsupportedKeyType));
+        };
+        if !signature.valid {
+            return Ok(Ok(classify(&observed(
+                SshCheck::Rejected,
+                PrincipalLookup::NotRun,
+            ))));
+        }
+        let signed_time = tagger_signed_at(split.payload)
+            .and_then(|signed| {
+                time::OffsetDateTime::parse(
+                    signed.as_str(),
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .ok()
+            })
+            .map_or(host_time, time::OffsetDateTime::unix_timestamp);
+        let principal = signature
+            .principal(&self.allowed_text, GIT_NAMESPACE, signed_time, None)
+            .map_err(|UnsupportedEntry| "allowed_signers_entry_unsupported")?;
+        let Some(principal) = principal else {
+            return Ok(Ok(classify(&observed(
+                SshCheck::Accepted,
+                PrincipalLookup::Rejected,
+            ))));
+        };
+        let accepted = classify(&observed(
+            SshCheck::Accepted,
+            PrincipalLookup::Found(principal),
+        ));
+        Ok(Ok(TagReading {
+            verdict: accepted
+                .verdict
+                .with_gesture(signature.flags.evidenced_gesture()),
+            record: Some(SshRecord {
+                key_type: signature.key_type,
+                fingerprint: signature.fingerprint.clone(),
+            }),
+            fingerprint: Some(signature.fingerprint),
+        }))
+    }
+
+    /// Classifies a CMS signature with the procedure of the online command,
+    /// asking the in-process verifier what that command asks `gitsign`.
+    #[implements("FR-114-AC-4")]
+    fn gitsign_verdict(&self, object: &[u8]) -> Verdict {
+        let entry = approval_rekor::extract_bound(object);
+        let gitsign = self.gitsign.as_ref();
+        classify_gitsign(
+            TargetKind::Tag,
+            gitsign.map(|(trust, _)| trust),
+            false,
+            |probe| {
+                let (EmbeddedEntry::Bundle { artifact, bundle }, Some((trust, root))) =
+                    (&entry, gitsign)
+                else {
+                    return Run::Exit(1);
+                };
+                let identity = trust.identity();
+                let (identity, issuer) = match probe {
+                    Probe::Exact => (
+                        Some(identity.certificate_identity()),
+                        Some(identity.certificate_oidc_issuer()),
+                    ),
+                    Probe::AnyIdentityAnyIssuer => (None, None),
+                    Probe::ExactIdentityAnyIssuer => (Some(identity.certificate_identity()), None),
+                    Probe::AnyIdentityExactIssuer => {
+                        (None, Some(identity.certificate_oidc_issuer()))
+                    }
+                };
+                let accepted =
+                    approval_rekor::verify_for_identity(bundle, artifact, root, identity, issuer);
+                Run::Exit(i32::from(accepted.is_none()))
+            },
+        )
+    }
+
+    /// Checks a second signature of `principal` as FR-098 defines it.
+    fn second_signature(
+        &self,
+        payload: &[u8],
+        value: &str,
+        principal: &str,
+        host_time: i64,
+    ) -> SecondEvidence {
+        let armored = armor(value);
+        let Some(signature) =
+            check_signature(armored.as_bytes(), SECOND_SIGNATURE_NAMESPACE, payload)
+        else {
+            return SecondEvidence::Unchecked(Reason::UnsupportedKeyType);
+        };
+        if !signature.valid {
+            return SecondEvidence::Rejected;
+        }
+        match signature.principal(
+            &self.allowed_text,
+            SECOND_SIGNATURE_NAMESPACE,
+            host_time,
+            Some(principal),
+        ) {
+            Ok(Some(_)) => SecondEvidence::Verified(SshRecord {
+                key_type: signature.key_type,
+                fingerprint: signature.fingerprint,
+            }),
+            Ok(None) => SecondEvidence::Rejected,
+            Err(UnsupportedEntry) => SecondEvidence::Unchecked(Reason::UnrecognizedOutput),
+        }
+    }
+}
+
+/// The FR-041 result of one tag of the repository.
+fn approval_tag(
+    repository: &LocalRepository,
+    trust: &ApprovalTagTrust,
+    host_seconds: u64,
+    facts: &mut Vec<Fact>,
+) -> Result<Assessment, Refusal> {
+    let signers = TagSigners::capture(&trust.allowed_signers_path, trust.gitsign.as_ref())?;
+    let target = repository.tag(&trust.tag).map_err(LocalGitError::code)?;
+    if let TagTarget::Annotated {
+        commit: Some(commit),
+        ..
+    } = &target
+    {
+        facts.push(Fact::new("commit", commit));
+    }
+    signers.check(
+        target,
+        (&trust.record_id, &trust.record_digest),
+        ApprovalKind::ChangeApproval,
+        host_seconds,
+    )
+}
+
+/// The FR-078 result for the receipt note of one commit.
+#[implements("FR-114-AC-6")]
+pub(crate) fn receipt(
+    repository: &LocalRepository,
+    trust: &ReceiptTrust,
+) -> Result<ReceiptVerifyResult, Refusal> {
+    let commit = repository
+        .commit(&trust.commit)
+        .map_err(LocalGitError::code)?;
+    let (status, reason) = match receipt_groups(repository, &commit) {
+        Ok(groups) => match receipt_status(&groups, &commit, trust)? {
+            ReceiptStatus::Unverifiable => (
+                ReceiptStatus::Unverifiable,
+                Some(UnverifiableReason::StatementsNotRetained),
+            ),
+            status => (status, None),
+        },
+        Err(reason) => (ReceiptStatus::Unverifiable, Some(reason)),
+    };
+    Ok(ReceiptVerifyResult {
+        protocol: VERIFY_RESULT_PROTOCOL.to_owned(),
+        status,
+        reason,
+    })
+}
+
+fn receipt_groups(
+    repository: &LocalRepository,
+    commit: &Commit,
+) -> Result<Vec<ReceiptBundleSet>, UnverifiableReason> {
+    let note = repository
+        .note(RECEIPT_NOTES_REF, commit)
+        .map_err(|_| UnverifiableReason::NoteUnreadable)?
+        .ok_or(UnverifiableReason::NoteAbsent)?;
+    ReceiptBundleSet::parse_note_groups(&note).map_err(|_| UnverifiableReason::NoteUnreadable)
+}
+
+fn receipt_status(
+    groups: &[ReceiptBundleSet],
+    commit: &Commit,
+    trust: &ReceiptTrust,
+) -> Result<ReceiptStatus, Refusal> {
+    let subject = ExpectedReceiptSubject {
+        repository: trust.repository.clone(),
+        commit: commit.id.clone(),
+        commit_sha256: git_object_sha256(&commit.bytes),
+        tree: commit.tree.clone(),
+        merged_pull_request: trust.merged_pull_request.clone(),
+    };
+    let role_policy = read_bounded(Path::new(&trust.role_policy_path), MAX_TRUST_BYTES)
+        .ok()
+        .and_then(|bytes| parse_policy(&bytes).ok())
+        .ok_or("role_policy_invalid")?;
+    let statements = trust
+        .approval_statements
+        .iter()
+        .map(|files| {
+            let statement = read_bounded(Path::new(&files.payload_path), MAX_TRUST_BYTES);
+            let bundle = read_text(&files.bundle_path);
+            Ok(RetainedApprovalStatement {
+                statement_bytes: statement.map_err(|()| "approval_statement_unavailable")?,
+                signature_bundle: bundle.ok_or("approval_statement_unavailable")?,
+                publish_outcome: ApprovalStatementPublishOutcome::Published,
+            })
+        })
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    let result = verify_receipt_groups(
+        groups,
+        &ReceiptVerificationContext {
+            subject: &subject,
+            receipt_signer: &signer(&trust.receipt_signer)?,
+            receipt_source: &SourceWorkflowPolicy::from(&trust.receipt_source),
+            approval_signer: &signer(&trust.approval_signer)?,
+            role_policy: &role_policy,
+            approval_reader: &SuppliedStatements(statements),
+            private_destination: "supplied with the request",
+            verifier: &bundle_verifier(&trust.trusted_root_path)?,
+        },
+    );
+    Ok(match result {
+        Ok(status) => status,
+        Err(ReceiptVerificationError::BundleInvalid) => ReceiptStatus::SignatureInvalid,
+        Err(
+            ReceiptVerificationError::PredicateInvalid
+            | ReceiptVerificationError::DigestUnavailable,
+        ) => ReceiptStatus::PredicateInvalid,
+    })
+}
+
+/// The approval statements the receiver supplied. Every one is verified against
+/// the merged commit, whichever the lookup names.
+struct SuppliedStatements(Vec<RetainedApprovalStatement>);
+
+impl ApprovalStatementReader for SuppliedStatements {
+    fn lookup_approval_statements(
+        &self,
+        _destination: &str,
+        _lookup: ApprovalStatementLookup<'_>,
+    ) -> Result<Vec<RetainedApprovalStatement>, ApprovalStatementReadError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// The signer identity a request names, checked as FR-099 checks it.
+pub(crate) fn signer(
+    policy: &engineering_assurance::assurance_package::request::SignerPolicy,
+) -> Result<WorkflowIdentityPolicy, Refusal> {
+    workflow_policy(policy).map_err(|_| "signer_identity_invalid")
+}
+
+/// A Sigstore verifier over the trusted root file at `path` alone.
+pub(crate) fn bundle_verifier(path: &str) -> Result<SigstoreBundleVerifier, Refusal> {
+    read_text(path)
+        .and_then(|text| sigstore_verify::trust_root::TrustedRoot::from_json(&text).ok())
+        .and_then(|root| SigstoreBundleVerifier::new(&root).ok())
+        .ok_or("trusted_root_invalid")
+}
+
+pub(crate) fn read_text(path: &str) -> Option<String> {
+    read_bounded(Path::new(path), MAX_TRUST_BYTES)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+}

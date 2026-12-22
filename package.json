@@ -16,6 +16,7 @@
     "engineering_assurance/INSTALL.md",
     "engineering_assurance/skills/",
     "engineering_assurance/schemas/release-records/",
+    "engineering_assurance/schemas/offline-evidence/",
     "scripts/generate-release-record-schemas.mjs",
     ".claude-plugin/plugin.json",
     ".claude-plugin/marketplace.json",

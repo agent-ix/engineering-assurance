@@ -199,7 +199,7 @@ answer (`git_failed`).
 
 | ID | Constraint | Type | Validation |
 | --- | --- | --- | --- |
-| FR-037-CON-1 | A signer SHALL NOT be reported `mapped` unless git accepted the key against the allowed-signers file (SSH), or FR-040-CON-1 holds and the verified identity and issuer match an entry of the identity registry (gitsign). No principal comes from a request. | Safety | Test |
+| FR-037-CON-1 | A signer SHALL NOT be reported `mapped` unless the `signature-verify` command's git adapter accepted the key against the allowed-signers file (SSH), or FR-040-CON-1 holds and the verified identity and issuer match an entry of the identity registry (gitsign), or the FR-114 offline adapter establishes the same signer and policy facts with its supported native verifier. No principal comes from a request. | Safety | Test |
 | FR-037-CON-2 | A missing trailer SHALL NOT be reported as `present` or given a default value. | Safety | Test |
 | FR-037-CON-3 | `allowed_signers_sha256` SHALL be the SHA-256 of exactly the bytes the run materialised for `git` and `ssh-keygen`, computed once in the shared trust-input reading; apart from the exact enrollment snapshot digest of FR-095, that digest is the only hashing code the signature, approval, trail and release capabilities add, and no digest, pin or manifest of anything else is computed or kept. | Safety | Test |
 

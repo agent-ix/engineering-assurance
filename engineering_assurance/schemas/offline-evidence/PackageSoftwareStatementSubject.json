@@ -1,0 +1,19 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/PackageSoftwareStatementSubject.json",
+    "type": "object",
+    "properties": {
+        "softwareSubjects": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+            }
+        }
+    },
+    "required": [
+        "softwareSubjects"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

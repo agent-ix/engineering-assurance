@@ -24,6 +24,11 @@ mod feature_risk_rating_host;
 mod github_trust_root_host;
 mod integration_evidence_host;
 mod manifest_host;
+mod offline_git;
+mod offline_release_host;
+mod offline_signet_host;
+mod offline_ssh;
+mod offline_verify_host;
 mod onboard_report;
 mod onboarding_host;
 mod package_archive;
@@ -90,6 +95,7 @@ const INTEGRATION_EVIDENCE_CAPABILITY: &str = "integration-evidence";
 const MANIFEST_VALIDATE_CAPABILITY: &str = "manifest-validate";
 const ONBOARDING_CAPABILITY: &str = "onboarding";
 const ONBOARD_REPORT_CAPABILITY: &str = "onboard-report";
+const OFFLINE_VERIFY_CAPABILITY: &str = "offline-verify";
 const PACKAGE_AUDIT_CAPABILITY: &str = "package-audit";
 const PACKAGE_LIFECYCLE_CAPABILITY: &str = "package-lifecycle";
 const PRODUCER_EXECUTE_CAPABILITY: &str = "producer-execute";
@@ -530,11 +536,12 @@ fn rating_acceptance_command() -> Command {
 }
 
 /// The release commands, the release verification commands and the observation verifier.
-fn release_commands() -> [Command; 10] {
+fn release_commands() -> [Command; 11] {
     [
         release_setup_command(),
         release_cut_command(),
         release_verify_command(),
+        offline_verify_command(),
         release_evidence_verify_command(),
         release_roles_command(),
         gitlab_release_sign_command(),
@@ -744,6 +751,20 @@ fn request_command(name: &'static str, about: &'static str) -> Command {
     )
 }
 
+fn offline_verify_command() -> Command {
+    request_command(
+        OFFLINE_VERIFY_CAPABILITY,
+        "Verify release and assurance evidence offline with supplied trust inputs",
+    )
+    .arg(
+        Arg::new("report")
+            .long("report")
+            .value_name("PATH")
+            .value_parser(clap::value_parser!(PathBuf))
+            .help("Write a plain-text report; an existing file is not replaced"),
+    )
+}
+
 fn execution_observation_verify_command() -> Command {
     Command::new(EXECUTION_OBSERVATION_VERIFY_CAPABILITY)
         .about("Authenticate a signed execution observation and report the run that signed it")
@@ -902,6 +923,7 @@ fn main() -> ExitCode {
         Some((PRODUCER_EXECUTE_CAPABILITY, arguments)) => run_producer_execute(arguments),
         Some((SCOPE_FOOTPRINT_CAPABILITY, arguments)) => run_scope_footprint(arguments),
         Some((SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_signature_verify(arguments),
+        Some((OFFLINE_VERIFY_CAPABILITY, arguments)) => run_offline_verify(arguments),
         Some((PROOF_CHECKPOINT_VERIFY_CAPABILITY, arguments)) => {
             run_proof_checkpoint_verify(arguments)
         }
@@ -1515,6 +1537,39 @@ fn run_signature_verify(arguments: &ArgMatches) -> ExitCode {
     )
 }
 
+#[implements("FR-114-AC-9", "FR-114-AC-10")]
+fn run_offline_verify(arguments: &ArgMatches) -> ExitCode {
+    let report = arguments.get_one::<PathBuf>("report");
+    run_request_line_with_postprocess(
+        arguments,
+        OFFLINE_VERIFY_CAPABILITY,
+        "offline_verify_request_unreadable",
+        |bytes| {
+            let result = offline_verify_host::execute(bytes)
+                .map_err(|error| ("offline_verify_request_invalid", error.to_string()))?;
+            let line = result
+                .encode()
+                .map_err(|error| ("offline_verify_result_encoding_failed", error.to_string()))?;
+            Ok((line, result))
+        },
+        |result| {
+            if let Some(path) = report {
+                engineering_assurance::atomic_publish::write_file_atomic_no_replace(
+                    path,
+                    result.plain_report().as_bytes(),
+                    "a file already exists at the report path",
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(if result.all_positive() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
+        },
+    )
+}
+
 #[implements("FR-099-AC-1", "FR-070-AC-19")]
 #[allow(clippy::too_many_lines)]
 fn run_assurance_package(arguments: &ArgMatches) -> ExitCode {
@@ -1990,14 +2045,14 @@ fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
         },
         |report| {
             let Some(path) = arguments.get_one::<PathBuf>("report") else {
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             };
             engineering_assurance::atomic_publish::write_file_atomic_no_replace(
                 path,
                 report.as_bytes(),
                 "release verification report already exists",
             )
-            .map(|_| ())
+            .map(|_| ExitCode::SUCCESS)
             .map_err(|error| error.to_string())
         },
     )
@@ -2212,7 +2267,7 @@ fn run_request_line(
         capability,
         unreadable_code,
         |bytes| execute(bytes).map(|line| (line, ())),
-        |_| Ok(()),
+        |()| Ok(ExitCode::SUCCESS),
     )
 }
 
@@ -2221,7 +2276,7 @@ fn run_request_line_with_postprocess<T>(
     capability: &'static str,
     unreadable_code: &str,
     execute: impl FnOnce(&[u8]) -> Result<(Vec<u8>, T), (&'static str, String)>,
-    postprocess: impl FnOnce(&T) -> Result<(), String>,
+    postprocess: impl FnOnce(&T) -> Result<ExitCode, String>,
 ) -> ExitCode {
     let Some(request) = arguments.get_one::<String>("request") else {
         return emit_error(
@@ -2251,7 +2306,7 @@ fn run_request_line_with_postprocess<T>(
                 return ExitCode::from(2);
             }
             match postprocess(&result) {
-                Ok(()) => ExitCode::SUCCESS,
+                Ok(exit_code) => exit_code,
                 Err(error) => {
                     eprintln!("failed to write {capability} report: {error}");
                     ExitCode::from(2)

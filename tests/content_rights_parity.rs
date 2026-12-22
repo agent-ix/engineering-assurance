@@ -604,6 +604,35 @@ fn release_record_typespec_and_emitted_schemas_have_exact_url_scope() {
 }
 
 #[test]
+#[trace("FR-017-AC-3")]
+fn offline_evidence_typespec_and_emitted_schemas_have_exact_url_scope() {
+    let tokens: Vec<String> = Vec::new();
+    let source = include_str!("../typespec/offline-evidence.tsp");
+    assert!(findings("typespec/offline-evidence.tsp", source.as_bytes(), &tokens).is_empty());
+    let path = "engineering_assurance/schemas/offline-evidence/EvidenceRequest.json";
+    let schema =
+        include_str!("../engineering_assurance/schemas/offline-evidence/EvidenceRequest.json");
+    assert!(findings(path, schema.as_bytes(), &tokens).is_empty());
+
+    let schema_base = "https://schemas.agent-ix.org/agent-ix/offline-evidence/";
+    let lookalike = schema.replace(
+        schema_base,
+        "https://schemas.agent-ix.org.evil.invalid/agent-ix/offline-evidence/",
+    );
+    assert!(!findings(path, lookalike.as_bytes(), &tokens).is_empty());
+    for elsewhere in [
+        "candidate.tsp",
+        "typespec/main.tsp",
+        "src/offline_verify.rs",
+    ] {
+        assert!(
+            !findings(elsewhere, schema_base.as_bytes(), &tokens).is_empty(),
+            "{elsewhere}"
+        );
+    }
+}
+
+#[test]
 #[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn removed_onboarding_script_path_has_no_url_exemption() {
     // The retired JavaScript path must no longer have a special exemption.

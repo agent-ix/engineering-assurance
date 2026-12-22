@@ -1,0 +1,29 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignedPackageCheck.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/CheckId.json"
+        },
+        "route": {
+            "type": "string",
+            "const": "signed-package"
+        },
+        "artifact": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "trust": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignedPackageTrust.json"
+        }
+    },
+    "required": [
+        "id",
+        "route",
+        "artifact",
+        "trust"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

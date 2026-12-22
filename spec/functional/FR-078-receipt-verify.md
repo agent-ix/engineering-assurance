@@ -19,6 +19,11 @@ relationships:
 
 Tracked by Linear EA-98. The `receipt-verify` command verifies the receipt of one commit and reports a status. It reads the note and identifies the three statements by predicate type and not by line position; a note with more than three lines is read in groups, one per verification summary: each summary names its change-record and test-result statements by digest, so a group is a summary plus the two statements whose digests it lists, and the group with a verified summary and the latest `timeVerified` is the receipt (when no group verifies, the result is that of the latest group). It verifies each bundle's signature and checks that the signer matches the `receipt_writer` entry of [FR-064](./FR-064-verify-approval-statement-with-workflow-identity-policy.md) on every member of that entry; it checks that the change-record subject is the requested commit and tree; it validates the predicate against its closed schema ([FR-072](./FR-072-change-record-predicate.md)); it checks that the summary's input digests match the other two statements; and it re-evaluates the approvals entries of the change record against the approval statements and the role policy of the protected base branch ([FR-061](./FR-061-role-policy-and-distinct-individuals.md)), so a record whose `approvals` claim a covered role that the statements do not support fails. The result is one JSON line `engineering-assurance.receipt-verify-result/v1` with `status` one of `verified`, `verified_failed` (a genuine failed receipt), `untrusted_signer`, `signature_invalid`, `wrong_subject`, `predicate_invalid`, `approvals_mismatch` or `unverifiable`, and `reason` only on `unverifiable`, one of `note_absent`, `note_unreadable`, `trust_root_unreadable` or `policy_unreadable`; the schema is closed. It adds no cryptography ([NFR-010](../non-functional/NFR-010-no-cryptography-of-our-own.md)).
 
+This requirement governs the existing `receipt-verify` command. The portable
+client route reads a local Git note and uses receiver-supplied local trust
+inputs as defined by [FR-114](./FR-114-portable-offline-verifier.md), without
+invoking the GitHub-instance root provider of FR-101.
+
 ## Behavior
 
 - The receipt verifier SHALL verify the signature of each bundle through the delegated stack.

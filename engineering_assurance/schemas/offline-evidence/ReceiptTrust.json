@@ -1,0 +1,52 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReceiptTrust.json",
+    "type": "object",
+    "properties": {
+        "repository": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "commit": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "merged_pull_request": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "trusted_root_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "receipt_signer": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignerIdentityInput.json"
+        },
+        "receipt_source": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SourceWorkflowInput.json"
+        },
+        "approval_signer": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignerIdentityInput.json"
+        },
+        "role_policy_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "approval_statements": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/StatementFilesInput.json"
+            },
+            "maxItems": 64
+        }
+    },
+    "required": [
+        "repository",
+        "commit",
+        "merged_pull_request",
+        "trusted_root_path",
+        "receipt_signer",
+        "receipt_source",
+        "approval_signer",
+        "role_policy_path",
+        "approval_statements"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

@@ -41,6 +41,17 @@ pub(crate) enum EmbeddedEntry {
 /// optional Rekor entry from an armored CMS block.
 #[implements("FR-041-AC-28")]
 pub(crate) fn extract(tag_object: &[u8]) -> EmbeddedEntry {
+    extract_inner(tag_object, false)
+}
+
+/// Extracts the entry only when the CMS signed attributes also bind the exact
+/// tag payload.
+#[implements("FR-114-AC-4")]
+pub(crate) fn extract_bound(tag_object: &[u8]) -> EmbeddedEntry {
+    extract_inner(tag_object, true)
+}
+
+fn extract_inner(tag_object: &[u8], bind_payload: bool) -> EmbeddedEntry {
     let Some(split) = engineering_assurance::signature_verify::split_tag_object(tag_object) else {
         return EmbeddedEntry::Invalid;
     };
@@ -65,6 +76,15 @@ pub(crate) fn extract(tag_object: &[u8]) -> EmbeddedEntry {
     let Some(signed_attrs) = signer.signed_attrs.as_ref() else {
         return EmbeddedEntry::Invalid;
     };
+    if bind_payload
+        && !cms_attributes_bind_payload(
+            signed_attrs,
+            signer.digest_alg.oid.to_string().as_str(),
+            split.payload,
+        )
+    {
+        return EmbeddedEntry::Invalid;
+    }
 
     let entries: Vec<_> = signer
         .unsigned_attrs
@@ -128,12 +148,72 @@ pub(crate) fn extract(tag_object: &[u8]) -> EmbeddedEntry {
 /// integrated time.
 #[implements("FR-041-AC-29")]
 pub(crate) fn verify(bundle: &Bundle, artifact: &[u8], trusted_root_json: &str) -> Option<i64> {
-    verify_with_policy(
-        bundle,
-        artifact,
-        trusted_root_json,
-        &sigstore_verify::VerificationPolicy::any_identity(),
-    )
+    verify_for_identity(bundle, artifact, trusted_root_json, None, None)
+}
+
+/// Verifies the extracted entry as [`verify`] does, for a certificate with the
+/// given identity and issuer; `None` accepts any.
+#[implements("FR-114-AC-4")]
+pub(crate) fn verify_for_identity(
+    bundle: &Bundle,
+    artifact: &[u8],
+    trusted_root_json: &str,
+    identity: Option<&str>,
+    issuer: Option<&str>,
+) -> Option<i64> {
+    let mut policy = sigstore_verify::VerificationPolicy::any_identity();
+    if let Some(identity) = identity {
+        policy = policy.require_identity(identity);
+    }
+    if let Some(issuer) = issuer {
+        policy = policy.require_issuer(issuer);
+    }
+    verify_with_policy(bundle, artifact, trusted_root_json, &policy)
+}
+
+fn cms_attributes_bind_payload(
+    attributes: &cms::signed_data::SignedAttributes,
+    digest_oid: &str,
+    payload: &[u8],
+) -> bool {
+    const SHA256_OID: &str = "2.16.840.1.101.3.4.2.1";
+    const CONTENT_TYPE_OID: &str = "1.2.840.113549.1.9.3";
+    const MESSAGE_DIGEST_OID: &str = "1.2.840.113549.1.9.4";
+    const DATA_OID: &str = "1.2.840.113549.1.7.1";
+    if digest_oid != SHA256_OID {
+        return false;
+    }
+    let content_types = attributes
+        .iter()
+        .filter(|attribute| attribute.oid.to_string() == CONTENT_TYPE_OID)
+        .collect::<Vec<_>>();
+    let message_digests = attributes
+        .iter()
+        .filter(|attribute| attribute.oid.to_string() == MESSAGE_DIGEST_OID)
+        .collect::<Vec<_>>();
+    let [content_type] = content_types.as_slice() else {
+        return false;
+    };
+    let [message_digest] = message_digests.as_slice() else {
+        return false;
+    };
+    let [content_type_value] = content_type.values.as_slice() else {
+        return false;
+    };
+    let [digest_value] = message_digest.values.as_slice() else {
+        return false;
+    };
+    let Ok(content_type_oid) = content_type_value
+        .clone()
+        .decode_as::<der::asn1::ObjectIdentifier>()
+    else {
+        return false;
+    };
+    let Ok(digest_bytes) = digest_value.clone().decode_as::<OctetString>() else {
+        return false;
+    };
+    content_type_oid.to_string() == DATA_OID
+        && digest_bytes.as_bytes() == sigstore_verify::crypto::sha256(payload).as_bytes()
 }
 
 fn verify_with_policy(
@@ -282,7 +362,9 @@ struct RekorInclusionProof {
     reason = "in a test, a panic IS the failure report; the production lints stand"
 )]
 pub(crate) mod tests {
-    use super::{DER_SET_OF_TAG, EmbeddedEntry, bundle_signature, extract, verify_with_policy};
+    use super::{
+        DER_SET_OF_TAG, EmbeddedEntry, bundle_signature, extract, extract_bound, verify_with_policy,
+    };
     use base64::{Engine, engine::general_purpose::STANDARD};
     use der::asn1::OctetString;
     use ix_trace_rs::trace;
@@ -409,6 +491,19 @@ pub(crate) mod tests {
             Some(1_767_225_600),
             "successful SET, inclusion, checkpoint, artifact and signature verification yields integratedTime"
         );
+    }
+
+    #[test]
+    #[trace("FR-114-AC-4")]
+    fn an_entry_whose_signed_attributes_name_another_payload_is_not_bound() {
+        assert!(matches!(
+            extract(VERIFIED_TAG),
+            EmbeddedEntry::Bundle { .. }
+        ));
+        assert!(matches!(
+            extract_bound(VERIFIED_TAG),
+            EmbeddedEntry::Invalid
+        ));
     }
 
     #[test]

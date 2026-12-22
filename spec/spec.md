@@ -312,6 +312,9 @@ same canonical bundle and do not redefine these responsibilities.
   referenced Cedar policies by invoking the official versioned Cedar CLI
   through the bounded producer-execution contract.
 - [FR-113](./functional/FR-113-gate-agent-changes-on-spec-evidence.md) — gate changed paths on specification checks and retain agent attribution in change receipts.
+- [FR-114](./functional/FR-114-portable-offline-verifier.md) — check approval tags,
+  Signet responses, receipts, release attestations and sealed packages offline in one
+  binary and write a plain report.
 
 ### Non-Functional Requirements
 

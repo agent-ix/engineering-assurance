@@ -1,0 +1,28 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReleaseStatementsInput.json",
+    "type": "object",
+    "properties": {
+        "provenance": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/StatementFilesInput.json"
+        },
+        "sbom": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/StatementFilesInput.json"
+        },
+        "test_result": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/StatementFilesInput.json"
+        },
+        "summary": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/StatementFilesInput.json"
+        }
+    },
+    "required": [
+        "provenance",
+        "sbom",
+        "test_result",
+        "summary"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

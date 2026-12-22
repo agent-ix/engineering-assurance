@@ -1,0 +1,67 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReleaseAttestationTrust.json",
+    "type": "object",
+    "properties": {
+        "repository": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "base_branch": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "tag": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "record_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "allowed_signers_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "gitsign": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/GitsignInput.json"
+        },
+        "trusted_root_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "signer": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignerIdentityInput.json"
+        },
+        "source": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SourceWorkflowInput.json"
+        },
+        "sink_config_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "artifacts": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReleaseArtifactInput.json"
+            },
+            "minItems": 1,
+            "maxItems": 64
+        },
+        "statements": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReleaseStatementsInput.json"
+        },
+        "receipt": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReceiptTrust.json"
+        }
+    },
+    "required": [
+        "repository",
+        "base_branch",
+        "tag",
+        "record_path",
+        "allowed_signers_path",
+        "trusted_root_path",
+        "signer",
+        "source",
+        "sink_config_path",
+        "artifacts",
+        "statements"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

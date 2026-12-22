@@ -1,0 +1,12 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/RouteKind.json",
+    "type": "string",
+    "enum": [
+        "approval-tag",
+        "signed-response",
+        "receipt",
+        "release-attestation",
+        "signed-package"
+    ]
+}

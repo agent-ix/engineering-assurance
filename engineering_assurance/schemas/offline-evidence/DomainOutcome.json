@@ -1,0 +1,28 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/DomainOutcome.json",
+    "type": "object",
+    "properties": {
+        "kind": {
+            "type": "string",
+            "const": "domain"
+        },
+        "result": {
+            "$ref": "#/$defs/RecordUnknown"
+        }
+    },
+    "required": [
+        "kind",
+        "result"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "$defs": {
+        "RecordUnknown": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {}
+        }
+    }
+}

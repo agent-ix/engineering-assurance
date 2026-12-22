@@ -30,6 +30,12 @@ assertion is untrusted, then the package signature SHALL NOT make that assertion
 trusted. The signature SHALL NOT convert a negative result to a positive result.
 A valid package signature SHALL NOT imply human approval.
 
+The existing package commands retain their FR-099 operation and result
+contracts. The portable client route for a sealed package is defined by
+[FR-114](./FR-114-portable-offline-verifier.md) and supplies receiver-selected
+local roots and expected identities to the same typed package verification
+contract.
+
 ## Inputs
 
 - Closed operation request selecting `prepare`, `seal`, `verify`, or `verify-release`

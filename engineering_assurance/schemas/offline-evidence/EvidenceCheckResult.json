@@ -1,0 +1,31 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/EvidenceCheckResult.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/CheckId.json"
+        },
+        "route": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/RouteKind.json"
+        },
+        "outcome": {
+            "anyOf": [
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/DomainOutcome.json"
+                },
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/RefusedOutcome.json"
+                }
+            ]
+        }
+    },
+    "required": [
+        "id",
+        "route",
+        "outcome"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

@@ -1,0 +1,9 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/TransparencyMode.json",
+    "type": "string",
+    "enum": [
+        "public_log",
+        "timestamp_only"
+    ]
+}

@@ -1089,6 +1089,10 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/";
     let release_record_schema = path.starts_with("engineering_assurance/schemas/release-records/")
         && has_extension(path, &["json"]);
+    let offline_evidence_prefix = "https://schemas.agent-ix.org/agent-ix/offline-evidence/";
+    let offline_evidence_schema = path
+        .starts_with("engineering_assurance/schemas/offline-evidence/")
+        && has_extension(path, &["json"]);
     let campaign_schema_url = url.starts_with(generated_schema_prefix)
         || url.starts_with(authored_schema_prefix)
         || url.starts_with(SEMANTIC_CORE_PREFIX)
@@ -1122,6 +1126,15 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || release_record_schema
             && (url.starts_with(release_record_schema_prefix)
                 || url == "https://json-schema.org/draft/2020-12/schema")
+        || offline_evidence_schema
+            && (url.starts_with(offline_evidence_prefix)
+                || url == "https://json-schema.org/draft/2020-12/schema")
+        || matches!(
+            path,
+            "typespec/offline-evidence.tsp"
+                | "src/content_rights.rs"
+                | "tests/content_rights_parity.rs"
+        ) && url.starts_with(offline_evidence_prefix)
         || path == "typespec/main.tsp"
             && (url.starts_with(release_record_schema_prefix)
                 || url.starts_with(SEMANTIC_CORE_PREFIX))

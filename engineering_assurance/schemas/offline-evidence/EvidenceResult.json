@@ -1,0 +1,26 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/EvidenceResult.json",
+    "type": "object",
+    "properties": {
+        "protocol": {
+            "type": "string",
+            "const": "portable-evidence-result/v1"
+        },
+        "checks": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/EvidenceCheckResult.json"
+            },
+            "minItems": 1,
+            "maxItems": 32
+        }
+    },
+    "required": [
+        "protocol",
+        "checks"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}
