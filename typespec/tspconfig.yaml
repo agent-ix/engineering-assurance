@@ -3,4 +3,4 @@ emit:
 options:
   "@typespec/json-schema":
     file-type: json
-    emitter-output-dir: "{cwd}/engineering_assurance/schemas/offline-evidence"
+    emitter-output-dir: "{output-dir}"

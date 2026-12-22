@@ -24,9 +24,12 @@ release commit; no document lists the items of a baseline, because the commit
 already fixes every byte of the tree. The decision is a signed annotated git
 tag. The `Release` document is the release record: it names the release, the
 baseline commit hash, the person who is to decide (`decision_owner`), and the
-anomalies that person accepted (`accepted_anomalies`).
+anomalies that person accepted (`accepted_anomalies`). An optional
+`sbom_artifact` member identifies the shipped SBOM bound to that decision.
+The record can also name a standalone change report and its previous release
+tag as specified by [FR-103](./FR-103-signed-change-report-in-the-release-commit.md).
 
-For a client or assessor, `release-verify` SHALL support writing a
+When a client or assessor requests a report, `release-verify` SHALL write a
 human-readable report of the exact machine verdict without changing the
 verification result. This report option uses the existing request contract and
 runtime prerequisites for local Git and signature helpers defined by FR-036 and
@@ -57,17 +60,18 @@ would add a second record kind to a writer that exists to compose one message,
 which the plain git command and the verifier already cover. FR-042 is unchanged.
 
 The release record is committed after the baseline commit, in a release commit
-whose single parent is the baseline commit and whose only changes are the
+whose single parent is the baseline commit and whose changes are limited to the
 addition of the record file at `record_path` and of the release evidence
 snapshot at `snapshot_path`
 ([FR-051](./FR-051-release-evidence-snapshot-placement.md), which gives the
-reason the snapshot rides in the same commit). The tag points at that release
-commit, so the tag's tree is the baseline plus the record and the snapshot and
-nothing else.
+reason the snapshot rides in the same commit). When named, the SBOM at
+`sbom_artifact.artifact_ref` and the report at `change_report_path` (FR-103)
+are also added. The tag points at that release commit, whose tree is the
+baseline plus those named files.
 The record digest that binds the tag to the record is the object id git reports
 for `<release commit>:<record_path>`, written `git-blob:` followed by that id;
 Engineering Assurance reads it from git and computes no hash. The commit hash
-of the release commit already fixes the record and snapshot bytes, so the baseline is
+of the release commit fixes the record, snapshot and any named SBOM and report bytes, so the baseline is
 identified by its commit hash alone. The record names the baseline commit, and `release-verify` requires that
 name to equal the release commit's single parent, so a base that moved after the decision was presented is
 reported `not_released`.
@@ -90,7 +94,18 @@ signature.
   starting with a space, and different from the
   request's `record_path`), `decision_owner` (a non-empty name that must equal the principal the
   trust input maps the signing key to) and optional `accepted_anomalies` (a
-  list of strings).
+  list of strings). Optional `sbom_artifact` is a closed object with
+  `artifact_ref` (a repository-relative path under the same rules as
+  `snapshot_path`, with no file or directory conflict with the record,
+  snapshot or any declared change report),
+  `media_type` (`application/vnd.cyclonedx+json`), and `digest` (`sha256:`
+  followed by 64 lowercase hexadecimal digits over the exact SBOM bytes).
+  Optional `previous_release_tag` (a tag name using the syntax of FR-052)
+  and `change_report_path` (a repository-relative path under the same rules
+  as `snapshot_path`) are strings when present. A record with
+  `change_report_path` requires `previous_release_tag`. The report path is
+  distinct from the record and snapshot paths and has no file or directory
+  conflict with any declared SBOM path.
 - Optionally, `--report <path>` names the local report destination. A new path
   is published without replacement; if the path already contains the exact
   report bytes, it is accepted as already present. A different existing file,
@@ -107,7 +122,10 @@ signature.
   FR-041 status other than `approved`, `record_unreadable`, `record_invalid`,
   `baseline_commit_unknown`,
   `release_commit_not_child_of_baseline`, `release_commit_changes_other_paths`, `release_commit_record_not_added`,
-  `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`, `decision_owner_mismatch`.
+  `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`,
+  `decision_owner_mismatch`, `release_tag_object_changed`, `sbom_artifact_invalid`,
+  and the FR-103 failure codes (`change_report_missing`,
+  `change_report_previous_invalid`, `change_report_mismatch`).
 - Every result with a verdict carries `ea_version`, `ea_source_revision`,
   `generated_at` and `generated_at_source`, with the meanings and formats
   defined by [FR-036](./FR-036-ssh-signed-commit-and-tag-verification.md).
@@ -136,7 +154,11 @@ signature.
 - The `approval` member, the unchanged FR-041 result for the tag, whenever the
   record was readable and valid; it is absent, and FR-041 is not run, when the
   reasons include `record_unreadable` or `record_invalid`.
-- On `released` only: `release` (record `id`, `name`, `snapshot_path`), `baseline_commit` (the
+- The additive `change_report` member, with availability, placement and pairing status defined by FR-103.
+  The result keeps the existing verdict members and protocol value.
+- On `released` only: `release` (record `id`, `name`, `snapshot_path` and the
+  verified `sbom_artifact` when declared), `release_commit` (the full commit
+  ID of the record, snapshot and any declared SBOM and report), `baseline_commit` (the
   full hash of the release commit's parent), `approver`, `meaning`, the claimed time `signed_at` with its source (or
   `signed_at_missing`), the trusted time of FR-041 (`trusted_at` with
   `trusted_at_source`, or `trusted_at_missing`) and `time_skew` when present,
@@ -175,6 +197,9 @@ signature.
   the object id of `<release commit>:<record_path>`.
 - The command SHALL pass the record `id` and that digest as `record_id` and
   `record_digest` to the FR-041 verification.
+- If the approving tag object in the FR-041 result differs from the object
+  used to resolve the release commit, then the command SHALL report
+  `release_tag_object_changed`.
 - The command SHALL read no Baseline file and no list of items.
 - If the repository is a shallow clone, then the command SHALL write `release_verify_repository_shallow` and exit 2, because
   a shallow clone shows a release commit with no parent.
@@ -183,14 +208,25 @@ signature.
 - If the release commit does not have exactly one parent, or its one parent is not the commit
   named by `baseline_commit`, then the command SHALL report `release_commit_not_child_of_baseline`; a root commit has no
   parent and is reported the same way.
-- If the release commit changes any path other than `record_path` and `snapshot_path`, then the
+- If the release commit changes a path outside `record_path`,
+  `snapshot_path`, and any declared `sbom_artifact.artifact_ref` and
+  `change_report_path`, then the
   command SHALL report `release_commit_changes_other_paths`.
+- If `change_report_path` is present without a syntactically valid `previous_release_tag` field or violates the path grammar or
+  distinctness rules of the closed schema, then the command SHALL report `record_invalid`.
+- The command SHALL check a named `change_report_path` according to FR-103.
 - If the release commit does not add `record_path`, then the command SHALL
   report `release_commit_record_not_added`.
 - If the release commit does not add `snapshot_path`, then the command SHALL
   report `release_commit_snapshot_not_added`.
 - If `snapshot_path` exists at the baseline commit, then the command SHALL
   report `snapshot_path_present_at_baseline`.
+- When the record declares an SBOM, the command SHALL check the declared path
+  at the same release commit as the record and snapshot. It SHALL report
+  `sbom_artifact_invalid` if the path exists at the baseline, was not added
+  as a regular file in the release commit, exceeds 8 MiB, or has different
+  bytes from those identified by the declared digest. It SHALL delegate
+  SHA-256 to the shared digest implementation without parsing the SBOM.
 - The command SHALL report `released` only when the FR-041 status is
   `approved` and every other check passes.
 - The command SHALL report every failing check it can evaluate.
@@ -216,7 +252,8 @@ signature.
 | --- | --- | --- | --- |
 | FR-047-CON-1 | A result SHALL NOT be `released` unless the FR-041 status for the tag is `approved`. | Safety | Test |
 | FR-047-CON-2 | The command SHALL contain no signature, certificate or trailer-parsing code of its own and no rule of FR-036, FR-037, FR-040 or FR-041 restated. | Architecture | Inspection |
-| FR-047-CON-3 | The release module SHALL contain no hashing code; the SHA-256 of the allowed-signers bytes in `trust` comes from the shared trust-input reading of FR-037 (FR-037-CON-3), not from this module. | Architecture | Inspection |
+| FR-047-CON-3 | The release module SHALL obtain the allowed-signers digest in `trust` from the shared trust-input reading of FR-037 (FR-037-CON-3). | Architecture | Inspection |
+| FR-047-CON-4 | The release module SHALL delegate SBOM byte hashing to the established SHA-256 implementation. | Architecture | Inspection |
 
 ## Acceptance Criteria
 
@@ -227,13 +264,13 @@ signature.
 | FR-047-AC-3 | A tag signed by a mapped principal that differs from `decision_owner` yields `not_released` with reason `decision_owner_mismatch` and no `release` member. | Test |
 | FR-047-AC-4 | An unsigned annotated tag, a lightweight tag, a bad signature, an unmapped key and a tag with no `Signed-off-meaning` each yield `not_released` carrying the corresponding FR-041 status. | Test |
 | FR-047-AC-5 | A `baseline_commit` that names a commit not in the repository yields `baseline_commit_unknown`, and a record whose frontmatter carries a `baseline` member or a Baseline file path is `record_invalid`. | Test |
-| FR-047-AC-6 | A release commit with two parents, a root commit, a parent other than the record's `baseline_commit`, or a parent that is a descendant of it yields `release_commit_not_child_of_baseline`; a release commit that also changes a path other than the record and the snapshot yields `release_commit_changes_other_paths`; a release commit that does not add `record_path` yields `release_commit_record_not_added`; a release commit that does not add `snapshot_path` yields `release_commit_snapshot_not_added`; a `snapshot_path` that already exists at the baseline commit, as a file of the tree or as an earlier snapshot, yields `snapshot_path_present_at_baseline`. | Test |
+| FR-047-AC-6 | A release commit with two parents, a root commit, a parent other than the record's `baseline_commit`, or a parent that is a descendant of it yields `release_commit_not_child_of_baseline`; a release commit that changes a path outside the record, snapshot and any declared SBOM or change report yields `release_commit_changes_other_paths`; a release commit that does not add `record_path` yields `release_commit_record_not_added`; a release commit that does not add `snapshot_path` yields `release_commit_snapshot_not_added`; a `snapshot_path` that already exists at the baseline commit, as a file of the tree or as an earlier snapshot, yields `snapshot_path_present_at_baseline`. | Test |
 | FR-047-AC-7 | A record whose frontmatter is invalid, or that carries any member outside the closed schema, yields `record_invalid` with no `approval` member; a missing record path at the release commit yields `record_unreadable` with no `approval` member. | Test |
 | FR-047-AC-8 | A record edited only in the working tree after tagging does not change the verdict, which is read from the release commit. | Test |
 | FR-047-AC-9 | A signed commit, a merge commit or a note carrying the record trailers yields `not_released` and never `released`. | Test |
 | FR-047-AC-10 | The `approval` member is the `approval-verify` result for the same tag, record id, digest and trust input, graded under the `release` kind (FR-097) instead of `change_approval`. Where the policy gives the two kinds the same rule, the two differ only in `generated_at`, `signature.grading.kind`, `signature.grading.rule` and what the evaluation instant decides (FR-041-AC-21). Where the rules differ, `signature.status` and every member that status decides follow the `release` rule (FR-097-AC-4). The command refuses a request with an unknown member, a relative path or a `-`-leading value with `release_verify_request_invalid` and exit 2 before starting git. | Test |
-| FR-047-AC-11 | Static inspection shows no signature, certificate, trailer-parsing or hashing code in the release module (CON-2, CON-3). | Inspection |
-| FR-047-AC-12 | The decision from the FR-041 status and the record checks is exercised without any process, over every combination, and `released` is returned for exactly one. | Property |
+| FR-047-AC-11 | Static inspection shows no signature, certificate, trailer-parsing or hash implementation in the release module (CON-2, CON-3, CON-4). | Inspection |
+| FR-047-AC-12 | The release decision for a record without a change report is exercised without any process over combinations of the FR-041 status, record and commit checks, tag-object match and SBOM check. With no declared SBOM or a valid declared SBOM, exactly one combination of the remaining checks is `released`. With an invalid declared SBOM, every combination is `not_released`. FR-103 covers the change report checks. | Property |
 | FR-047-AC-14 | A request whose `gitsign` member carries `principal`, and that otherwise validates, yields `release_verify_gitsign_principal_refused`; an `identity_registry` whose source is `invalid` or whose content is unusable yields `release_verify_identity_registry_invalid`; a git that fails while the registry is read yields `release_verify_git_failed`; each exits 2 with no verdict. | Test |
 | FR-047-AC-15 | Every `release-verify` result with a verdict, `released` or `not_released` and including one with no `approval` member, carries a top-level `trust` equal to the `approval.trust` of the same run when `approval` is present, with `allowed_signers_sha256`, `ea_version`, `git_version` and, for a `<rev>:<path>` source, `allowed_signers_commit`; editing the allowed-signers file after signing changes `allowed_signers_sha256` of an absolute-path request but not that of a `<rev>:<path>` request naming the commit in force at signing. | Test |
 | FR-047-AC-16 | A `released` result carries the `signed_at`, `signed_at_source` and `trusted_at` or `trusted_at_missing` members of the FR-041 result of the same run, and `time_skew` when both times are present and differ. | Test |
@@ -242,6 +279,28 @@ signature.
 | FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
 | FR-047-AC-19 | The manual native verification workflow signs one release tag on macOS arm64. The native macOS, Windows and Linux CLIs verify that same Git bundle and committed policy with `release-verify` and `approval-verify`. The fixture records the producer platform, Git and OpenSSH versions, tag object and policy revision, and every verifier observes the expected signed approval and released verdict. | Test |
 | FR-047-AC-20 | With `--report <path>`, `release-verify` writes a UTF-8 plain-text report from its typed verdict containing the tag, status, every failure reason, and the exact `generated_at` string from the JSON result. It preserves the JSON line on stdout; a successful report write exits 0. A pre-link collision or write error leaves the destination untouched, writes a diagnostic to stderr, and exits 2 without a second machine-error line. A sidecar cleanup or parent-directory sync error after link publication writes a diagnostic to stderr and exits 2 while leaving the published report in place. The report states that it records the verifier result and makes no additional decision. | Test |
+| FR-047-AC-21 | A release with a valid optional report and previous tag passes the FR-103 checks and the existing FR-047 checks. The JSON verdict retains the existing protocol and members with the additive `change_report` member. A bad signature or mismatched record still yields `not_released` even when the report checks pass. | Test |
+| FR-047-AC-22 | A signed record with an invalid or conflicting SBOM reference, media type, digest or member is `record_invalid`. A valid declaration with an absent, non-regular, oversized, pre-existing or digest-mismatched blob is `not_released` with `sbom_artifact_invalid` and exposes no verified binding. | Test |
+| FR-047-AC-23 | A consumer retrieves both evidence files using the returned release commit even after the tag moves. A candidate SBOM must match the verified reference, media type and byte digest, so supplying another release's SBOM cannot produce a verified citation. | Test |
+| FR-047-AC-24 | An approved tag object different from the object that resolved the release commit yields `not_released` with `release_tag_object_changed`, even if both signed tags carry the same release record digest. | Test |
+| FR-047-AC-25 | A signed release with a declared SBOM and matching committed bytes yields `released` with the full release commit ID and the same SBOM reference, media type and digest. This holds for a valid zero-component SBOM and for correctly bound malformed bytes. A release with no declaration yields `released` without `sbom_artifact`. | Test |
+
+## Consumer contract
+
+For PLAT-2409, the consumer obtains a `released` result by verifying the
+signed release tag with its own trust. The acquisition adapter retrieves the
+snapshot and SBOM from the returned immutable `release_commit` by Git
+object access. The consumer checks the SBOM's reference, media type and
+exact-byte digest against `release.sbom_artifact`, then parses that same
+buffer and cites the verified identity and release commit. No binding means
+missing evidence. A successfully decoded CycloneDX inventory with zero
+components is present and empty. Correctly bound bytes that cannot be
+decoded yield an unknown inventory. An absent file or identity mismatch
+yields invalid evidence that cannot be cited as a verified inventory.
+
+EA-295 consumes the same binding and checks the exact SBOM bytes at
+`release_commit` before creating the CycloneDX statement. The statements
+retain their common release subject set.
 
 ## Dependencies
 
@@ -250,4 +309,5 @@ signature.
   [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md).
 - **Downstream**: [FR-048](./FR-048-human-release-decision-workflow.md),
   [FR-051](./FR-051-release-evidence-snapshot-placement.md),
-  [FR-049](./FR-049-release-ownership-split-and-data-contract.md).
+  [FR-049](./FR-049-release-ownership-split-and-data-contract.md),
+  [FR-103](./FR-103-signed-change-report-in-the-release-commit.md).

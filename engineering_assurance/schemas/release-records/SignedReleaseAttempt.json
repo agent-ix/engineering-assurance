@@ -1,0 +1,21 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SignedReleaseAttempt.json",
+    "type": "object",
+    "properties": {
+        "envelopes": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/OfflineReleaseEnvelope.json"
+            },
+            "minItems": 4,
+            "maxItems": 4
+        }
+    },
+    "required": [
+        "envelopes"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

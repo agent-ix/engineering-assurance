@@ -54,7 +54,7 @@ Out of scope: the signed tag and the release record ([FR-047](./FR-047-release-r
 | --- | --- | --- |
 | FR-066-AC-1 | A fixture release with two artifact files yields exactly four statements; the first three have the two files as subjects at their SHA-256 digests, and the summary has the two files and the release commit. | Test |
 | FR-066-AC-2 | A statement set containing a fifth predicate type is rejected by the set validation. | Test |
-| FR-066-AC-3 | The SBOM statement document equals the CycloneDX document that the Syft stand-in produced through the executor, byte for byte, and no other SBOM tool is invoked. | Test |
+| FR-066-AC-3 | On Linux, the SBOM statement document equals the CycloneDX document that the Syft stand-in produced through the executor, byte for byte; on Windows x86-64, it equals the document produced through the bounded runner-native adapter in FR-019. No other SBOM tool is invoked. | Test |
 | FR-066-AC-4 | The `release-verify` result for the fixture release is identical with the four statements present and with them removed (FR-053). | Test |
 | FR-066-AC-5 | Changing one artifact file after attestation makes the verification of every statement fail on the subject digest, and a digest supplied by the caller in place of the computed one is ignored. | Test |
 | FR-066-AC-6 | No statement of the set contains the bytes of the snapshot file of the fixture release commit. | Test |

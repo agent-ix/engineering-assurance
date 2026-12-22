@@ -1,0 +1,1264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-request-v1.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "string",
+      "const": "engineering-assurance.control-period-request/v1"
+    },
+    "definition": {
+      "$ref": "#/$defs/ControlPeriodDefinition"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PopulationEvent"
+      }
+    },
+    "receipts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CollectionReceipt"
+      }
+    },
+    "deployments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeploymentAssessment"
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ChangeAssessment"
+      }
+    },
+    "access": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AccessAssessment"
+      }
+    },
+    "reviews": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReviewAcquisition"
+      }
+    },
+    "selection": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RetainedJson"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "protocol",
+    "definition",
+    "events",
+    "receipts",
+    "deployments",
+    "changes",
+    "access",
+    "reviews"
+  ],
+  "unevaluatedProperties": {
+    "not": {}
+  },
+  "$defs": {
+    "ControlPeriodDefinition": {
+      "type": "object",
+      "properties": {
+        "control": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "system": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "owner": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "risk": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "corrective_action_route": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "governance": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "access_policy": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "period": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "window": {
+          "$ref": "#/$defs/TimeWindow"
+        },
+        "streams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CollectionStream"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "control",
+        "system",
+        "owner",
+        "risk",
+        "corrective_action_route",
+        "governance",
+        "access_policy",
+        "period",
+        "window",
+        "streams"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "PopulationEvent": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/EventKey"
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/UtcInstant"
+        },
+        "evidence": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "facts": {
+          "$ref": "#/$defs/EventFacts"
+        }
+      },
+      "required": [
+        "key",
+        "occurred_at",
+        "evidence",
+        "facts"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "CollectionReceipt": {
+      "type": "object",
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "provider": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "source": {
+          "$ref": "#/$defs/EventSource"
+        },
+        "query": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "window": {
+          "$ref": "#/$defs/TimeWindow"
+        },
+        "read": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "completion": {
+          "$ref": "#/$defs/CollectionCompletion"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CollectionMember"
+          }
+        }
+      },
+      "required": [
+        "stream",
+        "provider",
+        "source",
+        "query",
+        "window",
+        "read",
+        "completion",
+        "members"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "DeploymentAssessment": {
+      "type": "object",
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/EventBinding"
+        },
+        "artifact": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "request": {
+          "$ref": "#/$defs/ProductionDeploymentRequest"
+        },
+        "absent_approvals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApprovalAbsence"
+          }
+        }
+      },
+      "required": [
+        "binding",
+        "artifact",
+        "request",
+        "absent_approvals"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ChangeAssessment": {
+      "type": "object",
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/EventBinding"
+        },
+        "linkage": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "deployments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventBinding"
+          }
+        }
+      },
+      "required": [
+        "binding",
+        "linkage",
+        "deployments"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "AccessAssessment": {
+      "type": "object",
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/EventBinding"
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/UtcInstant"
+        },
+        "facts": {
+          "$ref": "#/$defs/AccessEventFacts"
+        },
+        "policy": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "decision": {
+          "$ref": "#/$defs/AuthorizationDecision"
+        }
+      },
+      "required": [
+        "binding",
+        "occurred_at",
+        "facts",
+        "policy",
+        "decision"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ReviewAcquisition": {
+      "type": "object",
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/EventBinding"
+        },
+        "acquisition": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "identity": {
+          "$ref": "#/$defs/ReviewInvocationInput"
+        },
+        "result": {
+          "$ref": "#/$defs/RetainedJson"
+        }
+      },
+      "required": [
+        "binding",
+        "acquisition",
+        "identity",
+        "result"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "RetainedJson": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "bytes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact",
+        "bytes"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "NonEmptyText": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ArtifactReference": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "reference",
+        "digest"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "TimeWindow": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/UtcInstant"
+        },
+        "end": {
+          "$ref": "#/$defs/UtcInstant"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "CollectionStream": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "provider": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "source": {
+          "$ref": "#/$defs/EventSource"
+        },
+        "query": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "method": {
+          "$ref": "#/$defs/CollectionMethod"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "source",
+        "query",
+        "method"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "EventKey": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EventKind"
+        },
+        "stream": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        }
+      },
+      "required": [
+        "kind",
+        "stream",
+        "id"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "UtcInstant": {
+      "type": "string",
+      "pattern": "Z$",
+      "format": "date-time"
+    },
+    "EventFacts": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "change"
+            },
+            "repository": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "author_event": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "kind",
+            "repository",
+            "author_event"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "deployment"
+            },
+            "repository": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "environment": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "deployment_id": {
+              "$ref": "#/$defs/NativeDeploymentId"
+            },
+            "status_id": {
+              "$ref": "#/$defs/NativeDeploymentId"
+            },
+            "tag": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "commit": {
+              "$ref": "#/$defs/GitObjectId"
+            }
+          },
+          "required": [
+            "kind",
+            "repository",
+            "environment",
+            "deployment_id",
+            "status_id",
+            "tag",
+            "commit"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "access"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "area": {
+              "$ref": "#/$defs/AccessArea"
+            },
+            "principal": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "permission": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "actor": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "action": {
+              "$ref": "#/$defs/AccessAction"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope",
+            "area",
+            "principal",
+            "permission",
+            "actor",
+            "action"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        }
+      ]
+    },
+    "EventSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "change"
+            },
+            "repository": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "kind",
+            "repository"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "deployment"
+            },
+            "repository": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "environment": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "kind",
+            "repository",
+            "environment"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "access"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        }
+      ]
+    },
+    "CollectionCompletion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incomplete"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "paginated"
+            },
+            "first_page": {
+              "type": "boolean"
+            },
+            "contiguous": {
+              "type": "boolean"
+            },
+            "terminal_page": {
+              "type": "boolean"
+            },
+            "finalized_through": {
+              "$ref": "#/$defs/UtcInstant"
+            },
+            "terminal": {
+              "$ref": "#/$defs/ArtifactReference"
+            }
+          },
+          "required": [
+            "kind",
+            "first_page",
+            "contiguous",
+            "terminal_page",
+            "finalized_through",
+            "terminal"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checkpoint"
+            },
+            "contiguous": {
+              "type": "boolean"
+            },
+            "finalized_through": {
+              "$ref": "#/$defs/UtcInstant"
+            },
+            "expected_start": {
+              "$ref": "#/$defs/ArtifactReference"
+            },
+            "high_water": {
+              "$ref": "#/$defs/ArtifactReference"
+            }
+          },
+          "required": [
+            "kind",
+            "contiguous",
+            "finalized_through",
+            "expected_start",
+            "high_water"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        }
+      ]
+    },
+    "CollectionMember": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "id",
+        "digest"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "EventBinding": {
+      "type": "object",
+      "properties": {
+        "definition_digest": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "event": {
+          "$ref": "#/$defs/EventKey"
+        },
+        "evidence_digest": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "definition_digest",
+        "event",
+        "evidence_digest"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ProductionDeploymentRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "engineering-assurance.controls-deploy-request/v1"
+        },
+        "event": {
+          "$ref": "#/$defs/RecordUnknown"
+        },
+        "production_environments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NonEmptyText"
+          }
+        },
+        "release": {
+          "$ref": "#/$defs/ReleaseInventory"
+        },
+        "governance": {
+          "$ref": "#/$defs/DeploymentGovernance"
+        }
+      },
+      "required": [
+        "protocol",
+        "event",
+        "production_environments",
+        "release",
+        "governance"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ApprovalAbsence": {
+      "type": "object",
+      "properties": {
+        "change_id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "cutoff": {
+          "$ref": "#/$defs/UtcInstant"
+        },
+        "evidence": {
+          "$ref": "#/$defs/ArtifactReference"
+        }
+      },
+      "required": [
+        "change_id",
+        "cutoff",
+        "evidence"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "AccessEventFacts": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "scope": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "area": {
+          "$ref": "#/$defs/AccessArea"
+        },
+        "principal": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "permission": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "actor": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "action": {
+          "$ref": "#/$defs/AccessAction"
+        }
+      },
+      "required": [
+        "source",
+        "scope",
+        "area",
+        "principal",
+        "permission",
+        "actor",
+        "action"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "AuthorizationDecision": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "authorized"
+            },
+            "evidence": {
+              "$ref": "#/$defs/ArtifactReference"
+            }
+          },
+          "required": [
+            "decision",
+            "evidence"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "violation"
+            },
+            "rule": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "evidence": {
+              "$ref": "#/$defs/ArtifactReference"
+            }
+          },
+          "required": [
+            "decision",
+            "rule",
+            "evidence"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "decision"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        }
+      ]
+    },
+    "ReviewInvocationInput": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "tag": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "review_id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "review_digest": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "tag_object_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitObjectId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "tag",
+        "review_id",
+        "review_digest"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "Sha256Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "CollectionMethod": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "paginated"
+        },
+        {
+          "type": "string",
+          "const": "checkpoint"
+        }
+      ]
+    },
+    "EventKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "change"
+        },
+        {
+          "type": "string",
+          "const": "deployment"
+        },
+        {
+          "type": "string",
+          "const": "access"
+        }
+      ]
+    },
+    "NativeDeploymentId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "GitObjectId": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "AccessArea": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "code"
+        },
+        {
+          "type": "string",
+          "const": "production"
+        },
+        {
+          "type": "string",
+          "const": "data"
+        }
+      ]
+    },
+    "AccessAction": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "grant"
+        },
+        {
+          "type": "string",
+          "const": "removal"
+        }
+      ]
+    },
+    "RecordUnknown": {
+      "type": "object",
+      "properties": {},
+      "unevaluatedProperties": {}
+    },
+    "ReleaseInventory": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "tag": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "commit": {
+          "$ref": "#/$defs/GitObjectId"
+        },
+        "evidence": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReleasedChange"
+          }
+        }
+      },
+      "required": [
+        "repository",
+        "tag",
+        "commit",
+        "evidence",
+        "changes"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "DeploymentGovernance": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "system": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "scope": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "roles": {
+          "$ref": "#/$defs/GovernanceRoles"
+        },
+        "principals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GovernancePrincipal"
+          }
+        },
+        "assignments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssignmentInput"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "system",
+        "scope",
+        "roles",
+        "principals",
+        "assignments"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ReleasedChange": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "author": {
+          "$ref": "#/$defs/SourceActor"
+        },
+        "approvers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceActor"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "approvers"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "GovernanceRoles": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "approver": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "deployer": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "system_owner": {
+          "$ref": "#/$defs/NonEmptyText"
+        }
+      },
+      "required": [
+        "author",
+        "approver",
+        "deployer",
+        "system_owner"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "GovernancePrincipal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "person"
+            },
+            {
+              "type": "string",
+              "const": "agent"
+            },
+            {
+              "type": "string",
+              "const": "service"
+            },
+            {
+              "type": "string",
+              "const": "unknown"
+            }
+          ]
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AccountReference"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "accounts"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "AssignmentInput": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "assigned_principal": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "assigned_role": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "applies_to_scope": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "start": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rfc3339Instant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "assigned_principal",
+        "assigned_role",
+        "applies_to_scope",
+        "start"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "SourceActor": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/AccountReference"
+        },
+        "account_type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "human"
+            },
+            {
+              "type": "string",
+              "const": "bot_or_app"
+            },
+            {
+              "type": "string",
+              "const": "unknown"
+            },
+            {
+              "type": "string",
+              "const": "unavailable"
+            }
+          ]
+        },
+        "source_reference": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "at": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        }
+      },
+      "required": [
+        "account",
+        "account_type",
+        "source_reference",
+        "at"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "AccountReference": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        }
+      },
+      "required": [
+        "source",
+        "id"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "Rfc3339Instant": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

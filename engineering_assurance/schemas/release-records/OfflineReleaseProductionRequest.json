@@ -1,0 +1,44 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/OfflineReleaseProductionRequest.json",
+    "type": "object",
+    "properties": {
+        "protocol": {
+            "type": "string",
+            "const": "release-sign-request/v1"
+        },
+        "token": {
+            "type": "string"
+        },
+        "repository": {
+            "type": "string"
+        },
+        "artifact_paths": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "sbom_path": {
+            "type": "string"
+        },
+        "test_result_path": {
+            "type": "string"
+        },
+        "role_evidence_path": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "protocol",
+        "token",
+        "repository",
+        "artifact_paths",
+        "sbom_path",
+        "test_result_path",
+        "role_evidence_path"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

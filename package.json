@@ -1,14 +1,49 @@
 {
-  "name": "engineering-assurance-types",
+  "name": "@agent-ix/engineering-assurance",
+  "version": "0.9.0",
+  "packageManager": "pnpm@10.33.4",
+  "description": "Private configuration-only engineering assurance module",
+  "license": "AGPL-3.0-or-later",
   "private": true,
   "type": "module",
+  "files": [
+    "manifest.yaml",
+    "typespec/",
+    "contracts/",
+    "fixtures/",
+    "schemas/",
+    "skeletons/",
+    "engineering_assurance/INSTALL.md",
+    "engineering_assurance/skills/",
+    "engineering_assurance/schemas/release-records/",
+    "scripts/generate-release-record-schemas.mjs",
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    ".codex-plugin/plugin.json",
+    ".agents/plugins/marketplace.json",
+    ".github/plugin/plugin.json",
+    ".github/plugin/marketplace.json",
+    "opencode.json",
+    "pilots/assurance-workflows/",
+    "README.md",
+    "LICENSE",
+    "CONTENT_RIGHTS.md"
+  ],
   "scripts": {
-    "schemas:offline": "tsp compile typespec/main.tsp"
+    "schemas:release:generate": "node scripts/generate-release-record-schemas.mjs",
+    "schemas:release:check": "node scripts/generate-release-record-schemas.mjs --check",
+    "prepack": "cargo run --locked --quiet --features full -- package-lifecycle stage --root . --npm-hook",
+    "postpack": "cargo run --locked --quiet --features full -- package-lifecycle clean --root . --npm-hook",
+    "prepublishOnly": "cargo run --locked --quiet --features full -- package-lifecycle refuse-publication --npm-hook"
   },
   "devDependencies": {
     "@agent-ix/semantic-core": "0.4.5",
-    "@agent-ix/semantic-module-tools": "0.2.0",
     "@typespec/compiler": "1.15.0",
     "@typespec/json-schema": "1.15.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "@typespec/asset-emitter": "0.79.1"
+    }
   }
 }

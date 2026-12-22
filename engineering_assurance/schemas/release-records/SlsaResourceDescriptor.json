@@ -1,0 +1,29 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SlsaResourceDescriptor.json",
+    "type": "object",
+    "properties": {
+        "uri": {
+            "type": "string"
+        },
+        "digest": {
+            "$ref": "#/$defs/RecordString"
+        }
+    },
+    "required": [
+        "uri",
+        "digest"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "$defs": {
+        "RecordString": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "string"
+            }
+        }
+    }
+}

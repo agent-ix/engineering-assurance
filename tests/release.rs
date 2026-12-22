@@ -39,17 +39,24 @@ fn all_facts() -> Vec<Facts> {
                                 {
                                     continue;
                                 }
-                                all.push(Facts {
-                                    approval,
-                                    approver_is_decision_owner,
-                                    child_of_baseline,
-                                    changes: Changes {
-                                        only_record_and_snapshot: changes_only_record_and_snapshot,
-                                        record_added,
-                                        snapshot_added,
-                                    },
-                                    snapshot_present_at_baseline,
-                                });
+                                for tag_object_matches in BOOL {
+                                    for sbom_valid in TRI {
+                                        all.push(Facts {
+                                            approval,
+                                            approver_is_decision_owner,
+                                            child_of_baseline,
+                                            changes: Changes {
+                                                only_record_and_snapshot:
+                                                    changes_only_record_and_snapshot,
+                                                record_added,
+                                                snapshot_added,
+                                            },
+                                            snapshot_present_at_baseline,
+                                            tag_object_matches,
+                                            sbom_valid,
+                                        });
+                                    }
+                                }
                             }
                         }
                     }
@@ -62,24 +69,31 @@ fn all_facts() -> Vec<Facts> {
 
 #[test]
 #[trace("FR-047-AC-12", "FR-047-CON-1", "NFR-007-M-1", "NFR-007-AC-1")]
-fn tc_415_released_is_returned_for_exactly_one_combination_of_the_facts() {
+fn tc_415_release_requires_every_check_with_or_without_a_valid_sbom() {
     let released: Vec<Facts> = all_facts()
         .into_iter()
         .filter(|facts| reasons(facts).is_empty())
         .collect();
-    assert_eq!(released.len(), 1, "{released:?}");
-    let [only] = released.as_slice() else {
-        unreachable!("one passing combination")
-    };
-    assert_eq!(only.approval, ApprovalStatus::Approved);
-    assert!(only.approver_is_decision_owner);
-    assert_eq!(only.child_of_baseline, Some(true));
-    assert_eq!(only.snapshot_present_at_baseline, Some(false));
-    assert!(
-        only.changes.only_record_and_snapshot
-            && only.changes.record_added
-            && only.changes.snapshot_added
+    assert_eq!(
+        released
+            .iter()
+            .map(|facts| facts.sbom_valid)
+            .collect::<Vec<_>>(),
+        [None, Some(true)],
+        "{released:?}"
     );
+    for facts in released {
+        assert_eq!(facts.approval, ApprovalStatus::Approved);
+        assert!(facts.approver_is_decision_owner);
+        assert_eq!(facts.child_of_baseline, Some(true));
+        assert_eq!(facts.snapshot_present_at_baseline, Some(false));
+        assert!(facts.tag_object_matches);
+        assert!(
+            facts.changes.only_record_and_snapshot
+                && facts.changes.record_added
+                && facts.changes.snapshot_added
+        );
+    }
 }
 
 #[test]
@@ -128,7 +142,7 @@ fn tc_417_frontmatter_is_the_block_between_the_first_two_fences() {
 }
 
 #[test]
-#[trace("FR-047-AC-5", "FR-047-AC-6")]
+#[trace("FR-047-AC-5", "FR-047-AC-6", "FR-047-AC-12")]
 fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
     let passing = Facts {
         approval: ApprovalStatus::Approved,
@@ -140,6 +154,8 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
             snapshot_added: true,
         },
         snapshot_present_at_baseline: Some(false),
+        tag_object_matches: true,
+        sbom_valid: None,
     };
     assert_eq!(
         reasons(&passing),
@@ -198,6 +214,20 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
             },
             Check::DecisionOwnerMismatch,
         ),
+        (
+            Facts {
+                tag_object_matches: false,
+                ..passing
+            },
+            Check::ReleaseTagObjectChanged,
+        ),
+        (
+            Facts {
+                sbom_valid: Some(false),
+                ..passing
+            },
+            Check::SbomArtifactInvalid,
+        ),
     ];
     for (facts, check) in cases {
         assert_eq!(reasons(&facts), vec![Reason::Check(check)], "{check:?}");
@@ -218,6 +248,8 @@ fn every_grade_keeps_an_otherwise_releasable_tag_unreleased() {
                 snapshot_added: true,
             },
             snapshot_present_at_baseline: Some(false),
+            tag_object_matches: false,
+            sbom_valid: None,
         };
         let found = reasons(&facts);
         assert_eq!(

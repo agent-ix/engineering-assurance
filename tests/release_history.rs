@@ -5,9 +5,11 @@
 //! (FR-052).
 
 use engineering_assurance::release_history::{
-    RecordPath, is_commit_hash, is_records_dir, is_tag_name, record_of_path,
+    RecordPath, change_requests_of, is_commit_hash, is_jira_site, is_linear_issue,
+    is_linear_workspace, is_records_dir, is_tag_name, record_of_path,
 };
 use ix_trace_rs::trace;
+use serde_json::json;
 
 #[trace("FR-052-AC-11", "FR-052-AC-17")]
 #[test]
@@ -78,5 +80,143 @@ fn tc_514_request_values_outside_the_grammar_are_not_accepted() {
         "", "-v", "v^{tree}", "a..b", "a b", "v~1", "a:b", "v1/", "a@{1}", "a\u{7}",
     ] {
         assert!(!is_tag_name(tag), "{tag}");
+    }
+}
+
+#[trace("FR-052-AC-18")]
+#[test]
+fn tc_519_the_linear_change_request_grammar() {
+    for good in ["a", "example-co", "co2", &"a".repeat(64)] {
+        assert!(is_linear_workspace(good), "{good}");
+    }
+    for bad in ["", "-co", "Example", "ex_co", "ex.co", &"a".repeat(65)] {
+        assert!(!is_linear_workspace(bad), "{bad}");
+    }
+    for good in ["A-1", "ENG-12", "ABCDEFGHIJ-999999999", "E2E-3"] {
+        assert!(is_linear_issue(good), "{good}");
+    }
+    for bad in [
+        "",
+        "ENG",
+        "ENG-",
+        "-1",
+        "eng-1",
+        "ENG-01",
+        "ENG-0",
+        "1EN-1",
+        "ABCDEFGHIJK-1",
+        "ENG-1234567890",
+        "ENG-1-2",
+        "ENG 1",
+    ] {
+        assert!(!is_linear_issue(bad), "{bad}");
+    }
+
+    assert_eq!(
+        change_requests_of(br#"{"record_id":"r"}"#),
+        Some(Vec::new())
+    );
+    let two = change_requests_of(
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"APP-2"},{"tracker":"linear","workspace":"example-co","issue":"ENG-9"}]}"#,
+    )
+    .expect("two links");
+    assert_eq!(
+        serde_json::to_value(two).unwrap(),
+        json!([
+            {"tracker":"linear","workspace":"example-co","issue":"APP-2"},
+            {"tracker":"linear","workspace":"example-co","issue":"ENG-9"}
+        ])
+    );
+    let same_issue = change_requests_of(
+        br#"{"change_requests":[{"tracker":"linear","workspace":"a","issue":"ENG-9"},{"tracker":"linear","workspace":"b","issue":"ENG-9"}]}"#,
+    )
+    .expect("the same issue identifier in different workspaces");
+    assert_eq!(
+        serde_json::to_value(same_issue).unwrap(),
+        json!([
+            {"tracker":"linear","workspace":"a","issue":"ENG-9"},
+            {"tracker":"linear","workspace":"b","issue":"ENG-9"}
+        ])
+    );
+    for bad in [
+        &b"not json"[..],
+        b"[]",
+        br#"{"change_requests":[]}"#,
+        br#"{"change_requests":null}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co"}]}"#,
+        br#"{"change_requests":[["linear","example-co","ENG-1"]]}"#,
+        br#"{"change_requests":[{"tracker":"jira","tracker":"linear","workspace":"example-co","issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-1","\u0069ssue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-1"}],"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-2"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-1"},{"tracker":"linear","workspace":"example-co","issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-9"},{"tracker":"linear","workspace":"example-co","issue":"APP-2"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"b","issue":"ENG-9"},{"tracker":"linear","workspace":"a","issue":"ENG-9"}]}"#,
+    ] {
+        assert_eq!(
+            change_requests_of(bad),
+            None,
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+}
+
+#[trace("FR-052-AC-19")]
+#[test]
+fn jira_links_have_closed_tracker_specific_fields_and_canonical_order() {
+    for good in ["a", "2", "example-co", &"a".repeat(63)] {
+        assert!(is_jira_site(good), "{good}");
+    }
+    for bad in ["", "-a", "a-", "Example", "ex_co", "ex.co", &"a".repeat(64)] {
+        assert!(!is_jira_site(bad), "{bad}");
+    }
+    let links = json!([
+        { "tracker": "linear", "workspace": "example-co", "issue": "APP-2" },
+        { "tracker": "jira", "site": "a", "issue": "ENG-9" },
+        { "tracker": "jira", "site": "b", "issue": "ENG-9" },
+        { "tracker": "linear", "workspace": "a", "issue": "ENG-9" }
+    ]);
+    let record = json!({ "change_requests": links });
+    let parsed = change_requests_of(record.to_string().as_bytes()).expect("mixed links");
+    assert_eq!(serde_json::to_value(parsed).unwrap(), links);
+
+    for bad in [
+        br#"{"change_requests":[{"tracker":"jira","issue":"ENG-1"}]}"#.as_slice(),
+        br#"{"change_requests":[{"tracker":"jira","site":null,"issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"jira","site":"a-","issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"jira","site":"a","issue":null}]}"#,
+        br#"{"change_requests":[{"tracker":"jira","site":"a","issue":"ENG-01"}]}"#,
+        br#"{"change_requests":[{"tracker":"jira","site":"a","issue":"ENG-1","workspace":null}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"a","issue":"ENG-1","site":null}]}"#,
+        br#"{"change_requests":[{"tracker":"jira","site":"a","site":"b","issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"jira","site":"a","issue":"ENG-1","url":"x"}]}"#,
+        br#"{"change_requests":[{"tracker":"jira","site":"a","issue":"ENG-1"},{"tracker":"jira","site":"a","issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"jira","site":"b","issue":"ENG-1"},{"tracker":"jira","site":"a","issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"a","issue":"ENG-1"},{"tracker":"jira","site":"a","issue":"ENG-1"}]}"#,
+    ] {
+        assert_eq!(change_requests_of(bad), None, "{}", String::from_utf8_lossy(bad));
+    }
+}
+
+#[trace("FR-052-AC-6", "FR-052-AC-18")]
+#[test]
+fn tc_520_other_record_members_must_be_unambiguous_json() {
+    assert_eq!(
+        change_requests_of(br#"{"unrelated":[null,true,false,-1,1,1.5,"text",{"a":1},{"a":2}]}"#),
+        Some(Vec::new()),
+        "Other members have no release-history schema"
+    );
+    for bad in [
+        &br#"{"other":1,"other":2}"#[..],
+        br#"{"other":[{"key":1,"\u006bey":2}]}"#,
+        br#"{"other":{"key":1,"key":2}}"#,
+        br#"{"other":[1,]}"#,
+    ] {
+        assert_eq!(
+            change_requests_of(bad),
+            None,
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
     }
 }

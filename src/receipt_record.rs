@@ -16,7 +16,7 @@ use crate::{
     approval_statement::ApprovalStatementLookup,
     attestation_signing::{STATEMENT_V1_TYPE, StatementV1, SubjectV1},
     attestation_verify::{TEST_RESULT_PREDICATE, VERIFICATION_SUMMARY_PREDICATE},
-    change_record::{AgentSession, ReviewKind, ReviewVerdict, Ticket},
+    change_record::{AgentSession, ApprovalDecision, ReviewKind, ReviewVerdict, Ticket},
     receipt::ExpectedReceiptSubject,
     record_sink::{
         config::{ErrorCode, SinkKind, Visibility},
@@ -26,6 +26,7 @@ use crate::{
         },
         sink::{ApprovalStatementReader, SinkLayer},
     },
+    release_history::{ChangeRequest, is_linear_issue, is_linear_workspace},
 };
 
 /// Closed private-store receipt-input protocol.
@@ -35,6 +36,7 @@ pub const RECEIPT_RECORD_RESULT_PROTOCOL: &str = "engineering-assurance.receipt-
 /// Unprivileged gates-job artifact protocol.
 pub const RECEIPT_GATE_RESULTS_PROTOCOL: &str = "engineering-assurance.receipt-gate-results/v1";
 const MAX_RECEIPT_INPUT_BYTES: usize = 8 * 1024 * 1024;
+const ATTRIBUTION_FACTS: [&str; 4] = ["instruction", "initiated_by", "tracker_url", "head_sha"];
 
 /// Private review result supplied by the pre-merge flow.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -108,6 +110,16 @@ impl ReceiptInput {
             return Err(ReceiptRecordError::ReceiptInput);
         }
         Ok(input)
+    }
+
+    /// Whether the producer requested attribution by supplying any reserved session fact.
+    #[must_use]
+    pub fn requests_attribution(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            ATTRIBUTION_FACTS
+                .iter()
+                .any(|key| session.facts.contains_key(*key))
+        })
     }
 }
 
@@ -407,16 +419,37 @@ pub fn publish_receipt(
 /// Returns a typed refusal for invalid gate/Test Result data or failed
 /// canonical statement construction.
 pub fn build_receipt_statements(
+    input: ReceiptRecordInput<'_>,
+) -> Result<ReceiptStatements, ReceiptRecordError> {
+    build_receipt_statements_with_head(input, None)
+}
+
+/// Build a receipt with an independently observed head of the exact merged PR.
+///
+/// # Errors
+///
+/// Also refuses incomplete opted-in attribution and any counted approval
+/// whose subject, identity, or head differs from the verified merge evidence.
+pub fn build_receipt_statements_for_merged_head(
+    input: ReceiptRecordInput<'_>,
+    merged_head: &str,
+) -> Result<ReceiptStatements, ReceiptRecordError> {
+    build_receipt_statements_with_head(input, Some(merged_head))
+}
+
+fn build_receipt_statements_with_head(
     mut input: ReceiptRecordInput<'_>,
+    merged_head: Option<&str>,
 ) -> Result<ReceiptStatements, ReceiptRecordError> {
     validate_gate_results(&input)?;
     let test_statement = validated_test_statement(&input)?;
     validate_retained_receipt_input(&input)?;
     let failures = receipt_failures(&input);
     let reviews = receipt_reviews(&input);
-    let private_form = private_receipt_form(&input);
     let approvals =
         normalize_role_decisions(input.role_policy, std::mem::take(&mut input.approvals));
+    let release = release_attribution(&input, merged_head, &approvals)?;
+    let private_form = private_receipt_form(&input, release)?;
     let built = build_receipt_change_record(&input, reviews, approvals, failures, private_form)?;
     let change_json =
         serde_json::to_value(&built.statement).map_err(|_| ReceiptRecordError::Construction)?;
@@ -544,19 +577,173 @@ fn receipt_reviews(input: &ReceiptRecordInput<'_>) -> Vec<crate::change_record::
     })
 }
 
-fn private_receipt_form(input: &ReceiptRecordInput<'_>) -> crate::record_sink::form::PrivateRecord {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrivateReceiptDetails<'a> {
+    protocol: &'a str,
+    pull_request: &'a str,
+    ticket_text: Option<&'a str>,
+    criteria: &'a [String],
+    spec_criteria: &'a [String],
+    reviews: &'a [ReceiptReview],
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    release: Option<PrivateReleaseDetails<'a>>,
+}
+
+#[derive(Serialize)]
+struct PrivateReleaseDetails<'a> {
+    attribution: ReceiptAttribution<'a>,
+    change_requests: [ChangeRequest; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReceiptAttribution<'a> {
+    reported_agent: &'a str,
+    reported_model: &'a str,
+    reported_instruction: &'a str,
+    reported_initiator: &'a str,
+    head_sha: &'a str,
+    tracker_url: &'a str,
+    approvers: BTreeMap<&'a str, &'a str>,
+}
+
+#[implements("FR-110-AC-2", "FR-110-AC-4")]
+fn release_attribution<'a>(
+    input: &ReceiptRecordInput<'a>,
+    merged_head: Option<&str>,
+    approvals: &'a [(String, ApprovalDecision)],
+) -> Result<Option<PrivateReleaseDetails<'a>>, ReceiptRecordError> {
+    let Some(retained) = input
+        .receipt_input
+        .filter(|value| value.requests_attribution())
+    else {
+        return Ok(None);
+    };
+    let session = retained
+        .session
+        .as_ref()
+        .ok_or(ReceiptRecordError::ReceiptInput)?;
+    let fact = |key| {
+        session
+            .facts
+            .get(key)
+            .map(String::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or(ReceiptRecordError::ReceiptInput)
+    };
+    let [instruction, initiated_by, tracker_url, head_sha] = ATTRIBUTION_FACTS;
+    let head_sha = fact(head_sha)?;
+    if Some(head_sha) != merged_head
+        || GitObjectId::try_from(head_sha).is_err()
+        || session.harness.trim().is_empty()
+        || session.model.trim().is_empty()
+    {
+        return Err(ReceiptRecordError::ReceiptInput);
+    }
+    let tracker_url = fact(tracker_url)?;
+    let ticket = retained
+        .ticket
+        .as_ref()
+        .ok_or(ReceiptRecordError::ReceiptInput)?;
+    let tracker =
+        linear_change_request(tracker_url, &ticket.id).ok_or(ReceiptRecordError::ReceiptInput)?;
+    Ok(Some(PrivateReleaseDetails {
+        attribution: ReceiptAttribution {
+            reported_agent: &session.harness,
+            reported_model: &session.model,
+            reported_instruction: fact(instruction)?,
+            reported_initiator: fact(initiated_by)?,
+            head_sha,
+            tracker_url,
+            approvers: counted_approvers(input, head_sha, approvals)?,
+        },
+        change_requests: [tracker],
+    }))
+}
+
+fn linear_change_request(url: &str, ticket_id: &str) -> Option<ChangeRequest> {
+    let mut segments = url.strip_prefix('/')?.split('/');
+    let workspace = segments
+        .next()
+        .filter(|workspace| is_linear_workspace(workspace))?;
+    if segments.next() != Some("issue")
+        || segments.next() != Some(ticket_id)
+        || segments.next().is_some()
+        || !is_linear_issue(ticket_id)
+    {
+        return None;
+    }
+    Some(ChangeRequest::Linear {
+        workspace: workspace.to_owned(),
+        issue: ticket_id.to_owned(),
+    })
+}
+
+fn counted_approvers<'a>(
+    input: &ReceiptRecordInput<'_>,
+    head: &str,
+    approvals: &'a [(String, ApprovalDecision)],
+) -> Result<BTreeMap<&'a str, &'a str>, ReceiptRecordError> {
+    let lookup = ApprovalStatementLookup {
+        repository: &input.subject.repository,
+        merged_pull_request: &input.subject.merged_pull_request,
+        merged_commit: &input.subject.commit,
+        merged_commit_sha256: &input.subject.commit_sha256,
+    };
+    let mut approvers = BTreeMap::new();
+    let mut individuals = BTreeSet::new();
+    for (role, decision) in approvals {
+        let ApprovalDecision::Covered {
+            individual,
+            statement,
+            ..
+        } = decision
+        else {
+            continue;
+        };
+        let bytes =
+            serde_json::to_vec(statement).map_err(|_| ReceiptRecordError::ApprovalEvidence)?;
+        let approval = crate::approval_statement::approval_from_statement(&bytes, lookup)
+            .map_err(|_| ReceiptRecordError::ApprovalEvidence)?;
+        if approval.commit != head
+            || &approval.role != role
+            || !input
+                .role_policy
+                .individuals
+                .get(individual)
+                .is_some_and(|accounts| accounts.contains(&approval.account))
+            || !individuals.insert(individual)
+        {
+            return Err(ReceiptRecordError::ApprovalEvidence);
+        }
+        approvers.insert(role.as_str(), individual.as_str());
+    }
+    if approvers.is_empty() {
+        return Err(ReceiptRecordError::ApprovalEvidence);
+    }
+    Ok(approvers)
+}
+
+fn private_receipt_form(
+    input: &ReceiptRecordInput<'_>,
+    release: Option<PrivateReleaseDetails<'_>>,
+) -> Result<crate::record_sink::form::PrivateRecord, ReceiptRecordError> {
     let mut private_form = crate::record_sink::form::PrivateRecord::new(input.record_id.clone());
-    private_form.change_record = Some(input.receipt_input.map_or_else(
-        || json!({"protocol": RECEIPT_INPUT_PROTOCOL, "pullRequest": input.subject.merged_pull_request}),
-        |retained| json!({
-            "protocol": retained.protocol,
-            "pullRequest": retained.pull_request,
-            "ticketText": retained.ticket_text,
-            "criteria": retained.criteria,
-            "specCriteria": retained.spec_criteria,
-            "reviews": retained.reviews,
-        }),
-    ));
+    private_form.change_record = Some(if let Some(retained) = input.receipt_input {
+        serde_json::to_value(PrivateReceiptDetails {
+            protocol: &retained.protocol,
+            pull_request: &retained.pull_request,
+            ticket_text: retained.ticket_text.as_deref(),
+            criteria: &retained.criteria,
+            spec_criteria: &retained.spec_criteria,
+            reviews: &retained.reviews,
+            release,
+        })
+        .map_err(|_| ReceiptRecordError::Construction)?
+    } else {
+        json!({"protocol": RECEIPT_INPUT_PROTOCOL, "pullRequest": input.subject.merged_pull_request})
+    });
     private_form.ticket_text = input
         .receipt_input
         .and_then(|retained| retained.ticket_text.clone());
@@ -566,7 +753,7 @@ fn private_receipt_form(input: &ReceiptRecordInput<'_>) -> crate::record_sink::f
         )
         .unwrap_or_default()
     });
-    private_form
+    Ok(private_form)
 }
 
 fn build_receipt_change_record(

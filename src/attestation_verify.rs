@@ -244,6 +244,9 @@ pub struct SummaryFacts {
     pub policy_uri: String,
     /// The identity URI of the reusable verifier workflow.
     pub verifier_id: String,
+    /// Provider-native release resource URI. When absent, the existing GitHub
+    /// tag URI is used for the GitHub workflow contract.
+    pub resource_uri: Option<String>,
     /// When the verification ran, as RFC 3339.
     pub time_verified: String,
     /// What the release and role checks reported.
@@ -269,6 +272,40 @@ pub fn build_verification_summary(
     inputs: ReleaseInputs<'_>,
     digest_canonical_bytes: impl Fn(&[u8]) -> Result<String, ()>,
 ) -> Result<StatementV1, AttestationVerificationError> {
+    build_verification_summary_with(
+        facts,
+        inputs,
+        digest_canonical_bytes,
+        |document, predicate_type| {
+            let statement = parse_statement(document.payload)?;
+            if statement.predicate_type != predicate_type {
+                return Err(AttestationVerificationError::PredicateInvalid);
+            }
+            verifier.verify(document.payload, document.bundle_json, signer_policy)?;
+            Ok(statement)
+        },
+    )
+}
+
+/// Build the same verification summary while delegating input-envelope
+/// authentication to a caller-selected verifier. Provider adapters use this
+/// to preserve the summary contract when their signature format is not the
+/// GitHub Sigstore bundle format.
+///
+/// # Errors
+///
+/// Returns a typed failure when an input is not an authenticated statement of
+/// its required predicate type over the same artifacts.
+#[implements("FR-111-AC-5")]
+pub fn build_verification_summary_with(
+    facts: &SummaryFacts,
+    inputs: ReleaseInputs<'_>,
+    digest_canonical_bytes: impl Fn(&[u8]) -> Result<String, ()>,
+    mut verify_document: impl FnMut(
+        SignedStatement<'_>,
+        &str,
+    ) -> Result<StatementV1, AttestationVerificationError>,
+) -> Result<StatementV1, AttestationVerificationError> {
     let required = [
         (inputs.provenance, PROVENANCE_PREDICATE),
         (inputs.sbom, CYCLONEDX_PREDICATE),
@@ -278,11 +315,10 @@ pub fn build_verification_summary(
     let mut input_attestations = Vec::with_capacity(required.len());
     let mut test_passed = false;
     for (document, predicate_type) in required {
-        let statement = parse_statement(document.payload)?;
+        let statement = verify_document(document, predicate_type)?;
         if statement.predicate_type != predicate_type {
             return Err(AttestationVerificationError::PredicateInvalid);
         }
-        verifier.verify(document.payload, document.bundle_json, signer_policy)?;
         match &artifacts {
             Some(expected) => check_artifact_subjects(&statement, expected)?,
             None => artifacts = Some(artifact_subjects(&statement)?),
@@ -323,7 +359,12 @@ pub fn build_verification_summary(
         ("timeVerified", serde_json::json!(facts.time_verified)),
         (
             "resourceUri",
-            serde_json::json!(resource_uri(&facts.repository, &facts.tag)),
+            serde_json::json!(
+                facts
+                    .resource_uri
+                    .clone()
+                    .unwrap_or_else(|| { resource_uri(&facts.repository, &facts.tag) })
+            ),
         ),
         ("policy", serde_json::json!({"uri": facts.policy_uri})),
         ("inputAttestations", input_attestations.into()),
@@ -725,6 +766,68 @@ mod tests {
     }
 
     #[test]
+    fn hosted_summary_accepts_authentic_raw_payload_json_ordering() {
+        let subjects = r#"[{"name":"release.tar.gz","digest":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]"#;
+        let payloads = [
+            format!(
+                r#"{{"predicate":{{"build":1}},"predicateType":"{PROVENANCE_PREDICATE}","subject":{subjects},"_type":"{}"}}"#,
+                crate::attestation_signing::STATEMENT_V1_TYPE
+            ),
+            format!(
+                r#"{{"predicate":{{"bomFormat":"CycloneDX"}},"predicateType":"{CYCLONEDX_PREDICATE}","subject":{subjects},"_type":"{}"}}"#,
+                crate::attestation_signing::STATEMENT_V1_TYPE
+            ),
+            format!(
+                r#"{{"predicate":{{"result":"PASSED"}},"predicateType":"{TEST_RESULT_PREDICATE}","subject":{subjects},"_type":"{}"}}"#,
+                crate::attestation_signing::STATEMENT_V1_TYPE
+            ),
+        ];
+        let result = build_verification_summary_with(
+            &SummaryFacts {
+                repository: "fictional/project".to_owned(),
+                tag: "v1.0.0".to_owned(),
+                commit: "b".repeat(40),
+                policy_uri: "fictional-policy".to_owned(),
+                verifier_id: "fictional".to_owned(),
+                resource_uri: None,
+                time_verified: "2026-12-21T00:00:00Z".to_owned(),
+                verdicts: ReleaseVerdicts {
+                    release_verified: true,
+                    roles_satisfied: true,
+                    approval_source: ApprovalSource::SignedTag,
+                },
+            },
+            ReleaseInputs {
+                provenance: SignedStatement {
+                    payload: payloads[0].as_bytes(),
+                    bundle_json: "raw",
+                },
+                sbom: SignedStatement {
+                    payload: payloads[1].as_bytes(),
+                    bundle_json: "raw",
+                },
+                test_result: SignedStatement {
+                    payload: payloads[2].as_bytes(),
+                    bundle_json: "raw",
+                },
+            },
+            |bytes| Ok(sha256_canonical_bytes_for_test(bytes)),
+            |document, expected_predicate| {
+                let statement: StatementV1 = serde_json::from_slice(document.payload)
+                    .map_err(|_| AttestationVerificationError::PredicateInvalid)?;
+                if statement.predicate_type != expected_predicate {
+                    return Err(AttestationVerificationError::PredicateInvalid);
+                }
+                Ok(statement)
+            },
+        );
+        assert!(
+            result.is_ok(),
+            "raw payload ordering is covered by the signature and canonicalized only for its digest"
+        );
+    }
+
+    #[test]
     #[trace("FR-068-AC-5", "FR-068-AC-6")]
     fn tc_675_summary_binds_tag_commit_and_closed_empty_levels() {
         let expected = expected();
@@ -913,6 +1016,7 @@ mod tests {
                 commit: expected().commit,
                 policy_uri: "fictional-policy".to_owned(),
                 verifier_id: "fictional-workflow".to_owned(),
+                resource_uri: None,
                 time_verified: "2026-11-13T10:00:00Z".to_owned(),
                 verdicts,
             },

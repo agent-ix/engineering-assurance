@@ -5,272 +5,196 @@ using TypeSpec.JsonSchema;
 using AgentIx.Semantic.Core;
 
 /**
- * Portable offline evidence request and result wire records.
- * These records carry local evidence requests and ordered domain outcomes.
+ * Provider-neutral release evidence records. Provider-specific claim parsing
+ * and token verification stay in the provider adapter.
  */
-@jsonSchema("https://schemas.agent-ix.org/agent-ix/offline-evidence/")
-namespace AgentIx.Evidence.OfflineVerification;
+@jsonSchema("https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/")
+namespace AgentIx.EngineeringAssurance.ReleaseRecords;
 
-@minLength(1)
-@pattern("\\S")
-scalar NonBlankText extends string;
-@minLength(1)
-@maxLength(128)
-@pattern("^[A-Za-z0-9._:-]+$")
-scalar CheckId extends string;
-
-enum RouteKind {
-  `approval-tag`,
-  `signed-response`,
-  receipt,
-  `release-attestation`,
-  `signed-package`,
-}
-
-enum TargetKind {
-  commit,
-  tag,
-}
-
-enum SubjectKind {
-  commit,
-  tree,
-  sha256,
-}
-
-enum TransparencyMode {
-  public_log,
-  timestamp_only,
-}
-
-model SignatureTrust {
-  repository: NonBlankText;
-  revision: NonBlankText;
-  kind: TargetKind;
-  allowed_signers: NonBlankText;
-  record_id: NonBlankText;
-  record_digest: NonBlankText;
-  identity_registry?: NonBlankText;
-  trusted_root_path?: NonBlankText;
-  expected_identity?: NonBlankText;
-  expected_issuer?: NonBlankText;
-  principal?: NonBlankText;
-  tagger_time?: float64;
+model ProviderRunPolicy {
+  issuer: string;
+  audience: string;
+  project_id: string;
+  project_path: string;
+  protected_ref: string;
+  config_uri: string;
+  config_sha: string;
+  jwks_json: string;
   ...Record<never>;
 }
 
-model SignerSetTrust {
-  policy_directory: NonBlankText;
-  policy?: NonBlankText;
-  purpose: NonBlankText;
-  audience: NonBlankText;
-  subject_digest: NonBlankText;
-  principal: NonBlankText;
-  evaluation_time: float64;
+model ProviderRunAssertion {
+  issuer: string;
+  audience: string;
+  project_id: string;
+  project_path: string;
+  commit_sha: string;
+  ref_path: string;
+  ref_protected: boolean;
+  pipeline_id: string;
+  job_id: string;
+  jti: string;
+  config_uri: string;
+  config_sha: string;
+  @minValue(0)
+  @maxValue(9007199254740991)
+  issued_at: safeint;
+  @minValue(0)
+  @maxValue(9007199254740991)
+  admitted_at: safeint;
   ...Record<never>;
 }
 
-model VerificationSigner {
-  repository: NonBlankText;
-  workflow_path: NonBlankText;
-  references: NonBlankText[];
-  issuer: NonBlankText;
-  transparency: TransparencyMode;
+model SlsaResourceDescriptor {
+  uri: string;
+  digest: Record<string>;
   ...Record<never>;
 }
 
-model ExpectedSubject {
-  subjectId: NonBlankText;
-  name: NonBlankText;
-  version: NonBlankText;
-  sourceRevision?: NonBlankText | null;
-  artifactName: NonBlankText;
-  digest: NonBlankText;
+model SlsaBuildDefinition {
+  buildType: string;
+  externalParameters: Record<unknown>;
+  resolvedDependencies: SlsaResourceDescriptor[];
   ...Record<never>;
 }
 
-model FixedSubject {
-  kind: SubjectKind;
-  value: NonBlankText;
+model SlsaBuilder {
+  id: string;
   ...Record<never>;
 }
 
-union StatementSubject {
-  fixed: FixedSubject,
-  softwareSubjects: NonBlankText[],
-}
-
-model VerificationStatement {
-  id: NonBlankText;
-  payloadPath: NonBlankText;
-  bundlePath: NonBlankText;
-  predicateType: NonBlankText;
-  subject: StatementSubject;
-  expectedSourceRevision?: NonBlankText | null;
-  expectedRunInvocationUri?: NonBlankText | null;
-  signer: VerificationSigner;
+model SlsaRunMetadata {
+  invocationId: string;
   ...Record<never>;
 }
 
-model VerificationInput {
-  expected_package_id: NonBlankText;
-  expected_manifest_sha256: NonBlankText;
-  expected_evidence_set_sha256: NonBlankText;
-  evidence_set_path: NonBlankText;
-  trusted_root_path: NonBlankText;
-  signer: VerificationSigner;
-  expected_subjects: ExpectedSubject[];
-  signed_statements: VerificationStatement[];
-  required_statement_ids: NonBlankText[];
+model SlsaRunDetails {
+  builder: SlsaBuilder;
+  metadata: SlsaRunMetadata;
+  byproducts: unknown[];
   ...Record<never>;
 }
 
-model ReceiptSubjectInput {
-  repository: NonBlankText;
-  commit: NonBlankText;
-  commit_sha256: NonBlankText;
-  tree: NonBlankText;
-  merged_pull_request: NonBlankText;
+model SlsaProvenancePredicate {
+  buildDefinition: SlsaBuildDefinition;
+  runDetails: SlsaRunDetails;
   ...Record<never>;
 }
 
-model WorkflowPolicyInput {
-  repository: NonBlankText;
-  workflow_path: NonBlankText;
-  references: NonBlankText[];
-  issuer: NonBlankText;
-  transparency: TransparencyMode;
+model SignedRoleApproval {
+  principal: string;
+  role: string;
+  meaning: string;
+  timestamp: string;
+  change_reference: string;
+  signature: string;
   ...Record<never>;
 }
 
-model SourceWorkflowInput {
-  repository: NonBlankText;
-  workflow_path: NonBlankText;
-  event: NonBlankText;
-  source_ref?: NonBlankText | null;
-  source_ref_prefix?: NonBlankText | null;
+model RoleEvidenceRecord {
+  protocol: "provider-role-evidence/v1";
+  project_id: string;
+  project_path: string;
+  commit_sha: string;
+  pipeline_id: string;
+  job_id: string;
+  jti: string;
+  approvals: SignedRoleApproval[];
   ...Record<never>;
 }
 
-model ApprovalProofInput {
-  statement_path: NonBlankText;
-  bundle_path: NonBlankText;
+model ArtifactSubject {
+  name: string;
+  digest: Record<string>;
   ...Record<never>;
 }
 
-model ReceiptInput {
-  trusted_root_path: NonBlankText;
-  note_ref: NonBlankText;
-  subject: ReceiptSubjectInput;
-  receipt_signer: WorkflowPolicyInput;
-  receipt_source: SourceWorkflowInput;
-  approval_signer: WorkflowPolicyInput;
-  role_policy_path: NonBlankText;
-  private_destination: NonBlankText;
-  approval_proofs: ApprovalProofInput[];
+model AttestationStatement {
+  _type: string;
+  subject: ArtifactSubject[];
+  predicateType: string;
+  predicate: Record<unknown>;
   ...Record<never>;
 }
 
-enum ApprovalSourceInput {
-  signed_tag,
-  per_pr_statements,
-}
-
-model AttestationArtifactInput {
-  name: NonBlankText;
-  path: NonBlankText;
+model SignedTestResultEvidence {
+  protocol: "provider-test-evidence/v1";
+  project_id: string;
+  project_path: string;
+  commit_sha: string;
+  pipeline_id: string;
+  job_id: string;
+  jti: string;
+  statement: AttestationStatement;
+  principal: string;
+  signature: string;
   ...Record<never>;
 }
 
-model StatementFilesInput {
-  payload_path: NonBlankText;
-  bundle_path: NonBlankText;
+model RoleAccountRef {
+  source: string;
+  id: string;
   ...Record<never>;
 }
 
-model AttestationStatementsInput {
-  provenance: StatementFilesInput;
-  sbom: StatementFilesInput;
-  test_result: StatementFilesInput;
-  summary: StatementFilesInput;
+model RolePolicy {
+  protocol: string;
+  required_roles: string[];
+  individuals: Record<RoleAccountRef[]>;
+  roles: Record<string[]>;
+  agents?: RoleAccountRef[];
   ...Record<never>;
 }
 
-model AttestationInput {
-  trusted_root_path: NonBlankText;
-  signer: VerificationSigner;
-  source: SourceWorkflowInput;
-  repository: NonBlankText;
-  tag: NonBlankText;
-  commit: NonBlankText;
-  policy_uri: NonBlankText;
-  verifier_id: NonBlankText;
-  approval_source: ApprovalSourceInput;
-  artifacts: AttestationArtifactInput[];
-  statements: AttestationStatementsInput;
-  release_tag: SignatureTrust;
-  release_record_path: NonBlankText;
-  receipt?: ReceiptInput;
+model OfflineSignerConfig {
+  private_key_path: string;
+  allowed_signers_path: string;
+  principal: string;
+  replay_directory: string;
   ...Record<never>;
 }
 
-model BundleTrust {
-  trust_root?: NonBlankText;
-  expected_subject?: NonBlankText;
-  expected_identity?: NonBlankText;
-  expected_issuer?: NonBlankText;
-  local_repository?: NonBlankText;
-  workflow_path?: NonBlankText;
-  workflow_reference?: NonBlankText;
-  signer_policy?: NonBlankText;
-  source_policy?: NonBlankText;
-  approval_proofs?: NonBlankText;
-  package_id?: NonBlankText;
-  verification?: VerificationInput;
-  receipt?: ReceiptInput;
-  attestation?: AttestationInput;
+model OfflineReleaseProductionRequest {
+  protocol: "release-sign-request/v1";
+  token: string;
+  repository: string;
+  artifact_paths: string[];
+  sbom_path: string;
+  test_result_path: string;
+  role_evidence_path: string;
   ...Record<never>;
 }
 
-model EvidenceCheck {
-  id: CheckId;
-  route: RouteKind;
-  artifact: NonBlankText;
-  trust: SignatureTrust | SignerSetTrust | BundleTrust;
+model OfflineReleaseReceiverConfig {
+  run_policy: ProviderRunPolicy;
+  role_policy: RolePolicy;
+  test_evidence_principal: string;
+  base_branch: string;
+  record_path: string;
+  allowed_signers_path: string;
+  identity_registry?: string;
+  signer: OfflineSignerConfig;
   ...Record<never>;
 }
 
-model EvidenceRequest {
-  protocol: "portable-evidence-check/v1";
-  @minItems(1)
-  @maxItems(32)
-  checks: EvidenceCheck[];
+model OfflineReleaseEnvelope {
+  protocol: "release-envelope/v1";
+  statement: AttestationStatement;
+  run: ProviderRunAssertion;
+  signature: string;
   ...Record<never>;
 }
 
-model DomainOutcome {
-  kind: "domain";
-  result: Record<unknown>;
+model SignedReleaseAttempt {
+  @minItems(4)
+  @maxItems(4)
+  envelopes: OfflineReleaseEnvelope[];
   ...Record<never>;
 }
 
-model RefusedOutcome {
-  kind: "refused";
-  code: NonBlankText;
-  ...Record<never>;
-}
-
-model EvidenceCheckResult {
-  id: CheckId;
-  route: RouteKind;
-  outcome: DomainOutcome | RefusedOutcome;
-  ...Record<never>;
-}
-
-model EvidenceResult {
-  protocol: "portable-evidence-result/v1";
-  @minItems(1)
-  @maxItems(32)
-  checks: EvidenceCheckResult[];
+model ReleaseAttemptLedger {
+  input_digest: string;
+  assertion: ProviderRunAssertion;
+  result: SignedReleaseAttempt | null;
   ...Record<never>;
 }

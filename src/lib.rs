@@ -34,7 +34,7 @@
 //! | `approval-tag` | `approval_tag` | `approval-verify` | |
 //! | `approval-trail` | `approval_trail` | `approval-verify` | `serde` |
 //! | `approval-verify` | `approval_verify` | `signature-verify` | `serde` |
-//! | `approval-gate` | `approval_gate` | | `serde`, `serde_json`, `thiserror`, `jsonschema` |
+//! | `approval-gate` | `approval_gate`, `change_gate` | | `ix-trace-rs`, `serde`, `serde_json`, `thiserror`, `jsonschema` |
 //! | `atomic-publish` | `atomic_publish` | | `rustix`, `thiserror` |
 //! | `claim-strength` | `claim_strength` | | `serde` |
 //! | `integrator-package` | `integrator_package`, `integrator_package_store` | `atomic-publish` | `rustix`, `serde`, `serde_json`, `serde_json_canonicalizer`, `thiserror` |
@@ -55,7 +55,7 @@
 //! | `release` | `release` | `approval-verify` | `serde` |
 //! | `release-assurance-contracts` | `release_assurance_contracts` | | `package-membership`, `ix-trace-rs`, `serde`, `serde_json`, `serde_json_canonicalizer`, `sha2`, `time`, `thiserror` |
 //! | `release-assurance-package` | `assurance_package` | `package-membership`, `release-assurance-contracts` | `serde_json_canonicalizer`, `sha2`, `thiserror` |
-//! | `release-history` | `release_history` | | |
+//! | `release-history` | `release_history` | | `ix-trace-rs`, `serde`, `serde_json` |
 //! | `receipt` | `receipt`, `tag_receipt` | `attestation-verify`, `change-record` | `serde`, `serde_json`, `serde_json_canonicalizer`, `time`, `thiserror` |
 //! | `scope-footprint` | `scope_footprint` | `content-rights` | `serde`, `thiserror` |
 //! | `semantics` | `semantics` | `claim-strength`, `exact-numbers` | `serde`, `serde_json`, `thiserror` |
@@ -94,6 +94,8 @@ pub mod attestation_signing;
 pub mod attestation_verify;
 #[cfg(feature = "campaign")]
 pub mod campaign;
+#[cfg(feature = "approval-gate")]
+pub mod change_gate;
 #[cfg(feature = "change-record")]
 pub mod change_record;
 #[cfg(feature = "claim-strength")]
@@ -144,6 +146,10 @@ pub mod release_assurance_contracts;
 pub mod release_attestation_record;
 #[cfg(feature = "release-history")]
 pub mod release_history;
+#[cfg(feature = "full")]
+pub mod release_provenance;
+#[cfg(feature = "full")]
+pub mod release_tool_registry;
 #[cfg(feature = "scope-footprint")]
 pub mod scope_footprint;
 #[cfg(feature = "signature-verify")]

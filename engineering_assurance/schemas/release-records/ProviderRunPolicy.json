@@ -1,0 +1,44 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ProviderRunPolicy.json",
+    "type": "object",
+    "properties": {
+        "issuer": {
+            "type": "string"
+        },
+        "audience": {
+            "type": "string"
+        },
+        "project_id": {
+            "type": "string"
+        },
+        "project_path": {
+            "type": "string"
+        },
+        "protected_ref": {
+            "type": "string"
+        },
+        "config_uri": {
+            "type": "string"
+        },
+        "config_sha": {
+            "type": "string"
+        },
+        "jwks_json": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "issuer",
+        "audience",
+        "project_id",
+        "project_path",
+        "protected_ref",
+        "config_uri",
+        "config_sha",
+        "jwks_json"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

@@ -98,13 +98,31 @@ sign.
    ```
 
    ```text
-   CLAIMED_AT            STATUS    REASON  APPROVER            MEANING             TAG
-   2026-11-29T08:39:41Z  approved  -       alice@example.test  approved for merge  approval/CA-001/1
+   CLAIMED_AT            STATUS    REASON  APPROVER            MEANING             TAG                TRUSTED_AT  TRUSTED_AT_SOURCE  TRUSTED_AT_MISSING
+   2026-11-29T08:39:41Z  approved  -       alice@example.test  approved for merge  approval/CA-001/1  -           -                  ssh_signature
    considered 1, unreadable 0, truncated no, complete no
    ```
 
    `complete` stays `no` for a request without `tag_receipts`. Leave out
    `--format table` for the JSON result.
+
+## Verify a detached timestamp
+
+Resolve the signed tag's full object ID. Request an RFC 3161 timestamp from
+your timestamp authority over the exact bytes printed by `git cat-file tag`
+for that object. Keep the DER timestamp response as `<tag_object_id>.tsr` in
+your evidence directory. This works for SSH tags signed through Signet too.
+
+Add `timestamp_evidence` to either verification request. Its `directory`
+names the evidence directory and its `trusted_root` names the receiver's
+Sigstore trusted-root JSON file. Use absolute paths for both. Supply the
+trust file independently of the tag and timestamp response.
+
+The result reports `trusted_at` and `trusted_at_source` when the evidence
+verifies. This time establishes that the signed tag already existed by that
+instant. `signed_at` remains the time claimed by the signer. For replay,
+keep the exact tag object, response, trust file and JSON verdict. Compare
+the archived proof and trust digests against the verdict before replaying.
 
 ## Make the signer ask you
 

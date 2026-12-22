@@ -30,8 +30,8 @@ use engineering_assurance::{
     },
     receipt_record::{
         RECEIPT_GATE_RESULTS_PROTOCOL, ReceiptGateResults, ReceiptInput, ReceiptInputReader,
-        ReceiptPublishContext, ReceiptRecordInput, build_receipt_statements, publish_receipt,
-        verified_receipt_approvals,
+        ReceiptPublishContext, ReceiptRecordError, ReceiptRecordInput, build_receipt_statements,
+        build_receipt_statements_for_merged_head, publish_receipt, verified_receipt_approvals,
     },
     record_sink::{
         config::{PolicySource, SinkConfig, SinkKind, Visibility, resolve_sink_for_repository},
@@ -341,6 +341,7 @@ struct ReceiptRecordEvidence {
     test_result: Value,
     subject: ExpectedReceiptSubject,
     receipt_input: Option<ReceiptInput>,
+    merged_head: Option<String>,
     approvals: Vec<(
         String,
         engineering_assurance::change_record::ApprovalDecision,
@@ -405,10 +406,15 @@ fn load_record_evidence(
     } else {
         store
             .read_receipt_input(private_destination, &subject.repository, &pull_request)
-            .ok()
-            .flatten()
-            .and_then(|bytes| ReceiptInput::parse(&bytes, &pull_request).ok())
+            .map_err(|_| ReceiptRecordError::ReceiptInput)?
+            .map(|bytes| ReceiptInput::parse(&bytes, &pull_request))
+            .transpose()?
     };
+    let merged_head = receipt_input
+        .as_ref()
+        .filter(|retained| retained.requests_attribution())
+        .map(|_| merged_pull_request_head(request, &pull_request))
+        .transpose()?;
     let approvals = verified_receipt_approvals(
         store,
         private_destination,
@@ -422,8 +428,59 @@ fn load_record_evidence(
         test_result,
         subject,
         receipt_input,
+        merged_head,
         approvals,
     })
+}
+
+fn merged_pull_request_head(
+    request: &RecordRequest,
+    pull_request: &str,
+) -> Result<String, ReceiptRecordError> {
+    let number = pull_request
+        .split_once('#')
+        .and_then(|(_, number)| number.parse::<u64>().ok())
+        .filter(|number| *number > 0)
+        .ok_or(ReceiptRecordError::ReceiptInput)?;
+    let response = gh_api_json(&format!(
+        "repos/{}/pulls/{number}",
+        request.github_repository
+    ))
+    .map_err(|()| ReceiptRecordError::ReceiptInput)?;
+    observed_merged_head(
+        &response,
+        &request.github_repository,
+        &request.base_branch,
+        &request.commit,
+        number,
+    )
+    .map(str::to_owned)
+    .ok_or(ReceiptRecordError::ReceiptInput)
+}
+
+#[implements("FR-110-AC-2")]
+fn observed_merged_head<'a>(
+    response: &'a Value,
+    repository: &str,
+    base_branch: &str,
+    merge_commit: &str,
+    number: u64,
+) -> Option<&'a str> {
+    if response["number"].as_u64() != Some(number)
+        || response["merged"].as_bool() != Some(true)
+        || response["merge_commit_sha"].as_str() != Some(merge_commit)
+        || response
+            .pointer("/base/repo/full_name")
+            .and_then(Value::as_str)
+            != Some(repository)
+        || response.pointer("/base/ref").and_then(Value::as_str) != Some(base_branch)
+    {
+        return None;
+    }
+    response
+        .pointer("/head/sha")
+        .and_then(Value::as_str)
+        .filter(|sha| is_full_object_id(sha))
 }
 
 fn publish_record_evidence(
@@ -451,7 +508,7 @@ fn publish_record_evidence(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let statements = build_receipt_statements(ReceiptRecordInput {
+    let receipt = ReceiptRecordInput {
         subject: &evidence.subject,
         gate_results: &evidence.gate_results,
         expected_gate_names: &expected_gate_names,
@@ -463,7 +520,11 @@ fn publish_record_evidence(
         created_at: &created_at,
         verifier_id: &workflow_id,
         policy_uri: &policy_uri,
-    })?;
+    };
+    let statements = match evidence.merged_head.as_deref() {
+        Some(head) => build_receipt_statements_for_merged_head(receipt, head),
+        None => build_receipt_statements(receipt),
+    }?;
     let log = HttpReceiptLog;
     let ports = Ports {
         store,
@@ -2029,6 +2090,46 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[trace("FR-110-AC-2")]
+    #[test]
+    fn merged_head_must_belong_to_the_exact_pull_request_and_merge() {
+        let merge = "a".repeat(40);
+        let head = "b".repeat(40);
+        let response = json!({
+            "number": 3,
+            "merged": true,
+            "merge_commit_sha": merge,
+            "base": {"repo": {"full_name": "fictional/project"}, "ref": "main"},
+            "head": {"sha": head},
+        });
+        assert_eq!(
+            observed_merged_head(&response, "fictional/project", "main", &merge, 3),
+            Some(head.as_str())
+        );
+        assert_eq!(
+            observed_merged_head(&response, "fictional/other", "main", &merge, 3),
+            None
+        );
+        assert_eq!(
+            observed_merged_head(&response, "fictional/project", "next", &merge, 3),
+            None
+        );
+        assert_eq!(
+            observed_merged_head(&response, "fictional/project", "main", &head, 3),
+            None
+        );
+        assert_eq!(
+            observed_merged_head(&response, "fictional/project", "main", &merge, 4),
+            None
+        );
+        let mut unmerged = response;
+        unmerged["merged"] = json!(false);
+        assert_eq!(
+            observed_merged_head(&unmerged, "fictional/project", "main", &merge, 3),
+            None
+        );
+    }
 
     fn test_git(repository: &Path, arguments: &[&OsStr]) -> std::process::Output {
         let mut command_arguments = vec![OsStr::new("-C"), repository.as_os_str()];

@@ -52,8 +52,8 @@ person, the time and the meaning appear together, as an electronic record needs.
 It reports two times and never merges them. `signed_at` is the tag's tagger
 date, which sits inside the signed payload, so the signature covers it and a
 validly signed tag cannot have it altered; it is still the signer's own claim,
-and the result names that source (`tagger_date`). `trusted_at` is a time an
-independent transparency log attested. A gitsign signature made in gitsign's
+and the result names that source (`tagger_date`). `trusted_at` is the time an
+independent service attested that the signed object already existed. A gitsign signature made in gitsign's
 offline Rekor storage mode carries the Rekor log entry in the signature block
 of the tag object itself, as an unauthenticated CMS attribute (OID
 1.3.6.1.4.1.57264.3.1, a protobuf Rekor `TransparencyLogEntry`, as gitsign's
@@ -83,9 +83,10 @@ never reads `integratedTime` without
   that verification, never reads the local clock for `signed_at` or
   `trusted_at`, and never runs
 `gitsign` or reads `gitsign` output text for a time. An SSH signature has no
-transparency-log entry, so an SSH approval has no baseline trusted time; a
-signer-independent time for SSH needs a timestamp-authority token (RFC 3161),
-which is a reserved seam (`trusted_at_source` `rfc3161`) and is not built. A
+transparency-log entry. An approved SSH tag can carry separate RFC 3161
+evidence over its exact annotated tag object bytes, including the signature
+and any companion signature carrier. The verifier reads a detached response
+from the receiver's evidence directory. A
 signed tag whose log entry is absent (gitsign online storage mode), cannot be
 verified, or is not bound to the signature has `signed_at` and no `trusted_at`.
 
@@ -117,6 +118,14 @@ carried by commits, merge commits or notes.
   FR-040 defines, with the same bounds, and no `principal`) with its
   `identity_registry` (FR-040), required with `gitsign`. Unknown members are
   rejected.
+- Optional `timestamp_evidence`, a closed object with `directory` (absolute
+  evidence directory) and `trusted_root` (absolute path to the receiver's
+  Sigstore trusted-root JSON file). The receiver obtains the trust file
+  independently of the submitted evidence. The directory holds complete DER
+  RFC 3161 `TimeStampResp` files named `<tag_object_id>.tsr`. The caller can
+  archive the signed object, response, exact trust file, and verdict together.
+  Before offline replay, the caller compares the retained response and trust
+  bytes with the digests in the independently retained verdict.
 - Trailer names, fixed by this requirement: `Approved-Record-Id` and
   `Approved-Record-Digest`, read from the tag message. The approval meaning is
   the `Signed-off-meaning` trailer of FR-037.
@@ -180,10 +189,13 @@ carried by commits, merge commits or notes.
     other member, when the tag has no readable tagger date (rule below); and the
     trusted time, which is exactly one of `trusted_at` with `trusted_at_source`,
     or `trusted_at_missing`. `trusted_at` is a UTC instant of the form
-    `YYYY-MM-DDTHH:MM:SSZ`, and `trusted_at_source` is `transparency_log`
-    (`rfc3161` is reserved for a regulated-tier timestamp token and no result
-    carries it). `trusted_at_missing` is one of `ssh_signature` (no log entry
-    exists for an SSH signature), `no_log_entry` (a gitsign signature carrying
+    `YYYY-MM-DDTHH:MM:SSZ`, and `trusted_at_source` is `transparency_log` or
+    `rfc3161`. A verified RFC 3161 result also carries
+    `timestamp_response_sha256`, the SHA-256 of the original DER response bytes.
+    `trusted_at_missing` is one of `ssh_signature` (SSH evidence
+    was not requested), `rfc3161_missing` (the response file is absent),
+    `rfc3161_unverified` (the response could not be read or verified),
+    `no_log_entry` (a gitsign signature carrying
     no embedded entry), `log_entry_unverified` (an embedded entry failed any
     check of the Behavior section, including a trusted root that no longer
     verifies the entry), and appears with neither other member. When `signed_at` and `trusted_at` are both present and differ, the
@@ -216,7 +228,7 @@ carried by commits, merge commits or notes.
   `approval_verify_allowed_signers_invalid`,
   `approval_verify_gitsign_principal_refused`,
   `approval_verify_identity_registry_invalid`,
-  `approval_verify_process_group_unavailable` and
+  `approval_verify_process_group_unavailable`, `approval_verify_timestamp_trust_invalid` and
   `approval_verify_result_encoding_failed`. The principal and identity
   registry codes are the FR-040 refusals for a `gitsign` member that carries
   `principal` and for a registry whose source is `invalid` or whose content
@@ -296,18 +308,47 @@ carried by commits, merge commits or notes.
   signer's in every rendering. For SSH, git 2.35 and later passes the claimed
   tagger date to `ssh-keygen` as `-Overify-time`, so key validity windows in the
   allowed-signers file are judged at the claimed time and not at the
-  verification time (earlier git versions judge them at the verification time);
-  an SSH approval has no trusted time (`trusted_at_missing` `ssh_signature`), so
-  its key validity is judged at the claimed time on git 2.35 and later and is
-  unattested. A deleted or expired allowed-signers entry is judged against the
+  verification time (earlier git versions judge them at the verification time).
+  The independent timestamp does not change this validity decision or the
+  evaluation instant used to grade the SSH signatures. A deleted or expired
+  allowed-signers entry is judged against the
   mapping the request supplies, which an auditor holds fixed by supplying the
   `<rev>:<path>` of the mapping in force at signing.
-- The command SHALL take a trusted time only for a gitsign tag whose signature
-  is `signed_valid` with a mapped signer, to grade it under FR-097, and SHALL
-  report it only on an `approved` result whose `signature_kind` is `gitsign`, and only from the Rekor log entry in the CMS
-  signature block of the verified tag object, read from the object bytes it
-  already holds. It SHALL accept the entry as a trusted time only when the
-  `sigstore-verify` library's `Verifier::verify(artifact, bundle, policy)`
+- When `timestamp_evidence` is given, the command SHALL capture one regular
+  trusted-root file of at most 1 MiB. When the result carries `trust`, the
+  command SHALL record the SHA-256 of the exact captured bytes in
+  `trust.timestamp_trusted_root_sha256`. If Git fails reading the committed
+  allowed-signers source, the result omits the whole `trust` member as in
+  FR-041-AC-35. A root that cannot be captured or read as Sigstore trusted-root
+  JSON with one to 32 timestamp authority chains refuses the request with
+  `approval_verify_timestamp_trust_invalid`.
+  The receiver configures each authority's certificate chain and any validity
+  window in that file. Other trust anchors in the document grant no TSA trust.
+- Where the request supplies timestamp evidence, the command SHALL read a
+  regular response file of at most 64 KiB for every approved SSH tag, named for
+  its full immutable object ID. It SHALL pass the original tag object content bytes
+  and DER response to `sigstore_tsa::verify_timestamp_for_authority` through
+  Signet's timestamp feature with only the
+  configured TSA authorities. It SHALL report a time only after that verifier
+  authenticates the imprint, CMS signature, authority chain and time window.
+  The verifier evaluates the TSA certificate and authority validity at the
+  signed `genTime`. The verifier SHALL use that instant for archival validity
+  checks independently of the current clock or later certificate
+  expiration. That instant attests that the tag bytes already existed by then.
+  Accept only complete DER `TimeStampResp` envelopes, including a
+  status and a token.
+  An approved gitsign tag uses only its verified Rekor evidence. The command
+  does not look up a detached response for a gitsign tag.
+  The tag object content includes the Git tag headers, message and signatures,
+  without Git's storage header or added newline. It SHALL emit the matching
+  missing reason when evidence is absent or does not verify. It SHALL perform
+  no timestamp network request.
+- The command SHALL use Rekor time to grade a gitsign tag under FR-097 only
+  when its signature is `signed_valid` with a mapped signer. The command SHALL
+  report Rekor time only on an `approved` gitsign result. The command SHALL
+  read the Rekor log entry from the CMS signature block of the verified tag
+  object bytes it already holds. It SHALL accept the entry as a trusted time
+  only when `sigstore-verify`'s `Verifier::verify(artifact, bundle, policy)`
   accepts the DER encoding of the CMS signed attributes as an explicit
   universal `SET OF` (the signed-attributes DER) as `artifact`, and a bundle
   built from the Rekor `TransparencyLogEntry`, the CMS signature bytes and the
@@ -372,7 +413,7 @@ carried by commits, merge commits or notes.
 | FR-041-CON-9 | When the command accepts a Rekor entry for a tag payload, FR-040 gitsign verification SHALL bind the signed attributes to the payload of the same resolved immutable tag object by verifying the signed `messageDigest` against that payload. | Safety | Inspection |
 | FR-041-CON-10 | Engineering Assurance SHALL add no SET, inclusion-proof, certificate-window or payload-binding logic of its own. | Architecture | Inspection |
 | FR-041-CON-3 | A result SHALL NOT report a `signed_at` that was not read from a well-formed tagger line of the tag object that was verified. | Safety | Test |
-| FR-041-CON-5 | A result SHALL NOT carry `trusted_at` unless the `sigstore-verify` library verified the log entry's SET and inclusion proof, the entry's binding to the verified tag's signature, and `integratedTime` within the certificate window; no `trusted_at` is read from the local clock, the tagger date or an unverified entry. | Safety | Test |
+| FR-041-CON-5 | A result SHALL carry `trusted_at` only from a verified Rekor entry or RFC 3161 response bound to the verified tag as specified above. The local clock, the tagger date and unverified evidence supply no trusted time. | Safety | Test |
 | FR-041-CON-4 | A result SHALL NOT be `approved` unless trailer parsing and signature verification refer to the same immutable annotated tag object, identified by `tag_object_id`. | Safety | Test |
 
 ## Acceptance Criteria
@@ -409,7 +450,7 @@ criteria use real signatures from throwaway keys generated in the test.
 | FR-041-AC-19 | `wrong_record`, `untrusted_signer` and `meaning_missing` results for tags with a readable tagger date carry none of `signed_at`, `signed_at_source`, `signed_at_missing`, `trusted_at`, `trusted_at_source`, `trusted_at_missing` and `time_skew`, and supplying a time to the pure decision changes no status or reason for any combination. | Test |
 | FR-041-AC-20 | A gitsign-signed tag approved through the stand-in reports `signed_at` from its tagger date (normalized from a non-UTC zone) with `signed_at_source` `tagger_date`; a stand-in rejecting the identity still yields `untrusted_signer` with no time; the time read starts no `gitsign` run. | Test (stand-in) |
 | FR-041-AC-21 | The `signature-verify` output for the same tag and `approval_kind` `change_approval` has no signing-time member and equals the `signature` member of the approval result apart from what the evaluation instant decides. Each run grades at its own instant, so `grading.evaluated_at` and `grading.evaluated_at_source` may differ: `approval-verify` grades a gitsign tag whose log entry verifies at the log time and `signature-verify` at the host clock (FR-097). When the policy's cut-over lies between the two instants, `status`, the members that status decides, `grading.post_quantum_deferred` and `grading.status_after_cut_over` differ too. | Test |
-| FR-041-AC-27 | An `approved` result for an SSH-signed tag carries `signed_at` with `tagger_date` and `trusted_at_missing` `ssh_signature`, and no `trusted_at`, `trusted_at_source` or `time_skew`, for every tagger date including a backdated one. | Test |
+| FR-041-AC-27 | With no `timestamp_evidence` input, an `approved` result for an SSH-signed tag carries `signed_at` with `tagger_date` and `trusted_at_missing` `ssh_signature`, and no `trusted_at`, `trusted_at_source` or `time_skew`, for every tagger date including a backdated one. | Test |
 | FR-041-AC-28 | Against a genuine gitsign-signed annotated tag carrying an embedded Rekor entry, when `sigstore-verify` verifies the signed-attributes DER artifact, Rekor entry and signature, and certificate window, the `approved` result carries `trusted_at` equal to `integratedTime` in UTC, `trusted_at_source` `transparency_log`, `signed_at` with `tagger_date`, and `time_skew` equal to the difference in seconds when the times differ and no `time_skew` when they are equal. An offline unit test proves that the CMS signature OCTET STRING contents enter the bundle unchanged, without DER wrapping. This test checks byte mapping only; the repository has no valid offline gitsign CMS/Rekor fixture, so successful gitsign trusted-time verification is evidenced only by a live run. A missing suitable live tag is recorded as not executed, never passed. | Test (live, ignored by default; unit) |
 | FR-041-AC-29 | Starting from the genuine live tag and entry used for AC-28, changing `integratedTime`, the SET, the inclusion proof, substituting a genuine entry from a different tag, or using a trusted root that does not verify the entry leaves the gitsign signature verdict and approval unchanged but yields `trusted_at_missing` `log_entry_unverified`, with no `trusted_at`, `integratedTime` or other log field anywhere in the result. The repository has no valid offline gitsign CMS/Rekor fixture, so this criterion is evidenced only by a live mutation test; a missing suitable live tag is recorded as not executed, never passed. | Test (live, ignored by default) |
 | FR-041-AC-30 | A gitsign tag carrying no embedded entry yields `trusted_at_missing` `no_log_entry`; in neither case does the result carry `trusted_at`, and `signed_at` is the tagger date, never the local clock. | Test (stand-in) |
@@ -422,6 +463,8 @@ criteria use real signatures from throwaway keys generated in the test.
 | FR-041-AC-37 | Every `approval-verify` verdict, including one whose trust inputs cannot be read and one whose status is not `approved`, carries the running `ea_version`, the build's `ea_source_revision` (or `null` when absent), and a UTC host-clock `generated_at` sampled once for the invocation with source `host_clock`; when `trust` is present, top-level `ea_version` equals `trust.ea_version`; the nested `signature` omits duplicate producer fields, and no producer field is presented as signing or trusted time. | Test |
 | FR-041-AC-38 | On Linux, direct verification of a real signed approval and verification through the FR-019 executor with `--inherit-process-group` both yield the same approved record, signer and signature status. An ineligible invocation group, a mismatched or unknown procfs PID namespace, or unavailable procfs child lists cause setup refusal before starting the tools. | Test |
 | FR-041-AC-39 | With the inherited process group selected, a helper that exits or times out while leaving a descendant holding its pipes is cleaned up within the process host's bounded cleanup interval. The helper outcome is retained and the enclosing verifier is able to return its result. | Test |
+| FR-041-AC-40 | For an approved SSH tag with a genuine RFC 3161 response over the exact tag object and a configured trust root, the command returns the authenticated `trusted_at` with source `rfc3161`, identifies the captured trust file by SHA-256 and retains `signed_at` and the signature verdict. A response over unsigned content or another signed object, a damaged response and a root whose authority rejects the TSA time each leave the approval verdict intact and report `rfc3161_unverified`. An absent sidecar reports `rfc3161_missing`. A tag that is not approved carries no time evidence. | Test |
+| FR-041-AC-41 | Relative paths and unexpected timestamp-evidence members fail request validation. Unreadable, oversized, malformed and empty trust roots refuse with `approval_verify_timestamp_trust_invalid`. An oversized response or bare CMS token without a `TimeStampResp` envelope fails evidence verification and yields no trusted time. | Test |
 
 ## Dependencies
 

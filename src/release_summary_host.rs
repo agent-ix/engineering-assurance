@@ -167,6 +167,7 @@ pub(crate) fn summarize(
             &request.signer_workflow_path,
             &request.signer_ref,
         ),
+        resource_uri: None,
         time_verified: OffsetDateTime::now_utc()
             .format(&Rfc3339)
             .map_err(|_| ReleaseSummaryError::Signing)?,

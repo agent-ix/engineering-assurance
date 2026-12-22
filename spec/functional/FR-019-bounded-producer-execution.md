@@ -18,6 +18,14 @@ executes a caller-declared producer directly under explicit identity, input,
 environment, confinement, concurrency, time, and output bounds and returns a
 typed result to the caller-owned response adapter.
 
+The release-attestation workflow's Windows x86-64 Syft job is a narrowly
+scoped runner-native adapter because the process-group-v1 kernel is Linux-only.
+That adapter SHALL launch the pinned Syft executable directly with
+`Start-Process`, capture stdout and stderr, apply a 120-second deadline, kill
+the process tree on timeout, and publish no SBOM unless Syft exits normally and
+the resulting CycloneDX document validates. No other producer may use this
+exception; the Linux release path continues through this library boundary.
+
 ## Inputs
 
 - One closed `engineering-assurance.producer-execution-request/v1` request

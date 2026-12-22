@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-selection-v1.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "string",
+      "const": "engineering-assurance.control-period-selection/v1"
+    },
+    "definition_digest": {
+      "$ref": "#/$defs/Sha256Digest"
+    },
+    "population_digest": {
+      "$ref": "#/$defs/Sha256Digest"
+    },
+    "sampler": {
+      "$ref": "#/$defs/NonEmptyText"
+    },
+    "independence_reported": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EventKey"
+      }
+    }
+  },
+  "required": [
+    "protocol",
+    "definition_digest",
+    "population_digest",
+    "sampler",
+    "events"
+  ],
+  "unevaluatedProperties": {
+    "not": {}
+  },
+  "$defs": {
+    "Sha256Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "NonEmptyText": {
+      "type": "string",
+      "minLength": 1
+    },
+    "EventKey": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EventKind"
+        },
+        "stream": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        }
+      },
+      "required": [
+        "kind",
+        "stream",
+        "id"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "EventKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "change"
+        },
+        {
+          "type": "string",
+          "const": "deployment"
+        },
+        {
+          "type": "string",
+          "const": "access"
+        }
+      ]
+    }
+  }
+}

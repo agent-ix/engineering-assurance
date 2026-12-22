@@ -28,10 +28,12 @@ The trail is read from git itself and, only when the receipt policy contains
 `tag_receipts`, from the tag receipts CI wrote
 ([FR-081](./FR-081-tag-receipt-on-approval-and-release-tag-push.md)). Without
 that policy member the command does not read the receipt notes, even when older
-notes are present. It keeps no log of its own, records no digest of the trail
-and writes nothing; its evidence is git's tag refs and, when enabled, the
-configured receipt set. A consumer such as Quoin or a release-record dossier
-retains the machine result as data and never re-verifies it.
+notes are present. With `timestamp_evidence`, the trail also uses detached
+RFC 3161 responses and the receiver's captured TSA trust root to report
+trusted time for approved SSH tags, as FR-041 defines. The command keeps no
+log of its own, records no digest of the trail and writes nothing. A consumer
+such as Quoin or a release-record dossier retains the machine result as data
+and never re-verifies it.
 
 Nothing is hidden. A tag that names the record is listed whatever its verdict:
 `approved`, `wrong_record` (a different digest), `untrusted_signer` (an unmapped
@@ -85,6 +87,11 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
   `record_digest` (as FR-041), `allowed_signers` (required: an absolute file path or a `<rev>:<path>` trust source, as FR-041) and
   optionally `tag_receipts`, an object with the member `workflow_identities` (absolute path of the workflow-identity policy file of FR-064, read by the caller from the protected base branch) and `receipt_policy` (absolute path of the receipt policy file of FR-075, read by the caller from the protected base branch, whose `tag_receipts` member gives the prefixes and `accepted_tags`), and optionally `gitsign` with its `identity_registry` (as FR-041, whose `gitsign.principal` and registry refusals use the codes `approval_trail_gitsign_principal_refused` and `approval_trail_identity_registry_invalid`). Unknown members are rejected. The command takes
   the document as `--request <json>` or `--request -`, as `approval-verify` does.
+- Optional `timestamp_evidence` uses FR-041's exact shape and trust rules.
+  Capture the receiver's trusted-root bytes once for the whole trail. Read
+  each approved SSH tag's response by the immutable tag object ID that appears
+  in its entry. The verifier neither changes the evidence archive nor treats
+  receipt push time as signing time.
 - `--format json|table`, default `json`.
 
 ## Outputs
@@ -133,7 +140,8 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
   `generated_at` and `generated_at_source`: `status`, `reason`, `signature`, `binding` and, on
   `approved`, `approver`, `meaning`, `signature_kind` and the signing times of FR-041
   (`signed_at` or `signed_at_missing`, `trusted_at` with `trusted_at_source`
-  or `trusted_at_missing`, and `time_skew`).
+  or `trusted_at_missing`, `timestamp_response_sha256` for an accepted
+  RFC 3161 response, and `time_skew`).
 - With receipt checking enabled, an approval entry for a present tag also carries `tag_receipt`: `verified` when a verified receipt names its ref and object id, otherwise `none` (with `accepted_by` and `accepted_reason` when an `accepted_tags` entry accepts it as FR-082 matches a `tag_no_receipt` finding). Without receipt checking this member is absent. A `tag_no_receipt` entry carries `tag`, `object` (the current tag object id), status `tag_no_receipt` or `accepted`, `tag_receipt` `none`, and, when accepted, `finding` `tag_no_receipt`, `accepted_by` and `accepted_reason`; it has no approval-verification fields. An entry with the status `missing_tag` carries `tag`, `object` (the receipted object id), `reason` (`tag_absent` or `tag_changed`), `current_object` (only for `tag_changed`), `commit`, `pushed_at` and `attributed` (false only for a receipt with `trailers_readable` false); it has no `claimed_at`, `signature` or `approver`. An entry with the status `invalid_receipt` carries `commit`, `reason` (`signature_invalid`, `untrusted_signer`, `predicate_invalid` or `wrong_subject`) and `attributed` false, and no `ref` or tag name, because an unverified receipt's content is not trusted.
 - Entries are ordered by `claimed_at` ascending; entries without one follow all
   entries with one; entries with equal or no `claimed_at` are ordered by `tag` in
@@ -141,7 +149,8 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
 - With `--format table`, the human-readable rendering of the same result on stdout
   and exit status 0: a header row, one row per entry in the same order and then one
   row per `unreadable` item (status `unreadable`), with the columns `CLAIMED_AT`,
-  `STATUS`, `REASON`, `APPROVER`, `MEANING`, `TAG` (`-` for an absent value; multiple
+  `STATUS`, `REASON`, `APPROVER`, `MEANING`, `TAG`, `TRUSTED_AT`,
+  `TRUSTED_AT_SOURCE`, `TRUSTED_AT_MISSING` (`-` for an absent value; multiple
   meanings joined by `; `; every control character and every Unicode format or
   line-separator character, such as the bidirectional controls U+202A to U+202E and
   U+2066 to U+2069, replaced by `?`), and a final line
@@ -154,7 +163,8 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
   `approval_trail_repository_unavailable` (the repository is not a directory git
   can list, the listing cannot be read, or git fails while the identity registry
   is read, FR-037), `approval_trail_gitsign_principal_refused`,
-  `approval_trail_identity_registry_invalid` and
+  `approval_trail_identity_registry_invalid`, `approval_trail_timestamp_trust_invalid`
+  (the supplied timestamp trust root could not be captured as FR-041 requires) and
   `approval_trail_result_encoding_failed`.
 
 ## Behavior
@@ -262,7 +272,7 @@ throwaway keys generated in the test.
 | FR-043-AC-18 | In `--format table`, escape, C1 control, bidirectional override and zero-width characters in a tag name or meaning are replaced by `?`. | Test |
 | FR-043-AC-19 | The command writes nothing to the repository and keeps no log or digest of the trail. | Inspection |
 | FR-043-AC-26 | The trail result and every entry carry `ea_version`, `ea_source_revision`, `generated_at` and `generated_at_source`; all entries share the trail's `generated_at`, including an empty or incomplete trail. When result `trust` is present, top-level `ea_version` equals `trust.ea_version`; `trust` carries `allowed_signers_sha256`, `ea_version` and `git_version`, and `allowed_signers_commit` when the request's `allowed_signers` is a `<rev>:<path>` that resolved. The allowed-signers bytes are read once per trail, so a file changed mid-run changes no entry, and each entry's trust equals the `approval-verify` result against the same bytes. | Test |
-| FR-043-AC-27 | An `approved` gitsign entry carries the `trusted_at`, `trusted_at_source` and `time_skew`, or the `trusted_at_missing` reason, that `approval-verify` yields for the same tag; an `approved` SSH entry carries `trusted_at_missing` `ssh_signature`; entries other than `approved` carry none of them; and `claimed_at` alone orders the trail whatever `trusted_at` says. | Test |
+| FR-043-AC-27 | An `approved` entry carries the `trusted_at`, `trusted_at_source` and `time_skew`, or the `trusted_at_missing` reason, that `approval-verify` yields for the same tag and trust input. Entries other than `approved` carry none of them. The `claimed_at` key and existing tie breakers order the trail regardless of `trusted_at`. | Test |
 | FR-043-AC-20 | A fixture record with a verified tag receipt whose tag has been deleted yields an entry with the status `missing_tag`, reason `tag_absent`, the receipted object id, and `complete` false; the entry is never `approved`. | Test |
 | FR-043-AC-21 | A tag deleted and pushed again at the identical object id yields its normal entry with `tag_receipt` `verified`, no `missing_tag` entry, and `complete` true when nothing else is open; the same tag re-signed yields its new entry with `tag_receipt` `none` and a `missing_tag` entry with reason `tag_changed` and `current_object` for the earlier receipt. | Test |
 | FR-043-AC-22 | A receipt with a changed byte and a receipt signed by an unlisted identity yield `invalid_receipt` entries with `signature_invalid` and `untrusted_signer`, and `complete` false. | Test |
@@ -276,6 +286,7 @@ throwaway keys generated in the test.
 | FR-043-AC-32 | When a request carries receipt context but its policy omits `tag_receipts`, the command does not read existing receipt notes, reports `checked` false and `considered` zero, adds no receipt metadata or findings, and can be complete when the remaining conditions hold. | Test |
 | FR-043-AC-33 | An `invalid_receipt` trail entry carries its note commit and reason. | Test |
 | FR-043-AC-34 | An `invalid_receipt` trail entry omits the untrusted ref and tag name. | Test |
+| FR-043-AC-35 | A trail for approved SSH tags with valid and substituted RFC 3161 evidence includes the matching verified time and `rfc3161` source, or `rfc3161_unverified`, in both JSON and the human table. Its `trust.timestamp_trusted_root_sha256` equals the digest of the root captured once for the run. Each entry retains its immutable object ID for retrieving the detached response. | Test |
 
 ## Dependencies
 

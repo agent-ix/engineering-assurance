@@ -1,0 +1,72 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ProviderRunAssertion.json",
+    "type": "object",
+    "properties": {
+        "issuer": {
+            "type": "string"
+        },
+        "audience": {
+            "type": "string"
+        },
+        "project_id": {
+            "type": "string"
+        },
+        "project_path": {
+            "type": "string"
+        },
+        "commit_sha": {
+            "type": "string"
+        },
+        "ref_path": {
+            "type": "string"
+        },
+        "ref_protected": {
+            "type": "boolean"
+        },
+        "pipeline_id": {
+            "type": "string"
+        },
+        "job_id": {
+            "type": "string"
+        },
+        "jti": {
+            "type": "string"
+        },
+        "config_uri": {
+            "type": "string"
+        },
+        "config_sha": {
+            "type": "string"
+        },
+        "issued_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+        },
+        "admitted_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+        }
+    },
+    "required": [
+        "issuer",
+        "audience",
+        "project_id",
+        "project_path",
+        "commit_sha",
+        "ref_path",
+        "ref_protected",
+        "pipeline_id",
+        "job_id",
+        "jti",
+        "config_uri",
+        "config_sha",
+        "issued_at",
+        "admitted_at"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

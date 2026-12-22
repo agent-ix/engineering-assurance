@@ -1,6 +1,6 @@
 [package]
 name = "engineering-assurance"
-version = "0.17.4"
+version = "0.17.5"
 edition = "2024"
 rust-version = "1.98.1"
 license = "AGPL-3.0-or-later"
@@ -537,6 +537,7 @@ content-rights = [
   "dep:regex",
   "dep:serde",
   "dep:serde_json",
+  "dep:sha2",
   "dep:thiserror",
   "dep:unicode-casefold",
 ]
@@ -593,7 +594,7 @@ signature-verify = ["dep:serde", "dep:ix-trace-rs", "ix-signet/runtime"]
 # FR-041: pure decision of whether a signed tag approves a record; the trailer
 # reading and every signature rule stay in `signature-verify`.
 approval-verify = ["signature-verify", "dep:serde"]
-approval-gate = ["dep:serde", "dep:serde_json", "dep:thiserror", "dep:jsonschema"]
+approval-gate = ["dep:serde", "dep:serde_json", "dep:thiserror", "dep:jsonschema", "dep:ix-trace-rs"]
 # FR-042: pure composition and preconditions of a signed approval tag; the git
 # adapter lives in the binary.
 approval-tag = ["approval-verify"]
@@ -603,7 +604,7 @@ approval-trail = ["approval-verify", "dep:serde"]
 # FR-047, FR-051: pure decision of whether a signed tag is a release of its
 # parent commit and the path and frontmatter rules it reads; the git adapter lives
 # in the binary.
-release = ["approval-verify", "dep:serde"]
+release = ["approval-verify", "dep:serde", "ix-signet/policy"]
 # FR-054 to FR-057: record forms, sink selection, the fail-closed leak check and
 # the sink layer. Pure: the log, the store, the visibility source and the
 # delegated signing stack are traits the caller supplies.
@@ -627,9 +628,9 @@ change-record = [
   "dep:thiserror",
   "dep:uuid",
 ]
-# FR-052: pure request rules and record path grammar of the release history; the
-# git adapter lives in the binary.
-release-history = []
+# FR-052: pure request rules, record path grammar and the change_requests
+# grammar of the release history; the git adapter lives in the binary.
+release-history = ["dep:ix-trace-rs", "dep:serde", "dep:serde_json"]
 semantics = [
   "claim-strength",
   "exact-numbers",
@@ -667,6 +668,7 @@ receipt = [
   "dep:thiserror",
 ]
 receipt-record = [
+  "release-history",
   "receipt",
   "attestation-signing",
   "private-git-store",
@@ -745,10 +747,12 @@ full = [
   "dep:flate2",
   "dep:sigstore-sign",
   "sigstore-verify/tuf",
+  "ix-signet/timestamp",
   "dep:tar",
   "dep:tempfile",
   "dep:tokio",
   "dep:zip",
+  "dep:jsonwebtoken",
 ]
 
 [dependencies]
@@ -788,6 +792,7 @@ unicode-casefold = { version = "0.2", optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
 yaml_serde = { version = "0.10", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"], optional = true }
+jsonwebtoken = { version = "11.1.0", default-features = false, features = ["aws_lc_rs"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 child-tree-windows = { version = "0.2.4", optional = true }
