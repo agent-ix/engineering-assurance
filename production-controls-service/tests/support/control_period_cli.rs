@@ -542,24 +542,26 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
             "2025-01-20T00:00:00Z",
         ),
     ] {
-        let facts = json!({
-            "kind":"access","source":"fictional-access","scope":"orders-production",
+        let access_facts = json!({
+            "source":"fictional-access","scope":"orders-production",
             "area":"production","principal":principal,"permission":"deploy",
             "actor":actor,"action":"grant"
         });
+        let mut event_facts = access_facts.clone();
+        event_facts["kind"] = json!("access");
         let row = event(
             "access",
             "access",
             id,
             at,
             artifact("fictional nested grant event", id.as_bytes()),
-            facts.clone(),
+            event_facts,
         );
         let definition_digest = sha(&canonical(&request["definition"]));
         let access_policy = request["definition"]["access_policy"].clone();
         let acquisition = json!({
             "binding":binding(&definition_digest, &row),
-            "occurred_at":at,"facts":facts,"policy":access_policy,
+            "occurred_at":at,"facts":access_facts,"policy":access_policy,
             "decision":{"decision":"authorized","evidence":artifact("fictional grant authorization",id.as_bytes())}
         });
         request["receipts"][2]["members"]
