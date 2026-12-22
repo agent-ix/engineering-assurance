@@ -14,7 +14,9 @@ use crate::{
 use engineering_assurance::{
     attestation_signing::{BundleVerifier, StatementV1, WorkflowIdentityPolicy},
     identifiers::STATEMENT_V1_TYPE,
-    producer_execution::private_git_store::{receipt_input_path, statement_matches},
+    producer_execution::private_git_store::{
+        ApprovalStatementIdentity, approval_statement_identity, receipt_input_path,
+    },
     receipt_record::{ReceiptInput, ReceiptInputReadError, ReceiptInputReader, ReceiptInputWriter},
     record_sink::{
         config::SinkKind,
@@ -29,7 +31,6 @@ use engineering_assurance::{
 
 const PROTOCOL: &str = "engineering-assurance.cloud-terminal-outcome/v1";
 const ENVELOPE_PROTOCOL: &str = "engineering-assurance.cloud-signed-outcome/v1";
-const APPROVAL_PREDICATE_TYPE: &str = "https://schemas.agent-ix.ai/attestation/approval/v1";
 
 /// The cloud service binds an outcome to its exact location as well as the
 /// record. The inner evidence object's canonical bytes are the signed payload.
@@ -206,36 +207,31 @@ impl<'a> CloudPrivateStore<'a> {
         let Some((statement, _)) = approval_envelope(private)? else {
             return Ok(None);
         };
-        if statement.type_ != STATEMENT_V1_TYPE
-            || statement.predicate_type != APPROVAL_PREDICATE_TYPE
-        {
-            return Ok(None);
-        }
-        let pull_request = statement
-            .predicate
-            .get("pull_request")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(StoreError)?;
-        let merged_commit = statement
-            .predicate
-            .get("merged_commit")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(StoreError)?;
-        receipt_input_path(self.repository, pull_request).map_err(|_| StoreError)?;
         let statement_bytes = statement.canonical_bytes().map_err(|_| StoreError)?;
-        if merged_commit.is_empty()
-            || !statement_matches(
-                &statement_bytes,
-                self.repository,
-                pull_request,
-                merged_commit,
-            )?
-        {
+        let (pull_request, merged_commit, subject_matches) =
+            match approval_statement_identity(&statement_bytes, self.repository)? {
+                ApprovalStatementIdentity::NotApproval => return Ok(None),
+                ApprovalStatementIdentity::MalformedPredicate
+                | ApprovalStatementIdentity::Approval {
+                    pull_request: None, ..
+                }
+                | ApprovalStatementIdentity::Approval {
+                    merged_commit: None,
+                    ..
+                } => return Err(StoreError),
+                ApprovalStatementIdentity::Approval {
+                    pull_request: Some(pull_request),
+                    merged_commit: Some(merged_commit),
+                    subject_matches,
+                } => (pull_request, merged_commit, subject_matches),
+            };
+        receipt_input_path(self.repository, &pull_request).map_err(|_| StoreError)?;
+        if merged_commit.is_empty() || !subject_matches {
             return Err(StoreError);
         }
         Ok(Some(format!(
             "{}{}.json",
-            self.query_prefix(pull_request, merged_commit)?,
+            self.query_prefix(&pull_request, &merged_commit)?,
             private.record_id.as_str()
         )))
     }
@@ -533,15 +529,16 @@ impl ApprovalStatementReader for CloudPrivateStore<'_> {
             let statement_bytes = statement
                 .canonical_bytes()
                 .map_err(|_| ApprovalStatementReadError)?;
-            if !statement_matches(
-                &statement_bytes,
-                lookup.repository,
-                lookup.merged_pull_request,
-                lookup.merged_commit,
-            )
-            .map_err(|_| ApprovalStatementReadError)?
+            match approval_statement_identity(&statement_bytes, lookup.repository)
+                .map_err(|_| ApprovalStatementReadError)?
             {
-                return Err(ApprovalStatementReadError);
+                ApprovalStatementIdentity::Approval {
+                    pull_request: Some(pull_request),
+                    merged_commit: Some(merged_commit),
+                    subject_matches: true,
+                } if pull_request == lookup.merged_pull_request
+                    && merged_commit == lookup.merged_commit => {}
+                _ => return Err(ApprovalStatementReadError),
             }
             statements.push(RetainedApprovalStatement {
                 statement_bytes,

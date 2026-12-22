@@ -897,33 +897,80 @@ struct ApprovalSubject {
     digest: std::collections::BTreeMap<String, String>,
 }
 
+/// Classification of an approval statement and its parsed query identity.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ApprovalStatementIdentity {
+    /// The statement is not an approval statement.
+    NotApproval,
+    /// The statement is an approval, but its predicate is not an object.
+    MalformedPredicate,
+    /// The statement is an approval with a parsed or missing query identity.
+    Approval {
+        /// Pull-request identity, absent or non-string when `None`.
+        pull_request: Option<String>,
+        /// Merged commit identity, absent or non-string when `None`.
+        merged_commit: Option<String>,
+        /// Whether the statement subject binds this repository and merge.
+        subject_matches: bool,
+    },
+}
+
+/// Parses and classifies approval identity without applying adapter policy.
+///
+/// Both private-store adapters use this result to preserve the same approval
+/// type, query-field, and subject-binding rules.
+pub fn approval_statement_identity(
+    bytes: &[u8],
+    repository: &str,
+) -> Result<ApprovalStatementIdentity, StoreError> {
+    let statement: ApprovalStatement = serde_json::from_slice(bytes).map_err(|_| StoreError)?;
+    if statement.type_ != STATEMENT_TYPE || statement.predicate_type != APPROVAL_PREDICATE_TYPE {
+        return Ok(ApprovalStatementIdentity::NotApproval);
+    }
+    let Some(predicate) = statement.predicate.as_object() else {
+        return Ok(ApprovalStatementIdentity::MalformedPredicate);
+    };
+    let pull_request = predicate
+        .get("pull_request")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let merged_commit = predicate
+        .get("merged_commit")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let subject_matches = matches!(statement.subject.as_slice(), [subject]
+        if subject.name == repository
+            && merged_commit.as_ref().is_some_and(|merged_commit|
+                subject.digest.get("gitCommit").is_some_and(|value| value == merged_commit)));
+    Ok(ApprovalStatementIdentity::Approval {
+        pull_request,
+        merged_commit,
+        subject_matches,
+    })
+}
+
 /// Whether approval statement bytes bind the repository, pull request and merge.
 ///
 /// This is shared by private-store adapters to keep the approval-match rules in
 /// one place.
-pub fn statement_matches(
+fn statement_matches(
     bytes: &[u8],
     repository: &str,
     pull_request: &str,
     merged_commit: &str,
 ) -> Result<bool, StoreError> {
-    let statement: ApprovalStatement = serde_json::from_slice(bytes).map_err(|_| StoreError)?;
-    if statement.type_ != STATEMENT_TYPE || statement.predicate_type != APPROVAL_PREDICATE_TYPE {
-        return Ok(false);
+    match approval_statement_identity(bytes, repository)? {
+        ApprovalStatementIdentity::NotApproval => Ok(false),
+        ApprovalStatementIdentity::MalformedPredicate => Err(StoreError),
+        ApprovalStatementIdentity::Approval {
+            pull_request: Some(found_pull_request),
+            merged_commit: Some(found_merged_commit),
+            subject_matches,
+        } => Ok(subject_matches
+            && found_pull_request == pull_request
+            && found_merged_commit == merged_commit),
+        ApprovalStatementIdentity::Approval { .. } => Ok(false),
     }
-    let subject_matches = matches!(statement.subject.as_slice(), [subject]
-        if subject.name == repository
-            && subject.digest.get("gitCommit").is_some_and(|value| value == merged_commit));
-    let predicate = statement.predicate.as_object().ok_or(StoreError)?;
-    let predicate_matches = predicate
-        .get("pull_request")
-        .and_then(Value::as_str)
-        .is_some_and(|value| value == pull_request)
-        && predicate
-            .get("merged_commit")
-            .and_then(Value::as_str)
-            .is_some_and(|value| value == merged_commit);
-    Ok(subject_matches && predicate_matches)
 }
 
 fn canonical_repository(value: &str) -> String {
