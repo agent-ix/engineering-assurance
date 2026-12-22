@@ -1,0 +1,71 @@
+---
+id: FR-110
+title: "Export private control-period population, sample and deficiencies"
+type: FR
+relationships:
+  - target: "ix://agent-ix/engineering-assurance/FR-106"
+    type: "depends_on"
+---
+
+# FR-110: Export private control-period population, sample and deficiencies
+
+## Description
+
+When a private caller supplies retained control, collection and assessment evidence for a period, Engineering Assurance SHALL export the population, its completeness verdict, the sample and its evidence, and confirmed exceptions that require corrective action.
+
+## Inputs
+
+- The authorized control-policy maintainer SHALL approve the definition independently of the observed events. It identifies the control, system, owner, risk, corrective-action route, governance and access policies, stable period ID and half-open UTC period. Its mandatory roster lists every in-scope change repository, deployment source and environment, and historical access scope, including provider, query contract and completion method.
+- The private launcher SHALL authenticate the approved definition and separately pin its RFC 8785 canonical JSON SHA-256 via `--control-definition-sha256`. The private caller authenticates source records, collection manifests and acquisition records and retains their evidence. The collector establishes provider completion, pagination, cutoff and late-arrival semantics.
+- The closed `engineering-assurance.control-period-request/v1` request SHALL carry that definition, event rows, collection receipts, assessment acquisitions, supporting review acquisitions and optional retained selection. Event rows identify kind, stream, stable native ID, exact UTC occurrence, scope-specific facts and immutable source evidence. Evidence references carry SHA-256 digests. The reporter SHALL check exact bytes when the request includes a retained JSON artifact. All digests use `sha256:` and 64 lowercase hexadecimal digits.
+
+## Outputs
+
+The private `controls-period-report` command SHALL accept a request via standard input and emit a single canonical `engineering-assurance.control-period-report/v1` record with a final newline. The record SHALL retain the definition and binding, population identity, ordered events and receipt evidence, incomplete coverage, sample and its evidence, unresolved assessments and known exceptions, and open deficiency directives. Valid incomplete or failed assessments exit 0. Refusals exit 2 with a stable error and no report. Input and encoded output, including the final newline, SHALL each be limited to 8 MiB. The CLI SHALL stage the bounded encoded record before writing it.
+
+## Behavior
+
+### Population and collection
+
+The reporter SHALL reconcile the full approved roster independently of the observed rows. Receipts bind the exact stream, source, query and half-open interval to retained source-read, completion, and event membership evidence. A complete paginated receipt attests contiguous pagination from the first page to a terminal response for a finalized cutoff. A complete checkpoint receipt attests contiguous replay from the expected checkpoint to an authenticated finalized high-water mark. Finality must cover the interval end. A nonterminal read, terminal read over a lagging cutoff, or checkpoint that only represents the items observed cannot supply coverage. A completed empty read can supply coverage.
+
+Only matching nonoverlapping receipts covering the full period for every stream support completeness. The reporter SHALL reconcile each receipt's exact event IDs and evidence digests against the events for that window. Uncovered intervals and unusable or unreconciled receipts remain visible. The reporter SHALL refuse malformed intervals, duplicate rows or receipt members, overlaps in one stream and foreign source scope. The population identity SHALL bind the approved definition digest, ordered rows and collection evidence.
+
+### Assessment and sample
+
+Assessment acquisitions SHALL bind the approved definition and exact event key and evidence digest. For a deployment, the reporter SHALL use FR-106 to assess the retained native request whose digest, repository, environment, deployment and success status identifiers, completion time, release tag and commit, system and effective governance match the event and approved scope. For a change, the reporter SHALL evaluate the associated FR-106 change result for every applicable deployment identified by the authenticated linkage. It SHALL match the source repository, change ID, author event reference and author occurrence to that inventory entry. A missing association or required result remains insufficient. A pass cannot erase a failure or insufficient evidence from another required association.
+
+A historical access event SHALL be assessed using its exact authenticated native evidence and a typed authorization observation against the approved policy. The observation SHALL match the source and event identity, occurrence, action, actor, principal or account, permission and source evidence digest. Authorization requires exact supporting decision evidence and a violation requires affirmative evidence. An unknown decision remains insufficient.
+
+The reporter SHALL parse the retained digest-checked sample selection, binding the selections to the approved control and exact population identity. Sampler identity and any independence claim are caller-reported. The report SHALL distinguish no selection, insufficient sample evidence, sample pass and sample failure independently of coverage.
+
+For a supporting access review, the reporter SHALL check the exact retained FR-106 verification result bytes and bind its derived verdict, reviewed system and period, review ID and canonical digest, and nested approval record and signed tag identity to the caller-authenticated acquisition. Only an exact verified review entry matching area, principal and permission can corroborate the event. A completed removal also requires the same source evidence and instant. Such evidence cannot replace historical occurrence, authorization or coverage. FR-106's trust boundary, including predecessor authentication by the caller, remains applicable.
+
+### Corrective action
+
+The reporter SHALL retain every underlying FR-106 finding. Confirmed overlap, positively identified non-person duty occupancy, unauthorized duty under authenticated effective policy, and positively established absence of mandatory approval are failures. Unknown identities or classifications, unproved approval absence, refused FR-106 assessments, unverified review evidence and unresolved access decisions are insufficient. Both outcomes may coexist for one event.
+
+The reporter SHALL group all confirmed findings for each source event, including events outside the sample, and emit one open deficiency directive with owner, evidence and private corrective-action route. Its ID SHALL be the SHA-256 of the canonical versioned tuple of system, control, period ID and bounds, event kind, stream and native event ID. The private caller SHALL upsert corrective action by that key and owns correction and closure. A replay with a new sample, receipts or findings SHALL preserve the key. An omitted directive does not close corrective action.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+|---|---|---|
+| FR-110-AC-1 | The export retains a separately digest-pinned control-period definition and all three event kinds. An unapproved digest, foreign scope, duplicate row or overlapping receipt is refused. | Test |
+| FR-110-AC-2 | Completed empty reads supply coverage. Missing streams or intervals, nonterminal or lagging reads, and unmatched receipts prevent completeness even when a sample passes. A reconciled receipt can fill the hole. | Test |
+| FR-110-AC-3 | FR-106 assesses exact deployment and change associations and the access evaluator uses matching event-level decision evidence. Substituted event, release, scope or period evidence cannot pass. | Test |
+| FR-110-AC-4 | A retained digest-checked selection binds to its population and cites assessed evidence. An absent selection, unresolved evidence or selection for another population cannot pass. | Test |
+| FR-110-AC-5 | A review corroborates only when its digest-checked FR-106 result, system, period, signed tag and access facts match. Substituted, unrelated or unverified review evidence cannot corroborate. | Test |
+| FR-110-AC-6 | Confirmed failures open one stable deficiency per exact source event even outside the sample. Multiple findings are grouped, equal native IDs in distinct streams are distinct, and insufficient evidence alone does not open a deficiency. | Test |
+| FR-110-AC-7 | Equivalent population replays yield deterministic canonical evidence. An oversized request or export is refused without writing a partial report. | Test |
+
+## Constraints
+
+| ID | Constraint | Type | Validation |
+|---|---|---|---|
+| FR-110-CON-1 | The reporter SHALL evaluate retained private data offline. The trusted caller and FR-106 retain their respective responsibilities for source authentication, signature verification and corrective-action state. | Design | Inspection |
+
+## Dependencies
+
+- **Upstream**: [FR-106](./FR-106-production-controls-evidence.md), the independently approved control-period definition and authenticated private acquisitions.
+- **Downstream**: private period report retention and corrective-action routing.

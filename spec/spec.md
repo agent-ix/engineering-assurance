@@ -300,6 +300,8 @@ same canonical bundle and do not redefine these responsibilities.
   repository through onboarding, traceable evidence, and its first signed release.
 - [FR-109](./functional/FR-109-manage-signer-policy-through-protected-review.md) —
   require a signed approval and protected review to change the signer policy.
+- [FR-110](./functional/FR-110-control-period-report.md) — export private control
+  period population, sampling evidence and deficiencies.
 
 ### Non-Functional Requirements
 
