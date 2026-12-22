@@ -447,10 +447,10 @@ fn next_review_must_keep_prior_open_removal_until_completed() {
     );
 }
 
-fn external(cwd: &Path, program: &str, args: &[&str]) {
+fn external_at(cwd: &Path, program: &str, args: &[&str], committed_at: &str) {
     let output = Command::new(program)
         .current_dir(cwd)
-        .env("GIT_COMMITTER_DATE", COMPLETED_AT)
+        .env("GIT_COMMITTER_DATE", committed_at)
         .args(args)
         .output()
         .unwrap();
@@ -462,8 +462,12 @@ fn external(cwd: &Path, program: &str, args: &[&str]) {
 }
 
 fn signed_review_tags(root: &Path, message: &str) -> PathBuf {
-    external(root, "git", &["init", "-q"]);
-    external(
+    signed_review_tags_at(root, message, COMPLETED_AT)
+}
+
+fn signed_review_tags_at(root: &Path, message: &str, tagged_at: &str) -> PathBuf {
+    external_at(root, "git", &["init", "-q"], tagged_at);
+    external_at(
         root,
         "git",
         &[
@@ -478,12 +482,14 @@ fn signed_review_tags(root: &Path, message: &str) -> PathBuf {
             "-qm",
             "base",
         ],
+        tagged_at,
     );
     for name in ["owner", "other"] {
-        external(
+        external_at(
             root,
             "ssh-keygen",
             &["-q", "-t", "ed25519", "-N", "", "-f", name],
+            tagged_at,
         );
     }
     let signers = root.join("allowed_signers");
@@ -505,7 +511,7 @@ fn signed_review_tags(root: &Path, message: &str) -> PathBuf {
             message.replace("Access review confirmed", "Unrelated approval"),
         ),
     ] {
-        external(
+        external_at(
             root,
             "git",
             &[
@@ -523,9 +529,10 @@ fn signed_review_tags(root: &Path, message: &str) -> PathBuf {
                 &text,
                 tag,
             ],
+            tagged_at,
         );
     }
-    external(
+    external_at(
         root,
         "git",
         &[
@@ -541,6 +548,7 @@ fn signed_review_tags(root: &Path, message: &str) -> PathBuf {
             message,
             "unsigned",
         ],
+        tagged_at,
     );
     signers
 }

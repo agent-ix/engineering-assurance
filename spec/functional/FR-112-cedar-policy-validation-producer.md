@@ -24,7 +24,7 @@ Cedar's stdout JSON and exit code without interpreting the policy result.
 
 The exact CLI spelling and exit behavior below were measured with the official
 Cedar Policy CLI release `4.16.0`, tag
-[`cedar-policy-cli-v4.16.0`](https://github.com/cedar-policy/cedar/releases/tag/cedar-policy-cli-v4.16.0).
+`cedar-policy-cli-v4.16.0`.
 This is the measured release used for the fixtures, not a tool-version pin:
 each request SHALL carry the actual selected CLI release in the FR-019
 `producer.version` field.
