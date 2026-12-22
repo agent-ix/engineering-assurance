@@ -49,9 +49,11 @@ mod release_host;
 mod release_input_host;
 #[cfg(test)]
 mod release_outcome_tests;
+mod release_provenance_host;
 mod release_roles_host;
 mod release_setup_host;
 mod release_summary_host;
+mod release_tool_host;
 mod request_schemas;
 mod scope_footprint_host;
 mod signature_verify_host;
@@ -1278,13 +1280,11 @@ fn release_tool_install_command() -> Command {
 
 fn run_release_tool_resolve(arguments: &ArgMatches) -> ExitCode {
     let _ = arguments;
-    match engineering_assurance::release_tool_registry::resolve_current_release_tool().and_then(
-        |entry| {
-            serde_json::to_vec(&entry).map_err(|_| {
-                engineering_assurance::release_tool_registry::ReleaseToolError::InvalidRegistry
-            })
-        },
-    ) {
+    match release_tool_host::resolve_current_release_tool().and_then(|entry| {
+        serde_json::to_vec(&entry).map_err(|_| {
+            engineering_assurance::release_tool_registry::ReleaseToolError::InvalidRegistry
+        })
+    }) {
         Ok(encoded) => match ix_cli_kit::streams::write_primary_stdout(&encoded) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -1313,11 +1313,7 @@ fn run_release_tool_install(arguments: &ArgMatches) -> ExitCode {
             "archive, checksums, or destination is missing",
         );
     };
-    match engineering_assurance::release_tool_registry::install_release_tool(
-        archive,
-        checksums,
-        destination,
-    ) {
+    match release_tool_host::install_release_tool(archive, checksums, destination) {
         Ok(path) => {
             match ix_cli_kit::streams::write_primary_stdout(path.to_string_lossy().as_bytes()) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -2124,14 +2120,12 @@ fn run_gitlab_release_sign(arguments: &ArgMatches) -> ExitCode {
                         "receiver config is invalid".to_owned(),
                     )
                 })?;
-            engineering_assurance::release_provenance::produce_offline_release_attempt(
-                &request, &receiver,
-            )
-            .and_then(|result| {
-                serde_json::to_vec(&result)
-                    .map_err(|_| engineering_assurance::release_provenance::OfflineReleaseError)
-            })
-            .map_err(|error| ("gitlab_release_sign_refused", error.to_string()))
+            release_provenance_host::produce_offline_release_attempt(&request, &receiver)
+                .and_then(|result| {
+                    serde_json::to_vec(&result)
+                        .map_err(|_| release_provenance_host::OfflineReleaseError)
+                })
+                .map_err(|error| ("gitlab_release_sign_refused", error.to_string()))
         },
     )
 }

@@ -13,7 +13,6 @@ use std::{
 use engineering_assurance::{
     attestation_signing::{BundleVerifier, TransparencyRequirement, WorkflowIdentityPolicy},
     identifiers::GITHUB_ACTIONS_ISSUER,
-    release_provenance,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -82,7 +81,7 @@ pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputErr
     if request.protocol != SUBJECTS_REQUEST_PROTOCOL {
         return Err(ReleaseInputError::Request);
     }
-    let subjects = release_provenance::release_artifact_subjects(&request.directory)
+    let subjects = crate::release_provenance_host::release_artifact_subjects(&request.directory)
         .map_err(|_| ReleaseInputError::Subjects)?
         .into_iter()
         .map(|subject| {

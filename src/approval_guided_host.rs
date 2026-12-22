@@ -5,6 +5,7 @@
 
 mod publication;
 #[cfg(test)]
+#[path = "../tests/support/approval_guided_host.rs"]
 mod tests;
 
 use std::{

@@ -436,11 +436,12 @@ const IDENTIFIER_URLS: [&str; 15] = [
 
 /// Sources that intentionally split URL syntax. The disguised-spelling rule
 /// does not apply to these files; complete URLs still pass the normal allowlist.
-const SPLIT_LITERAL_PATHS: [&str; 5] = [
+const SPLIT_LITERAL_PATHS: &[&str] = &[
     "src/content_rights.rs",
     // GitLab/SLSA protocol endpoints are assembled with concat! fragments so
     // the rights scanner continues to flag direct external URL literals.
     "src/release_provenance.rs",
+    "src/release_provenance_host.rs",
     "src/release_tool_registry.rs",
     "tests/content_rights_parity.rs",
     "tests/content_rights_tree_cli.rs",
@@ -1087,12 +1088,12 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
             });
     let release_record_schema_prefix =
         "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/";
-    let release_record_schema = path.starts_with("engineering_assurance/schemas/release-records/")
-        && has_extension(path, &["json"]);
+    let module_path = path.strip_prefix("engineering_assurance/").unwrap_or(path);
+    let release_record_schema =
+        module_path.starts_with("schemas/release-records/") && has_extension(path, &["json"]);
     let offline_evidence_prefix = "https://schemas.agent-ix.org/agent-ix/offline-evidence/";
-    let offline_evidence_schema = path
-        .starts_with("engineering_assurance/schemas/offline-evidence/")
-        && has_extension(path, &["json"]);
+    let offline_evidence_schema =
+        module_path.starts_with("schemas/offline-evidence/") && has_extension(path, &["json"]);
     let campaign_schema_url = url.starts_with(generated_schema_prefix)
         || url.starts_with(authored_schema_prefix)
         || url.starts_with(SEMANTIC_CORE_PREFIX)
@@ -1169,9 +1170,7 @@ fn release_tool_registry_is_valid(bytes: &[u8]) -> bool {
     // This independently reviewed digest is the minimal-feature classifier's
     // source of truth; comparing a file to its own include would accept a
     // modified registry after rebuilding the scanner from that tree.
-    let expected = concat!(
-        "2575248a362222b78d7c9e202fe56a6cfa87f2d8cce4d2033575cdd8a0d88aa9"
-    );
+    let expected = concat!("2575248a362222b78d7c9e202fe56a6cfa87f2d8cce4d2033575cdd8a0d88aa9");
     let actual = Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
