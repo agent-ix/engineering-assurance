@@ -108,103 +108,103 @@ always `classical_256`.
 
 ### PrimaryTypeObserved
 
-```quire
+```filament
 self.primary_type_observed
 ```
 
 ### PrimaryTypeUnobserved
 
-```quire
+```filament
 not self.primary_type_observed
 ```
 
 ### NoCarrier
 
-```quire
+```filament
 not self.carrier_present
 ```
 
 ### CarrierMalformed
 
-```quire
+```filament
 self.carrier_present and not self.carrier_well_formed
 ```
 
 ### SecondSignatureUnchecked
 
-```quire
+```filament
 self.carrier_present and self.carrier_well_formed and self.second_unchecked
 ```
 
 ### SecondSignatureFailed
 
-```quire
+```filament
 self.carrier_present and self.carrier_well_formed and not self.second_unchecked and not self.second_valid
 ```
 
 ### SecondKeyIsPrimaryKey
 
-```quire
+```filament
 self.carrier_present and self.carrier_well_formed and not self.second_unchecked and self.second_valid and self.second_same_key
 ```
 
 ### SecondSignatureVerified
 
-```quire
+```filament
 self.carrier_present and self.carrier_well_formed and not self.second_unchecked and self.second_valid and not self.second_same_key
 ```
 
 ### TypeMismatch
 
-```quire
+```filament
 self.type_mismatch
 ```
 
 ### RoleMismatch
 
-```quire
+```filament
 not self.type_mismatch and self.role_mismatch
 ```
 
 ### EnrollmentConsistent
 
-```quire
+```filament
 not self.type_mismatch and not self.role_mismatch
 ```
 
 ### CompanionUnsigned
 
-```quire
+```filament
 self.companion_enrolled and self.target_is_tag and not self.carrier_present
 ```
 
 ### SetComplete
 
-```quire
+```filament
 not (self.companion_enrolled and self.target_is_tag and not self.carrier_present)
 ```
 
 ### WeakType
 
-```quire
+```filament
 self.judged_weak_algorithm
 ```
 
 ### BelowMinimum
 
-```quire
+```filament
 not self.judged_weak_algorithm and self.judged_below_policy
 ```
 
 ### PostQuantumMissing
 
-```quire
+```filament
 not self.judged_weak_algorithm and not self.judged_below_policy and self.judged_post_quantum_missing
 ```
 
 ### RuleMet
 
-```quire
+```filament
 not self.judged_weak_algorithm and not self.judged_below_policy and not self.judged_post_quantum_missing
 ```
 
