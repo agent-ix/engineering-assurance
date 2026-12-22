@@ -570,6 +570,7 @@ fn release_setup_command() -> Command {
         )
 }
 
+#[implements("FR-094-AC-10")]
 fn release_cut_command() -> Command {
     Command::new(RELEASE_CAPABILITY)
         .about("Cut a signed, verified release tag from the committed HEAD and push it")

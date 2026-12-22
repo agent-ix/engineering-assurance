@@ -12,13 +12,13 @@
 use std::{
     ffi::OsStr,
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use engineering_assurance::approval_verify::RECORD_DIGEST_TRAILER;
-use engineering_assurance::release::{MAX_SBOM_BYTES, SbomArtifact, is_repository_path};
+use engineering_assurance::release::{MAX_SBOM_BYTES, SbomArtifact, is_sbom_path};
 use ix_trace_rs::implements;
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -540,10 +540,8 @@ fn capture_sbom(
         return Ok(None);
     };
     let invalid_path = || ReleaseError::SbomPathInvalid(target.clone());
-    if !is_repository_path(target)
-        || target == record_path
-        || target == snapshot_path
-        || release_host::path_exists_at(repository, baseline_commit, target)
+    if !is_sbom_path(target, record_path, snapshot_path)
+        || !release_host::can_add_file_at(repository, baseline_commit, target)
             .map_err(|_| ReleaseError::Git)?
     {
         return Err(invalid_path());
@@ -607,6 +605,7 @@ struct Run<'a> {
 }
 
 /// `present`, then `decide` with the choice `release`.
+#[implements("FR-094-AC-9")]
 fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
     let Run {
         options,
@@ -664,7 +663,20 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         "evidence_status": options.evidence_status.as_deref().map(absolute),
         "soup_report": options.soup_report.as_deref().map(absolute),
     }));
-    run_decision(&present)?;
+    let presentation = run_decision(&present)?;
+    if let Some(artifact) = sbom_artifact {
+        if presentation["presentation"].get("sbom_artifact") != Some(&json!(artifact)) {
+            return Err(ReleaseError::DecisionIncomplete);
+        }
+        writeln!(
+            std::io::stderr().lock(),
+            "Release SBOM\n  Artifact: {:?}\n  Media type: {}\n  Digest: {}",
+            artifact.artifact_ref(),
+            artifact.media_type(),
+            artifact.digest()
+        )
+        .map_err(|_| ReleaseError::Io)?;
+    }
     let decide = with(json!({
         "operation": "decide",
         "choice": "release",
@@ -710,6 +722,7 @@ fn default_skill_root() -> PathBuf {
 /// The release commit of FR-047: one parent, the baseline commit, and the
 /// declared files. It is built on a private index, so no branch, index or working
 /// file changes.
+#[implements("FR-094-AC-1", "FR-094-AC-9")]
 fn build_release_commit<'a>(
     git: &Git<'_>,
     baseline_commit: &str,

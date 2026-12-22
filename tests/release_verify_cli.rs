@@ -710,7 +710,7 @@ fn rewrite_tag(fixture: &Fixture, name: &str, edit: impl Fn(&str) -> String) {
 }
 
 #[test]
-#[trace("FR-047-AC-1", "FR-047-AC-21", "FR-051-AC-1")]
+#[trace("FR-047-AC-1", "FR-047-AC-25", "FR-051-AC-1")]
 fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
     let fixture = fixture();
     let (baseline, release_commit) = standard(&fixture);
@@ -750,7 +750,7 @@ fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
 }
 
 #[test]
-#[trace("FR-047-AC-21", "FR-047-AC-23")]
+#[trace("FR-047-AC-25", "FR-047-AC-23")]
 fn the_verified_commit_pins_the_snapshot_and_exact_sbom_bytes_after_the_tag_moves() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -823,7 +823,7 @@ fn the_verified_commit_pins_the_snapshot_and_exact_sbom_bytes_after_the_tag_move
 }
 
 #[test]
-#[trace("FR-047-AC-21")]
+#[trace("FR-047-AC-25")]
 fn the_consumer_can_distinguish_an_empty_inventory_from_missing_or_malformed_evidence() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -875,7 +875,7 @@ fn the_consumer_can_distinguish_an_empty_inventory_from_missing_or_malformed_evi
 }
 
 #[test]
-#[trace("FR-047-AC-22", "FR-051-AC-3")]
+#[trace("FR-047-AC-22")]
 fn the_verifier_refuses_missing_mismatched_oversized_and_non_regular_sboms() {
     let fixture = fixture();
     let repo = fixture.repo();
@@ -922,6 +922,26 @@ fn the_verifier_refuses_missing_mismatched_oversized_and_non_regular_sboms() {
         commit_signed_release(&fixture, &release, tag);
         assert_not_released(&verdict(&fixture, tag), &["sbom_artifact_invalid"]);
     }
+}
+
+#[test]
+#[trace("FR-047-AC-6", "FR-051-AC-3")]
+fn a_valid_sbom_binding_does_not_admit_a_fourth_release_path() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let mut release = Release::standard(&baseline);
+    release.declare_sbom(&sbom_binding(SBOM_PATH, EMPTY_BOM.as_bytes()));
+    release.extra.extend([
+        (SBOM_PATH.to_owned(), EMPTY_BOM.to_owned()),
+        (
+            "release/unrelated.md".to_owned(),
+            "unrelated file\n".to_owned(),
+        ),
+    ]);
+    commit_signed_release(&fixture, &release, "four-paths");
+    let result = verdict(&fixture, "four-paths");
+    assert_eq!(result["approval"]["status"], "approved", "{result}");
+    assert_not_released(&result, &["release_commit_changes_other_paths"]);
 }
 
 #[test]

@@ -14,7 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
-use engineering_assurance::approval_verify::{Approval, ApprovalStatus, SigningTime, TrustedTime};
+use engineering_assurance::approval_verify::{Approval, SigningTime, TrustedTime};
 use engineering_assurance::release::{
     Changes, Check, Facts, MAX_SBOM_BYTES, Reason, SBOM_MEDIA_TYPE, SbomArtifact, frontmatter,
     is_repository_path, reasons,
@@ -141,6 +141,47 @@ pub(crate) fn path_exists_at(
     path: &str,
 ) -> Result<bool, GitFailure> {
     object_at(repository, commit, path).map(|id| id.is_some())
+}
+
+/// Lists one exact path using tree metadata. In particular, a gitlink can be
+/// listed even if its referenced commit is absent from this repository.
+fn tree_entry(repository: &Path, commit: &str, path: &str) -> Result<Vec<u8>, GitFailure> {
+    let listing = git(
+        repository,
+        &[
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            commit,
+            "--",
+            path,
+        ],
+    )?;
+    if !listing.status.success() {
+        return Err(GitFailure);
+    }
+    Ok(listing.stdout)
+}
+
+/// Whether `path` can be added as a regular file. An existing path or its
+/// nearest existing ancestor as a non-tree blocks the addition.
+#[implements("FR-094-AC-10")]
+pub(crate) fn can_add_file_at(
+    repository: &Path,
+    commit: &str,
+    path: &str,
+) -> Result<bool, GitFailure> {
+    if !tree_entry(repository, commit, path)?.is_empty() {
+        return Ok(false);
+    }
+    for (separator, _) in path.match_indices('/').rev() {
+        let entry = tree_entry(repository, commit, &path[..separator])?;
+        if !entry.is_empty() {
+            return Ok(entry.starts_with(b"040000 tree "));
+        }
+    }
+    Ok(true)
 }
 
 /// Whether the repository is a shallow clone, which shows a release commit with
@@ -291,7 +332,7 @@ impl<'a> ResultLine<'a> {
     }
 
     /// The members of a `released` result.
-    #[implements("FR-047-AC-21", "FR-047-AC-23")]
+    #[implements("FR-047-AC-25", "FR-047-AC-23")]
     fn mark_released(
         &mut self,
         record: &'a ReleaseDocument,
@@ -472,6 +513,7 @@ struct Shape {
     sbom_added: bool,
 }
 
+#[implements("FR-047-AC-6", "FR-051-AC-3")]
 fn commit_shape(
     repository: &Path,
     release_commit: &str,
@@ -521,29 +563,15 @@ fn commit_shape(
 
 /// Matches the declared SBOM against the regular Git blob at the same commit
 /// as the Release record and snapshot. A symlink is a blob with a different mode.
-#[implements("FR-047-AC-21", "FR-047-AC-22")]
+#[implements("FR-047-AC-25", "FR-047-AC-22")]
 fn sbom_matches(
     repository: &Path,
     release_commit: &str,
     artifact: &SbomArtifact,
 ) -> Result<bool, VerifyError> {
     let path = artifact.artifact_ref();
-    let listing = git(
-        repository,
-        &[
-            "--literal-pathspecs",
-            "ls-tree",
-            "-z",
-            "--full-tree",
-            release_commit,
-            "--",
-            path,
-        ],
-    )?;
-    if !listing.status.success() {
-        return Err(VerifyError::Git);
-    }
-    let Some(object) = regular_file_object(&listing.stdout, path) else {
+    let listing = tree_entry(repository, release_commit, path)?;
+    let Some(object) = regular_file_object(&listing, path) else {
         return Ok(false);
     };
     let size = git(repository, &["cat-file", "-s", &object])?;
@@ -564,7 +592,7 @@ fn sbom_matches(
     Ok(artifact.matches_bytes(path, SBOM_MEDIA_TYPE, &bytes.stdout))
 }
 
-#[implements("FR-047-AC-5", "FR-047-AC-21", "FR-047-AC-22", "FR-047-AC-24")]
+#[implements("FR-047-AC-5", "FR-047-AC-25", "FR-047-AC-22", "FR-047-AC-24")]
 fn verify(
     request: &Request,
     reading: TrustReading<'_>,
@@ -642,6 +670,21 @@ fn verify(
                 .map(SbomArtifact::artifact_ref),
         ),
     )?;
+    let sbom_valid = if let Some(artifact) = &record.sbom_artifact {
+        let in_baseline = baseline_commit
+            .as_deref()
+            .map(|commit| object_at(repository, commit, artifact.artifact_ref()))
+            .transpose()?
+            .flatten()
+            .is_some();
+        Some(
+            !in_baseline
+                && shape.sbom_added
+                && sbom_matches(repository, &release_commit, artifact)?,
+        )
+    } else {
+        None
+    };
     let facts = Facts {
         approval: status,
         approver_is_decision_owner: approved
@@ -650,24 +693,11 @@ fn verify(
         child_of_baseline: shape.child_of_baseline,
         changes: shape.changes,
         snapshot_present_at_baseline: shape.snapshot_present_at_baseline,
+        tag_object_matches: approval.refers_to_object(&tag_object),
+        sbom_valid,
     };
-    let mut failed = reasons(&facts);
-    if status == ApprovalStatus::Approved && !approval.refers_to_object(&tag_object) {
-        failed.push(Reason::Check(Check::ReleaseTagObjectChanged));
-    }
-    if let Some(artifact) = &record.sbom_artifact {
-        let in_baseline = baseline_commit
-            .as_deref()
-            .map(|commit| object_at(repository, commit, artifact.artifact_ref()))
-            .transpose()?
-            .flatten()
-            .is_some();
-        if in_baseline || !shape.sbom_added || !sbom_matches(repository, &release_commit, artifact)?
-        {
-            failed.push(Reason::Check(Check::SbomArtifactInvalid));
-        }
-    }
-    let released = failed.is_empty() && status == ApprovalStatus::Approved;
+    let failed = reasons(&facts);
+    let released = failed.is_empty();
     let mut result = ResultLine::not_released(tag, trust, failed, producer);
     if released
         && let (Some(approved), Some(baseline_commit)) =

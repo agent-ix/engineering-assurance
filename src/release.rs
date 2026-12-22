@@ -48,17 +48,29 @@ impl SbomArtifact {
         &self.artifact_ref
     }
 
+    /// The media type declared for the artifact.
+    #[must_use]
+    pub fn media_type(&self) -> &str {
+        &self.media_type
+    }
+
+    /// The digest of the exact artifact bytes, including the algorithm prefix.
+    #[must_use]
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
     /// Checks the signed tuple and its path against the other release paths.
     #[implements("FR-047-AC-22", "FR-048-AC-22")]
     #[must_use]
     pub fn is_valid_for(&self, record_path: &str, snapshot_path: &str) -> bool {
-        self.is_valid() && self.artifact_ref != record_path && self.artifact_ref != snapshot_path
+        self.is_valid() && is_sbom_path(&self.artifact_ref, record_path, snapshot_path)
     }
 
     /// Checks exact bytes and their identity against a binding obtained from
     /// a trusted release verification. The caller can parse the same byte
     /// slice after a match, even if the BOM has no components.
-    #[implements("FR-047-AC-21", "FR-047-AC-22", "FR-047-AC-23")]
+    #[implements("FR-047-AC-25", "FR-047-AC-22", "FR-047-AC-23")]
     #[must_use]
     pub fn matches_bytes(&self, artifact_ref: &str, media_type: &str, bytes: &[u8]) -> bool {
         self.is_valid()
@@ -82,6 +94,23 @@ impl SbomArtifact {
 
 fn within_sbom_bound(bytes: &[u8]) -> bool {
     u64::try_from(bytes.len()).is_ok_and(|len| len <= MAX_SBOM_BYTES)
+}
+
+/// Whether the prospective SBOM path can coexist with the release's record
+/// and snapshot as a repository file.
+#[implements("FR-047-AC-22", "FR-094-AC-10")]
+#[must_use]
+pub fn is_sbom_path(path: &str, record_path: &str, snapshot_path: &str) -> bool {
+    fn ancestor(path: &str, other: &str) -> bool {
+        other
+            .strip_prefix(path)
+            .is_some_and(|suffix| suffix.starts_with('/'))
+    }
+
+    is_repository_path(path)
+        && [record_path, snapshot_path]
+            .into_iter()
+            .all(|other| path != other && !ancestor(path, other) && !ancestor(other, path))
 }
 
 /// Whether `path` is a repository-relative path of a release record, a release
@@ -182,11 +211,17 @@ pub struct Facts {
     /// Whether the snapshot path exists at the baseline commit; `None` when the
     /// baseline commit is unknown.
     pub snapshot_present_at_baseline: Option<bool>,
+    /// Whether the approved tag object resolved the release commit. Read
+    /// only when the approval is `approved`.
+    pub tag_object_matches: bool,
+    /// Whether the declared SBOM matches the added file. `None` means the
+    /// signed record has no SBOM binding.
+    pub sbom_valid: Option<bool>,
 }
 
 /// Every failed check, in a fixed order. The release is `released` exactly when
 /// the list is empty.
-#[implements("FR-097-AC-16")]
+#[implements("FR-047-AC-12", "FR-047-AC-22", "FR-047-AC-24", "FR-097-AC-16")]
 #[must_use]
 pub fn reasons(facts: &Facts) -> Vec<Reason> {
     let mut found = Vec::new();
@@ -227,5 +262,10 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
         approved && !facts.approver_is_decision_owner,
         Check::DecisionOwnerMismatch,
     );
+    check(
+        approved && !facts.tag_object_matches,
+        Check::ReleaseTagObjectChanged,
+    );
+    check(facts.sbom_valid == Some(false), Check::SbomArtifactInvalid);
     found
 }
