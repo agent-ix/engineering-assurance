@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Protected path policy and exact-head GitHub check decisions (FR-110).
+//! Protected path policy and exact-head GitHub check decisions (FR-113).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -114,7 +114,7 @@ impl Policy {
 
     /// Select all checks matching each changed path and report uncovered paths.
     /// Empty prefixes apply to all changed paths.
-    #[implements("FR-110-AC-1")]
+    #[implements("FR-113-AC-1")]
     #[must_use]
     pub fn select(&self, paths: &BTreeSet<String>) -> (BTreeMap<&str, u64>, Vec<Blocker>) {
         let mut checks = BTreeMap::new();
@@ -156,7 +156,7 @@ struct App {
 }
 
 /// Report the checks lacking exactly one successful run from the required App.
-#[implements("FR-110-AC-1")]
+#[implements("FR-113-AC-1")]
 #[must_use]
 pub fn check_blockers(head: &str, checks: &BTreeMap<&str, u64>, runs: &[CheckRun]) -> Vec<Blocker> {
     checks
@@ -223,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-110-AC-1")]
+    #[trace("FR-113-AC-1")]
     fn failed_head_requires_a_successful_check_for_the_corrected_head() {
         let policy = Policy::parse(POLICY).expect("fixture policy");
         let paths = BTreeSet::from(["src/example.rs".to_owned()]);
@@ -241,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-110-AC-1")]
+    #[trace("FR-113-AC-1")]
     fn missing_wrong_origin_and_ambiguous_checks_cannot_pass() {
         let checks = BTreeMap::from([("spec", 123)]);
         for (runs, expected) in [

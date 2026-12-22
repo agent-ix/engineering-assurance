@@ -268,8 +268,13 @@ Linear ticket and these session details.
 Use the canonical issue path relative to the Linear origin (`linear.app`),
 `/<workspace>/issue/DEMO-42`, without a title slug or query string.
 
-Any of these four facts opts the session into attribution and requires
-all four. The producer reports the session and initiator. The receipt
+Under [FR-113](../spec/functional/FR-113-gate-agent-changes-on-spec-evidence.md),
+any of these four facts opts the session into attribution and requires
+all four. Sessions with none keep their ordinary bill of materials.
+Invalid input or an unconfirmed head yields a failed receipt with
+`contract_missing`. Missing approvals yield `approvals_incomplete`.
+The failed receipt omits unverified attribution.
+The producer reports the session and initiator. The receipt
 checks the merged PR head against GitHub and takes approving people from
 verified human approvals. For a release commit, use the receipt's Change
 Record to locate the matching private record, verify its digest and read

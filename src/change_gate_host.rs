@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! GitHub source adapter for the protected-base review gate (FR-110).
+//! GitHub source adapter for the protected-base review gate (FR-113).
 
 use std::{collections::BTreeSet, env, ffi::OsStr, path::Path};
 
@@ -50,7 +50,7 @@ impl<'a> Subject<'a> {
         format!("{}#{}", self.repository, self.pull_request)
     }
 
-    #[implements("FR-110-AC-1")]
+    #[implements("FR-113-AC-1")]
     pub(crate) fn collect(&self, policy_path: &Path) -> Vec<Blocker> {
         let collect = || {
             let bytes = std::fs::read(policy_path).map_err(|_| Reason::PolicyUnavailable)?;
@@ -227,7 +227,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("FR-110-AC-1")]
+    #[trace("FR-113-AC-1")]
     fn rename_selects_checks_for_both_paths_and_requires_complete_file_evidence() {
         let pages = br#"[[{"filename":"docs/moved.md","previous_filename":"src/before.md","status":"renamed"}]]"#;
         let paths = changed_paths(serde_json::from_slice(pages).expect("fixture pages"), 1)

@@ -564,7 +564,7 @@ fn evaluate_agent_head(head: &str, conclusion: &str, approved: bool) -> Value {
     serde_json::from_slice(&result.stdout).unwrap()
 }
 
-#[trace("FR-110-AC-1", "FR-110-AC-3")]
+#[trace("FR-113-AC-1", "FR-113-AC-3")]
 #[test]
 fn spec_failure_holds_an_approved_pr_until_the_fixed_head_passes_and_is_reviewed() {
     let failed = evaluate_agent_head(&"b".repeat(40), "failure", true);
@@ -594,7 +594,7 @@ fn spec_failure_holds_an_approved_pr_until_the_fixed_head_passes_and_is_reviewed
     );
 }
 
-#[trace("FR-110-AC-1", "FR-110-AC-3")]
+#[trace("FR-113-AC-1", "FR-113-AC-3")]
 #[test]
 fn required_spec_review_uses_base_policy_and_enforces_the_result() {
     let workflow: Value =
