@@ -1559,6 +1559,8 @@ fn tc112_workflow_violations(path: &str, text: &str) -> BTreeSet<&'static str> {
     violations
 }
 
+const WINDOWS_SBOM_ARTIFACT: &str = "windows-release-sbom";
+
 fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static str> {
     let Some(jobs) = workflow["jobs"].as_object() else {
         return BTreeSet::from(["artifact_handoff"]);
@@ -1608,6 +1610,26 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
                 && step["with"]["name"] == "${{ needs.verify.outputs.attestation_inputs_artifact }}"
         })
         .collect::<Vec<_>>();
+    // The Windows job hands its one SBOM to the signing job (FR-111-AC-3).
+    let has_windows_sbom = jobs.contains_key("windows-sbom");
+    let attest_needs_are_allowed = if has_windows_sbom {
+        attest["needs"] == json!(["verify", "package", "windows-sbom"])
+    } else {
+        attest["needs"] == "verify" || attest["needs"] == json!(["verify", "package"])
+    };
+    let artifact_names = |job: &Value, action: &str| {
+        job["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with(action))
+            })
+            .map(|step| step["with"]["name"].clone())
+            .collect::<Vec<_>>()
+    };
     let verify_handoff_name = verify_uploads.first().map(|step| &step["with"]["name"]);
     let package_handoff_name = package_uploads.first().map(|step| &step["with"]["name"]);
     let mut violations = BTreeSet::new();
@@ -1618,7 +1640,7 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
             ))
         || verify["outputs"]["attestation_inputs_artifact"]
             != "${{ steps.attestation-artifact-name.outputs.name }}"
-        || (attest["needs"] != "verify" && attest["needs"] != json!(["verify", "package"]))
+        || !attest_needs_are_allowed
         || attest_handoff_downloads.len() != 1
     {
         violations.insert("artifact_handoff");
@@ -1633,6 +1655,20 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
     {
         violations.insert("artifact_handoff");
     }
+    if has_windows_sbom {
+        let windows = &workflow["jobs"]["windows-sbom"];
+        let attest_sbom_downloads = artifact_names(attest, "actions/download-artifact@")
+            .into_iter()
+            .filter(|name| name == WINDOWS_SBOM_ARTIFACT)
+            .count();
+        if artifact_names(windows, "actions/upload-artifact@") != [json!(WINDOWS_SBOM_ARTIFACT)]
+            || artifact_names(windows, "actions/download-artifact@")
+                != [json!("${{ inputs.artifact_name }}")]
+            || attest_sbom_downloads != 1
+        {
+            violations.insert("artifact_handoff");
+        }
+    }
     for (job_name, job) in jobs {
         let steps = job["steps"].as_array().into_iter().flatten();
         for step in steps {
@@ -1642,6 +1678,7 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
             if uses.starts_with("actions/upload-artifact@")
                 && job_name != "verify"
                 && job_name != "package"
+                && job_name != "windows-sbom"
             {
                 violations.insert("artifact_handoff");
             }
@@ -1649,6 +1686,13 @@ fn tc112_attestation_handoff_violations(workflow: &Value) -> BTreeSet<&'static s
                 && job_name != "verify"
                 && job_name != "attest"
                 && job_name != "package"
+                && job_name != "windows-sbom"
+            {
+                violations.insert("artifact_handoff");
+            }
+            if uses.starts_with("actions/download-artifact@")
+                && step["with"]["name"] == WINDOWS_SBOM_ARTIFACT
+                && job_name != "attest"
             {
                 violations.insert("artifact_handoff");
             }
@@ -1810,6 +1854,59 @@ fn package_and_release_publication_or_automatic_workflow_triggers_are_refused() 
         tc112_workflow_violations(".github/workflows/other.yml", unrelated_release_publisher),
         BTreeSet::from(["non_manual_trigger", "release_publish"])
     );
+}
+
+#[test]
+#[trace("FR-017-AC-4")]
+fn the_windows_sbom_job_may_only_hand_one_sbom_to_the_signing_job() {
+    let path = ".github/workflows/release-attestation.yml";
+    let accepted = read(&root().join(path));
+    assert_eq!(tc112_workflow_violations(path, &accepted), BTreeSet::new());
+
+    let sbom_upload = "          name: windows-release-sbom\n          path: sbom.cdx.json\n";
+    let sbom_download = concat!(
+        "          name: windows-release-sbom\n",
+        "          path: attestation-inputs\n"
+    );
+    let windows_job = "  windows-sbom:\n    runs-on: windows-2025\n";
+    for (case, from, to) in [
+        (
+            "the job uploads another artifact",
+            sbom_upload,
+            "          name: other\n          path: sbom.cdx.json\n",
+        ),
+        (
+            "signing does not read the SBOM",
+            sbom_download,
+            "          name: other\n          path: attestation-inputs\n",
+        ),
+        (
+            "signing does not wait for the job",
+            "      - package\n      - windows-sbom\n",
+            "      - package\n",
+        ),
+        (
+            "another job has the handoff",
+            windows_job,
+            "  relay-sbom:\n    runs-on: windows-2025\n",
+        ),
+        (
+            "a further job reads the SBOM",
+            windows_job,
+            concat!(
+                "  relay:\n    steps:\n      - uses: actions/download-artifact@v4\n",
+                "        with:\n          name: windows-release-sbom\n",
+                "  windows-sbom:\n    runs-on: windows-2025\n"
+            ),
+        ),
+    ] {
+        assert_eq!(accepted.matches(from).count(), 1, "{case}: fixture text");
+        assert_eq!(
+            tc112_workflow_violations(path, &accepted.replace(from, to)),
+            BTreeSet::from(["artifact_handoff"]),
+            "{case}"
+        );
+    }
 }
 
 #[test]
