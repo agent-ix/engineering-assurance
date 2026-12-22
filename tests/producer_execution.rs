@@ -1275,6 +1275,18 @@ fn tc_128_minimal_downstream_compiles_only_producer_execution_feature() {
             dependency["name"].as_str().expect("normal dependency name")
         );
     }
+    let signet = assurance_package["dependencies"]
+        .as_array()
+        .expect("Engineering Assurance dependencies")
+        .iter()
+        .find(|dependency| dependency["name"] == "ix-signet")
+        .expect("pinned Signet dependency");
+    assert!(
+        signet["source"]
+            .as_str()
+            .is_some_and(|source| source.contains("rev=f091dbc80ccc1adc5f7419a5aaa5658a55c06049")),
+        "Signet must retain its reviewed revision pin"
+    );
     let direct_dependencies = graph["resolve"]["nodes"]
         .as_array()
         .expect("metadata resolve nodes")

@@ -228,7 +228,7 @@ mod tests {
         let policy = Policy::parse(POLICY).expect("fixture policy");
         let paths = BTreeSet::from(["src/example.rs".to_owned()]);
         let (checks, blockers) = policy.select(&paths);
-        assert!(blockers.is_empty());
+        assert_eq!(blockers, Vec::new(), "unexpected blockers: {blockers:?}");
         assert_eq!(
             check_blockers(BEFORE, &checks, &[run(BEFORE, "failure", 123)])[0].reason,
             Reason::CheckFailed,
@@ -237,7 +237,8 @@ mod tests {
             check_blockers(AFTER, &checks, &[run(BEFORE, "success", 123)])[0].reason,
             Reason::CheckStale,
         );
-        assert!(check_blockers(AFTER, &checks, &[run(AFTER, "success", 123)]).is_empty());
+        let blockers = check_blockers(AFTER, &checks, &[run(AFTER, "success", 123)]);
+        assert_eq!(blockers, Vec::new(), "unexpected blockers: {blockers:?}");
     }
 
     #[test]

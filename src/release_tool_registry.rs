@@ -84,6 +84,10 @@ pub enum ReleaseToolError {
 }
 
 /// Validate the reviewed release tool registry as a closed, exact document.
+///
+/// # Errors
+///
+/// Returns an error if the registry is malformed, duplicated or differs from the reviewed entries.
 #[implements("FR-111-AC-1")]
 pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolError> {
     let registry: Registry =
@@ -123,6 +127,10 @@ pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolErr
 }
 
 /// Resolve exactly one reviewed release tool for a runner tuple.
+///
+/// # Errors
+///
+/// Returns an error if the registry is invalid or the runner tuple is unsupported.
 #[implements("FR-111-AC-1", "FR-111-AC-2")]
 pub fn resolve_release_tool(
     os: &str,

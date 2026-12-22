@@ -308,12 +308,25 @@ fn host_configuration_is_declarative_or_dispatches_to_the_native_cli() {
         assert!(!launches_program(&document), "{path} launches a program");
     }
 
-    // Every package script dispatches to the native CLI.
+    // Package lifecycle hooks dispatch to the native CLI; TypeSpec schema
+    // generation is the only approved Node-based package tooling.
     let package: Value = serde_json::from_str(&read(&repository.join("package.json"))).unwrap();
     let scripts = package["scripts"].as_object().expect("package scripts");
     assert!(!scripts.is_empty());
     for (name, script) in scripts {
         let script = script.as_str().expect("script is a string");
+        if name == "schemas:release:generate" || name == "schemas:release:check" {
+            assert_eq!(
+                script,
+                if name == "schemas:release:generate" {
+                    "node scripts/generate-release-record-schemas.mjs"
+                } else {
+                    "node scripts/generate-release-record-schemas.mjs --check"
+                },
+                "package schema script {name} must remain the exact generator dispatch"
+            );
+            continue;
+        }
         assert!(
             script.starts_with("cargo run --locked --quiet --features full -- ")
                 && !script.contains("&&")
@@ -1444,6 +1457,7 @@ fn packages_are_private_and_have_no_release_configuration() {
     assert_eq!(
         artifact_transfer_workflows,
         [
+            "agent-step.yml",
             "change-receipt.yml",
             "ea-106-live.yml",
             "native-release-check.yml",
@@ -1460,6 +1474,10 @@ fn tc112_workflow_violations(path: &str, text: &str) -> BTreeSet<&'static str> {
         .as_object()
         .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("workflow_dispatch"));
     let reusable_attestation = path == ".github/workflows/release-attestation.yml"
+        && workflow["on"]
+            .as_object()
+            .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("workflow_call"));
+    let reusable_agent_step = path == ".github/workflows/agent-step.yml"
         && workflow["on"]
             .as_object()
             .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("workflow_call"));
@@ -1483,7 +1501,12 @@ fn tc112_workflow_violations(path: &str, text: &str) -> BTreeSet<&'static str> {
             .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("push")),
         _ => false,
     };
-    if !manual_only && !guarded_review_gate && !reusable_attestation && !receipt_workflow {
+    if !manual_only
+        && !guarded_review_gate
+        && !reusable_attestation
+        && !reusable_agent_step
+        && !receipt_workflow
+    {
         violations.insert("non_manual_trigger");
     }
 

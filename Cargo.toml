@@ -800,7 +800,7 @@ full = [
 ]
 
 [dependencies]
-ix-signet = { git = "https://github.com/agent-ix/signet", rev = "f091dbc80ccc1adc5f7419a5aaa5658a55c06049", default-features = false, optional = true }
+ix-signet = { version = "0.1.0", git = "https://github.com/agent-ix/signet", rev = "f091dbc80ccc1adc5f7419a5aaa5658a55c06049", default-features = false, optional = true }
 ssh-key = { version = "0.6.7", default-features = false, features = ["ecdsa", "std"], optional = true }
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }

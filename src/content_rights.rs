@@ -650,7 +650,7 @@ fn parse_test_tool_download_registry(
                 .artifact_sha256
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        let scheme = concat!("https", ":");
+        let scheme = "https:";
         let expected_prefix = format!(
             "{scheme}//github.com/{}/releases/download/v{}/",
             entry.source_repository, entry.version
@@ -987,6 +987,10 @@ fn parse_official_clause_source_rules(
 #[implements("FR-028-AC-4", "FR-028-AC-5", "FR-091-AC-2", "FR-095-AC-8")]
 #[implements("FR-091-AC-4")]
 #[implements("FR-017-AC-5")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the URL admission rule stays in one auditable pure predicate"
+)]
 fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownloadRegistry) -> bool {
     let source = has_extension(path, &["rs"])
         && (path.starts_with("src/")
@@ -1183,11 +1187,12 @@ fn release_tool_registry_is_valid(bytes: &[u8]) -> bool {
     // This independently reviewed digest is the minimal-feature classifier's
     // source of truth; comparing a file to its own include would accept a
     // modified registry after rebuilding the scanner from that tree.
-    let expected = concat!("2575248a362222b78d7c9e202fe56a6cfa87f2d8cce4d2033575cdd8a0d88aa9");
-    let actual = Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let expected = "2575248a362222b78d7c9e202fe56a6cfa87f2d8cce4d2033575cdd8a0d88aa9";
+    let mut actual = String::with_capacity(64);
+    use std::fmt::Write as _;
+    for byte in Sha256::digest(bytes) {
+        let _ = write!(actual, "{byte:02x}");
+    }
     actual == expected && bytes == RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes()
 }
 

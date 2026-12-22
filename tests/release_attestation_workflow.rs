@@ -53,8 +53,8 @@ fn artifact_subjects_binary_preserves_distinct_unix_relative_names() {
     );
     let result: Value = serde_json::from_slice(&command.stdout).expect("command result JSON");
     assert_eq!(result["status"], "written");
-    let subjects: Value = serde_json::from_slice(&fs::read(output).expect("subject file"))
-        .expect("subject JSON");
+    let subjects: Value =
+        serde_json::from_slice(&fs::read(output).expect("subject file")).expect("subject JSON");
     assert_eq!(
         subjects,
         serde_json::json!([

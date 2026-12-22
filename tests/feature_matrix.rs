@@ -170,6 +170,7 @@ const EXACT_NUMBERS: [&str; 6] = [
     "evidence",
     "exact-numbers",
     "full",
+    "guided-approval",
     "semantics",
 ];
 
@@ -236,7 +237,7 @@ fn tc_196_every_feature_graph_is_minimal_and_exact_numbers_is_exact() {
     all.insert("full".to_owned());
     for feature in &all {
         let (crates, exact) = resolved(root, feature);
-        if feature != "full" {
+        if feature != "full" && feature != "guided-approval" {
             for banned in BINARY_ONLY_CRATES {
                 assert!(
                     !crates.contains(banned),

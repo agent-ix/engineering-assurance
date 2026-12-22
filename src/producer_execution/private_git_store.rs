@@ -851,6 +851,10 @@ impl ReceiptInputWriter for GitPrivateStore<'_> {
 ///
 /// This is shared by the Git-backed and client-cloud private-store adapters so
 /// both adapters address the same record key.
+///
+/// # Errors
+///
+/// Returns an error when the repository or merged pull-request identity is invalid.
 pub fn receipt_input_path(
     repository: &str,
     merged_pull_request: &str,
@@ -919,6 +923,10 @@ pub enum ApprovalStatementIdentity {
 ///
 /// Both private-store adapters use this result to preserve the same approval
 /// type, query-field, and subject-binding rules.
+///
+/// # Errors
+///
+/// Returns an error when the bytes are not a valid approval statement document.
 pub fn approval_statement_identity(
     bytes: &[u8],
     repository: &str,
@@ -953,6 +961,10 @@ pub fn approval_statement_identity(
 ///
 /// This is shared by private-store adapters to keep the approval-match rules in
 /// one place.
+///
+/// # Errors
+///
+/// Returns an error when the statement is malformed or has a malformed approval predicate.
 pub fn statement_matches(
     bytes: &[u8],
     repository: &str,
@@ -960,7 +972,9 @@ pub fn statement_matches(
     merged_commit: &str,
 ) -> Result<bool, StoreError> {
     match approval_statement_identity(bytes, repository)? {
-        ApprovalStatementIdentity::NotApproval => Ok(false),
+        ApprovalStatementIdentity::NotApproval | ApprovalStatementIdentity::Approval { .. } => {
+            Ok(false)
+        }
         ApprovalStatementIdentity::MalformedPredicate => Err(StoreError),
         ApprovalStatementIdentity::Approval {
             pull_request: Some(found_pull_request),
@@ -969,7 +983,6 @@ pub fn statement_matches(
         } => Ok(subject_matches
             && found_pull_request == pull_request
             && found_merged_commit == merged_commit),
-        ApprovalStatementIdentity::Approval { .. } => Ok(false),
     }
 }
 
