@@ -21,15 +21,17 @@ use engineering_assurance::{
         VerificationStatus, WorkflowIdentityPolicy, verify_statement_with_source,
     },
     attestation_verify::TEST_RESULT_PREDICATE,
+    change_gate::Subject as ChangeGateSubject,
     change_record::{
         AgentSession, ApprovalDecision, Plugin, ReviewKind, ReviewVerdict, Status, Ticket,
         TicketKind,
     },
     receipt::ExpectedReceiptSubject,
     receipt_record::{
-        RECEIPT_GATE_RESULTS_PROTOCOL, RECEIPT_INPUT_PROTOCOL, ReceiptGateResult,
-        ReceiptGateResults, ReceiptInput, ReceiptPublishContext, ReceiptRecordError,
-        ReceiptRecordInput, ReceiptReview, build_receipt_statements, publish_receipt,
+        GateDecisionReference, RECEIPT_GATE_RESULTS_PROTOCOL, RECEIPT_INPUT_PROTOCOL,
+        ReceiptGateResult, ReceiptGateResults, ReceiptInput, ReceiptPublishContext,
+        ReceiptRecordError, ReceiptRecordInput, ReceiptReview, build_receipt_statements,
+        publish_receipt,
     },
     record_sink::{
         config::{ErrorCode, SelectionSource, SinkKind, SinkSelection, Visibility},
@@ -368,6 +370,7 @@ fn input() -> ReceiptInput {
             mcp_servers: vec![],
             facts: BTreeMap::new(),
         }),
+        gate_decision: None,
     }
 }
 
@@ -660,6 +663,58 @@ fn passing_input_produces_three_public_log_signed_statements_with_linked_summary
             .expect("three receipt bundles encode as a note")
             .ends_with(b"\n")
     );
+}
+
+#[trace("FR-110-AC-8", "FR-110-AC-10")]
+#[test]
+fn passing_gate_reference_is_bound_to_exact_pr_and_projected_by_digest() {
+    let subject = subject();
+    let mut retained = input();
+    let gate_subject = ChangeGateSubject {
+        repository: "fictional/project".to_owned(),
+        pull_request: 17,
+        base: "b".repeat(40),
+        head: "c".repeat(40),
+        policy_digest: format!("sha256:{}", "d".repeat(64)),
+        attempt: "run-7/attempt-2".to_owned(),
+    };
+    let gate_artifact = json!({
+        "protocol": "engineering-assurance.review-gate-result/v1",
+        "status": "satisfied",
+        "change_gate": {
+            "subject": gate_subject.clone(),
+            "passed": true
+        }
+    });
+    let gate_bytes =
+        serde_json_canonicalizer::to_vec(&gate_artifact).expect("gate decision canonicalizes");
+    let gate_digest = engineering_assurance::change_record::canonical_digest(&gate_artifact)
+        .expect("gate decision digest");
+    retained.gate_decision = Some(GateDecisionReference {
+        protocol: "engineering-assurance.change-gate-decision/v1".to_owned(),
+        decision_id: "decision-7-attempt-2".to_owned(),
+        digest: gate_digest,
+        artifact: String::from_utf8(gate_bytes).expect("canonical gate JSON is UTF-8"),
+        subject: gate_subject,
+        status: "satisfied".to_owned(),
+    });
+    let bytes = serde_json::to_vec(&retained).expect("receipt input serializes");
+    let parsed = ReceiptInput::parse(&bytes, PR).expect("matching gate decision parses");
+    let statements = statements_for_input(&subject, Some(&parsed));
+    let change: Value = serde_json::from_slice(&statements.change_record).expect("change JSON");
+    let reviews = change["predicate"]["reviews"]
+        .as_array()
+        .expect("review references");
+    assert!(reviews.iter().any(|review| {
+        review["kind"] == "spec_review"
+            && review["verdict"] == "pass"
+            && review["artifact_digest"]
+                == retained.gate_decision.as_ref().expect("decision").digest
+    }));
+
+    retained.gate_decision.as_mut().expect("decision").status = "failed".to_owned();
+    let invalid = serde_json::to_vec(&retained).expect("invalid input encodes");
+    assert!(ReceiptInput::parse(&invalid, PR).is_err());
 }
 
 #[trace("FR-075-AC-1")]

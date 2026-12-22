@@ -16,6 +16,7 @@ mod approval_trail_host;
 mod approval_verify_host;
 mod assurance_package_host;
 mod attestation_verify_host;
+mod change_gate_host;
 mod content_rights_host;
 mod evaluation_report_host;
 mod execution_observation_host;
@@ -473,6 +474,75 @@ fn approval_gate_command() -> Command {
                 .long("merge-preview")
                 .help("GitHub merge preview's full commit id")
                 .requires("managed-signers-repository"),
+        )
+        .arg(
+            Arg::new("change-gate-policy-checkout")
+                .long("change-gate-policy-checkout")
+                .value_parser(clap::value_parser!(PathBuf))
+                .requires_all([
+                    "change-gate-repository",
+                    "change-gate-pull-request",
+                    "change-gate-base",
+                    "change-gate-head",
+                    "change-gate-attempt",
+                ])
+                .help("Checkout containing the protected base revision's change-gate policy"),
+        )
+        .arg(
+            Arg::new("change-gate-repository")
+                .long("change-gate-repository")
+                .requires_all([
+                    "change-gate-policy-checkout",
+                    "change-gate-pull-request",
+                    "change-gate-base",
+                    "change-gate-head",
+                    "change-gate-attempt",
+                ]),
+        )
+        .arg(
+            Arg::new("change-gate-pull-request")
+                .long("change-gate-pull-request")
+                .value_parser(clap::value_parser!(u64))
+                .requires_all([
+                    "change-gate-policy-checkout",
+                    "change-gate-repository",
+                    "change-gate-base",
+                    "change-gate-head",
+                    "change-gate-attempt",
+                ]),
+        )
+        .arg(
+            Arg::new("change-gate-base")
+                .long("change-gate-base")
+                .requires_all([
+                    "change-gate-policy-checkout",
+                    "change-gate-repository",
+                    "change-gate-pull-request",
+                    "change-gate-head",
+                    "change-gate-attempt",
+                ]),
+        )
+        .arg(
+            Arg::new("change-gate-head")
+                .long("change-gate-head")
+                .requires_all([
+                    "change-gate-policy-checkout",
+                    "change-gate-repository",
+                    "change-gate-pull-request",
+                    "change-gate-base",
+                    "change-gate-attempt",
+                ]),
+        )
+        .arg(
+            Arg::new("change-gate-attempt")
+                .long("change-gate-attempt")
+                .requires_all([
+                    "change-gate-policy-checkout",
+                    "change-gate-repository",
+                    "change-gate-pull-request",
+                    "change-gate-base",
+                    "change-gate-head",
+                ]),
         )
 }
 
@@ -1769,12 +1839,31 @@ fn run_approval_gate(arguments: &ArgMatches) -> ExitCode {
                 merge_preview,
             },
         );
+    let change_gate_source = arguments
+        .get_one::<PathBuf>("change-gate-policy-checkout")
+        .zip(arguments.get_one::<String>("change-gate-repository"))
+        .zip(arguments.get_one::<u64>("change-gate-pull-request"))
+        .zip(arguments.get_one::<String>("change-gate-base"))
+        .zip(arguments.get_one::<String>("change-gate-head"))
+        .zip(arguments.get_one::<String>("change-gate-attempt"))
+        .map(
+            |(((((policy_checkout, repository), pull_request), base), head), attempt)| {
+                change_gate_host::Source {
+                    policy_checkout,
+                    repository,
+                    pull_request: *pull_request,
+                    base,
+                    head,
+                    attempt,
+                }
+            },
+        );
     run_request_line(
         arguments,
         APPROVAL_GATE_CAPABILITY,
         "review_gate_request_unreadable",
         |bytes| {
-            approval_gate_host::execute(bytes, managed)
+            approval_gate_host::execute(bytes, managed, change_gate_source)
                 .map_err(|error| (error.code(), error.to_string()))
         },
     )

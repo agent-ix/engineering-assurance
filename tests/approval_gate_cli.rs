@@ -65,6 +65,33 @@ fn run(request: &Value) -> Value {
     serde_json::from_slice(&output.stdout).expect("result is JSON")
 }
 
+fn run_with_env(
+    request: &Value,
+    arguments: &[String],
+    path: &std::ffi::OsStr,
+    conclusion: &str,
+) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["review-gate", "--request", "-"])
+        .args(arguments)
+        .env("PATH", path)
+        .env("FAKE_CONCLUSION", conclusion)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("review-gate source adapter starts");
+    serde_json::to_writer(child.stdin.as_mut().expect("stdin"), request).expect("request encodes");
+    drop(child.stdin.take());
+    let output = child.wait_with_output().expect("review-gate exits");
+    assert!(
+        output.status.success(),
+        "review-gate failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("result is JSON")
+}
+
 fn request(reviews: &[Value]) -> Value {
     json!({
         "protocol": REQUEST_PROTOCOL,
@@ -76,6 +103,119 @@ fn request(reviews: &[Value]) -> Value {
             {"account": {"source": "github", "id": "202"}, "account_type": "human"}
         ]
     })
+}
+
+#[trace("FR-110-AC-1", "FR-110-AC-2", "FR-110-AC-3")]
+#[test]
+fn change_gate_cli_reads_protected_selection_and_exact_head_check_runs() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let policy_repo = temp.path().join("policy");
+    fs::create_dir_all(policy_repo.join(".engineering-assurance")).expect("policy directory");
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .args(args)
+            .current_dir(&policy_repo)
+            .output()
+            .expect("git starts");
+        assert!(
+            result.status.success(),
+            "git failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).expect("git output")
+    };
+    git(&["init", "--quiet", "--initial-branch=main"]);
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    fs::write(
+        policy_repo.join(".engineering-assurance/change-gate-policy.json"),
+        json!({
+            "protocol": "engineering-assurance.change-gate-policy/v1",
+            "required_checks": [{
+                "id": "FR-110-AC-1",
+                "context": "spec-validation / validate",
+                "app_id": 15368
+            }]
+        })
+        .to_string(),
+    )
+    .expect("protected gate policy writes");
+    git(&["add", ".engineering-assurance/change-gate-policy.json"]);
+    git(&["commit", "--quiet", "-m", "protected gate policy"]);
+    let base = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    fs::write(policy_repo.join("candidate.txt"), "fictional head").expect("candidate writes");
+    git(&["add", "candidate.txt"]);
+    git(&["commit", "--quiet", "-m", "candidate change"]);
+    let head = git(&["rev-parse", "HEAD"]).trim().to_owned();
+
+    let fake_bin = temp.path().join("bin");
+    fs::create_dir(&fake_bin).expect("fake bin");
+    let fake_gh = fake_bin.join("gh");
+    fs::write(
+        &fake_gh,
+        format!(
+            "#!/bin/sh\nprintf '[{{\"check_runs\":[{{\"id\":9,\"run_id\":8,\"run_attempt\":1,\"name\":\"spec-validation / validate\",\"head_sha\":\"{head}\",\"status\":\"completed\",\"conclusion\":\"%s\",\"app\":{{\"id\":15368}},\"pull_requests\":[{{\"number\":17}}],\"external_id\":\"run-8\"}}]}}]\\n' \"$FAKE_CONCLUSION\"\n"
+        ),
+    )
+    .expect("fake gh writes");
+    fs::set_permissions(&fake_gh, fs::Permissions::from_mode(0o755)).expect("fake gh executable");
+    let original_path = std::env::var_os("PATH").expect("PATH exists");
+    let path = std::env::join_paths(
+        std::iter::once(fake_bin).chain(std::env::split_paths(&original_path)),
+    )
+    .expect("test PATH");
+    let args = vec![
+        "--change-gate-policy-checkout".to_owned(),
+        policy_repo.display().to_string(),
+        "--change-gate-repository".to_owned(),
+        "fictional/project".to_owned(),
+        "--change-gate-pull-request".to_owned(),
+        "17".to_owned(),
+        "--change-gate-base".to_owned(),
+        base,
+        "--change-gate-head".to_owned(),
+        head.clone(),
+        "--change-gate-attempt".to_owned(),
+        "run-8/attempt-1".to_owned(),
+    ];
+    let mut request = request(&[review("101", "security", "APPROVED", false)]);
+    request["current_head"] = json!(head);
+    request["policy"] = json!({
+        "protocol": "engineering-assurance.approval-policy/v1",
+        "required_roles": ["security"],
+        "individuals": {"alice": [{"source": "github", "id": "101"}]},
+        "roles": {"security": ["alice"]},
+        "agents": []
+    });
+    request["reviews"][0]["commit"] = json!(git(&["rev-parse", "HEAD"]).trim());
+    request["reviews"][0]["pull_request"] = json!("fictional/project#17");
+    let passed = run_with_env(&request, &args, &path, "success");
+    assert_eq!(passed["status"], "satisfied");
+    assert_eq!(
+        passed["change_gate"]["settled_checks"],
+        json!(["FR-110-AC-1"])
+    );
+    assert_eq!(passed["review_summary"]["technical_blockers"], json!([]));
+    assert_eq!(passed["review_summary"]["human_signoffs"], json!([]));
+    let failed = run_with_env(&request, &args, &path, "failure");
+    assert_eq!(failed["status"], "unsatisfied");
+    assert_eq!(
+        failed["review_summary"]["technical_blockers"][0]["reason"],
+        "check_failed"
+    );
+    assert_eq!(failed["review_summary"]["human_signoffs"], json!([]));
+    let mut missing_review = request.clone();
+    missing_review["reviews"] = json!([]);
+    let needs_review = run_with_env(&missing_review, &args, &path, "success");
+    assert_eq!(needs_review["status"], "unsatisfied");
+    assert_eq!(
+        needs_review["review_summary"]["human_signoffs"][0]["role"],
+        "security"
+    );
+    assert_eq!(
+        failed["review_summary"]["technical_blockers"][0]["reason"],
+        "check_failed"
+    );
 }
 
 fn collect_request_with_fake_github(
@@ -300,15 +440,10 @@ fn workflow_is_explicitly_opt_in_and_has_no_signing_identity() {
         status_checks["parameters"]["required_status_checks"][0]["context"],
         "review-gate / review-gate"
     );
-    assert_eq!(
-        ruleset["bypass_actors"][0]["actor_type"],
-        "OrganizationAdmin"
-    );
-    assert_eq!(ruleset["bypass_actors"][0]["actor_id"], Value::Null);
-    assert_eq!(ruleset["bypass_actors"][0]["bypass_mode"], "pull_request");
+    assert_eq!(ruleset["bypass_actors"], json!([]));
 }
 
-#[trace("FR-109-AC-7")]
+#[trace("FR-109-AC-7", "FR-110-AC-7")]
 #[test]
 fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
     let workflow: Value =
@@ -317,7 +452,7 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
     let job = &workflow["jobs"]["review-gate"];
     assert_eq!(
         job["if"],
-        "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}"
+        "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' || vars.EA_CHANGE_GATE_ENABLED == 'true' }}"
     );
     assert_eq!(
         workflow["on"]["pull_request"]["types"],
@@ -342,15 +477,41 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
         .as_str()
         .expect("collector");
     assert!(collect.contains("prepare-review-gate-request.sh"));
-    let evaluate = step("Evaluate reviews and the signed signer policy change");
-    assert_eq!(
-        evaluate["if"],
-        "${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}"
-    );
+    let evaluate = step("Evaluate human and technical evidence");
+    assert_eq!(evaluate["if"], "${{ github.event.pull_request.number != null }}");
     assert_eq!(evaluate["env"]["REVIEW_GATE_PREVIEW"], "${{ github.sha }}");
     let command = evaluate["run"].as_str().expect("evaluation command");
     assert!(command.contains("--managed-signers-repository"));
+    assert!(command.contains("--change-gate-policy-checkout"));
     assert!(command.contains("jq -e '.status == \"satisfied\"'"));
+    let reviewer_view = steps
+        .iter()
+        .find(|step| step["name"] == "Publish the unresolved reviewer view")
+        .expect("reviewer view step");
+    assert_eq!(
+        reviewer_view["if"],
+        "${{ always() && github.event.pull_request.number != null }}"
+    );
+    assert!(
+        reviewer_view["run"]
+            .as_str()
+            .expect("reviewer view script")
+            .contains(".review_summary // []")
+    );
+    assert_eq!(
+        evaluate["env"]["REVIEW_GATE_HEAD_SHA"],
+        "${{ github.event.pull_request.head.sha }}"
+    );
+    for argument in [
+        "--change-gate-policy-checkout",
+        "--change-gate-repository",
+        "--change-gate-pull-request",
+        "--change-gate-base",
+        "--change-gate-head",
+        "--change-gate-attempt",
+    ] {
+        assert!(command.contains(argument));
+    }
 }
 
 #[trace("FR-059-AC-6")]

@@ -16,6 +16,7 @@ use crate::{
     approval_statement::ApprovalStatementLookup,
     attestation_signing::{STATEMENT_V1_TYPE, StatementV1, SubjectV1},
     attestation_verify::{TEST_RESULT_PREDICATE, VERIFICATION_SUMMARY_PREDICATE},
+    change_gate::Subject as ChangeGateSubject,
     change_record::{AgentSession, ReviewKind, ReviewVerdict, Ticket},
     receipt::ExpectedReceiptSubject,
     record_sink::{
@@ -68,6 +69,27 @@ pub struct ReceiptInput {
     pub reviews: Vec<ReceiptReview>,
     /// Producer-reported agent session descriptor.
     pub session: Option<AgentSession>,
+    /// Verified reference to the exact pre-merge gate decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_decision: Option<GateDecisionReference>,
+}
+
+/// Reference binding the private receipt to one passing, exact-subject gate result.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GateDecisionReference {
+    /// Protocol identifier.
+    pub protocol: String,
+    /// Immutable decision identifier in private custody.
+    pub decision_id: String,
+    /// SHA-256 digest of the canonical gate decision bytes.
+    pub digest: String,
+    /// Canonical JSON bytes of the complete gate decision.
+    pub artifact: String,
+    /// Exact repository, PR, revision pair, policy and attempt.
+    pub subject: ChangeGateSubject,
+    /// Gate status, which must be satisfied for a receipt reference.
+    pub status: String,
 }
 
 impl ReceiptInput {
@@ -104,11 +126,49 @@ impl ReceiptInput {
                 .any(|review| review.artifact.len() > 1_048_576)
             || has_duplicates(&input.criteria)
             || has_duplicates(&input.spec_criteria)
+            || input
+                .gate_decision
+                .as_ref()
+                .is_some_and(|decision| !valid_gate_decision(decision, &input.pull_request))
         {
             return Err(ReceiptRecordError::ReceiptInput);
         }
         Ok(input)
     }
+}
+
+fn valid_gate_decision(decision: &GateDecisionReference, pull_request: &str) -> bool {
+    let expected = format!(
+        "{}#{}",
+        decision.subject.repository, decision.subject.pull_request
+    );
+    let Ok(value) = serde_json::from_str::<Value>(&decision.artifact) else {
+        return false;
+    };
+    let Ok(canonical) = serde_json_canonicalizer::to_vec(&value) else {
+        return false;
+    };
+    let Ok(digest) = crate::change_record::canonical_digest(&value) else {
+        return false;
+    };
+    let Ok(subject) = serde_json::to_value(&decision.subject) else {
+        return false;
+    };
+    decision.protocol == "engineering-assurance.change-gate-decision/v1"
+        && valid_identifier(&decision.decision_id)
+        && canonical == decision.artifact.as_bytes()
+        && digest == decision.digest
+        && decision.status == "satisfied"
+        && value["status"] == "satisfied"
+        && value["change_gate"]["passed"] == true
+        && value["change_gate"]["subject"] == subject
+        && valid_commit_id(&decision.subject.head)
+        && valid_commit_id(&decision.subject.base)
+        && expected == pull_request
+}
+
+fn valid_commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// Bounded reader for receipt input keyed by repository and PR ref.
@@ -413,8 +473,8 @@ pub fn build_receipt_statements(
     let test_statement = validated_test_statement(&input)?;
     validate_retained_receipt_input(&input)?;
     let failures = receipt_failures(&input);
-    let reviews = receipt_reviews(&input);
-    let private_form = private_receipt_form(&input);
+    let reviews = receipt_reviews(&input)?;
+    let private_form = private_receipt_form(&input)?;
     let approvals =
         normalize_role_decisions(input.role_policy, std::mem::take(&mut input.approvals));
     let built = build_receipt_change_record(&input, reviews, approvals, failures, private_form)?;
@@ -502,6 +562,10 @@ fn validate_retained_receipt_input(
     if input.receipt_input.is_some_and(|retained| {
         retained.protocol != RECEIPT_INPUT_PROTOCOL
             || retained.pull_request != input.subject.merged_pull_request
+            || retained
+                .gate_decision
+                .as_ref()
+                .is_some_and(|decision| !valid_gate_decision(decision, &retained.pull_request))
     }) {
         return Err(ReceiptRecordError::ReceiptInput);
     }
@@ -530,33 +594,56 @@ fn receipt_failures(input: &ReceiptRecordInput<'_>) -> Vec<crate::change_record:
     failures
 }
 
-fn receipt_reviews(input: &ReceiptRecordInput<'_>) -> Vec<crate::change_record::ReviewInput> {
-    input.receipt_input.map_or_else(Vec::new, |retained| {
-        retained
-            .reviews
-            .iter()
-            .map(|review| crate::change_record::ReviewInput {
-                kind: review.kind,
-                verdict: review.verdict,
-                artifact_bytes: review.artifact.as_bytes().to_vec(),
-            })
-            .collect()
-    })
+fn receipt_reviews(
+    input: &ReceiptRecordInput<'_>,
+) -> Result<Vec<crate::change_record::ReviewInput>, ReceiptRecordError> {
+    let Some(retained) = input.receipt_input else {
+        return Ok(Vec::new());
+    };
+    let mut reviews: Vec<_> = retained
+        .reviews
+        .iter()
+        .map(|review| crate::change_record::ReviewInput {
+            kind: review.kind,
+            verdict: review.verdict,
+            artifact_bytes: review.artifact.as_bytes().to_vec(),
+        })
+        .collect();
+    if let Some(decision) = &retained.gate_decision {
+        reviews.push(crate::change_record::ReviewInput {
+            kind: ReviewKind::SpecReview,
+            verdict: ReviewVerdict::Pass,
+            artifact_bytes: decision.artifact.as_bytes().to_vec(),
+        });
+    }
+    Ok(reviews)
 }
 
-fn private_receipt_form(input: &ReceiptRecordInput<'_>) -> crate::record_sink::form::PrivateRecord {
+fn private_receipt_form(
+    input: &ReceiptRecordInput<'_>,
+) -> Result<crate::record_sink::form::PrivateRecord, ReceiptRecordError> {
     let mut private_form = crate::record_sink::form::PrivateRecord::new(input.record_id.clone());
-    private_form.change_record = Some(input.receipt_input.map_or_else(
+    let mut change_record = input.receipt_input.map_or_else(
         || json!({"protocol": RECEIPT_INPUT_PROTOCOL, "pullRequest": input.subject.merged_pull_request}),
-        |retained| json!({
-            "protocol": retained.protocol,
-            "pullRequest": retained.pull_request,
-            "ticketText": retained.ticket_text,
-            "criteria": retained.criteria,
-            "specCriteria": retained.spec_criteria,
-            "reviews": retained.reviews,
-        }),
-    ));
+        |retained| {
+            json!({
+                "protocol": retained.protocol,
+                "pullRequest": retained.pull_request,
+                "ticketText": retained.ticket_text,
+                "criteria": retained.criteria,
+                "specCriteria": retained.spec_criteria,
+                "reviews": retained.reviews,
+            })
+        },
+    );
+    if let Some(decision) = input
+        .receipt_input
+        .and_then(|retained| retained.gate_decision.as_ref())
+    {
+        change_record["gateDecision"] =
+            serde_json::to_value(decision).map_err(|_| ReceiptRecordError::ReceiptInput)?;
+    }
+    private_form.change_record = Some(change_record);
     private_form.ticket_text = input
         .receipt_input
         .and_then(|retained| retained.ticket_text.clone());
@@ -566,7 +653,7 @@ fn private_receipt_form(input: &ReceiptRecordInput<'_>) -> crate::record_sink::f
         )
         .unwrap_or_default()
     });
-    private_form
+    Ok(private_form)
 }
 
 fn build_receipt_change_record(

@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   review-gate:
-    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}
+    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' || vars.EA_CHANGE_GATE_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -73,6 +73,7 @@ jobs:
           REVIEW_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REVIEW_GATE_REPOSITORY: ${{ github.repository }}
           REVIEW_GATE_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          REVIEW_GATE_ATTEMPT: ${{ github.run_id }}/${{ github.run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
@@ -82,27 +83,35 @@ jobs:
             "$REVIEW_GATE_REPOSITORY" \
             "$REVIEW_GATE_PULL_REQUEST" > request.json
 
-      - name: Evaluate the review policy
-        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED != 'true' && github.event.pull_request.number != null }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          engine/target/release/engineering-assurance review-gate --request - < request.json \
-            | tee result.json
-          jq -e '.status == "satisfied"' result.json >/dev/null
-
-      - name: Evaluate reviews and the signed signer policy change
-        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}
+      - name: Evaluate human and technical evidence
+        if: ${{ github.event.pull_request.number != null }}
         env:
+          GH_TOKEN: ${{ github.token }}
           REVIEW_GATE_PREVIEW: ${{ github.sha }}
           REVIEW_GATE_PROTECTED_BRANCH: ${{ github.event.pull_request.base.ref }}
+          REVIEW_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REVIEW_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REVIEW_GATE_REPOSITORY: ${{ github.repository }}
+          REVIEW_GATE_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          REVIEW_GATE_ATTEMPT: ${{ github.run_id }}/${{ github.run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
-          engine/target/release/engineering-assurance review-gate --request - \
-            --managed-signers-repository "$GITHUB_WORKSPACE/proposal" \
-            --protected-ref "refs/remotes/origin/$REVIEW_GATE_PROTECTED_BRANCH" \
-            --merge-preview "$REVIEW_GATE_PREVIEW" < request.json | tee result.json
+          args=(review-gate --request -)
+          if [[ "${{ vars.EA_MANAGED_SIGNERS_ENABLED }}" == 'true' ]]; then
+            args+=(--managed-signers-repository "$GITHUB_WORKSPACE/proposal")
+            args+=(--protected-ref "refs/remotes/origin/$REVIEW_GATE_PROTECTED_BRANCH")
+            args+=(--merge-preview "$REVIEW_GATE_PREVIEW")
+          fi
+          if [[ "${{ vars.EA_CHANGE_GATE_ENABLED }}" == 'true' ]]; then
+            args+=(--change-gate-policy-checkout "$GITHUB_WORKSPACE/policy")
+            args+=(--change-gate-repository "$REVIEW_GATE_REPOSITORY")
+            args+=(--change-gate-pull-request "$REVIEW_GATE_PULL_REQUEST")
+            args+=(--change-gate-base "$REVIEW_GATE_BASE_SHA")
+            args+=(--change-gate-head "$REVIEW_GATE_HEAD_SHA")
+            args+=(--change-gate-attempt "$REVIEW_GATE_ATTEMPT")
+          fi
+          engine/target/release/engineering-assurance "${args[@]}" < request.json | tee result.json
           jq -e '.status == "satisfied"' result.json >/dev/null
 
       - name: Reject unsupported workflow event
@@ -110,3 +119,16 @@ jobs:
         run: |
           echo 'review-gate requires a pull_request event with a pull request number' >&2
           exit 1
+
+      - name: Publish the unresolved reviewer view
+        if: ${{ always() && github.event.pull_request.number != null }}
+        shell: bash
+        run: |
+          if [[ ! -f result.json ]]; then
+            echo '## Engineering Assurance reviewer view' >> "$GITHUB_STEP_SUMMARY"
+            echo 'The gate did not produce a decision.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo '## Engineering Assurance reviewer view' >> "$GITHUB_STEP_SUMMARY"
+          jq -c '{status, review_summary: (.review_summary // []), change_gate: (.change_gate // null)}' result.json \
+            >> "$GITHUB_STEP_SUMMARY"

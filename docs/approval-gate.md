@@ -47,13 +47,42 @@ candidate ref in the isolated sandbox.
 [`examples/main-review-gate-ruleset.json`](../examples/main-review-gate-ruleset.json)
 is a manually applied sandbox ruleset payload. It targets `main`, requires
 the strict `review-gate / review-gate` status check from GitHub Actions, and
-permits organization admins to bypass through pull requests.
+has no bypass actors.
 `scripts/install-review-gate-ruleset.sh` is restricted to a
 private `agent-ix/ea-109-sandbox-*` repo, defaults to a dry run, and requires
 `--apply` to create or update that sandbox's ruleset. Applying a ruleset is an
 explicit repository administration step. This project does not apply it to any
 active repository; use it only where the approval policy is intended to block
 merges until distinct eligible humans approve.
+
+## Gate required specification checks
+
+To make the same protected workflow require revision-bound specification
+evidence, commit the example change-gate policy as
+.engineering-assurance/change-gate-policy.json on the protected branch and
+set EA_CHANGE_GATE_ENABLED=true. The file must declare the closed
+engineering-assurance.change-gate-policy/v1 protocol and an explicit
+required_checks list. Each row names a stable check ID for the reviewer
+summary, the exact GitHub check context, and the GitHub App ID that is allowed
+to publish it.
+
+The trusted adapter reads this policy from the pull request's protected base,
+not from its candidate head. It asks GitHub for check runs on the exact head
+commit, then accepts only a run whose context and App ID match the protected
+selection. No matching run, a pending run, or a failed run blocks the gate.
+An explicit empty list passes and is shown as an empty selection. A missing or
+malformed policy blocks the technical check.
+
+The job summary shows outstanding technical check IDs and human roles
+separately. Passed check IDs remain in the machine-readable decision; their
+output digests are retained in the private receipt when its writer receives
+the receipt input.
+
+The policy selects check contexts for every pull request while this pilot is
+enabled. It does not yet derive a per-change selection from imported API,
+schema, requirement or clause impact reports. Such producer payloads require
+their own origin-bound adapters before their contents can drive a policy
+decision.
 
 ## Add, rotate or remove a release signer
 

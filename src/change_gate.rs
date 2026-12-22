@@ -26,8 +26,7 @@ pub struct Subject {
 }
 
 /// Trusted supervisor observation for an exact check output.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Observation {
     /// Protected check identifier.
     pub check_id: String,
@@ -101,6 +100,8 @@ pub struct ResultView {
     pub passed: bool,
     /// Whether the protected selection was completely empty.
     pub empty_selection: bool,
+    /// Selected check identifiers whose current exact-subject evidence passed.
+    pub settled_checks: Vec<String>,
     /// Unresolved conditions.
     pub blockers: Vec<Blocker>,
 }
@@ -117,6 +118,7 @@ pub fn evaluate(
     let selected: BTreeSet<_> = required.iter().cloned().collect();
     let mut found: BTreeMap<&str, &Observation> = BTreeMap::new();
     let mut blockers = Vec::new();
+    let mut settled_checks = Vec::new();
     if !selection_complete {
         blockers.push(Blocker {
             check_id: "selection".into(),
@@ -177,7 +179,10 @@ pub fn evaluate(
             continue;
         }
         let reason = match observation.outcome {
-            Outcome::Passed => continue,
+            Outcome::Passed => {
+                settled_checks.push(check_id);
+                continue;
+            }
             Outcome::Failed => Reason::CheckFailed,
             Outcome::Unknown => Reason::CoverageUnknown,
             Outcome::Unavailable => Reason::CheckUnavailable,
@@ -185,10 +190,12 @@ pub fn evaluate(
         blockers.push(Blocker { check_id, reason });
     }
     blockers.sort_by(|a, b| (&a.check_id, a.reason).cmp(&(&b.check_id, b.reason)));
+    settled_checks.sort();
     ResultView {
         subject: subject.clone(),
         passed: blockers.is_empty(),
         empty_selection: selection_complete && required.is_empty(),
+        settled_checks,
         blockers,
     }
 }
