@@ -1,0 +1,13 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisVerdict.json",
+    "type": "string",
+    "enum": [
+        "holds",
+        "does_not_hold",
+        "analysis_failed",
+        "unrecognized_output",
+        "unavailable",
+        "timed_out"
+    ]
+}

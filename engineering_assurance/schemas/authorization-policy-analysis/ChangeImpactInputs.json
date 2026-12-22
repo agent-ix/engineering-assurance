@@ -1,0 +1,40 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactInputs.json",
+    "type": "object",
+    "properties": {
+        "source_policy_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "source_schema_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeSchemaPath.json"
+        },
+        "from_policy_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "to_policy_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "schema_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeSchemaPath.json"
+        },
+        "from": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "to": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        }
+    },
+    "required": [
+        "source_policy_path",
+        "source_schema_path",
+        "from_policy_path",
+        "to_policy_path",
+        "schema_path",
+        "from",
+        "to"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

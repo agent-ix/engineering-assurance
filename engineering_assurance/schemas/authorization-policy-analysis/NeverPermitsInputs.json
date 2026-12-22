@@ -1,0 +1,24 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/NeverPermitsInputs.json",
+    "type": "object",
+    "properties": {
+        "policy_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "schema_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeSchemaPath.json"
+        },
+        "policies2_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        }
+    },
+    "required": [
+        "policy_path",
+        "schema_path",
+        "policies2_path"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

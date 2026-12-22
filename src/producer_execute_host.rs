@@ -9,17 +9,12 @@
 
 use engineering_assurance::producer_execution::{
     CancellationToken, ContractBinding, ExitCodeBinding, MalformedResponse, OutputArtifact,
-    ProcessEvidence, ProducerExecutionRequest, ProducerExecutor, ProducerResponseAdapter,
-    ResponseBinding, RetainedRequestError, TerminalStatus,
+    PROCESS_EVIDENCE_ADAPTER_KIND, PROCESS_EVIDENCE_PROTOCOL_KIND, PROCESS_EVIDENCE_VERSION,
+    ProcessEvidence, ProducerExecutionRequest, ProducerExecutionResult, ProducerExecutor,
+    ProducerResponseAdapter, ResponseBinding, RetainedRequestError, TerminalStatus,
 };
 use serde::Serialize;
 use thiserror::Error;
-
-/// Response protocol kind the built-in adapter is bound to.
-pub(crate) const RESPONSE_PROTOCOL_KIND: &str = "engineering-assurance.process-evidence";
-/// Adapter implementation kind of the built-in adapter.
-pub(crate) const ADAPTER_KIND: &str = "engineering-assurance.cli-process-evidence-adapter";
-const BINDING_VERSION: &str = "1";
 
 const REQUEST_SCHEMA: &str =
     include_str!("producer_execute_schemas/producer-execution-request-v1.schema.json");
@@ -99,12 +94,12 @@ impl ProcessEvidenceAdapter {
         Self {
             binding: ResponseBinding {
                 protocol: ContractBinding {
-                    kind: RESPONSE_PROTOCOL_KIND.to_owned(),
-                    version: BINDING_VERSION.to_owned(),
+                    kind: PROCESS_EVIDENCE_PROTOCOL_KIND.to_owned(),
+                    version: PROCESS_EVIDENCE_VERSION.to_owned(),
                 },
                 adapter: ContractBinding {
-                    kind: ADAPTER_KIND.to_owned(),
-                    version: BINDING_VERSION.to_owned(),
+                    kind: PROCESS_EVIDENCE_ADAPTER_KIND.to_owned(),
+                    version: PROCESS_EVIDENCE_VERSION.to_owned(),
                 },
                 exit_codes,
             },
@@ -144,18 +139,24 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProducerExecuteError> {
                 ProducerExecuteError::StructureInvalid(structure)
             }
         })?;
+    let mut line = run(&request)?
+        .canonical_bytes()
+        .map_err(|_| ProducerExecuteError::ResultEncoding)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+/// Runs one typed request with the built-in adapter.
+pub(crate) fn run(
+    request: &ProducerExecutionRequest,
+) -> Result<ProducerExecutionResult<ExitObservation>, ProducerExecuteError> {
     // The request carries the exit policy; the rest of the binding is fixed, so
     // a request naming any other protocol or adapter is refused by the executor.
     let adapter = ProcessEvidenceAdapter::new(request.response.exit_codes.clone());
     let executor = ProducerExecutor::new(request.budget.max_concurrency)
         .map_err(|_| ProducerExecuteError::Invalid)?;
     let cancellation = CancellationToken::new(request.cancellation.clone());
-    let result = executor
-        .execute(&request, &cancellation, &adapter)
-        .map_err(ProducerExecuteError::StructureInvalid)?;
-    let mut line = result
-        .canonical_bytes()
-        .map_err(|_| ProducerExecuteError::ResultEncoding)?;
-    line.push(b'\n');
-    Ok(line)
+    executor
+        .execute(request, &cancellation, &adapter)
+        .map_err(ProducerExecuteError::StructureInvalid)
 }

@@ -602,40 +602,54 @@ fn release_record_typespec_and_emitted_schemas_have_exact_url_scope() {
 
 #[test]
 #[trace("FR-017-AC-3")]
-fn offline_evidence_typespec_and_emitted_schemas_have_exact_url_scope() {
+fn command_typespec_and_emitted_schemas_have_exact_url_scope() {
     let tokens: Vec<String> = Vec::new();
-    let source = include_str!("../typespec/offline-evidence.tsp");
-    assert!(findings("typespec/offline-evidence.tsp", source.as_bytes(), &tokens).is_empty());
-    let schema =
-        include_str!("../engineering_assurance/schemas/offline-evidence/EvidenceRequest.json");
+    for (group, schema_base, source, name, schema, module) in [
+        (
+            "offline-evidence",
+            "https://schemas.agent-ix.org/agent-ix/offline-evidence/",
+            include_str!("../typespec/offline-evidence.tsp"),
+            "EvidenceRequest",
+            include_str!("../engineering_assurance/schemas/offline-evidence/EvidenceRequest.json"),
+            "src/offline_verify.rs",
+        ),
+        (
+            "authorization-policy-analysis",
+            "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/",
+            include_str!("../typespec/authorization-policy-analysis.tsp"),
+            "PolicyQuestion",
+            include_str!(
+                "../engineering_assurance/schemas/authorization-policy-analysis/PolicyQuestion.json"
+            ),
+            "src/policy_analysis.rs",
+        ),
+    ] {
+        let typespec = format!("typespec/{group}.tsp");
+        assert_eq!(findings(&typespec, source.as_bytes(), &tokens).len(), 0);
 
-    let schema_base = "https://schemas.agent-ix.org/agent-ix/offline-evidence/";
-    let lookalike = schema.replace(
-        schema_base,
-        "https://schemas.agent-ix.org.evil.invalid/agent-ix/offline-evidence/",
-    );
-    for path in [
-        "engineering_assurance/schemas/offline-evidence/EvidenceRequest.json",
-        "schemas/offline-evidence/EvidenceRequest.json",
-    ] {
-        assert!(
-            findings(path, schema.as_bytes(), &tokens).is_empty(),
-            "{path}"
+        let lookalike = schema.replace(
+            schema_base,
+            &schema_base.replace("agent-ix.org", "agent-ix.org.evil.invalid"),
         );
-        assert!(
-            !findings(path, lookalike.as_bytes(), &tokens).is_empty(),
-            "{path}"
-        );
-    }
-    for elsewhere in [
-        "candidate.tsp",
-        "typespec/main.tsp",
-        "src/offline_verify.rs",
-    ] {
-        assert!(
-            !findings(elsewhere, schema_base.as_bytes(), &tokens).is_empty(),
-            "{elsewhere}"
-        );
+        for path in [
+            format!("engineering_assurance/schemas/{group}/{name}.json"),
+            format!("schemas/{group}/{name}.json"),
+        ] {
+            assert!(
+                findings(&path, schema.as_bytes(), &tokens).is_empty(),
+                "{path}"
+            );
+            assert!(
+                !findings(&path, lookalike.as_bytes(), &tokens).is_empty(),
+                "{path}"
+            );
+        }
+        for elsewhere in ["candidate.tsp", "typespec/main.tsp", module] {
+            assert!(
+                !findings(elsewhere, schema_base.as_bytes(), &tokens).is_empty(),
+                "{elsewhere}"
+            );
+        }
     }
 }
 

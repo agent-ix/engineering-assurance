@@ -1,0 +1,1 @@
+permit(principal, action == ClinicApp::Action::"view", resource is ClinicApp::Document) when { principal in ClinicApp::Role::"clinician" };

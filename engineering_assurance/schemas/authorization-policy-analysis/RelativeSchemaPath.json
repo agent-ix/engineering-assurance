@@ -1,0 +1,8 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeSchemaPath.json",
+    "type": "string",
+    "maxLength": 4096,
+    "pattern": "^(?=.*\\.cedarschema(\\.json)?$)(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f]+)*$",
+    "description": "A [`RelativeFilePath`] of a Cedar-format or JSON-format schema file."
+}

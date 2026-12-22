@@ -31,6 +31,13 @@ test = false
 doc = false
 required-features = ["full"]
 
+[[bin]]
+name = "cedar-replay-fixture"
+path = "tests/fixtures/cedar_replay_fixture.rs"
+test = false
+doc = false
+required-features = ["full"]
+
 # Under the empty `default`, a test target builds only when the features it
 # imports are on (each needs at least `serde_json`, which only a capability
 # feature provides), so each declares them; `cargo test --all-features` runs
@@ -67,6 +74,11 @@ required-features = ["manifest"]
 name = "campaign"
 path = "tests/campaign.rs"
 required-features = ["campaign"]
+
+[[test]]
+name = "cedar_analysis_cli"
+path = "tests/cedar_analysis_cli.rs"
+required-features = ["full"]
 
 [[test]]
 name = "cedar_validate_producer_cli"
@@ -132,6 +144,11 @@ required-features = ["full"]
 name = "manifest_parity"
 path = "tests/manifest_parity.rs"
 required-features = ["manifest"]
+
+[[test]]
+name = "policy_analysis"
+path = "tests/policy_analysis.rs"
+required-features = ["policy-analysis"]
 
 [[test]]
 name = "measurement"
@@ -589,6 +606,17 @@ onboarding = [
 package-audit = ["dep:serde", "dep:serde_json", "dep:thiserror"]
 package-lifecycle = ["dep:serde", "dep:serde_json", "dep:thiserror"]
 package-membership = ["dep:serde", "dep:thiserror"]
+# FR-115 to FR-117: the policy-analysis question set, Cedar requests, output
+# classification and result document. Pure: staging, git reads and the process
+# runs stay in the binary.
+policy-analysis = [
+  "producer-execution",
+  "dep:ix-trace-rs",
+  "dep:jsonschema",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:thiserror",
+]
 # FR-032: pure declared-scope versus change-footprint verification. It borrows
 # the normalized-relative-path rule of `content-rights`, so it adds no second
 # validator; the git adapter lives in the binary.
@@ -721,6 +749,7 @@ full = [
   "package-audit",
   "package-lifecycle",
   "package-membership",
+  "policy-analysis",
   "producer-execution",
   "record-sink",
   "change-record",

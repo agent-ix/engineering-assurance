@@ -1,0 +1,1 @@
+permit(principal, action == ClinicApp::Action::"view", resource) when { principal.approved == true };

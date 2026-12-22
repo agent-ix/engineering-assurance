@@ -1,0 +1,50 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/NeverPermitsQuestion.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "kind": {
+            "type": "string",
+            "const": "never_permits"
+        },
+        "role_id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "asset_id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "verb": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "request_env": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RequestEnvironment.json"
+        },
+        "policies2_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "traces": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+            },
+            "uniqueItems": true
+        }
+    },
+    "required": [
+        "id",
+        "kind",
+        "role_id",
+        "asset_id",
+        "verb",
+        "request_env",
+        "policies2_path",
+        "traces"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "Does the application policy permit nothing that `policies2_path` describes?"
+}

@@ -1,0 +1,9 @@
+{
+  "ClinicApp": {
+    "entityTypes": {"Role": {}, "User": {"memberOfTypes": ["Role"]}, "Document": {}},
+    "actions": {
+      "view": {"appliesTo": {"principalTypes": ["User"], "resourceTypes": ["Document"]}},
+      "edit": {"appliesTo": {"principalTypes": ["User"], "resourceTypes": ["Document"]}}
+    }
+  }
+}

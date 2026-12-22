@@ -59,6 +59,13 @@ pub const PRODUCER_EXECUTION_REQUEST_PROTOCOL: &str =
 /// Closed producer-execution result protocol.
 pub const PRODUCER_EXECUTION_RESULT_PROTOCOL: &str =
     "engineering-assurance.producer-execution-result/v1";
+/// Response protocol kind of the built-in adapter that reports a normal exit.
+pub const PROCESS_EVIDENCE_PROTOCOL_KIND: &str = "engineering-assurance.process-evidence";
+/// Implementation kind of the built-in adapter that reports a normal exit.
+pub const PROCESS_EVIDENCE_ADAPTER_KIND: &str =
+    "engineering-assurance.cli-process-evidence-adapter";
+/// Version of both built-in process-evidence contracts.
+pub const PROCESS_EVIDENCE_VERSION: &str = "1";
 /// Maximum accepted wall-clock budget in milliseconds (24 hours).
 pub const MAX_TIMEOUT_MILLIS: u64 = 86_400_000;
 /// Maximum accepted capture budget for either process stream.

@@ -1,0 +1,65 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactResult.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "kind": {
+            "type": "string",
+            "const": "change_impact"
+        },
+        "request_env": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RequestEnvironment.json"
+        },
+        "inputs": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactInputs.json"
+        },
+        "verdict": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisVerdict.json"
+        },
+        "change_impact": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactKind.json",
+            "description": "Absent when the steps do not establish a classification."
+        },
+        "steps": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactStep.json"
+            },
+            "minItems": 1,
+            "maxItems": 3
+        },
+        "traces": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+            },
+            "uniqueItems": true
+        },
+        "trace_binding": {
+            "anyOf": [
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactBinding.json"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        }
+    },
+    "required": [
+        "id",
+        "kind",
+        "request_env",
+        "inputs",
+        "verdict",
+        "steps",
+        "traces",
+        "trace_binding"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

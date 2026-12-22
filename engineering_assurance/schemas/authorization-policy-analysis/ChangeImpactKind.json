@@ -1,0 +1,11 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactKind.json",
+    "type": "string",
+    "enum": [
+        "unchanged",
+        "narrowed",
+        "widened",
+        "widened_and_narrowed"
+    ]
+}

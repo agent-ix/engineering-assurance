@@ -1,0 +1,21 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/PolicySetInputs.json",
+    "type": "object",
+    "properties": {
+        "policies_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "schema_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeSchemaPath.json"
+        }
+    },
+    "required": [
+        "policies_path",
+        "schema_path"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "Input names of an analysis of one policy set."
+}

@@ -1,0 +1,277 @@
+{
+  "cedar --version": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "cedar-policy-cli 4.14.1\n"
+  },
+  "cedar symcc no-solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample always-denies alice.cedar": {
+    "exit": 1,
+    "stderr": "  × Analysis failed\n  ├─▶ CVC5 solver not found or failed to start at '/opt/absent/cvc5'\n  ├─▶ IO error during a solver operation\n  ╰─▶ No such file or directory (os error 2)\n\n",
+    "stdout": ""
+  },
+  "cedar symcc no-solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample always-denies bob.cedar": {
+    "exit": 1,
+    "stderr": "  × Analysis failed\n  ├─▶ CVC5 solver not found or failed to start at '/opt/absent/cvc5'\n  ├─▶ IO error during a solver operation\n  ╰─▶ No such file or directory (os error 2)\n\n",
+    "stdout": ""
+  },
+  "cedar symcc no-solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample disjoint alice.cedar bob.cedar": {
+    "exit": 1,
+    "stderr": "  × Analysis failed\n  ├─▶ CVC5 solver not found or failed to start at '/opt/absent/cvc5'\n  ├─▶ IO error during a solver operation\n  ╰─▶ No such file or directory (os error 2)\n\n",
+    "stdout": ""
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document attributes.cedarschema --schema-format cedar --counterexample always-denies approved.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n  ClinicApp::User::\"\" {\n    approved: true,\n  },\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document attributes.cedarschema --schema-format cedar --counterexample disjoint approved.cedar approved.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are disjoint: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::User::\"\" {\n    approved: true,\n  },\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document no-user-roles.cedarschema --schema-format cedar --counterexample always-denies anyone.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"edit\",\n  ClinicApp::User::\"\",\n  ClinicApp::Action::\"view\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document no-user-roles.cedarschema --schema-format cedar --counterexample always-denies billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy set always denies: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document no-user-roles.cedarschema --schema-format cedar --counterexample disjoint billing.cedar anyone.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are disjoint: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document no-user-roles.cedarschema --schema-format cedar --counterexample equivalent deny-all.cedar billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are equivalent: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample always-denies alice-and-template.cedar": {
+    "exit": 0,
+    "stderr": "  ⚠ policy set contains 1 policy template(s), which will be ignored by\n  │ analysis\n\n",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"alice\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n  ClinicApp::User::\"alice\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample always-denies alice.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"alice\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::User::\"alice\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample always-denies bob.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"bob\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::User::\"bob\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample always-denies broken.cedar": {
+    "exit": 1,
+    "stderr": "  × Analysis failed\n  ├─▶ failed to parse policy set\n  ╰─▶ unexpected token `;`\n   ╭────\n 1 │ permit(principal, action, resource) when { ;\n   ·                                            ┬\n   ·                                            ╰── expected `!`, `(`, `-`, `[`, `{`, `}`, `false`, identifier, `if`, number, `?principal`, `?resource`, string literal, or `true`\n   ╰────\n\n",
+    "stdout": ""
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample always-denies deny-all.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy set always denies: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample disjoint alice-and-template.cedar bob.cedar": {
+    "exit": 0,
+    "stderr": "  ⚠ first policy set contains 1 policy template(s), which will be ignored by\n  │ analysis\n\n",
+    "stdout": "✓ Policy sets are disjoint: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample disjoint alice.cedar alice-and-template.cedar": {
+    "exit": 0,
+    "stderr": "  ⚠ second policy set contains 1 policy template(s), which will be ignored by\n  │ analysis\n\n",
+    "stdout": "✗ Policy sets are disjoint: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"alice\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::User::\"alice\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample disjoint alice.cedar alice.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are disjoint: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"alice\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::User::\"alice\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample disjoint alice.cedar bob.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are disjoint: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample equivalent alice.cedar alice-and-template.cedar": {
+    "exit": 0,
+    "stderr": "  ⚠ second policy set contains 1 policy template(s), which will be ignored by\n  │ analysis\n\n",
+    "stdout": "✓ Policy sets are equivalent: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample equivalent broken.cedar alice.cedar": {
+    "exit": 1,
+    "stderr": "  × Analysis failed\n  ├─▶ failed to parse policy set\n  ╰─▶ unexpected token `;`\n   ╭────\n 1 │ permit(principal, action, resource) when { ;\n   ·                                            ┬\n   ·                                            ╰── expected `!`, `(`, `-`, `[`, `{`, `}`, `false`, identifier, `if`, number, `?principal`, `?resource`, string literal, or `true`\n   ╰────\n\n",
+    "stdout": ""
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample always-denies billing-edit.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy set always denies: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample always-denies billing-unless-clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Action::\"view\",\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Document::\"\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample always-denies billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::Role::\"billing\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample always-denies clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Document::\"\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"clinician\"],\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::Action::\"view\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample disjoint clinician-and-billing.cedar billing-unless-clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are disjoint: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"clinician\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample disjoint clinician.cedar billing-unless-clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are disjoint: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample disjoint clinician.cedar billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are disjoint: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"clinician\", ClinicApp::Role::\"billing\"],\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Action::\"view\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent billing.cedar clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are equivalent: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Document::\"\",\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Action::\"view\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician-and-billing.cedar billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are equivalent: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"clinician\"],\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"edit\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician-and-billing.cedar clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are equivalent: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Role::\"billing\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician.cedar billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are equivalent: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"clinician\"],\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n  ClinicApp::Role::\"billing\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician.cedar clinician-and-billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy sets are equivalent: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician.cedar clinician-restated.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are equivalent: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample implies billing.cedar clinician-and-billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy set 1 implies policy set 2: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample implies billing.cedar clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set 1 implies policy set 2: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Document::\"\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Action::\"view\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample implies clinician-and-billing.cedar billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set 1 implies policy set 2: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"clinician\"],\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Document::\"\",\n  ClinicApp::Role::\"clinician\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample implies clinician-and-billing.cedar clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set 1 implies policy set 2: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample implies clinician.cedar billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set 1 implies policy set 2: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Action::\"view\",\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"billing\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"clinician\"],\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample implies clinician.cedar clinician-and-billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy set 1 implies policy set 2: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema.json --schema-format json --counterexample always-denies billing-unless-clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Document::\"\",\n  ClinicApp::Role::\"clinician\",\n  ClinicApp::Action::\"edit\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Action::\"view\",\n  ClinicApp::Role::\"billing\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema.json --schema-format json --counterexample always-denies billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✗ Policy set always denies: DOES NOT HOLD\n  Counterexample found:\nprincipal: ClinicApp::User::\"\", action: ClinicApp::Action::\"view\", resource: ClinicApp::Document::\"\"\ncontext: {}\nentities: [\n  ClinicApp::Document::\"\",\n  ClinicApp::Action::\"view\",\n  ClinicApp::User::\"\" in [ClinicApp::Role::\"billing\"],\n  ClinicApp::Action::\"edit\",\n  ClinicApp::Role::\"billing\",\n]\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document roles.cedarschema.json --schema-format json --counterexample disjoint clinician.cedar billing-unless-clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are disjoint: VERIFIED\n"
+  },
+  "cedar validate --deny-warnings environment-inapplicable.cedar --policy-format cedar roles.cedarschema --schema-format cedar": {
+    "exit": 3,
+    "stderr": "",
+    "stdout": "  ⚠ policy set validation failed\n  ╰─▶ for policy `policy0`, unable to find an applicable action given the\n      policy scope constraints\n   ╭────\n 1 │ permit(principal is ClinicApp::User, action == ClinicApp::Action::\"view\", resource is ClinicApp::User);\n   · ───────────────────────────────────────────────────────────────────────────────────────────────────────\n   ╰────\n\nWarning: \n  ⚠ for policy `policy0`, policy is impossible: the policy expression\n  │ evaluates to false for all valid requests\n   ╭────\n 1 │ permit(principal is ClinicApp::User, action == ClinicApp::Action::\"view\", resource is ClinicApp::User);\n   · ───────────────────────────────────────────────────────────────────────────────────────────────────────\n   ╰────\n\n"
+  },
+  "cedar validate --deny-warnings environment-mistyped.cedar --policy-format cedar roles.cedarschema --schema-format cedar": {
+    "exit": 3,
+    "stderr": "",
+    "stdout": "  × policy set validation failed\n  ╰─▶ for policy `policy0`, unrecognized entity type `ClinicApp::Documnet`\n   ╭────\n 1 │ permit(principal is ClinicApp::User, action == ClinicApp::Action::\"view\", resource is ClinicApp::Documnet);\n   ·                                                                                       ───────────────────\n   ╰────\n  help: did you mean `ClinicApp::Document`?\n\nWarning: \n  ⚠ for policy `policy0`, unable to find an applicable action given the policy\n  │ scope constraints\n   ╭────\n 1 │ permit(principal is ClinicApp::User, action == ClinicApp::Action::\"view\", resource is ClinicApp::Documnet);\n   · ───────────────────────────────────────────────────────────────────────────────────────────────────────────\n   ╰────\n\nWarning: \n  ⚠ for policy `policy0`, policy is impossible: the policy expression\n  │ evaluates to false for all valid requests\n   ╭────\n 1 │ permit(principal is ClinicApp::User, action == ClinicApp::Action::\"view\", resource is ClinicApp::Documnet);\n   · ───────────────────────────────────────────────────────────────────────────────────────────────────────────\n   ╰────\n\n"
+  },
+  "cedar validate --deny-warnings environment.cedar --policy-format cedar attributes.cedarschema --schema-format cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "  ☞ policy set validation passed\n  ╰─▶ no errors or warnings\n\n"
+  },
+  "cedar validate --deny-warnings environment.cedar --policy-format cedar malformed.cedarschema --schema-format cedar": {
+    "exit": 1,
+    "stderr": "",
+    "stdout": "  × failed to parse schema from file inputs/schema.cedarschema\n  ╰─▶ error parsing schema: unexpected end of input\n   ╭─[7:5]\n 6 │     resource: [Document]\n 7 │   };\n   ·     ▲\n   ·     ╰── expected `@`, `}`, `action`, `entity`, `external`, or `type`\n   ╰────\n\n"
+  },
+  "cedar validate --deny-warnings environment.cedar --policy-format cedar no-user-roles.cedarschema --schema-format cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "  ☞ policy set validation passed\n  ╰─▶ no errors or warnings\n\n"
+  },
+  "cedar validate --deny-warnings environment.cedar --policy-format cedar plain.cedarschema --schema-format cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "  ☞ policy set validation passed\n  ╰─▶ no errors or warnings\n\n"
+  },
+  "cedar validate --deny-warnings environment.cedar --policy-format cedar roles.cedarschema --schema-format cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "  ☞ policy set validation passed\n  ╰─▶ no errors or warnings\n\n"
+  },
+  "cedar validate --deny-warnings environment.cedar --policy-format cedar roles.cedarschema.json --schema-format json": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "  ☞ policy set validation passed\n  ╰─▶ no errors or warnings\n\n"
+  },
+  "cedar-standard --version": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "cedar-policy-cli 4.14.1\n"
+  },
+  "cedar-standard symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"view\" --resource-type ClinicApp::Document plain.cedarschema --schema-format cedar --counterexample always-denies alice.cedar": {
+    "exit": 2,
+    "stderr": "error: unexpected argument '--cvc5-path' found\n\nUsage: cedar symcc [OPTIONS]\n\nFor more information, try '--help'.\n",
+    "stdout": ""
+  },
+  "cedar-standard validate --deny-warnings environment.cedar --policy-format cedar plain.cedarschema --schema-format cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "  ☞ policy set validation passed\n  ╰─▶ no errors or warnings\n\n"
+  },
+  "cvc5 --version": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "This is cvc5 version 1.3.1 [git ea1b484 on branch HEAD]\n"
+  }
+}

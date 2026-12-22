@@ -1,0 +1,34 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ActionClosedQuestion.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "kind": {
+            "type": "string",
+            "const": "action_closed"
+        },
+        "request_env": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RequestEnvironment.json"
+        },
+        "traces": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+            },
+            "uniqueItems": true
+        }
+    },
+    "required": [
+        "id",
+        "kind",
+        "request_env",
+        "traces"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "Does the application policy permit nothing in the environment?"
+}

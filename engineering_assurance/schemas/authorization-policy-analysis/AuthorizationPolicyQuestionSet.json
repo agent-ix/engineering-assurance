@@ -1,0 +1,59 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AuthorizationPolicyQuestionSet.json",
+    "type": "object",
+    "properties": {
+        "schema": {
+            "type": "string",
+            "const": "authorization-policy-analysis-question-set/v1"
+        },
+        "status": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/QuestionSetStatus.json"
+        },
+        "policy_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "schema_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeSchemaPath.json"
+        },
+        "source_policy_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "source_schema_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeSchemaPath.json"
+        },
+        "environments": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RequestEnvironment.json"
+            },
+            "uniqueItems": true
+        },
+        "change_impact_bindings": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactBinding.json"
+            }
+        },
+        "questions": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/PolicyQuestion.json"
+            }
+        }
+    },
+    "required": [
+        "schema",
+        "status",
+        "policy_path",
+        "schema_path",
+        "source_policy_path",
+        "source_schema_path",
+        "environments",
+        "change_impact_bindings",
+        "questions"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

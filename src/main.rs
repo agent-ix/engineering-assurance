@@ -16,6 +16,7 @@ mod approval_trail_host;
 mod approval_verify_host;
 mod assurance_package_host;
 mod attestation_verify_host;
+mod cedar_analysis_host;
 mod change_gate_host;
 mod content_rights_host;
 mod evaluation_report_host;
@@ -101,6 +102,7 @@ const OFFLINE_VERIFY_CAPABILITY: &str = "offline-verify";
 const PACKAGE_AUDIT_CAPABILITY: &str = "package-audit";
 const PACKAGE_LIFECYCLE_CAPABILITY: &str = "package-lifecycle";
 const PRODUCER_EXECUTE_CAPABILITY: &str = "producer-execute";
+const CEDAR_ANALYSIS_CAPABILITY: &str = "cedar-analysis";
 const PROOF_CHECKPOINT_VERIFY_CAPABILITY: &str = "proof-checkpoint-verify";
 const RELEASE_HISTORY_CAPABILITY: &str = "release-history";
 const RELEASE_DECISION_CAPABILITY: &str = "release-decision";
@@ -197,6 +199,7 @@ fn command() -> Command {
                 ),
         )
         .subcommand(producer_execute_command())
+        .subcommand(cedar_analysis_command())
         .subcommand(scope_footprint_command())
         .subcommand(signature_verify_command())
         .subcommand(proof_checkpoint_verify_command())
@@ -261,6 +264,62 @@ fn producer_execute_command() -> Command {
                 .value_parser(["request", "result"])
                 .help("Print the published request or result JSON Schema"),
         )
+}
+
+/// What a `holds` verdict does not cover.
+const CEDAR_ANALYSIS_LIMIT: &str = "\
+A holds verdict covers only requests and entities that conform to the supplied
+schema. It says nothing about a service that does not validate its entities
+against that schema. `cedar validate` is the separate check that finds a policy
+which does not fit its schema, and it is not complete either.";
+
+#[implements("FR-117-AC-12", "FR-117-AC-13")]
+fn cedar_analysis_command() -> Command {
+    let version = |name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .value_name("VERSION")
+            .help(help)
+            .required(true)
+    };
+    Command::new(CEDAR_ANALYSIS_CAPABILITY)
+        .about("Answer a policy-analysis question set with Cedar symbolic analysis")
+        .after_help(CEDAR_ANALYSIS_LIMIT)
+        .arg(required_path_arg("questions").help("Question-set document"))
+        .arg(required_path_arg("result").help("Result file to create; it must not exist"))
+        .arg(required_path_arg("cedar").help("Absolute path of the Cedar CLI"))
+        .arg(version(
+            "cedar-version",
+            "Release that the Cedar CLI must report",
+        ))
+        .arg(required_path_arg("cvc5").help("Absolute path of the cvc5 solver"))
+        .arg(version("cvc5-version", "Release that cvc5 must report"))
+}
+
+fn run_cedar_analysis(arguments: &ArgMatches) -> ExitCode {
+    let path = |name| arguments.get_one::<PathBuf>(name).cloned();
+    let text = |name| arguments.get_one::<String>(name).cloned();
+    let options = (|| {
+        Some(cedar_analysis_host::Options {
+            questions: path("questions")?,
+            result: path("result")?,
+            cedar: path("cedar")?,
+            cedar_version: text("cedar-version")?,
+            cvc5: path("cvc5")?,
+            cvc5_version: text("cvc5-version")?,
+        })
+    })();
+    let Some(options) = options else {
+        return emit_error(
+            CEDAR_ANALYSIS_CAPABILITY,
+            "cedar_analysis_options_missing",
+            "cedar-analysis requires every tool option",
+        );
+    };
+    match cedar_analysis_host::execute(&options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => emit_error(CEDAR_ANALYSIS_CAPABILITY, error.code(), &error.to_string()),
+    }
 }
 
 fn scope_footprint_command() -> Command {
@@ -923,6 +982,7 @@ fn main() -> ExitCode {
         Some((ONBOARDING_CAPABILITY, _)) => run_onboarding(),
         Some((PACKAGE_AUDIT_CAPABILITY, arguments)) => run_package_audit(arguments),
         Some((PRODUCER_EXECUTE_CAPABILITY, arguments)) => run_producer_execute(arguments),
+        Some((CEDAR_ANALYSIS_CAPABILITY, arguments)) => run_cedar_analysis(arguments),
         Some((SCOPE_FOOTPRINT_CAPABILITY, arguments)) => run_scope_footprint(arguments),
         Some((SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_signature_verify(arguments),
         Some((OFFLINE_VERIFY_CAPABILITY, arguments)) => run_offline_verify(arguments),
