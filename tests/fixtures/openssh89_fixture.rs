@@ -12,10 +12,10 @@ fn main() {
             .to_str()
             .and_then(|value| value.strip_prefix("verify-time="))
     });
-    if let Some(verify_time) = verify_time {
-        if verify_time.ends_with('Z') || env::var("TZ").as_deref() != Ok("UTC") {
-            std::process::exit(91);
-        }
+    if let Some(verify_time) = verify_time
+        && (verify_time.ends_with('Z') || env::var("TZ").as_deref() != Ok("UTC"))
+    {
+        std::process::exit(91);
     }
     let log = env::var_os("HOME").map(|home| PathBuf::from(home).join("openssh89-calls.log"));
     let call = arguments

@@ -961,6 +961,10 @@ fn approve_online(check: &Value) -> String {
 #[cfg(target_os = "linux")]
 #[test]
 #[trace("FR-114-AC-17")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one tag compared across both verifiers"
+)]
 fn a_tag_is_approved_offline_only_when_git_and_openssh_approve_it() {
     let evidence = Evidence::new();
     let tagged = |name: &str, message: Option<&str>| {

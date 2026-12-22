@@ -90,6 +90,7 @@ fn initial_attempt(package_id: &str) -> VerificationAttempt {
 
 #[test]
 #[trace("FR-096-AC-1")]
+#[allow(clippy::too_many_lines, reason = "one linked set of contract values")]
 fn tc_001_closed_versioned_contracts_round_trip() {
     let set = evidence_set();
     let decision = HumanDecision {
@@ -146,7 +147,7 @@ fn tc_001_closed_versioned_contracts_round_trip() {
     };
 
     for value in [
-        serde_json::to_value(&subject()).expect("subject serializes"),
+        serde_json::to_value(subject()).expect("subject serializes"),
         serde_json::to_value(&set).expect("evidence set serializes"),
         serde_json::to_value(&decision).expect("decision serializes"),
         serde_json::to_value(&package).expect("package serializes"),

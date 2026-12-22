@@ -820,7 +820,7 @@ fn tc_1060_allowed_signers_digest_is_computed_once_for_the_shared_snapshot() {
     let mut calls = AllowedSignersDigestCalls::default();
     calls.visit_block(&capture.block);
     assert_eq!(calls.snapshot_calls, 1);
-    assert!(calls.inputs_are_bytes.is_empty());
+    assert_eq!(calls.inputs_are_bytes, [] as [bool; 0]);
 
     let build_snapshot = syntax
         .items

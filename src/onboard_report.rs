@@ -615,29 +615,6 @@ fn quoin_measurement_verify_available(help: &str) -> bool {
     false
 }
 
-#[cfg(test)]
-mod tests {
-    use ix_trace_rs::trace;
-
-    use super::quoin_measurement_verify_available;
-
-    #[trace("FR-001-AC-9")]
-    #[test]
-    fn measurement_help_lists_verify_as_a_subcommand() {
-        let help = "Usage: quoin measurement <COMMAND>\n\nCommands:\n  verify  Verify a measurement record\n  help    Print this message\n";
-
-        assert!(quoin_measurement_verify_available(help));
-    }
-
-    #[trace("FR-001-AC-9")]
-    #[test]
-    fn measurement_help_does_not_count_verify_outside_the_command_list() {
-        let help = "Usage: quoin measurement <COMMAND>\n\nCommands:\n  collect  Collect a measurement\n\nUse verify to inspect records from another tool.\n";
-
-        assert!(!quoin_measurement_verify_available(help));
-    }
-}
-
 fn print_summary(summary: &Summary) {
     println!(
         "engineering-assurance module in this checkout: {}",
@@ -1483,4 +1460,27 @@ fn print_report(report: &Report) {
         println!("  - {step}");
     }
     println!();
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::quoin_measurement_verify_available;
+
+    #[trace("FR-001-AC-9")]
+    #[test]
+    fn measurement_help_lists_verify_as_a_subcommand() {
+        let help = "Usage: quoin measurement <COMMAND>\n\nCommands:\n  verify  Verify a measurement record\n  help    Print this message\n";
+
+        assert!(quoin_measurement_verify_available(help));
+    }
+
+    #[trace("FR-001-AC-9")]
+    #[test]
+    fn measurement_help_does_not_count_verify_outside_the_command_list() {
+        let help = "Usage: quoin measurement <COMMAND>\n\nCommands:\n  collect  Collect a measurement\n\nUse verify to inspect records from another tool.\n";
+
+        assert!(!quoin_measurement_verify_available(help));
+    }
 }

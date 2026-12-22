@@ -2095,6 +2095,10 @@ mod tests {
 
     #[trace("FR-074-AC-3", "FR-075-AC-2", "FR-113-AC-2")]
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one receipt fixture and its assertions"
+    )]
     fn unavailable_receipt_input_still_produces_failed_receipt() {
         use engineering_assurance::{
             approval_gate::{POLICY_PROTOCOL, RolePolicy},

@@ -249,6 +249,7 @@ fn invalid(detail: impl Into<String>) -> ReleaseDecisionError {
 
 #[implements("FR-048-AC-21")]
 #[implements("FR-048-AC-22")]
+#[allow(clippy::too_many_lines, reason = "one closed list of request rules")]
 fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
     if request.protocol != REQUEST_PROTOCOL {
         return Err(invalid(format!(

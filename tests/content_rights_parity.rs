@@ -304,16 +304,19 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
 #[test]
 #[trace("FR-017-AC-5", "FR-111-AC-1")]
 fn release_tool_registry_is_closed_to_the_reviewed_platform_assets() {
-    assert!(
+    assert_eq!(
         findings(
             "spec/release-tool-downloads.json",
             RELEASE_TOOL_REGISTRY.as_bytes(),
             &[]
-        )
-        .is_empty()
+        ),
+        Vec::new()
     );
     let changed = RELEASE_TOOL_REGISTRY.replace("syft_1.57.1_windows_amd64.zip", "changed.zip");
-    assert!(!findings("spec/release-tool-downloads.json", changed.as_bytes(), &[]).is_empty());
+    assert_ne!(
+        findings("spec/release-tool-downloads.json", changed.as_bytes(), &[]),
+        Vec::new()
+    );
     assert!(
         !findings(
             "spec/release-tool-downloads.json",
@@ -558,17 +561,23 @@ fn attestation_schema_allowlist_requires_https_and_attestation_path() {
 fn release_record_typespec_and_emitted_schemas_have_exact_url_scope() {
     let tokens: Vec<String> = Vec::new();
     let source = include_str!("../typespec/main.tsp");
-    assert!(findings("typespec/main.tsp", source.as_bytes(), &tokens).is_empty());
+    assert_eq!(
+        findings("typespec/main.tsp", source.as_bytes(), &tokens),
+        Vec::new()
+    );
     let schema_base =
         "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/";
-    assert!(findings("src/content_rights.rs", schema_base.as_bytes(), &tokens).is_empty());
-    assert!(
+    assert_eq!(
+        findings("src/content_rights.rs", schema_base.as_bytes(), &tokens),
+        Vec::new()
+    );
+    assert_eq!(
         findings(
             "tests/content_rights_parity.rs",
             schema_base.as_bytes(),
             &tokens
-        )
-        .is_empty()
+        ),
+        Vec::new()
     );
     let schema =
         include_str!("../engineering_assurance/schemas/release-records/ProviderRunPolicy.json");
@@ -589,14 +598,14 @@ fn release_record_typespec_and_emitted_schemas_have_exact_url_scope() {
             "{path}"
         );
     }
-    assert!(
-        !findings(
+    assert_ne!(
+        findings(
             "candidate.tsp",
             "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/"
                 .as_bytes(),
             &tokens
-        )
-        .is_empty()
+        ),
+        Vec::new()
     );
 }
 

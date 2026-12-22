@@ -376,6 +376,7 @@ fn a_signed_tag_object_must_have_the_standard_header() {
 #[cfg(target_os = "linux")]
 #[test]
 #[trace("FR-041-AC-38")]
+#[allow(clippy::too_many_lines, reason = "one executor run and its evidence")]
 fn producer_executor_completes_a_real_approval_verification() {
     use std::{collections::BTreeSet, os::unix::process::CommandExt};
 
@@ -549,7 +550,7 @@ fn inherited_group_option_refuses_an_ineligible_process_and_an_unknown_value() {
 
     let unknown = run("--inherit-process-group=unknown");
     assert_eq!(unknown.status.code(), Some(2));
-    assert!(unknown.stdout.is_empty());
+    assert_eq!(unknown.stdout, b"");
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("--inherit-process-group"));
     assert!(
         markers.iter().all(|marker| !marker.exists()),

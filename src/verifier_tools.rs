@@ -97,10 +97,12 @@ pub(crate) fn find_executable(name: &str, search: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(search)
         .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join(&filename))
-        .find(|candidate| std::fs::metadata(candidate).is_ok_and(executable_file))
+        .find(|candidate| {
+            std::fs::metadata(candidate).is_ok_and(|metadata| executable_file(&metadata))
+        })
 }
 
-fn executable_file(metadata: std::fs::Metadata) -> bool {
+fn executable_file(metadata: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

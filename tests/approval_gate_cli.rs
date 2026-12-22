@@ -506,7 +506,7 @@ fn evaluate_agent_head(head: &str, conclusion: &str, approved: bool) -> Value {
     let check = |name: &str, result: &str| {
         json!({
             "name":name, "head_sha":head, "status":"completed", "conclusion":result,
-            "app":{"id":424242}
+            "app":{"id":424_242}
         })
     };
     fixture(

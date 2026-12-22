@@ -2833,11 +2833,13 @@ fn digest_file(path: &Path, maximum: u64) -> Result<String, std::io::Error> {
     Ok(hex(&hasher.finalize()))
 }
 
-fn digest_hex(bytes: &[u8]) -> String {
+/// The lower-case hexadecimal SHA-256 of `bytes`.
+pub(crate) fn digest_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn hex(digest: &[u8]) -> String {
+/// `digest` as lower-case hexadecimal.
+pub(crate) fn hex(digest: &[u8]) -> String {
     let mut output = String::with_capacity(64);
     for byte in digest {
         use std::fmt::Write as _;
@@ -3354,6 +3356,8 @@ mod tests {
     #[test]
     #[trace("FR-099-AC-14")]
     fn release_check_refuses_old_forms_other_signers_and_other_claims() {
+        type Change = fn(&mut AuthenticatedRunClaims);
+
         let workspace = tempfile::tempdir().expect("temporary release workspace");
         let output = sealed_release(workspace.path(), "v1.0.0", "commit-one");
         let expected = release_expected("v1.0.0", "commit-one");
@@ -3387,7 +3391,6 @@ mod tests {
             "a listed certificate tag that is not the context's tooling tag"
         );
 
-        type Change = fn(&mut AuthenticatedRunClaims);
         let changes: [(&str, Change); 8] = [
             ("repository", |claims| {
                 claims.workflow.source_repository_uri = Some("elsewhere".to_owned());
@@ -3460,6 +3463,8 @@ mod tests {
     #[test]
     #[trace("FR-099-AC-15", "FR-099-AC-24")]
     fn release_check_enforces_expectations_and_pins_and_returns_certificate_claims() {
+        type Change = fn(&mut ExpectedRelease);
+
         let workspace = tempfile::tempdir().expect("temporary release workspace");
         let output = sealed_release(workspace.path(), "v1.0.0", "commit-one");
         let verifier = release_verifier("v1.0.0", "commit-one");
@@ -3482,7 +3487,6 @@ mod tests {
         assert_eq!(result.repository_id.as_deref(), Some("1001"));
         assert_eq!(result.repository_owner_id.as_deref(), Some("2002"));
 
-        type Change = fn(&mut ExpectedRelease);
         let changes: [(&str, Change); 7] = [
             ("repository", |e| e.repository = "example/other".to_owned()),
             ("tag", |e| e.tag = "v2.0.0".to_owned()),
@@ -3543,20 +3547,22 @@ mod tests {
     #[test]
     #[trace("FR-099-AC-18")]
     fn release_assembly_refuses_a_package_changed_after_verification() {
-        let changes: [(&str, &dyn Fn(&Path)); 5] = [
-            ("member bytes", &|package| {
+        type Change = fn(&Path);
+
+        let changes: [(&str, Change); 5] = [
+            ("member bytes", |package| {
                 fs::write(package.join("widget.tar.gz"), "v6.6.6").expect("change");
             }),
-            ("member length", &|package| {
+            ("member length", |package| {
                 fs::write(package.join("widget.tar.gz"), "v1.0.0 and more").expect("change");
             }),
-            ("member removed", &|package| {
+            ("member removed", |package| {
                 fs::remove_file(package.join("widget.tar.gz")).expect("remove");
             }),
-            ("file added", &|package| {
+            ("file added", |package| {
                 fs::write(package.join("extra.txt"), "extra").expect("add");
             }),
-            ("manifest", &|package| {
+            ("manifest", |package| {
                 fs::write(package.join("manifest.json"), "{}").expect("change");
             }),
         ];
@@ -3569,7 +3575,7 @@ mod tests {
                 "commit-one",
                 &EchoSigner,
                 &verifier,
-                change,
+                &change,
             );
             assert_eq!(
                 result.expect_err(name).code(),
@@ -3744,8 +3750,10 @@ mod tests {
                 .code(),
             "assurance_package_request_invalid"
         );
+        let oversized =
+            vec![b' '; usize::try_from(MAX_REQUEST_BYTES + 1).expect("request limit fits usize")];
         assert_eq!(
-            execute(&vec![b' '; (MAX_REQUEST_BYTES + 1) as usize], "verify")
+            execute(&oversized, "verify")
                 .expect_err("oversized request rejected")
                 .code(),
             "assurance_package_request_invalid"

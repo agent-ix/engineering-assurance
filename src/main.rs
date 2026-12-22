@@ -141,6 +141,7 @@ struct MachineError<'a> {
     message: &'a str,
 }
 
+#[allow(clippy::too_many_lines, reason = "one flat list of subcommands")]
 fn command() -> Command {
     Command::new(engineering_assurance::PACKAGE_NAME)
         .version(engineering_assurance::PACKAGE_VERSION)
@@ -675,6 +676,7 @@ fn release_setup_command() -> Command {
 }
 
 #[implements("FR-094-AC-10")]
+#[allow(clippy::too_many_lines, reason = "one flat list of arguments")]
 fn release_cut_command() -> Command {
     Command::new(RELEASE_CAPABILITY)
         .about("Cut a signed, verified release tag from the committed HEAD and push it")
@@ -2113,7 +2115,7 @@ fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
             "release_verify_request_unreadable",
             |bytes| release_host::execute(bytes).map_err(|error| (error.code(), error.to_string())),
         );
-    };
+    }
     run_request_line_with_postprocess(
         arguments,
         RELEASE_VERIFY_CAPABILITY,

@@ -889,14 +889,8 @@ fn the_consumer_can_distinguish_an_empty_inventory_from_missing_or_malformed_evi
         assert!(artifact.matches_bytes(SBOM_PATH, SBOM_MEDIA_TYPE, &bytes));
         let parsed = Bom::parse_from_json(bytes.as_slice());
         if tag == "empty" {
-            assert!(
-                parsed
-                    .expect("valid BOM")
-                    .components
-                    .expect("components")
-                    .0
-                    .is_empty()
-            );
+            let components = parsed.expect("valid BOM").components.expect("components");
+            assert_eq!(components.0.len(), 0);
         } else {
             assert!(parsed.is_err(), "malformed content has no known inventory");
         }

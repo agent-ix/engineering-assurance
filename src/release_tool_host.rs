@@ -14,7 +14,8 @@ use engineering_assurance::release_tool_registry::{
 };
 use flate2::read::GzDecoder;
 use ix_trace_rs::implements;
-use sha2::{Digest, Sha256};
+
+use crate::assurance_package_host::digest_hex;
 
 /// Resolve the tool from the operating system and architecture of this process.
 #[implements("FR-111-AC-2")]
@@ -41,10 +42,7 @@ fn install_selected_entry(
     checksums: &[u8],
     destination: &Path,
 ) -> Result<PathBuf, ReleaseToolError> {
-    let actual = Sha256::digest(archive)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let actual = digest_hex(archive);
     let checksum_text =
         std::str::from_utf8(checksums).map_err(|_| ReleaseToolError::DigestMismatch)?;
     let matching_rows = checksum_text
@@ -150,10 +148,7 @@ mod tests {
         writer.finish().unwrap();
 
         let mut entry = resolve_release_tool("windows", "x86_64").unwrap();
-        entry.artifact_sha256 = Sha256::digest(fs::read(&archive).unwrap())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        entry.artifact_sha256 = digest_hex(&fs::read(&archive).unwrap());
         entry.asset_name = "fixture.zip".to_owned();
         let checksum = format!("{}  fixture.zip\n", entry.artifact_sha256);
         let destination = directory.path().join("install");
@@ -206,10 +201,7 @@ mod tests {
             .unwrap();
         writer.finish().unwrap();
         let archive = fs::read(archive_path).unwrap();
-        let digest = Sha256::digest(&archive)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let digest = digest_hex(&archive);
         let mut entry = resolve_release_tool("windows", "x86_64").unwrap();
         entry.artifact_sha256 = digest.clone();
         entry.asset_name = "fixture.zip".to_owned();

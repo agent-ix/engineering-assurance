@@ -237,7 +237,7 @@ mod tests {
         )
         .expect("protected fixture policy");
         let (checks, blockers) = policy.select(&paths);
-        assert!(blockers.is_empty());
+        assert_eq!(blockers, Vec::new());
         assert_eq!(
             checks.into_keys().collect::<Vec<_>>(),
             ["repository", "spec"]

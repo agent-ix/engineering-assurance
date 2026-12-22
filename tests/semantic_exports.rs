@@ -479,7 +479,7 @@ fn private_control_schema_urls_are_admitted_only_at_their_exact_paths() {
     let source_path = "engineering_assurance/typespec/main.tsp";
     let source =
         fs::read_to_string(module_root().join("typespec/main.tsp")).expect("TypeSpec source");
-    assert!(url_findings(source_path, &source).is_empty());
+    assert_eq!(url_findings(source_path, &source), Vec::new());
     assert_eq!(
         url_findings("unlisted.xml", "model Example {}"),
         [ContentRightsCategory::UnreviewedFileType]

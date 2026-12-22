@@ -670,7 +670,7 @@ fn documented_report_request_names_members_of_the_documented_package() {
 
     let input_root = base.join(text(&report["inputRoot"]));
     let inputs = report["inputs"].as_array().expect("inputs");
-    assert!(!inputs.is_empty());
+    assert_ne!(inputs.as_slice(), [] as [Value; 0]);
     for input in inputs {
         assert!(is_member(input_root.join(text(&input["path"]))));
     }

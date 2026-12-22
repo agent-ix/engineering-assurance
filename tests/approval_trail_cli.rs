@@ -247,6 +247,10 @@ fn trail(fixture: &Fixture) -> Value {
 
 #[test]
 #[trace("FR-041-AC-40", "FR-041-AC-41", "FR-043-AC-27", "FR-043-AC-35")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one timestamped tag read by both commands"
+)]
 fn ssh_timestamp_is_bound_to_the_approved_tag_in_verify_and_trail() {
     let fixture = fixture();
     for (tag, date) in [
@@ -1082,6 +1086,7 @@ fn tc_367_the_table_replaces_terminal_and_bidi_characters() {
 
 #[test]
 #[trace("FR-043-AC-9")]
+#[allow(clippy::too_many_lines, reason = "one trail and its expected table")]
 fn tc_360_the_table_lists_the_trail_for_people() {
     let fixture = fixture();
     signed_tag(

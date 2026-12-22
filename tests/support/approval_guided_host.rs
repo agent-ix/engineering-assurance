@@ -238,7 +238,7 @@ fn guided_refusal_cancellation_and_bad_signed_objects_leave_no_tag() {
             "{carrier:?} {body} {dual}"
         );
     }
-    assert!(git(&request.repository, &["tag", "--list"]).is_empty());
+    assert_eq!(git(&request.repository, &["tag", "--list"]), "");
 }
 
 #[test]

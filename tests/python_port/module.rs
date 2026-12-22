@@ -1477,10 +1477,12 @@ fn tc112_workflow_violations(path: &str, text: &str) -> BTreeSet<&'static str> {
         && workflow["on"]
             .as_object()
             .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("workflow_call"));
-    let reusable_agent_step = path == ".github/workflows/agent-step.yml"
-        && workflow["on"]
-            .as_object()
-            .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("workflow_call"));
+    let reusable_agent_workflow = matches!(
+        path,
+        ".github/workflows/agent-step.yml" | ".github/workflows/record-events.yml"
+    ) && workflow["on"]
+        .as_object()
+        .is_some_and(|triggers| triggers.len() == 1 && triggers.contains_key("workflow_call"));
     let guarded_review_gate = path == ".github/workflows/review-gate.yml"
         && workflow["jobs"]["review-gate"]["if"].as_str()
             == Some(
@@ -1504,7 +1506,7 @@ fn tc112_workflow_violations(path: &str, text: &str) -> BTreeSet<&'static str> {
     if !manual_only
         && !guarded_review_gate
         && !reusable_attestation
-        && !reusable_agent_step
+        && !reusable_agent_workflow
         && !receipt_workflow
     {
         violations.insert("non_manual_trigger");
@@ -1748,19 +1750,23 @@ fn package_and_release_publication_or_automatic_workflow_triggers_are_refused() 
         BTreeSet::from(["non_manual_trigger"])
     );
 
-    let agent_step = ".github/workflows/agent-step.yml";
-    assert!(tc112_workflow_violations(agent_step, unrelated_workflow_call).is_empty());
-    for triggers in [
-        "  push:\n",
-        "  workflow_call:\n  push:\n",
-        "  workflow_call:\n  workflow_dispatch:\n",
-        "  workflow_call:\n  schedule: [{cron: '0 0 * * *'}]\n",
+    for path in [
+        ".github/workflows/agent-step.yml",
+        ".github/workflows/record-events.yml",
     ] {
-        assert_eq!(
-            tc112_workflow_violations(agent_step, &format!("on:\n{triggers}jobs: {{}}\n")),
-            BTreeSet::from(["non_manual_trigger"]),
-            "agent-step.yml may be started only by a caller: {triggers:?}"
-        );
+        assert!(tc112_workflow_violations(path, unrelated_workflow_call).is_empty());
+        for triggers in [
+            "  push:\n",
+            "  workflow_call:\n  push:\n",
+            "  workflow_call:\n  workflow_dispatch:\n",
+            "  workflow_call:\n  schedule: [{cron: '0 0 * * *'}]\n",
+        ] {
+            assert_eq!(
+                tc112_workflow_violations(path, &format!("on:\n{triggers}jobs: {{}}\n")),
+                BTreeSet::from(["non_manual_trigger"]),
+                "{path} may be started only by a caller: {triggers:?}"
+            );
+        }
     }
 
     let package_publisher = "on:\n  workflow_dispatch:\njobs:\n  verify:\n    steps:\n      - uses: pypa/gh-action-pypi-publish@v1\n";
