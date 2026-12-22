@@ -594,6 +594,21 @@ fn release_cut_command() -> Command {
                 .help("The release evidence snapshot to commit"),
         )
         .arg(
+            Arg::new("sbom")
+                .long("sbom")
+                .value_name("FILE")
+                .value_parser(clap::value_parser!(PathBuf))
+                .requires("sbom-path")
+                .help("The final CycloneDX JSON SBOM to commit"),
+        )
+        .arg(
+            Arg::new("sbom-path")
+                .long("sbom-path")
+                .value_name("PATH")
+                .requires("sbom")
+                .help("Repository-relative destination for the SBOM"),
+        )
+        .arg(
             Arg::new("evidence-status")
                 .long("evidence-status")
                 .value_name("FILE")
@@ -1808,6 +1823,10 @@ fn run_release(arguments: &ArgMatches) -> ExitCode {
         name: arguments.get_one::<String>("name").cloned(),
         decision_owner: arguments.get_one::<String>("decision-owner").cloned(),
         snapshot: arguments.get_one::<PathBuf>("snapshot").cloned(),
+        sbom: arguments
+            .get_one::<PathBuf>("sbom")
+            .cloned()
+            .zip(arguments.get_one::<String>("sbom-path").cloned()),
         evidence_status: arguments.get_one::<PathBuf>("evidence-status").cloned(),
         soup_report: arguments.get_one::<PathBuf>("soup-report").cloned(),
         accept_anomalies: arguments

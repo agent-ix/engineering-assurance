@@ -13,8 +13,10 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use engineering_assurance::release::{MAX_SBOM_BYTES, SBOM_MEDIA_TYPE};
 use ix_trace_rs::trace;
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 #[path = "support/second_signature.rs"]
 mod second;
@@ -22,6 +24,9 @@ mod second;
 const OWNER: &str = "owner@example.test";
 const NAME: &str = "Service";
 const TAG: &str = "v0.0.1";
+const SBOM_PATH: &str = "release/shipped.cdx.json";
+const SBOM: &[u8] =
+    b"{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"version\":1,\"components\":[]}\n";
 /// What `quoin anomaly report spec --json` printed, with exit status 1, for a
 /// repository of two anomalies and one document Quoin could not read.
 const QUOIN_REPORT: &str = include_str!("fixtures/quoin-anomaly-report/with-unreadable.json");
@@ -77,7 +82,7 @@ fn keygen(directory: &Path, name: &str) {
     );
 }
 
-/// A repository with a committed file, a configured identity and a key.
+/// A repository and signing key, with a baseline when an email is configured.
 fn fixture(with_email: bool) -> Fixture {
     let root = tempfile::tempdir().expect("tempdir");
     let fixture = Fixture { root };
@@ -86,9 +91,10 @@ fn fixture(with_email: bool) -> Fixture {
     fs::create_dir(&repo).expect("repo");
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["config", "user.name", "Owner"]);
-    if with_email {
-        git(&repo, &["config", "user.email", OWNER]);
+    if !with_email {
+        return fixture;
     }
+    git(&repo, &["config", "user.email", OWNER]);
     fs::write(repo.join("a.md"), "item\n").expect("item");
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "baseline"]);
@@ -397,6 +403,142 @@ fn release_builds_a_one_parent_commit_and_a_verified_tag_without_moving_the_bran
     assert_eq!(git(&repo, &["rev-parse", "main"]), head);
     assert_eq!(git(&repo, &["status", "--porcelain"]), "");
     assert_eq!(git(&repo, &["cat-file", "-t", TAG]), "tag");
+}
+
+#[trace("FR-094-AC-9")]
+#[test]
+fn release_presents_and_commits_the_exact_sbom_it_verifies() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let baseline = git(&repo, &["rev-parse", "HEAD"]);
+    let source = fixture.path("input.json");
+    fs::write(&source, SBOM).expect("SBOM input");
+    let output = release(
+        &fixture,
+        &[
+            "--no-push",
+            "--sbom",
+            source.to_str().expect("source path"),
+            "--sbom-path",
+            SBOM_PATH,
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let result = json(&output);
+    let commit = result["release_commit"].as_str().expect("release commit");
+    assert_eq!(
+        git(&repo, &["rev-parse", &format!("{TAG}^{{commit}}")]),
+        commit
+    );
+    let changes = git(&repo, &["diff", "--name-status", &baseline, commit]);
+    assert_eq!(
+        changes,
+        format!("A\t{SBOM_PATH}\nA\trelease/{TAG}.md\nA\trelease/{TAG}.snapshot.json")
+    );
+    let blob = Command::new("git")
+        .current_dir(&repo)
+        .args(["cat-file", "blob", &format!("{commit}:{SBOM_PATH}")])
+        .output()
+        .expect("SBOM blob");
+    assert!(blob.status.success(), "{blob:?}");
+    assert_eq!(blob.stdout, SBOM);
+    let expected = json!({
+        "artifact_ref": SBOM_PATH,
+        "media_type": SBOM_MEDIA_TYPE,
+        "digest": format!("sha256:{:x}", Sha256::digest(SBOM)),
+    });
+    let state_dir = repo.join(".git/engineering-assurance/release");
+    let run_id = format!("release-{TAG}-{}", &baseline[..12]);
+    let status = run(
+        "ix-flow",
+        &repo,
+        &[
+            "status",
+            &run_id,
+            "--state-dir",
+            state_dir.to_str().expect("state path"),
+            "--json",
+        ],
+    );
+    let status: Value = serde_json::from_str(&status).expect("release decision state");
+    assert_eq!(
+        status["data"]["items"]["release_presentation"][0]["sbom_artifact"],
+        expected
+    );
+    let verified = cli(
+        &repo,
+        &[
+            "release-verify",
+            "--request",
+            &json!({
+                "protocol": "engineering-assurance.release-verify-request/v1",
+                "repository": repo,
+                "tag": TAG,
+                "record_path": format!("release/{TAG}.md"),
+                "allowed_signers": repo.join(".engineering-assurance/allowed_signers"),
+            })
+            .to_string(),
+        ],
+    );
+    assert!(verified.status.success(), "{verified:?}");
+    let verified = json(&verified);
+    assert_eq!(verified["status"], "released", "{verified}");
+    assert_eq!(verified["release_commit"], commit);
+    assert_eq!(verified["release"]["sbom_artifact"], expected);
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), baseline);
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+}
+
+#[trace("FR-094-AC-10")]
+#[test]
+fn release_refuses_bad_sbom_sources_and_targets_before_signing() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let baseline = git(&repo, &["rev-parse", "HEAD"]);
+    let source = fixture.path("input.json");
+    let oversized = fixture.path("oversized.json");
+    let missing = fixture.path("missing.json");
+    fs::write(&source, SBOM).expect("SBOM input");
+    fs::File::create(&oversized)
+        .expect("oversized input")
+        .set_len(MAX_SBOM_BYTES + 1)
+        .expect("oversized length");
+    let path = source.to_str().expect("source path");
+    for options in [["--sbom", path], ["--sbom-path", SBOM_PATH]] {
+        let output = release(&fixture, &["--no-push", options[0], options[1]]);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("required"));
+    }
+    for source in [oversized.as_path(), missing.as_path(), fixture.root.path()] {
+        let output = release(
+            &fixture,
+            &[
+                "--no-push",
+                "--sbom",
+                source.to_str().expect("source path"),
+                "--sbom-path",
+                SBOM_PATH,
+            ],
+        );
+        refused(&output, "release_input_unreadable");
+    }
+    for target in [
+        "../other.json",
+        "a.md",
+        "release/v0.0.1.md",
+        "release/v0.0.1.snapshot.json",
+    ] {
+        let output = release(
+            &fixture,
+            &["--no-push", "--sbom", path, "--sbom-path", target],
+        );
+        refused(&output, "release_sbom_path_invalid");
+    }
+    assert_eq!(local_tags(&repo), "");
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), baseline);
+    assert!(!repo.join(".git/engineering-assurance/release").exists());
 }
 
 #[trace("FR-094-AC-2")]

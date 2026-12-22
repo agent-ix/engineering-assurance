@@ -45,6 +45,9 @@ mod producer_identity;
 #[path = "support/unread_signer.rs"]
 mod unread_signer;
 
+use cyclonedx_bom::models::bom::Bom;
+use engineering_assurance::release::{MAX_SBOM_BYTES, SBOM_MEDIA_TYPE, SbomArtifact};
+use sha2::{Digest, Sha256};
 use unread_signer::add_unread_entry;
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
@@ -52,6 +55,10 @@ const RESULT_PROTOCOL: &str = "engineering-assurance.release-verify-result/v1";
 const ALICE: &str = "alice@example.test";
 const RECORD_PATH: &str = "release/REL-1.md";
 const SNAPSHOT_PATH: &str = "release/snapshot.json";
+const SBOM_PATH: &str = "release/shipped.cdx.json";
+const EMPTY_BOM: &str =
+    "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"version\":1,\"components\":[]}\n";
+const SHIPPED_BOM: &str = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"version\":1,\"components\":[{\"type\":\"library\",\"name\":\"juniper-parser\",\"version\":\"1.0.0\"}]}\n";
 const FILES: [(&str, &str); 3] = [
     ("spec/a.md", "spec a\n"),
     ("soup/s.md", "soup s\n"),
@@ -284,6 +291,14 @@ impl Release {
         }
     }
 
+    fn declare_sbom(&mut self, artifact: &Value) {
+        self.record = self.record.replacen(
+            "accepted_anomalies:",
+            &format!("sbom_artifact: {artifact}\naccepted_anomalies:"),
+            1,
+        );
+    }
+
     /// Commits the release on the current branch; returns the commit.
     fn commit(&self, fixture: &Fixture) -> String {
         let mut files: Vec<(&str, &str)> = vec![(RECORD_PATH, self.record.as_str())];
@@ -295,6 +310,35 @@ impl Release {
         }
         commit_files(fixture, &files, "release")
     }
+}
+
+fn sbom_binding(path: &str, bytes: &[u8]) -> Value {
+    json!({
+        "artifact_ref": path,
+        "media_type": SBOM_MEDIA_TYPE,
+        "digest": format!("sha256:{:x}", Sha256::digest(bytes)),
+    })
+}
+
+fn commit_signed_release(fixture: &Fixture, release: &Release, tag: &str) -> String {
+    let commit = release.commit(fixture);
+    sign(
+        fixture,
+        "a",
+        tag,
+        &commit,
+        &message(&digest_at(fixture, &commit)),
+    );
+    commit
+}
+
+fn artifact_at(fixture: &Fixture, commit: &str, path: &str) -> Vec<u8> {
+    run_program(
+        "git",
+        &fixture.repo(),
+        &["cat-file", "blob", &format!("{commit}:{path}")],
+        None,
+    )
 }
 
 /// The `git-blob:` digest of the record at `commit`.
@@ -532,6 +576,7 @@ fn assert_not_released(result: &Value, expected: &[&str]) {
     assert_eq!(reasons(result), expected, "{result}");
     for member in [
         "release",
+        "release_commit",
         "baseline_commit",
         "approver",
         "meaning",
@@ -665,10 +710,10 @@ fn rewrite_tag(fixture: &Fixture, name: &str, edit: impl Fn(&str) -> String) {
 }
 
 #[test]
-#[trace("FR-047-AC-1", "FR-051-AC-1")]
+#[trace("FR-047-AC-1", "FR-047-AC-21", "FR-051-AC-1")]
 fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
     let fixture = fixture();
-    let (baseline, _) = standard(&fixture);
+    let (baseline, release_commit) = standard(&fixture);
     let result = verdict(&fixture, "v1");
     assert_eq!(result["status"], "released", "{result}");
     assert_eq!(result["reasons"], json!([]));
@@ -685,6 +730,7 @@ fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
         json!({"id": "REL-1", "name": "Release one", "snapshot_path": SNAPSHOT_PATH})
     );
     assert_eq!(result["baseline_commit"], baseline);
+    assert_eq!(result["release_commit"], release_commit);
     assert!(result.get("baseline").is_none(), "{result}");
     assert!(result.get("absent_items").is_none(), "{result}");
     assert_eq!(
@@ -701,6 +747,268 @@ fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
     let mut paths: Vec<&str> = changed.lines().collect();
     paths.sort_unstable();
     assert_eq!(paths, [RECORD_PATH, SNAPSHOT_PATH]);
+}
+
+#[test]
+#[trace("FR-047-AC-21", "FR-047-AC-23")]
+fn the_verified_commit_pins_the_snapshot_and_exact_sbom_bytes_after_the_tag_moves() {
+    let fixture = fixture();
+    let repo = fixture.repo();
+    let baseline = commit_baseline(&fixture, &[]);
+    let mut before = Release::standard(&baseline);
+    let expected = sbom_binding(SBOM_PATH, SHIPPED_BOM.as_bytes());
+    before.snapshot = Some("{\"snapshot\":\"before\"}\n".to_owned());
+    before.declare_sbom(&expected);
+    before
+        .extra
+        .push((SBOM_PATH.to_owned(), SHIPPED_BOM.to_owned()));
+    let approved_commit = commit_signed_release(&fixture, &before, "shipment");
+    let verdict = verdict(&fixture, "shipment");
+    assert_eq!(verdict["status"], "released", "{verdict}");
+    assert_eq!(verdict["release_commit"], approved_commit);
+    assert_eq!(verdict["release"]["sbom_artifact"], expected);
+
+    git(&repo, None, &["switch", "-q", "--detach", &baseline]);
+    let mut after = Release::standard(&baseline);
+    after.snapshot = Some("{\"snapshot\":\"after\"}\n".to_owned());
+    after.declare_sbom(&sbom_binding(SBOM_PATH, EMPTY_BOM.as_bytes()));
+    after
+        .extra
+        .push((SBOM_PATH.to_owned(), EMPTY_BOM.to_owned()));
+    let other_commit = commit_signed_release(&fixture, &after, "replacement");
+    git(
+        &repo,
+        None,
+        &["update-ref", "refs/tags/shipment", "refs/tags/replacement"],
+    );
+    assert_eq!(
+        git(&repo, None, &["rev-parse", "shipment^{commit}"]),
+        other_commit
+    );
+    assert_ne!(approved_commit, other_commit);
+
+    let commit = verdict["release_commit"].as_str().expect("verified commit");
+    let snapshot = verdict["release"]["snapshot_path"]
+        .as_str()
+        .expect("snapshot path");
+    let citation = &verdict["release"]["sbom_artifact"];
+    let artifact: SbomArtifact = serde_json::from_value(citation.clone()).expect("verified tuple");
+    let path = artifact.artifact_ref();
+    let bytes = artifact_at(&fixture, commit, path);
+    assert_eq!(
+        artifact_at(&fixture, commit, snapshot),
+        b"{\"snapshot\":\"before\"}\n"
+    );
+    assert_eq!(
+        artifact_at(&fixture, "shipment", snapshot),
+        b"{\"snapshot\":\"after\"}\n"
+    );
+    assert!(artifact.matches_bytes(path, SBOM_MEDIA_TYPE, &bytes));
+    assert!(!artifact.matches_bytes(
+        path,
+        SBOM_MEDIA_TYPE,
+        &artifact_at(&fixture, &other_commit, path)
+    ));
+    assert!(!artifact.matches_bytes("release/other.cdx.json", SBOM_MEDIA_TYPE, &bytes));
+    assert!(!artifact.matches_bytes(path, "application/json", &bytes));
+    let parsed = Bom::parse_from_json(bytes.as_slice()).expect("verified bytes form a BOM");
+    let components = parsed.components.expect("component list");
+    assert_eq!(components.0.len(), 1);
+    assert_eq!(components.0[0].name.to_string(), "juniper-parser");
+    let finding = json!({"release_commit": commit, "sbom_artifact": citation});
+    assert_eq!(
+        finding,
+        json!({"release_commit": approved_commit, "sbom_artifact": expected})
+    );
+}
+
+#[test]
+#[trace("FR-047-AC-21")]
+fn the_consumer_can_distinguish_an_empty_inventory_from_missing_or_malformed_evidence() {
+    let fixture = fixture();
+    let repo = fixture.repo();
+    let baseline = commit_baseline(&fixture, &[]);
+    for (tag, supplied) in [
+        ("missing", None),
+        ("empty", Some(EMPTY_BOM)),
+        ("malformed", Some("{invalid CycloneDX")),
+    ] {
+        let mut release = Release::standard(&baseline);
+        if let Some(content) = supplied {
+            release.declare_sbom(&sbom_binding(SBOM_PATH, content.as_bytes()));
+            release
+                .extra
+                .push((SBOM_PATH.to_owned(), content.to_owned()));
+        }
+        git(&repo, None, &["switch", "-q", "--detach", &baseline]);
+        let commit = commit_signed_release(&fixture, &release, tag);
+        let verdict = verdict(&fixture, tag);
+        assert_eq!(verdict["status"], "released", "{tag}: {verdict}");
+        assert_eq!(verdict["release_commit"], commit);
+        let Some(content) = supplied else {
+            assert!(
+                verdict["release"].get("sbom_artifact").is_none(),
+                "{verdict}"
+            );
+            continue;
+        };
+        let citation = &verdict["release"]["sbom_artifact"];
+        assert_eq!(citation, &sbom_binding(SBOM_PATH, content.as_bytes()));
+        let artifact: SbomArtifact =
+            serde_json::from_value(citation.clone()).expect("verified tuple");
+        let bytes = artifact_at(&fixture, &commit, artifact.artifact_ref());
+        assert!(artifact.matches_bytes(SBOM_PATH, SBOM_MEDIA_TYPE, &bytes));
+        let parsed = Bom::parse_from_json(bytes.as_slice());
+        if tag == "empty" {
+            assert!(
+                parsed
+                    .expect("valid BOM")
+                    .components
+                    .expect("components")
+                    .0
+                    .is_empty()
+            );
+        } else {
+            assert!(parsed.is_err(), "malformed content has no known inventory");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-22", "FR-051-AC-3")]
+fn the_verifier_refuses_missing_mismatched_oversized_and_non_regular_sboms() {
+    let fixture = fixture();
+    let repo = fixture.repo();
+    let baseline = commit_baseline(&fixture, &[("release/preexisting.json", EMPTY_BOM)]);
+    let digest_matches = sbom_binding(SBOM_PATH, EMPTY_BOM.as_bytes());
+    let oversized = "x".repeat(usize::try_from(MAX_SBOM_BYTES).expect("size") + 1);
+    for (tag, path, bytes, binding) in [
+        ("missing", SBOM_PATH, None, digest_matches.clone()),
+        (
+            "changed",
+            SBOM_PATH,
+            Some(SHIPPED_BOM),
+            digest_matches.clone(),
+        ),
+        (
+            "oversized",
+            SBOM_PATH,
+            Some(oversized.as_str()),
+            sbom_binding(SBOM_PATH, oversized.as_bytes()),
+        ),
+        (
+            "preexisting",
+            "release/preexisting.json",
+            None,
+            sbom_binding("release/preexisting.json", EMPTY_BOM.as_bytes()),
+        ),
+        (
+            "symlink",
+            SBOM_PATH,
+            None,
+            sbom_binding(SBOM_PATH, b"fixture-target"),
+        ),
+    ] {
+        git(&repo, None, &["switch", "-q", "--detach", &baseline]);
+        let mut release = Release::standard(&baseline);
+        release.declare_sbom(&binding);
+        if let Some(bytes) = bytes {
+            release.extra.push((path.to_owned(), bytes.to_owned()));
+        }
+        if tag == "symlink" {
+            std::os::unix::fs::symlink("fixture-target", repo.join(path)).expect("symlink");
+            git(&repo, None, &["add", "--", path]);
+        }
+        commit_signed_release(&fixture, &release, tag);
+        assert_not_released(&verdict(&fixture, tag), &["sbom_artifact_invalid"]);
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-22")]
+fn a_release_record_refuses_invalid_or_conflicting_sbom_declarations() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let digest = sbom_binding(SBOM_PATH, EMPTY_BOM.as_bytes());
+    for (tag, member, value) in [
+        ("path-record", "artifact_ref", json!(RECORD_PATH)),
+        ("path-snapshot", "artifact_ref", json!(SNAPSHOT_PATH)),
+        (
+            "path-traversal",
+            "artifact_ref",
+            json!("another/../shipped.json"),
+        ),
+        ("media-type", "media_type", json!("application/json")),
+        ("digest", "digest", json!("sha256:0123")),
+        ("unknown-key", "unlisted", json!("extra member")),
+    ] {
+        git(
+            &fixture.repo(),
+            None,
+            &["switch", "-q", "--detach", &baseline],
+        );
+        let mut binding = digest.clone();
+        binding[member] = value;
+        let mut release = Release::standard(&baseline);
+        release.declare_sbom(&binding);
+        commit_signed_release(&fixture, &release, tag);
+        assert_not_released(&verdict(&fixture, tag), &["record_invalid"]);
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-24")]
+fn an_approved_replacement_tag_cannot_authenticate_another_release_commit() {
+    let fixture = fixture();
+    let repo = fixture.repo();
+    let baseline = commit_baseline(&fixture, &[]);
+    let mut release = Release::standard(&baseline);
+    release.declare_sbom(&sbom_binding(SBOM_PATH, EMPTY_BOM.as_bytes()));
+    release
+        .extra
+        .push((SBOM_PATH.to_owned(), EMPTY_BOM.to_owned()));
+    let original = commit_signed_release(&fixture, &release, "shipment");
+    git(&repo, None, &["switch", "-q", "--detach", &baseline]);
+    release.snapshot = Some("{\"snapshot\":\"replacement\"}\n".to_owned());
+    let replacement = commit_signed_release(&fixture, &release, "replacement");
+    let record_digest = digest_at(&fixture, &original);
+    assert_ne!(replacement, original);
+    assert_eq!(digest_at(&fixture, &replacement), record_digest);
+
+    let shim = fixture.root().join("race-bin");
+    fs::create_dir(&shim).expect("shim directory");
+    let inherited = std::env::var_os("PATH").expect("PATH");
+    let real_git = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .expect("real Git");
+    fs::write(
+        shim.join("real-git"),
+        real_git.as_os_str().as_encoded_bytes(),
+    )
+    .expect("git path");
+    fs::write(
+        shim.join("record-object"),
+        record_digest
+            .strip_prefix("git-blob:")
+            .expect("record object"),
+    )
+    .expect("fixture record object");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/release_git_ref_move.rs"))
+        .arg("-o")
+        .arg(shim.join("git"))
+        .output()
+        .expect("build the Git fixture");
+    assert!(built.status.success(), "{built:?}");
+    let path = std::env::join_paths(std::iter::once(shim).chain(std::env::split_paths(&inherited)))
+        .expect("fixture PATH");
+    let result = result_on(&request(&fixture, "shipment"), Some(Path::new(&path)));
+    assert_eq!(result["approval"]["status"], "approved", "{result}");
+    let approving_id = git(&repo, None, &["rev-parse", "replacement"]);
+    assert_eq!(result["approval"]["tag_object_id"], approving_id);
+    assert_not_released(&result, &["release_tag_object_changed"]);
 }
 
 #[test]

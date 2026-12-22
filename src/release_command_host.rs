@@ -12,11 +12,13 @@
 use std::{
     ffi::OsStr,
     fs,
+    io::Read,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use engineering_assurance::approval_verify::RECORD_DIGEST_TRAILER;
+use engineering_assurance::release::{MAX_SBOM_BYTES, SbomArtifact, is_repository_path};
 use ix_trace_rs::implements;
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -41,6 +43,7 @@ pub(crate) struct Options {
     pub(crate) name: Option<String>,
     pub(crate) decision_owner: Option<String>,
     pub(crate) snapshot: Option<PathBuf>,
+    pub(crate) sbom: Option<(PathBuf, String)>,
     pub(crate) evidence_status: Option<PathBuf>,
     pub(crate) soup_report: Option<PathBuf>,
     pub(crate) accept_anomalies: Vec<String>,
@@ -69,6 +72,10 @@ pub(crate) enum ReleaseError {
     NameUnknown,
     #[error("a supplied input cannot be read: {0}")]
     InputUnreadable(String),
+    #[error(
+        "the SBOM path {0:?} is invalid, conflicts with another release file or exists at the baseline"
+    )]
+    SbomPathInvalid(String),
     #[error("the anomaly report cannot be read: {0}")]
     AnomalyReportUnreadable(String),
     #[error("the tag {0} already exists locally or on origin")]
@@ -119,6 +126,7 @@ impl ReleaseError {
             Self::InputUnreadable(_) | Self::AnomalyReportUnreadable(_) => {
                 "release_input_unreadable"
             }
+            Self::SbomPathInvalid(_) => "release_sbom_path_invalid",
             Self::TagExists(_) => "release_tag_exists",
             Self::RemoteUnavailable => "release_remote_unavailable",
             Self::DecisionOwnerMissing => "release_decision_owner_missing",
@@ -157,6 +165,7 @@ fn git_failed(_: ApprovalTagError) -> ReleaseError {
     "FR-094-AC-6",
     "FR-094-AC-7",
     "FR-094-AC-8",
+    "FR-094-AC-9",
     "FR-098-AC-8"
 )]
 pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
@@ -178,6 +187,16 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     let baseline_commit = git
         .capture(&[os("rev-parse"), os("--verify"), os("HEAD^{commit}")], &[])
         .map_err(git_failed)?;
+    let record_path = format!("release/{tag}.md");
+    let snapshot_path = format!("release/{tag}.snapshot.json");
+    let sbom = capture_sbom(
+        options,
+        &top,
+        &baseline_commit,
+        &record_path,
+        &snapshot_path,
+    )?;
+
     let git_dir = PathBuf::from(
         git.capture(&[os("rev-parse"), os("--absolute-git-dir")], &[])
             .map_err(git_failed)?,
@@ -185,8 +204,6 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
     let state_dir = git_dir.join("engineering-assurance").join("release");
     fs::create_dir_all(&state_dir).map_err(|_| ReleaseError::Io)?;
 
-    let record_path = format!("release/{tag}.md");
-    let snapshot_path = format!("release/{tag}.snapshot.json");
     let snapshot_bytes = snapshot_bytes(options, &baseline_commit)?;
     let snapshot_file = state_dir.join(format!("snapshot-{tag}.json"));
     fs::write(&snapshot_file, &snapshot_bytes).map_err(|_| ReleaseError::Io)?;
@@ -204,16 +221,21 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
         snapshot_path: &snapshot_path,
         snapshot_file: &snapshot_file,
         anomalies_file: &anomalies_file,
+        sbom_artifact: sbom.as_ref().map(|sbom| &sbom.artifact),
     })?;
 
+    let files = [
+        (record_path.as_str(), decision.document.as_bytes()),
+        (snapshot_path.as_str(), snapshot_bytes.as_slice()),
+    ];
+    let optional_sbom = sbom
+        .as_ref()
+        .map(|sbom| (sbom.artifact.artifact_ref(), sbom.bytes.as_slice()));
     let release_commit = build_release_commit(
         &git,
         &baseline_commit,
         tag,
-        [
-            (&record_path, decision.document.as_bytes()),
-            (&snapshot_path, snapshot_bytes.as_slice()),
-        ],
+        files.into_iter().chain(optional_sbom),
     )?;
     let blob = git
         .capture(
@@ -501,6 +523,69 @@ fn snapshot_bytes(options: &Options, baseline_commit: &str) -> Result<Vec<u8>, R
     Ok(bytes)
 }
 
+struct CapturedSbom {
+    artifact: SbomArtifact,
+    bytes: Vec<u8>,
+}
+
+#[implements("FR-094-AC-9", "FR-094-AC-10")]
+fn capture_sbom(
+    options: &Options,
+    repository: &Path,
+    baseline_commit: &str,
+    record_path: &str,
+    snapshot_path: &str,
+) -> Result<Option<CapturedSbom>, ReleaseError> {
+    let Some((source, target)) = &options.sbom else {
+        return Ok(None);
+    };
+    let invalid_path = || ReleaseError::SbomPathInvalid(target.clone());
+    if !is_repository_path(target)
+        || target == record_path
+        || target == snapshot_path
+        || release_host::path_exists_at(repository, baseline_commit, target)
+            .map_err(|_| ReleaseError::Git)?
+    {
+        return Err(invalid_path());
+    }
+    let unreadable =
+        |detail: &str| ReleaseError::InputUnreadable(format!("{}: {detail}", source.display()));
+    let mut open = fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        open.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
+    }
+    #[cfg(windows)]
+    if !fs::metadata(source)
+        .map_err(|error| unreadable(&error.to_string()))?
+        .is_file()
+    {
+        return Err(unreadable("the path is not a regular file"));
+    }
+    let file = open
+        .open(source)
+        .map_err(|error| unreadable(&error.to_string()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| unreadable(&error.to_string()))?;
+    if !metadata.is_file() {
+        return Err(unreadable("the path is not a regular file"));
+    }
+    if metadata.len() > MAX_SBOM_BYTES {
+        return Err(unreadable("the file exceeds the input limit"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SBOM_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| unreadable(&error.to_string()))?;
+    let artifact = SbomArtifact::capture(target.clone(), &bytes)
+        .ok_or_else(|| unreadable("the file exceeds the input limit"))?;
+    Ok(Some(CapturedSbom { artifact, bytes }))
+}
+
 struct Decision {
     document: String,
     tag_message: String,
@@ -518,6 +603,7 @@ struct Run<'a> {
     snapshot_path: &'a str,
     snapshot_file: &'a Path,
     anomalies_file: &'a Path,
+    sbom_artifact: Option<&'a SbomArtifact>,
 }
 
 /// `present`, then `decide` with the choice `release`.
@@ -533,6 +619,7 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         snapshot_path,
         snapshot_file,
         anomalies_file,
+        sbom_artifact,
     } = *run;
     let skill_root = options
         .skill_root
@@ -546,7 +633,7 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
-    let identity = json!({
+    let mut identity = json!({
         "protocol": DECISION_REQUEST_PROTOCOL,
         "state_dir": state_dir,
         "skill_root": skill_root,
@@ -558,6 +645,9 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         "baseline_commit": baseline_commit,
         "snapshot_path": snapshot_path,
     });
+    if let Some(artifact) = sbom_artifact {
+        identity["sbom_artifact"] = json!(artifact);
+    }
     let with = |extra: Value| {
         let mut request = identity.clone();
         if let (Some(request), Some(extra)) = (request.as_object_mut(), extra.as_object()) {
@@ -617,14 +707,14 @@ fn default_skill_root() -> PathBuf {
     home.join("filament/modules/engineering-assurance/skills/assurance-onboarding")
 }
 
-/// The release commit of FR-047: one parent, the baseline commit, and the two
-/// files added. It is built on a private index, so no branch, index or working
+/// The release commit of FR-047: one parent, the baseline commit, and the
+/// declared files. It is built on a private index, so no branch, index or working
 /// file changes.
-fn build_release_commit(
+fn build_release_commit<'a>(
     git: &Git<'_>,
     baseline_commit: &str,
     tag: &str,
-    files: [(&String, &[u8]); 2],
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
 ) -> Result<String, ReleaseError> {
     let scratch = tempfile::tempdir().map_err(|_| ReleaseError::Io)?;
     let index = scratch.path().join("index");
@@ -636,7 +726,13 @@ fn build_release_commit(
         fs::write(&source, bytes).map_err(|_| ReleaseError::Io)?;
         let blob = git
             .capture(
-                &[os("hash-object"), os("-w"), os("--"), source.as_os_str()],
+                &[
+                    os("hash-object"),
+                    os("-w"),
+                    os("--no-filters"),
+                    os("--"),
+                    source.as_os_str(),
+                ],
                 &[],
             )
             .map_err(git_failed)?;

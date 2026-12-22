@@ -9,15 +9,15 @@
 //! the record names, with the
 //! `signature-verify` adapter's isolated git, hands the facts to the pure
 //! decision, and renders the result. It starts no process of its own, writes
-//! nothing and never reads the working tree. It computes no hash: every object
-//! id is the one git reports. It checks that the snapshot is present and never
-//! opens it.
+//! nothing and never reads the working tree. It checks the snapshot's presence
+//! and matches a declared SBOM against the bytes in the same commit.
 
 use std::path::{Path, PathBuf};
 
 use engineering_assurance::approval_verify::{Approval, ApprovalStatus, SigningTime, TrustedTime};
 use engineering_assurance::release::{
-    Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
+    Changes, Check, Facts, MAX_SBOM_BYTES, Reason, SBOM_MEDIA_TYPE, SbomArtifact, frontmatter,
+    is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::is_plain_revision;
@@ -31,7 +31,8 @@ use crate::process_host::CompletedProcess;
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
     AllowedSignersSource, CaptureFailure, GitsignRequest, LoadedGitsign, RegistryFailure,
-    capture_allowed_signers, git_version, load_gitsign, run_git, validate_gitsign,
+    capture_allowed_signers, git_version, load_gitsign, regular_file_object, run_git,
+    validate_gitsign,
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
@@ -46,6 +47,7 @@ struct ReleaseDocument {
     name: String,
     baseline_commit: String,
     snapshot_path: String,
+    sbom_artifact: Option<SbomArtifact>,
     decision_owner: String,
     #[serde(default)]
     accepted_anomalies: Vec<String>,
@@ -226,6 +228,8 @@ struct ReleaseInfo<'a> {
     id: &'a str,
     name: &'a str,
     snapshot_path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sbom_artifact: Option<&'a SbomArtifact>,
 }
 
 /// The person, meaning and signing time of a released decision.
@@ -254,6 +258,8 @@ struct ResultLine<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     release: Option<ReleaseInfo<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    release_commit: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     baseline_commit: Option<&'a str>,
     #[serde(flatten)]
     decision: Option<DecisionInfo<'a>>,
@@ -277,6 +283,7 @@ impl<'a> ResultLine<'a> {
             reasons,
             approval: None,
             release: None,
+            release_commit: None,
             baseline_commit: None,
             decision: None,
             accepted_anomalies: None,
@@ -284,9 +291,11 @@ impl<'a> ResultLine<'a> {
     }
 
     /// The members of a `released` result.
+    #[implements("FR-047-AC-21", "FR-047-AC-23")]
     fn mark_released(
         &mut self,
         record: &'a ReleaseDocument,
+        release_commit: &'a str,
         baseline_commit: &'a str,
         approved: &'a Approval,
     ) {
@@ -295,7 +304,9 @@ impl<'a> ResultLine<'a> {
             id: &record.id,
             name: &record.name,
             snapshot_path: &record.snapshot_path,
+            sbom_artifact: record.sbom_artifact.as_ref(),
         });
+        self.release_commit = Some(release_commit);
         self.baseline_commit = Some(baseline_commit);
         self.decision = Some(DecisionInfo {
             approver: &approved.approver,
@@ -458,13 +469,14 @@ struct Shape {
     child_of_baseline: Option<bool>,
     changes: Changes,
     snapshot_present_at_baseline: Option<bool>,
+    sbom_added: bool,
 }
 
 fn commit_shape(
     repository: &Path,
     release_commit: &str,
     baseline_commit: Option<&str>,
-    (record_path, snapshot_path): (&str, &str),
+    (record_path, snapshot_path, sbom_path): (&str, &str, Option<&str>),
 ) -> Result<Shape, VerifyError> {
     let parents = git(
         repository,
@@ -495,16 +507,64 @@ fn commit_shape(
         child_of_baseline: baseline_commit.map(|commit| parents == [commit]),
         changes: Changes {
             only_record_and_snapshot: changed.iter().all(|(_, name)| {
-                name == record_path.as_bytes() || name == snapshot_path.as_bytes()
+                name == record_path.as_bytes()
+                    || name == snapshot_path.as_bytes()
+                    || sbom_path.is_some_and(|path| name == path.as_bytes())
             }),
             record_added: added(record_path),
             snapshot_added: added(snapshot_path),
         },
         snapshot_present_at_baseline,
+        sbom_added: sbom_path.is_some_and(added),
     })
 }
 
-#[implements("FR-047-AC-5")]
+/// Matches the declared SBOM against the regular Git blob at the same commit
+/// as the Release record and snapshot. A symlink is a blob with a different mode.
+#[implements("FR-047-AC-21", "FR-047-AC-22")]
+fn sbom_matches(
+    repository: &Path,
+    release_commit: &str,
+    artifact: &SbomArtifact,
+) -> Result<bool, VerifyError> {
+    let path = artifact.artifact_ref();
+    let listing = git(
+        repository,
+        &[
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            release_commit,
+            "--",
+            path,
+        ],
+    )?;
+    if !listing.status.success() {
+        return Err(VerifyError::Git);
+    }
+    let Some(object) = regular_file_object(&listing.stdout, path) else {
+        return Ok(false);
+    };
+    let size = git(repository, &["cat-file", "-s", &object])?;
+    if !size.status.success() {
+        return Err(VerifyError::Git);
+    }
+    let size = std::str::from_utf8(&size.stdout)
+        .ok()
+        .and_then(|text| text.trim_end().parse::<u64>().ok())
+        .ok_or(VerifyError::Git)?;
+    if size > MAX_SBOM_BYTES {
+        return Ok(false);
+    }
+    let bytes = git(repository, &["cat-file", "blob", &object])?;
+    if !bytes.status.success() {
+        return Err(VerifyError::Git);
+    }
+    Ok(artifact.matches_bytes(path, SBOM_MEDIA_TYPE, &bytes.stdout))
+}
+
+#[implements("FR-047-AC-5", "FR-047-AC-21", "FR-047-AC-22", "FR-047-AC-24")]
 fn verify(
     request: &Request,
     reading: TrustReading<'_>,
@@ -521,10 +581,6 @@ fn verify(
         .tag
         .strip_prefix("refs/tags/")
         .unwrap_or(&request.tag);
-    let Some(release_commit) = commit_of(repository, &request.tag)? else {
-        let reasons = vec![Reason::Check(Check::RecordUnreadable)];
-        return encode_with_report(&ResultLine::not_released(tag, trust, reasons, producer));
-    };
     let early = |check| {
         let reasons = vec![Reason::Check(check)];
         encode_with_report(&ResultLine::not_released(
@@ -534,14 +590,25 @@ fn verify(
             producer.clone(),
         ))
     };
+    let Some(tag_object) = object_id(repository, &request.tag)? else {
+        return early(Check::RecordUnreadable);
+    };
+    let Some(release_commit) = commit_of(repository, &tag_object)? else {
+        return early(Check::RecordUnreadable);
+    };
     let Some(record_object) = object_at(repository, &release_commit, &request.record_path)? else {
         return early(Check::RecordUnreadable);
     };
     let Some(record_bytes) = blob(repository, &record_object)? else {
         return early(Check::RecordUnreadable);
     };
-    let Some(record) = document::<ReleaseDocument>(&record_bytes, RELEASE_SCHEMA)
-        .filter(|record| record.snapshot_path != request.record_path)
+    let Some(record) =
+        document::<ReleaseDocument>(&record_bytes, RELEASE_SCHEMA).filter(|record| {
+            record.snapshot_path != request.record_path
+                && record.sbom_artifact.as_ref().is_none_or(|artifact| {
+                    artifact.is_valid_for(&request.record_path, &record.snapshot_path)
+                })
+        })
     else {
         return early(Check::RecordInvalid);
     };
@@ -566,7 +633,14 @@ fn verify(
         repository,
         &release_commit,
         baseline_commit.as_deref(),
-        (&request.record_path, &record.snapshot_path),
+        (
+            &request.record_path,
+            &record.snapshot_path,
+            record
+                .sbom_artifact
+                .as_ref()
+                .map(SbomArtifact::artifact_ref),
+        ),
     )?;
     let facts = Facts {
         approval: status,
@@ -577,14 +651,29 @@ fn verify(
         changes: shape.changes,
         snapshot_present_at_baseline: shape.snapshot_present_at_baseline,
     };
-    let failed = reasons(&facts);
+    let mut failed = reasons(&facts);
+    if status == ApprovalStatus::Approved && !approval.refers_to_object(&tag_object) {
+        failed.push(Reason::Check(Check::ReleaseTagObjectChanged));
+    }
+    if let Some(artifact) = &record.sbom_artifact {
+        let in_baseline = baseline_commit
+            .as_deref()
+            .map(|commit| object_at(repository, commit, artifact.artifact_ref()))
+            .transpose()?
+            .flatten()
+            .is_some();
+        if in_baseline || !shape.sbom_added || !sbom_matches(repository, &release_commit, artifact)?
+        {
+            failed.push(Reason::Check(Check::SbomArtifactInvalid));
+        }
+    }
     let released = failed.is_empty() && status == ApprovalStatus::Approved;
     let mut result = ResultLine::not_released(tag, trust, failed, producer);
     if released
         && let (Some(approved), Some(baseline_commit)) =
             (approved.as_ref(), baseline_commit.as_deref())
     {
-        result.mark_released(&record, baseline_commit, approved);
+        result.mark_released(&record, &release_commit, baseline_commit, approved);
     }
     result.approval = Some(approval);
     encode_with_report(&result)

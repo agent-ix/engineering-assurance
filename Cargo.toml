@@ -598,7 +598,7 @@ approval-trail = ["approval-verify", "dep:serde"]
 # FR-047, FR-051: pure decision of whether a signed tag is a release of its
 # parent commit and the path and frontmatter rules it reads; the git adapter lives
 # in the binary.
-release = ["approval-verify", "dep:serde"]
+release = ["approval-verify", "dep:serde", "ix-signet/policy"]
 # FR-054 to FR-057: record forms, sink selection, the fail-closed leak check and
 # the sink layer. Pure: the log, the store, the visibility source and the
 # delegated signing stack are traits the caller supplies.

@@ -2188,7 +2188,7 @@ fn ssh_keygen_verify_time(signed_at: &SignedAt) -> Option<OsString> {
 /// The object id of the one regular-file entry (mode 100644 or 100755) that
 /// `git ls-tree -z` listed for `path`, or `None` when the path is absent or is a
 /// symbolic link, submodule or tree.
-fn regular_file_object(listing: &[u8], path: &str) -> Option<String> {
+pub(crate) fn regular_file_object(listing: &[u8], path: &str) -> Option<String> {
     let mut entries = listing
         .split(|byte| *byte == 0)
         .filter(|entry| !entry.is_empty());
