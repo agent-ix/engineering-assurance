@@ -60,6 +60,8 @@ defines their shared scope and indexes them.
 - Supported structured host interfaces for ix-flow and agent evaluations.
 - One reusable bounded Rust producer-execution boundary for declared native
   tools and caller-owned typed response adapters.
+- A Cedar policy validation producer that delegates policy and schema
+  validation to the versioned Cedar CLI ([FR-112](./functional/FR-112-cedar-policy-validation-producer.md)).
 - A parity-gated Rust port and cutover of this repository's current Python,
   JavaScript, and MJS executable paths.
 
@@ -70,6 +72,7 @@ defines their shared scope and indexes them.
   repository does not justify them.
 - Reimplementing Quire validation, Quoin evidence or policy semantics, or ix-flow
   state and gate mechanics.
+- Implementing a Cedar parser, policy validator, evaluator, or symbolic analyzer.
 - Automating acceptance, approval, rejection, promotion, or other terminal human
   decisions.
 - Publishing this private module to a public package registry.
@@ -305,6 +308,9 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-111](./functional/FR-111-portable-release-provenance.md) — produce the
   existing release attestation set across CI providers and supported build
   platforms, with an explicit private signer boundary.
+- [FR-112](./functional/FR-112-cedar-policy-validation-producer.md) — validate
+  referenced Cedar policies by invoking the official versioned Cedar CLI
+  through the bounded producer-execution contract.
 - [FR-113](./functional/FR-113-gate-agent-changes-on-spec-evidence.md) — gate changed paths on specification checks and retain agent attribution in change receipts.
 
 ### Non-Functional Requirements
