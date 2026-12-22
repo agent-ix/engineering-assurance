@@ -16,6 +16,7 @@ mod approval_trail_host;
 mod approval_verify_host;
 mod assurance_package_host;
 mod attestation_verify_host;
+mod change_gate_host;
 mod content_rights_host;
 mod evaluation_report_host;
 mod execution_observation_host;
@@ -478,6 +479,12 @@ fn approval_gate_command() -> Command {
                 .long("merge-preview")
                 .help("GitHub merge preview's full commit id")
                 .requires("managed-signers-repository"),
+        )
+        .arg(
+            Arg::new("change-gate-policy")
+                .long("change-gate-policy")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("Change-gate policy from the protected base revision"),
         )
 }
 
@@ -1874,12 +1881,15 @@ fn run_approval_gate(arguments: &ArgMatches) -> ExitCode {
                 merge_preview,
             },
         );
+    let change_gate_policy = arguments
+        .get_one::<PathBuf>("change-gate-policy")
+        .map(PathBuf::as_path);
     run_request_line(
         arguments,
         APPROVAL_GATE_CAPABILITY,
         "review_gate_request_unreadable",
         |bytes| {
-            approval_gate_host::execute(bytes, managed)
+            approval_gate_host::execute(bytes, managed, change_gate_policy)
                 .map_err(|error| (error.code(), error.to_string()))
         },
     )

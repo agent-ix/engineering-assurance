@@ -317,7 +317,7 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
     let job = &workflow["jobs"]["review-gate"];
     assert_eq!(
         job["if"],
-        "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}"
+        "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' || vars.EA_CHANGE_GATE_ENABLED == 'true' }}"
     );
     assert_eq!(
         workflow["on"]["pull_request"]["types"],
@@ -345,7 +345,7 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
     let evaluate = step("Evaluate reviews and the signed signer policy change");
     assert_eq!(
         evaluate["if"],
-        "${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}"
+        "${{ github.event.pull_request.number != null }}"
     );
     assert_eq!(evaluate["env"]["REVIEW_GATE_PREVIEW"], "${{ github.sha }}");
     let command = evaluate["run"].as_str().expect("evaluation command");
@@ -479,4 +479,149 @@ fn an_empty_required_role_fails_visibly() {
     assert_eq!(result["status"], "unsatisfied");
     assert_eq!(result["error"], "approval_role_unstaffed");
     assert_eq!(result["missing"][0]["role"], "stakeholder");
+}
+
+fn evaluate_agent_head(head: &str, conclusion: &str, approved: bool) -> Value {
+    let temp = tempfile::tempdir().expect("GitHub fixtures");
+    let base = "a".repeat(40);
+    let repo = "fictional/project";
+    let fixture = |args: &str, body: Value| {
+        let file = temp.path().join(args);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, body.to_string()).unwrap();
+    };
+    fixture(
+        &format!("api --hostname github.com repos/{repo}/pulls/17"),
+        json!({
+            "number":17, "changed_files":1, "base":{"sha":base,"repo":{"full_name":repo}},
+            "head":{"sha":head}
+        }),
+    );
+    fixture(
+        &format!(
+            "api --hostname github.com --paginate --slurp repos/{repo}/pulls/17/files?per_page=100"
+        ),
+        json!([[{"filename":"src/ledger.rs","status":"modified"}]]),
+    );
+    let check = |name: &str, result: &str| {
+        json!({
+            "name":name, "head_sha":head, "status":"completed", "conclusion":result,
+            "app":{"id":424242}
+        })
+    };
+    fixture(
+        &format!(
+            "api --hostname github.com --paginate --slurp repos/{repo}/commits/{head}/check-runs?filter=latest&per_page=100"
+        ),
+        json!([{"total_count":2,"check_runs":[check("spec-validation","success"),check("spec-conformance",conclusion)]}]),
+    );
+    let gh = temp.path().join("gh");
+    fs::write(&gh, "#!/bin/sh\nexec cat \"$FIXTURES/$*\"\n").unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let mut input = request(&[
+        review("101", "security", "APPROVED", false),
+        review("202", "technical", "APPROVED", false),
+    ]);
+    input["current_head"] = json!(head);
+    for row in input["reviews"].as_array_mut().unwrap() {
+        row["pull_request"] = json!(format!("{repo}#17"));
+    }
+    if approved {
+        for row in input["reviews"].as_array_mut().unwrap() {
+            row["commit"] = json!(head);
+        }
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args([
+            "review-gate",
+            "--request",
+            "-",
+            "--change-gate-policy",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/examples/change-gate-policy.json"
+            ),
+        ])
+        .env("REVIEW_GATE_REPOSITORY", repo)
+        .env("REVIEW_GATE_PULL_REQUEST", "17")
+        .env("REVIEW_GATE_BASE_SHA", base)
+        .env("FIXTURES", temp.path())
+        .env(
+            "PATH",
+            std::env::join_paths(
+                std::iter::once(temp.path().to_owned()).chain(std::env::split_paths(&path)),
+            )
+            .unwrap(),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(child.stdin.take().unwrap(), &input).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[trace("FR-113-AC-1", "FR-113-AC-3")]
+#[test]
+fn spec_failure_holds_an_approved_pr_until_the_fixed_head_passes_and_is_reviewed() {
+    let failed = evaluate_agent_head(&"b".repeat(40), "failure", true);
+    assert_eq!(failed["status"], "unsatisfied", "{failed}");
+    let summary = &failed["review_summary"];
+    assert_eq!(summary["human_signoffs"], json!([]));
+    let blockers = summary["technical_blockers"].as_array().unwrap();
+    assert_eq!(blockers.len(), 1, "{failed}");
+    assert_eq!(blockers[0]["check"], "spec-conformance", "{failed}");
+    assert_eq!(blockers[0]["reason"], "check_failed");
+    let head = "c".repeat(40);
+    let pending = evaluate_agent_head(&head, "success", false);
+    assert_eq!(pending["status"], "unsatisfied");
+    assert_eq!(pending["review_summary"]["technical_blockers"], json!([]));
+    assert_eq!(
+        pending["review_summary"]["human_signoffs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let fixed = evaluate_agent_head(&head, "success", true);
+    assert_eq!(fixed["status"], "satisfied", "{fixed}");
+    assert_eq!(
+        fixed["review_summary"],
+        json!({"technical_blockers":[],"human_signoffs":[]})
+    );
+}
+
+#[trace("FR-113-AC-1", "FR-113-AC-3")]
+#[test]
+fn required_spec_review_uses_base_policy_and_enforces_the_result() {
+    let workflow: Value =
+        yaml_serde::from_str(include_str!("../.github/workflows/review-gate.yml")).unwrap();
+    assert_eq!(
+        workflow["permissions"],
+        json!({"contents":"read","pull-requests":"read","checks":"read"})
+    );
+    let steps = workflow["jobs"]["review-gate"]["steps"].as_array().unwrap();
+    assert_eq!(
+        steps[0]["with"]["ref"],
+        "${{ github.event.pull_request.base.sha || github.sha }}"
+    );
+    let command = steps
+        .iter()
+        .find(|step| step["name"] == "Evaluate reviews and the signed signer policy change")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
+    assert!(
+        command
+            .contains("--change-gate-policy policy/.engineering-assurance/change-gate-policy.json")
+    );
+    assert!(command.contains(".review_summary // {missing, error}) | @json | @html"));
+    assert!(
+        command
+            .trim_end()
+            .ends_with("jq -e '.status == \"satisfied\"' result.json >/dev/null")
+    );
 }

@@ -19,6 +19,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  checks: read
 
 concurrency:
   group: review-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -26,14 +27,15 @@ concurrency:
 
 jobs:
   review-gate:
-    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}
+    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' || vars.EA_CHANGE_GATE_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
+      checks: read
     steps:
       - name: Check out protected base policy
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository }}
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -41,10 +43,10 @@ jobs:
           persist-credentials: false
 
       - name: Check out trusted Engineering Assurance tool
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: agent-ix/engineering-assurance
-          ref: ${{ inputs.tool_ref || 'main' }}
+          ref: ${{ vars.EA_CHANGE_GATE_ENABLED == 'true' && (vars.EA_SPEC_GATE_REF || 'missing-required-tool-pin') || inputs.tool_ref || 'main' }}
           path: engine
           persist-credentials: false
 
@@ -82,27 +84,23 @@ jobs:
             "$REVIEW_GATE_REPOSITORY" \
             "$REVIEW_GATE_PULL_REQUEST" > request.json
 
-      - name: Evaluate the review policy
-        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED != 'true' && github.event.pull_request.number != null }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          engine/target/release/engineering-assurance review-gate --request - < request.json \
-            | tee result.json
-          jq -e '.status == "satisfied"' result.json >/dev/null
-
       - name: Evaluate reviews and the signed signer policy change
-        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}
+        if: ${{ github.event.pull_request.number != null }}
         env:
+          GH_TOKEN: ${{ github.token }}
           REVIEW_GATE_PREVIEW: ${{ github.sha }}
           REVIEW_GATE_PROTECTED_BRANCH: ${{ github.event.pull_request.base.ref }}
+          REVIEW_GATE_REPOSITORY: ${{ github.repository }}
+          REVIEW_GATE_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          REVIEW_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           set -euo pipefail
           engine/target/release/engineering-assurance review-gate --request - \
-            --managed-signers-repository "$GITHUB_WORKSPACE/proposal" \
-            --protected-ref "refs/remotes/origin/$REVIEW_GATE_PROTECTED_BRANCH" \
-            --merge-preview "$REVIEW_GATE_PREVIEW" < request.json | tee result.json
+            ${{ vars.EA_CHANGE_GATE_ENABLED == 'true' && '--change-gate-policy policy/.engineering-assurance/change-gate-policy.json' || '' }} \
+            ${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && '--managed-signers-repository "$GITHUB_WORKSPACE/proposal" --protected-ref "refs/remotes/origin/$REVIEW_GATE_PROTECTED_BRANCH" --merge-preview "$REVIEW_GATE_PREVIEW"' || '' }} \
+            < request.json > result.json
+          jq -r '(.review_summary // {missing, error}) | @json | @html' result.json >> "$GITHUB_STEP_SUMMARY"
           jq -e '.status == "satisfied"' result.json >/dev/null
 
       - name: Reject unsupported workflow event

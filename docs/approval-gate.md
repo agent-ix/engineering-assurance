@@ -37,7 +37,7 @@ The standalone review gate is enabled by repository variable
 `EA_REVIEW_GATE_ENABLED=true`. `EA_MANAGED_SIGNERS_ENABLED=true` enables both
 role review and managed signer verification, even when the standalone flag is
 unset. Set either flag after installing the workflow and protected policy. The workflow requests
-only `contents: read` and `pull-requests: read`, and declares no signing or
+only `contents: read`, `checks: read` and `pull-requests: read`, and declares no signing or
 identity-token permission. Its status check is
 `review-gate / review-gate` from the GitHub Actions integration. Reusable
 workflow callers should pin the workflow ref to an approved commit or release;
@@ -72,6 +72,7 @@ on: pull_request
 permissions:
   contents: read
   pull-requests: read
+  checks: read
 jobs:
   review:
     uses: agent-ix/engineering-assurance/.github/workflows/review-gate.yml@APPROVED_COMMIT
@@ -206,3 +207,76 @@ The workflow uses GraphQL `lastEditedAt` and review edit-history metadata. If
 that metadata cannot be read completely, it returns `unavailable`; it never
 uses the current edited body as the submitted body. An edited approval is
 ignored and must be resubmitted.
+
+## Require specification checks for agent work
+
+Set `EA_CHANGE_GATE_ENABLED=true` for [review-gate](../.github/workflows/review-gate.yml) in a
+protected workflow repository. Pin `EA_SPEC_GATE_REF` to the reviewed
+Engineering Assurance commit containing this gate. Require the workflow in
+the target branch ruleset, with an up-to-date branch and no bypass actors.
+Protect the workflow itself independently of the proposed change. A check
+name alone cannot distinguish two workflows run by GitHub Actions. This
+example covers every PR, including agent work pushed by a human.
+
+Install the approval policy above. Copy
+[the path policy](../examples/change-gate-policy.json) to
+`.engineering-assurance/change-gate-policy.json`. Replace
+the fictional App ID and check names with those of your dedicated GitHub
+App running specification checks. The App must publish on the PR head
+commit. The shared GitHub Actions App cannot identify a specific producer.
+The gate reads GitHub's check results without running candidate code.
+
+Every matching prefix adds a required check. The empty prefix applies
+everywhere. A change under `src/` in the example needs both
+`spec-validation` and `spec-conformance`. Renames count on both paths.
+An uncovered path, incomplete file list, ambiguous result or pending check
+holds the PR. Re-run the gate after the App completes if it finished later
+than the gate. A new head needs fresh checks and reviews.
+
+The job publishes only `review_summary`. A failed conformance check with
+all roles covered shows one technical blocker and no human signoffs.
+After the fix, only roles still awaiting review appear. The final status
+test makes the required job fail until both lists are empty.
+
+## Trace an agent change from a release
+
+Use the same reviewed version of the receipt CLI as the gate and give its
+trusted record job pull-request read access. Older pinned receipt binaries
+do not validate attribution. Before merging, have the trusted producer
+store the final reviewed head's private receipt input under its exact
+`owner/repo#number`. In addition to the normal receipt fields, supply the
+Linear ticket and these session details.
+
+```json
+{
+  "ticket": {"kind": "linear_issue", "id": "DEMO-42"},
+  "session": {
+    "harness": "example-agent",
+    "model": "example-model",
+    "plugins": [],
+    "mcp_servers": [],
+    "facts": {
+      "instruction": "dispatch-17/instruction-3",
+      "initiated_by": "example-operator",
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tracker_url": "/example/issue/DEMO-42"
+    }
+  }
+}
+```
+
+Use the canonical issue path relative to the Linear origin (`linear.app`),
+`/<workspace>/issue/DEMO-42`, without a title slug or query string.
+
+Under [FR-113](../spec/functional/FR-113-gate-agent-changes-on-spec-evidence.md),
+any of these four facts opts the session into attribution and requires
+all four. Sessions with none keep their ordinary bill of materials.
+Invalid input or an unconfirmed head yields a failed receipt with
+`contract_missing`. Missing approvals yield `approvals_incomplete`.
+The failed receipt omits unverified attribution.
+The producer reports the session and initiator. The receipt
+checks the merged PR head against GitHub and takes approving people from
+verified human approvals. For a release commit, use the receipt's Change
+Record to locate the matching private record, verify its digest and read
+`change_record.attribution` and `change_record.change_requests`. Keep the
+instruction, model and identities in the private store.

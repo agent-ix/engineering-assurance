@@ -311,6 +311,7 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-112](./functional/FR-112-cedar-policy-validation-producer.md) — validate
   referenced Cedar policies by invoking the official versioned Cedar CLI
   through the bounded producer-execution contract.
+- [FR-113](./functional/FR-113-gate-agent-changes-on-spec-evidence.md) — gate changed paths on specification checks and retain agent attribution in change receipts.
 
 ### Non-Functional Requirements
 
