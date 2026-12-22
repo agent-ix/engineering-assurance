@@ -1123,6 +1123,10 @@ fn prepare_with(renderer: &Path) -> Output {
         .expect("command starts")
 }
 
+/// Where the refusal says the printed install puts the native executable, below
+/// the directory it installs into.
+const PRINTED_EXECUTABLE: &str = "node_modules/@agent-ix/quoin-<platform>/bin/quoin";
+
 fn assert_names_the_release_to_install(output: &Output, renderer: &Path) {
     assert_eq!(
         error_code(output),
@@ -1133,7 +1137,10 @@ fn assert_names_the_release_to_install(output: &Output, renderer: &Path) {
         renderer.to_str().expect("UTF-8 path"),
         "`dossier assurance-report`",
         "0.46.0",
-        "npm install @agent-ix/quoin@0.46.0",
+        "`npm install --prefix $HOME/.local/share/quoin-0.46.0 @agent-ix/quoin@0.46.0`",
+        "`rendererExecutable`",
+        &format!("`$HOME/.local/share/quoin-0.46.0/{PRINTED_EXECUTABLE}`"),
+        "`rendererSha256`",
     ] {
         assert!(printed.contains(part), "{part}: {printed}");
     }
@@ -1187,7 +1194,11 @@ fn native_quoin(version: &str) -> PathBuf {
         "aarch64" => "arm64",
         other => other,
     };
-    scope.join(format!("quoin-{system}-{machine}/bin/quoin"))
+    // npm put it where the refusal says, for this platform.
+    let printed = PRINTED_EXECUTABLE.replace("<platform>", &format!("{system}-{machine}"));
+    let executable = scope.join(format!("quoin-{system}-{machine}/bin/quoin"));
+    assert!(executable.ends_with(printed), "{}", executable.display());
+    executable
 }
 
 #[cfg(feature = "real-tool-tests")]

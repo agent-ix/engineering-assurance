@@ -334,7 +334,7 @@ fn install(version: &str) -> (bool, String, Option<String>) {
 #[trace("FR-105-AC-4")]
 #[test]
 fn a_quoin_version_without_the_events_command_is_refused_before_any_install() {
-    for version in ["0.46.0", "0.46.1", "0.9.0"] {
+    for version in ["0.45.1", "0.46.0", "0.46.1"] {
         let (installed, printed, npm) = install(version);
         assert!(installed, "{version}: {printed}");
         assert_eq!(
@@ -342,7 +342,22 @@ fn a_quoin_version_without_the_events_command_is_refused_before_any_install() {
             Some(format!("install\n--global\n@agent-ix/quoin@{version}\n"))
         );
     }
-    for version in ["0.47.0", "0.51.0", "0.100.0", "1.0.0"] {
+    for version in [
+        "0.4.5",
+        "0.9.0",
+        "0.43.0",
+        "0.44.9",
+        "0.47.0",
+        "0.51.0",
+        "0.100.0",
+        "0.450.0",
+        "1.45.0",
+        "1.46.0",
+        // 2^64 more than a supported number: shell arithmetic wraps to it.
+        "0.18446744073709551661.0",
+        "0.18446744073709551662.0",
+        "18446744073709551616.46.0",
+    ] {
         let (installed, printed, npm) = install(version);
         assert!(!installed, "{version}");
         assert!(
@@ -406,22 +421,32 @@ fn published_quoin_reports_the_events_of_a_push_or_its_version_is_refused() {
             .unwrap()
     };
 
-    let version = quoin_releases::WITH_COMMANDS;
-    let output = report(version);
-    assert!(output.status.success(), "{output:?}");
-    let events = std::fs::read_to_string(dir.path().join("events.json")).unwrap();
-    assert!(
-        events.contains(r#""schema":"quoin.record-events/v1""#),
-        "{events}"
-    );
-    assert!(events.contains(r#""kind":"created""#), "{events}");
-    assert!(events.contains(r#""id":"AN-001""#), "{events}");
-    assert!(install(version).0);
+    // The first and the last published release with the command.
+    for version in ["0.45.1", quoin_releases::WITH_COMMANDS] {
+        let output = report(version);
+        assert!(output.status.success(), "{version}: {output:?}");
+        let events = std::fs::read_to_string(dir.path().join("events.json")).unwrap();
+        assert!(
+            events.contains(r#""schema":"quoin.record-events/v1""#),
+            "{version}: {events}"
+        );
+        assert!(
+            events.contains(r#""kind":"created""#),
+            "{version}: {events}"
+        );
+        assert!(events.contains(r#""id":"AN-001""#), "{version}: {events}");
+        assert!(install(version).0, "{version}");
+    }
 
-    let version = quoin_releases::WITHOUT_COMMANDS;
-    let output = report(version);
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("command events not found"), "{stderr}");
-    assert!(!install(version).0);
+    // The last published release before the command, and one after it.
+    for version in ["0.43.0", quoin_releases::WITHOUT_COMMANDS] {
+        let output = report(version);
+        assert!(!output.status.success(), "{version}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("command events not found"),
+            "{version}: {stderr}"
+        );
+        assert!(!install(version).0, "{version}");
+    }
 }

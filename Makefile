@@ -31,11 +31,12 @@ gitsign-integration:
 		-- --include-ignored --test-threads=4
 
 # The published Quoin releases that FR-094-AC-11, FR-099-AC-25 and FR-105-AC-5
-# run: the last one with the commands they need, and a later one without them.
+# run: the last one with the commands they need and a later one without them, and
+# the releases on each side of the first one with `quoin events`.
 QUOIN_RELEASES ?= $(CURDIR)/target/quoin-releases
 
 quoin-releases:
-	for version in 0.46.0 0.51.0; do \
+	for version in 0.43.0 0.45.1 0.46.0 0.51.0; do \
 		npm install --no-audit --no-fund --prefix "$(QUOIN_RELEASES)/$$version" "@agent-ix/quoin@$$version" || exit 1; \
 	done
 
