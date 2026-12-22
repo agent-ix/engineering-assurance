@@ -2132,14 +2132,13 @@ fn package_signature_check(
     }
 }
 
-/// Verify a sealed package using only the receiver's local request and trust root.
-#[implements("FR-102-AC-9")]
+/// Verifies a sealed package with the receiver's request and trusted root file.
+#[implements("FR-114-AC-8")]
 pub(crate) fn verify_offline_package(
     root: &Path,
     request: &VerifyPayload,
-) -> Result<serde_json::Value, AssurancePackageError> {
-    let (receipt, _) = verify_package(root, request)?;
-    serde_json::to_value(receipt).map_err(|_| AssurancePackageError::Encoding)
+) -> Result<VerificationReceipt, AssurancePackageError> {
+    verify_package(root, request).map(|(receipt, _)| receipt)
 }
 
 #[implements("FR-099-AC-5")]
@@ -2650,7 +2649,7 @@ fn compare_expected_subjects(
     Ok(())
 }
 
-fn workflow_policy(
+pub(crate) fn workflow_policy(
     request: &SignerPolicy,
 ) -> Result<WorkflowIdentityPolicy, AssurancePackageError> {
     let repository_parts: Vec<_> = request.repository.split('/').collect();

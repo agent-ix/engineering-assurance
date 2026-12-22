@@ -237,7 +237,7 @@ struct RegistryEntryDocument {
 }
 
 /// The identity registry the UTF-8 JSON `content` holds, or `None`.
-fn parse_registry(content: &str) -> Option<IdentityRegistry> {
+pub(crate) fn parse_registry(content: &str) -> Option<IdentityRegistry> {
     let document: RegistryDocument = serde_json::from_str(content).ok()?;
     if document.protocol != IDENTITY_REGISTRY_PROTOCOL {
         return None;
@@ -893,6 +893,16 @@ pub(crate) struct LoadedTag {
 }
 
 impl LoadedTag {
+    /// A tag object read without git. `trailers` is what
+    /// `git interpret-trailers --parse` prints for its message.
+    pub(crate) const fn new(id: String, object: Vec<u8>, trailers: Option<String>) -> Self {
+        Self {
+            id,
+            object,
+            trailers,
+        }
+    }
+
     /// The tag object id.
     pub(crate) fn id(&self) -> &str {
         &self.id
@@ -1060,10 +1070,142 @@ struct TagParts<'a> {
 }
 
 /// A tag's classification and what its principal-bound verify run reported.
-struct TagReading {
-    verdict: Verdict,
-    record: Option<SshRecord>,
-    fingerprint: Option<String>,
+pub(crate) struct TagReading {
+    pub(crate) verdict: Verdict,
+    pub(crate) record: Option<SshRecord>,
+    pub(crate) fingerprint: Option<String>,
+}
+
+impl AllowedSignersSnapshot {
+    /// Grades a `signed_valid` verdict with a mapped signer; every other
+    /// verdict is returned as it is. `check_second` checks a well-formed second
+    /// signature: its payload, its carrier value and the approving principal.
+    #[implements("FR-097-AC-1", "FR-097-AC-15", "FR-098-AC-7", "FR-098-CON-1")]
+    fn graded(
+        &self,
+        grading: Grading<'_>,
+        verdict: Verdict,
+        record: Option<SshRecord>,
+        tag: Option<TagParts<'_>>,
+        check_second: impl FnOnce(&[u8], &str, &str) -> SecondEvidence,
+    ) -> Verdict {
+        if verdict.status != Status::SignedValid {
+            return verdict;
+        }
+        let Some(principal) = verdict
+            .signer
+            .as_ref()
+            .filter(|signer| signer.mapping == Mapping::Mapped)
+            .and_then(|signer| signer.principal.clone())
+        else {
+            return verdict;
+        };
+        let primary = if verdict.signature_kind == Some(SignatureKind::Gitsign) {
+            Primary::Gitsign
+        } else {
+            Primary::Ssh(record)
+        };
+        let log_seconds = (primary == Primary::Gitsign)
+            .then(|| grading.log_time.zip(tag))
+            .flatten()
+            .and_then(|(log_time, tag)| log_time(tag.object));
+        let instant = log_seconds.map_or(
+            EvaluationInstant {
+                seconds: grading.host_seconds,
+                source: InstantSource::HostClock,
+            },
+            |seconds| EvaluationInstant {
+                seconds,
+                source: InstantSource::TransparencyLog,
+            },
+        );
+        // Only an annotated tag carries a second signature. It is checked over
+        // the payload of the object whose signature was just accepted.
+        let second = tag.map_or(SecondEvidence::Absent, |tag| {
+            second_evidence(&primary, tag.payload, &principal, check_second)
+        });
+        let graded = grade_signatures(
+            &GradeInput {
+                target: verdict.kind,
+                principal: &principal,
+                primary,
+                second,
+                enrollment: self.enrollment.as_ref().map(|(enrollment, _)| enrollment),
+            },
+            &self.policy,
+            grading.kind,
+            instant,
+        );
+        verdict.graded(graded)
+    }
+
+    /// Completes a tag whose signature was read: its signed-off meaning, its
+    /// grade and its authenticator, with the object kept for the caller.
+    pub(crate) fn finish_tag(
+        &self,
+        grading: Grading<'_>,
+        loaded: LoadedTag,
+        reading: Result<TagReading, Reason>,
+        check_second: impl FnOnce(&[u8], &str, &str) -> SecondEvidence,
+    ) -> CheckedTag {
+        let LoadedTag {
+            id,
+            object,
+            trailers,
+        } = loaded;
+        let split = split_tag_object(&object);
+        let payload = split.as_ref().map_or(object.as_slice(), |s| s.payload);
+        let meaning = trailers.as_deref().map(signed_off_meaning);
+        let format = split.as_ref().map(|s| s.format);
+        let reading = reading.unwrap_or_else(|reason| TagReading {
+            verdict: Verdict::unverifiable(TargetKind::Tag, reason)
+                .with_signature_kind(format.and_then(SignatureFormat::signature_kind)),
+            record: None,
+            fingerprint: None,
+        });
+        let parts = TagParts {
+            object: &object,
+            payload,
+        };
+        let mut verdict = self.graded(
+            grading,
+            reading.verdict.with_meaning(meaning),
+            reading.record,
+            Some(parts),
+            check_second,
+        );
+        verdict.authenticator = self.authenticator(&verdict, reading.fingerprint.as_deref());
+        CheckedTag {
+            verdict,
+            trailers,
+            tagger_signed_at: tagger_signed_at(payload),
+            tag_object_id: Some(id),
+            tag_object: Some(object),
+        }
+    }
+}
+
+/// What the tag's carrier shows for `principal`. A malformed carrier is not
+/// checked, and neither is one beside an SSH signature whose key type was not
+/// observed, which grading leaves undecided.
+#[implements("FR-098-AC-3")]
+fn second_evidence(
+    primary: &Primary,
+    payload: &[u8],
+    principal: &str,
+    check: impl FnOnce(&[u8], &str, &str) -> SecondEvidence,
+) -> SecondEvidence {
+    match read_carrier(payload) {
+        Carrier::Absent => SecondEvidence::Absent,
+        Carrier::Malformed => SecondEvidence::Malformed,
+        Carrier::WellFormed { .. } if *primary == Primary::Ssh(None) => {
+            SecondEvidence::Unchecked(Reason::KeyTypeUnobserved)
+        }
+        Carrier::WellFormed {
+            signed_payload,
+            value,
+        } => check(signed_payload, value, principal),
+    }
 }
 
 /// Verifies and grades against the one snapshot a command captured. It cannot
@@ -1095,92 +1237,10 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    /// Grades a `signed_valid` verdict with a mapped signer; every other
-    /// verdict is returned as it is.
-    #[implements("FR-097-AC-1", "FR-097-AC-15", "FR-098-AC-7", "FR-098-CON-1")]
-    fn graded(
-        &self,
-        verdict: Verdict,
-        record: Option<SshRecord>,
-        tag: Option<TagParts<'_>>,
-    ) -> Verdict {
-        if verdict.status != Status::SignedValid {
-            return verdict;
-        }
-        let Some(principal) = verdict
-            .signer
-            .as_ref()
-            .filter(|signer| signer.mapping == Mapping::Mapped)
-            .and_then(|signer| signer.principal.clone())
-        else {
-            return verdict;
-        };
-        let primary = if verdict.signature_kind == Some(SignatureKind::Gitsign) {
-            Primary::Gitsign
-        } else {
-            Primary::Ssh(record)
-        };
-        let log_seconds = (primary == Primary::Gitsign)
-            .then(|| self.grading.log_time.zip(tag))
-            .flatten()
-            .and_then(|(log_time, tag)| log_time(tag.object));
-        let instant = log_seconds.map_or(
-            EvaluationInstant {
-                seconds: self.grading.host_seconds,
-                source: InstantSource::HostClock,
-            },
-            |seconds| EvaluationInstant {
-                seconds,
-                source: InstantSource::TransparencyLog,
-            },
-        );
-        // Only an annotated tag carries a second signature. It is checked over
-        // the payload of the object whose signature was just accepted.
-        let second = tag.map_or(SecondEvidence::Absent, |tag| {
-            self.second_evidence(&primary, tag.payload, &principal)
-        });
-        let graded = grade_signatures(
-            &GradeInput {
-                target: verdict.kind,
-                principal: &principal,
-                primary,
-                second,
-                enrollment: self
-                    .snapshot
-                    .enrollment
-                    .as_ref()
-                    .map(|(enrollment, _)| enrollment),
-            },
-            &self.snapshot.policy,
-            self.grading.kind,
-            instant,
-        );
-        verdict.graded(graded)
-    }
-
-    /// What the tag's carrier shows for `principal`. A malformed carrier
-    /// starts no program, and neither does one beside an SSH signature whose
-    /// key type was not observed, which grading leaves undecided.
-    #[implements("FR-098-AC-3")]
-    fn second_evidence(
-        &self,
-        primary: &Primary,
-        payload: &[u8],
-        principal: &str,
-    ) -> SecondEvidence {
-        match read_carrier(payload) {
-            Carrier::Absent => SecondEvidence::Absent,
-            Carrier::Malformed => SecondEvidence::Malformed,
-            Carrier::WellFormed { .. } if *primary == Primary::Ssh(None) => {
-                SecondEvidence::Unchecked(Reason::KeyTypeUnobserved)
-            }
-            Carrier::WellFormed {
-                signed_payload,
-                value,
-            } => self
-                .git
-                .check_second(signed_payload, value, principal, || self.trusted_keys()),
-        }
+    /// Checks a second signature with the selected `ssh-keygen`.
+    fn second(&self, payload: &[u8], value: &str, principal: &str) -> SecondEvidence {
+        self.git
+            .check_second(payload, value, principal, || self.trusted_keys())
     }
 
     /// The commit the identity registry was read from, when one was named.
@@ -1191,7 +1251,13 @@ impl<'a> Verifier<'a> {
     #[implements("FR-095-AC-1", "FR-095-AC-2")]
     fn commit_checked(&self, revision: &str) -> CheckedMessage {
         let (checked, record) = self.commit_checked_unlabelled(revision);
-        let mut verdict = self.graded(checked.verdict, record, None);
+        let mut verdict = self.snapshot.graded(
+            self.grading,
+            checked.verdict,
+            record,
+            None,
+            |payload, value, principal| self.second(payload, value, principal),
+        );
         verdict.authenticator = self
             .snapshot
             .authenticator(&verdict, verdict.key_fingerprint.as_deref());
@@ -1336,43 +1402,18 @@ impl<'a> Verifier<'a> {
 
     /// Verifies a loaded tag exactly as `tag_checked` does.
     fn verify_loaded(&self, loaded: LoadedTag) -> CheckedTag {
-        let kind = TargetKind::Tag;
-        let LoadedTag {
-            id,
-            object,
-            trailers,
-        } = loaded;
-        let split = split_tag_object(&object);
-        let payload = split.as_ref().map_or(object.as_slice(), |s| s.payload);
-        let meaning = trailers.as_deref().map(signed_off_meaning);
-        let format = split.as_ref().map(|s| s.format);
-        let reading = self
-            .tag_verdict(&id, split.as_ref())
-            .unwrap_or_else(|reason| TagReading {
-                verdict: Verdict::unverifiable(kind, reason)
-                    .with_signature_kind(format.and_then(SignatureFormat::signature_kind)),
-                record: None,
-                fingerprint: None,
-            });
-        let parts = TagParts {
-            object: &object,
-            payload,
-        };
-        let mut verdict = self.graded(
-            reading.verdict.with_meaning(meaning),
-            reading.record,
-            Some(parts),
+        let split = split_tag_object(&loaded.object);
+        let reading = self.tag_verdict(&loaded.id, split.as_ref());
+        let mut checked = self.snapshot.finish_tag(
+            self.grading,
+            loaded,
+            reading,
+            |payload, value, principal| self.second(payload, value, principal),
         );
-        verdict.authenticator = self
-            .snapshot
-            .authenticator(&verdict, reading.fingerprint.as_deref());
-        CheckedTag {
-            verdict: verdict.with_identity_registry_commit(self.registry_commit()),
-            trailers,
-            tagger_signed_at: tagger_signed_at(payload),
-            tag_object_id: Some(id),
-            tag_object: Some(object),
-        }
+        checked.verdict = checked
+            .verdict
+            .with_identity_registry_commit(self.registry_commit());
+        checked
     }
 
     #[implements(
@@ -2589,23 +2630,19 @@ pub(crate) mod enrollment_tests {
             };
             let log = LogLookup::new(trusted_root, verify_without_sct);
             let log_time = |object: &[u8]| log.integrated_seconds(object);
-            let verdict = Verifier::new(
-                directory.path(),
-                &snapshot,
-                None,
+            let verdict = snapshot.graded(
                 Grading {
                     kind: Some(ApprovalKind::ChangeApproval),
                     host_seconds: LATE_CLOCK,
                     log_time: Some(&log_time),
                 },
-            )
-            .graded(
                 mapped_gitsign_tag(),
                 None,
                 Some(TagParts {
                     object: VERIFIED_TAG,
                     payload: b"tag approval\n\napprove\n",
                 }),
+                |_, _, _| panic!("the fixture tag has no second signature"),
             );
             serde_json::to_value(verdict).expect("verdict")
         };
@@ -2678,23 +2715,19 @@ pub(crate) mod enrollment_tests {
             };
             let log = LogLookup::new(&root, verify_without_sct);
             let log_time = |object: &[u8]| log.integrated_seconds(object);
-            let verdict = Verifier::new(
-                directory.path(),
-                &snapshot,
-                None,
+            let verdict = snapshot.graded(
                 Grading {
                     kind: Some(kind),
                     host_seconds: LATE_CLOCK,
                     log_time: if at_log_time { Some(&log_time) } else { None },
                 },
-            )
-            .graded(
                 mapped_gitsign_tag(),
                 None,
                 Some(TagParts {
                     object: VERIFIED_TAG,
                     payload: b"tag approval\n\napprove\n",
                 }),
+                |_, _, _| panic!("the fixture tag has no second signature"),
             );
             serde_json::to_value(verdict).expect("verdict")
         };

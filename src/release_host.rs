@@ -37,18 +37,18 @@ use crate::signature_verify_host::{
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-verify-result/v1";
-const RELEASE_SCHEMA: &str =
+pub(crate) const RELEASE_SCHEMA: &str =
     include_str!("../engineering_assurance/schemas/release-frontmatter.schema.json");
 
 // The schema has already closed the document; only the members read are typed.
 #[derive(Deserialize)]
-struct ReleaseDocument {
-    id: String,
+pub(crate) struct ReleaseDocument {
+    pub(crate) id: String,
     name: String,
-    baseline_commit: String,
-    snapshot_path: String,
-    sbom_artifact: Option<SbomArtifact>,
-    decision_owner: String,
+    pub(crate) baseline_commit: String,
+    pub(crate) snapshot_path: String,
+    pub(crate) sbom_artifact: Option<SbomArtifact>,
+    pub(crate) decision_owner: String,
     #[serde(default)]
     accepted_anomalies: Vec<String>,
 }
@@ -123,7 +123,7 @@ fn is_valid(schema: &str, instance: &Value) -> bool {
 }
 
 /// The frontmatter of a Markdown document that satisfies `schema`, as typed.
-fn document<T: for<'de> Deserialize<'de>>(bytes: &[u8], schema: &str) -> Option<T> {
+pub(crate) fn document<T: for<'de> Deserialize<'de>>(bytes: &[u8], schema: &str) -> Option<T> {
     let text = std::str::from_utf8(bytes).ok()?;
     let value = engineering_assurance::structured_yaml::parse_unambiguous_yaml_json(
         frontmatter(text)?.as_bytes(),

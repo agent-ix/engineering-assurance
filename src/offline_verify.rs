@@ -1,292 +1,524 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Ordered, domain-preserving request contract for portable evidence checks.
+//! Request, result and report of the `offline-verify` command (FR-114).
 //!
-//! Host access and route adapters live in the binary. This module owns only
-//! the closed input shape and stable per-check result envelope.
+//! The wire shapes are generated from `typespec/offline-evidence.tsp`. This
+//! module owns the closed request, the ordered result, the exit status and the
+//! plain report; the binary reads the evidence.
+
+use std::fmt::Write as _;
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::assurance_package::request::{SignerPolicy, VerifyPayload};
+use crate::attestation_signing::SourceWorkflowPolicy;
 
 /// Request envelope protocol identifier.
 pub const REQUEST_PROTOCOL: &str = "portable-evidence-check/v1";
 /// Result envelope protocol identifier.
 pub const RESULT_PROTOCOL: &str = "portable-evidence-result/v1";
-/// Maximum number of ordered checks in one request.
-pub const MAX_CHECKS: usize = 32;
-const GENERATED_SCHEMAS: [&str; 26] = [
-    include_str!("../engineering_assurance/schemas/offline-evidence/ApprovalProofInput.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/BundleTrust.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/CheckId.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/ExpectedSubject.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/FixedSubject.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/DomainOutcome.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/EvidenceCheck.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/EvidenceCheckResult.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/EvidenceRequest.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/EvidenceResult.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/NonBlankText.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/RefusedOutcome.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/ReceiptInput.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/ReceiptSubjectInput.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/RouteKind.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/SignatureTrust.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/SignerSetTrust.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/TargetKind.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/SubjectKind.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/StatementSubject.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/SourceWorkflowInput.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/TransparencyMode.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/VerificationInput.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/VerificationSigner.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/VerificationStatement.json"),
-    include_str!("../engineering_assurance/schemas/offline-evidence/WorkflowPolicyInput.json"),
-];
 
-fn generated_validator(schema_name: &str) -> Result<jsonschema::Validator, RequestError> {
-    let mut registry = jsonschema::Registry::new();
-    for text in GENERATED_SCHEMAS {
-        let schema: serde_json::Value =
-            serde_json::from_str(text).map_err(|_| RequestError::Protocol)?;
-        let id = schema
-            .get("$id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(RequestError::Protocol)?
-            .to_owned();
-        registry = registry
-            .add(id, jsonschema::Resource::from_contents(schema))
-            .map_err(|_| RequestError::Protocol)?;
-    }
-    let registry = registry.prepare().map_err(|_| RequestError::Protocol)?;
-    let root = GENERATED_SCHEMAS
-        .iter()
-        .find(|text| {
-            serde_json::from_str::<serde_json::Value>(text)
-                .ok()
-                .and_then(|schema| {
-                    schema
-                        .get("$id")
-                        .and_then(serde_json::Value::as_str)
-                        .map(|id| id.ends_with(&format!("/{schema_name}.json")))
-                })
-                .unwrap_or(false)
-        })
-        .ok_or(RequestError::Protocol)?;
-    let root: serde_json::Value = serde_json::from_str(root).map_err(|_| RequestError::Protocol)?;
-    jsonschema::options()
-        .with_registry(&registry)
-        .build(&root)
-        .map_err(|_| RequestError::Protocol)
+macro_rules! schemas {
+    ($($name:literal),+ $(,)?) => {
+        [$((
+            $name,
+            include_str!(concat!(
+                "../engineering_assurance/schemas/offline-evidence/",
+                $name,
+                ".json"
+            )),
+        )),+]
+    };
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-/// Closed request envelope decoded from the TypeSpec-generated schema.
+/// The generated schemas, by name.
+const SCHEMAS: [(&str, &str); 32] = schemas![
+    "ApprovalTagCheck",
+    "ApprovalTagTrust",
+    "CheckId",
+    "DomainOutcome",
+    "EvidenceCheck",
+    "EvidenceCheckResult",
+    "EvidenceRequest",
+    "EvidenceResult",
+    "FixedSubjectKind",
+    "GitsignInput",
+    "NonBlankText",
+    "PackageFixedStatementSubject",
+    "PackageFixedSubject",
+    "PackageSoftwareStatementSubject",
+    "PackageSoftwareSubject",
+    "PackageStatement",
+    "ReceiptCheck",
+    "ReceiptTrust",
+    "RefusedOutcome",
+    "ReleaseArtifactInput",
+    "ReleaseAttestationCheck",
+    "ReleaseAttestationTrust",
+    "ReleaseStatementsInput",
+    "RouteKind",
+    "SignedPackageCheck",
+    "SignedPackageTrust",
+    "SignedResponseCheck",
+    "SignedResponseTrust",
+    "SignerIdentityInput",
+    "SourceWorkflowInput",
+    "StatementFilesInput",
+    "TransparencyMode",
+];
+
+/// Whether `value` satisfies the generated schema `name`.
+fn satisfies(name: &str, value: &Value) -> bool {
+    let validator = || {
+        let mut registry = jsonschema::Registry::new();
+        let mut root = None;
+        for (schema_name, text) in SCHEMAS {
+            let schema: Value = serde_json::from_str(text).ok()?;
+            let id = schema.get("$id")?.as_str()?.to_owned();
+            if schema_name == name {
+                root = Some(schema.clone());
+            }
+            registry = registry
+                .add(id, jsonschema::Resource::from_contents(schema))
+                .ok()?;
+        }
+        let registry = registry.prepare().ok()?;
+        jsonschema::options()
+            .with_registry(&registry)
+            .build(&root?)
+            .ok()
+    };
+    validator().is_some_and(|validator| validator.is_valid(value))
+}
+
+/// A decoded request.
+#[derive(Clone, Debug, Deserialize)]
 pub struct Request {
-    /// Required request protocol identifier.
-    pub protocol: String,
-    /// Receiver-selected ordered evidence checks.
+    /// Checks in the order the receiver asked for them.
     pub checks: Vec<Check>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-/// One locally supplied artifact and its receiver-selected trust input.
+/// One piece of evidence and the trust inputs to check it with.
+#[derive(Clone, Debug, Deserialize)]
 pub struct Check {
-    /// Unique identifier echoed in the result slot.
+    /// Identifier of the result slot.
     pub id: String,
-    /// Evidence route selected by the receiver.
-    pub route: Route,
-    /// Absolute local artifact path.
+    /// Absolute local path of the evidence.
     pub artifact: String,
-    /// Route-specific trust input validated by the generated schema.
-    pub trust: serde_json::Value,
+    /// The route and its trust inputs.
+    #[serde(flatten)]
+    pub input: RouteInput,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-/// Supported offline evidence routes.
-pub enum Route {
-    /// Locally stored approval tag.
-    #[serde(rename = "approval-tag")]
-    ApprovalTag,
-    /// Signet Response v2.
-    #[serde(rename = "signed-response")]
-    SignetResponse,
-    /// Receipt note and its local proof inputs.
-    Receipt,
-    /// Signed release-attestation set.
-    #[serde(rename = "release-attestation")]
-    AttestationSet,
-    /// Sealed assurance package.
-    #[serde(rename = "signed-package")]
-    SealedPackage,
+/// A route with the trust inputs the receiver supplies for it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "route", content = "trust", rename_all = "kebab-case")]
+pub enum RouteInput {
+    /// An approval tag of a local Git repository.
+    ApprovalTag(ApprovalTagTrust),
+    /// A Signet response file.
+    SignedResponse(SignedResponseTrust),
+    /// The receipt note of a commit in a local Git repository.
+    Receipt(Box<ReceiptTrust>),
+    /// The signed statements of a release in a local Git repository.
+    ReleaseAttestation(Box<ReleaseAttestationTrust>),
+    /// A sealed assurance package directory.
+    SignedPackage(Box<VerifyPayload>),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-/// Ordered result envelope preserving one slot for every admitted check.
-pub struct ResultDocument {
-    /// Result protocol identifier.
-    pub protocol: &'static str,
-    /// Per-check outcomes in request order.
-    pub checks: Vec<CheckResult>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-/// One route result associated with its request identifier and route.
-pub struct CheckResult {
-    /// Request check identifier.
-    pub id: String,
-    /// Evaluated route.
-    pub route: Route,
-    /// Domain result or route-local refusal.
-    pub outcome: Outcome,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-/// Outcome for a single admitted evidence check.
-pub enum Outcome {
-    /// Existing typed domain result represented as JSON.
-    Domain {
-        /// Serialized domain result.
-        result: serde_json::Value,
-    },
-    /// Stable route-local refusal code.
-    Refused {
-        /// Machine-readable refusal code.
-        code: String,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-/// Failure to admit or encode an offline request/result envelope.
-pub enum RequestError {
-    /// JSON or generated schema is invalid.
-    Protocol,
-    /// Check list is empty or exceeds the per-request limit.
-    CheckCount,
-    /// Check id is malformed or duplicated.
-    CheckId,
-}
-
-impl Request {
-    /// Decode and validate a bounded request against its generated schema.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the JSON, schema, protocol, count or ids are invalid.
-    #[implements("FR-102-AC-1")]
-    pub fn decode(bytes: &[u8]) -> Result<Self, RequestError> {
-        let value: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|_| RequestError::Protocol)?;
-        let count = value
-            .get("checks")
-            .and_then(serde_json::Value::as_array)
-            .map(Vec::len)
-            .ok_or(RequestError::Protocol)?;
-        if !(1..=MAX_CHECKS).contains(&count) {
-            return Err(RequestError::CheckCount);
+impl RouteInput {
+    /// The route these inputs belong to.
+    #[must_use]
+    pub const fn route(&self) -> Route {
+        match self {
+            Self::ApprovalTag(_) => Route::ApprovalTag,
+            Self::SignedResponse(_) => Route::SignedResponse,
+            Self::Receipt(_) => Route::Receipt,
+            Self::ReleaseAttestation(_) => Route::ReleaseAttestation,
+            Self::SignedPackage(_) => Route::SignedPackage,
         }
-        let validator = generated_validator("EvidenceRequest")?;
-        if !validator.is_valid(&value) {
-            return Err(RequestError::Protocol);
-        }
-        let request: Self = serde_json::from_value(value).map_err(|_| RequestError::Protocol)?;
-        if request.protocol != REQUEST_PROTOCOL {
-            return Err(RequestError::Protocol);
-        }
-        if !(1..=MAX_CHECKS).contains(&request.checks.len()) {
-            return Err(RequestError::CheckCount);
-        }
-        for (index, check) in request.checks.iter().enumerate() {
-            if check.id.is_empty()
-                || check.id.len() > 128
-                || !check
-                    .id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
-                || request.checks[..index]
-                    .iter()
-                    .any(|previous| previous.id == check.id)
-            {
-                return Err(RequestError::CheckId);
-            }
-            if check.artifact.is_empty()
-                || check.artifact.len() > 4096
-                || check.artifact.contains('\0')
-                || check.artifact.contains("://")
-                || !check.trust.is_object()
-            {
-                return Err(RequestError::Protocol);
-            }
-        }
-        Ok(request)
     }
 }
 
-impl ResultDocument {
-    /// Construct a result envelope from ordered check results.
+/// Trust inputs for one approval tag.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalTagTrust {
+    /// Tag name without `refs/tags/`.
+    pub tag: String,
+    /// Record the tag must approve.
+    pub record_id: String,
+    /// Digest of that record, as the tag states it.
+    pub record_digest: String,
+    /// Allowed-signers file.
+    pub allowed_signers_path: String,
+    /// Inputs for a tag signed with gitsign.
+    pub gitsign: Option<GitsignInput>,
+}
+
+/// Trust inputs for a gitsign signature.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitsignInput {
+    /// Certificate identity the signature must carry.
+    pub certificate_identity: String,
+    /// OIDC issuer the certificate must name.
+    pub certificate_oidc_issuer: String,
+    /// Identity registry file that names the person behind the identity.
+    pub identity_registry_path: String,
+    /// Sigstore trusted root file.
+    pub trusted_root_path: String,
+}
+
+/// Trust inputs for one Signet response.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedResponseTrust {
+    /// Signet verifier policy directory.
+    pub policy_directory: String,
+    /// Verifier policy file; the built-in policy when absent.
+    pub policy_path: Option<String>,
+    /// Purpose the response must be for.
+    pub purpose: String,
+    /// Audience the response must be for.
+    pub audience: String,
+    /// Subject digest the response must sign.
+    pub subject_digest: String,
+    /// Principal that must have signed.
+    pub principal: String,
+    /// Unix time the request window is evaluated at.
+    pub evaluation_time: u64,
+}
+
+/// A signed statement and its Sigstore bundle.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatementFiles {
+    /// Statement file.
+    pub payload_path: String,
+    /// Sigstore bundle file.
+    pub bundle_path: String,
+}
+
+/// The workflow run a signing certificate must claim.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceWorkflowInput {
+    /// Source repository as `owner/name`.
+    pub repository: String,
+    /// Caller workflow file.
+    pub workflow_path: String,
+    /// Trigger event.
+    pub event: String,
+    /// Exact source ref.
+    pub source_ref: Option<String>,
+    /// Source ref prefix.
+    pub source_ref_prefix: Option<String>,
+}
+
+impl From<&SourceWorkflowInput> for SourceWorkflowPolicy {
+    fn from(input: &SourceWorkflowInput) -> Self {
+        Self {
+            repository: input.repository.clone(),
+            workflow_path: input.workflow_path.clone(),
+            event: input.event.clone(),
+            source_ref: input.source_ref.clone(),
+            source_ref_prefix: input.source_ref_prefix.clone(),
+        }
+    }
+}
+
+/// Trust inputs for one receipt.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptTrust {
+    /// Repository as `owner/name`.
+    pub repository: String,
+    /// Commit the receipt must describe.
+    pub commit: String,
+    /// Merged pull request as `owner/name#number`.
+    pub merged_pull_request: String,
+    /// Sigstore trusted root file.
+    pub trusted_root_path: String,
+    /// Identity that signs receipts.
+    pub receipt_signer: SignerPolicy,
+    /// Workflow run that must have produced the receipt.
+    pub receipt_source: SourceWorkflowInput,
+    /// Identity that signs approval statements.
+    pub approval_signer: SignerPolicy,
+    /// Approval role policy file.
+    pub role_policy_path: String,
+    /// The approval statements the receipt refers to.
+    pub approval_statements: Vec<StatementFiles>,
+}
+
+/// One released artifact.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseArtifact {
+    /// Name the statements give the artifact.
+    pub name: String,
+    /// Artifact file.
+    pub path: String,
+}
+
+/// The four signed statements of a release.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseStatements {
+    /// Build provenance.
+    pub provenance: StatementFiles,
+    /// Software bill of materials.
+    pub sbom: StatementFiles,
+    /// Test result.
+    pub test_result: StatementFiles,
+    /// Verification summary.
+    pub summary: StatementFiles,
+}
+
+/// Trust inputs for one release attestation set.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseAttestationTrust {
+    /// Repository as `owner/name`.
+    pub repository: String,
+    /// Protected branch whose policy the release was made under.
+    pub base_branch: String,
+    /// Release tag name without `refs/tags/`.
+    pub tag: String,
+    /// Repository path of the release record.
+    pub record_path: String,
+    /// Allowed-signers file for the release tag.
+    pub allowed_signers_path: String,
+    /// Inputs for a release tag signed with gitsign.
+    pub gitsign: Option<GitsignInput>,
+    /// Sigstore trusted root file.
+    pub trusted_root_path: String,
+    /// Identity that signs the statements.
+    pub signer: SignerPolicy,
+    /// Workflow run that must have produced the statements.
+    pub source: SourceWorkflowInput,
+    /// Record sink configuration of the repository.
+    pub sink_config_path: String,
+    /// The released artifacts.
+    pub artifacts: Vec<ReleaseArtifact>,
+    /// The signed statements.
+    pub statements: ReleaseStatements,
+    /// Receipt of the release commit, when approvals are retained.
+    pub receipt: Option<ReceiptTrust>,
+}
+
+/// Supported evidence routes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Route {
+    /// Approval tag.
+    ApprovalTag,
+    /// Signet response.
+    SignedResponse,
+    /// Receipt note.
+    Receipt,
+    /// Release attestation set.
+    ReleaseAttestation,
+    /// Sealed assurance package.
+    SignedPackage,
+}
+
+impl Route {
+    /// The route as the request and the report write it.
     #[must_use]
-    pub fn new(checks: Vec<CheckResult>) -> Self {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ApprovalTag => "approval-tag",
+            Self::SignedResponse => "signed-response",
+            Self::Receipt => "receipt",
+            Self::ReleaseAttestation => "release-attestation",
+            Self::SignedPackage => "signed-package",
+        }
+    }
+
+    /// The member of the domain result that holds its status, and the one
+    /// positive value of that member.
+    const fn status(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ApprovalTag => ("status", "approved"),
+            Self::SignedResponse => ("grade", "approved"),
+            Self::Receipt | Self::ReleaseAttestation => ("status", "verified"),
+            Self::SignedPackage => ("current", "satisfied"),
+        }
+    }
+}
+
+/// The ordered results of one request.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ResultDocument {
+    /// Result protocol identifier.
+    pub protocol: &'static str,
+    /// One result per check, in request order.
+    pub checks: Vec<CheckResult>,
+}
+
+/// The result of one check.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CheckResult {
+    /// Identifier from the request.
+    pub id: String,
+    /// Route that was checked.
+    pub route: Route,
+    /// What the route reported.
+    pub outcome: Outcome,
+}
+
+/// What a route reported.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Outcome {
+    /// The domain result of the route.
+    Domain {
+        /// The result exactly as the domain states it.
+        result: Value,
+    },
+    /// The route could not reach a domain result.
+    Refused {
+        /// Why, as a stable code.
+        code: &'static str,
+    },
+}
+
+/// The request or the result does not satisfy the contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ContractError {
+    /// The request is not a valid request document.
+    #[error("offline-verify request does not satisfy its schema")]
+    Request,
+    /// Two checks have the same id.
+    #[error("offline-verify request repeats a check id")]
+    DuplicateId,
+    /// The result cannot be encoded.
+    #[error("offline-verify result cannot be encoded")]
+    Result,
+}
+
+impl Request {
+    /// Decodes a request that satisfies the generated schema and names every
+    /// check once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContractError`] when the request is refused.
+    #[implements("FR-114-AC-1")]
+    pub fn decode(bytes: &[u8]) -> Result<Self, ContractError> {
+        let value: Value = serde_json::from_slice(bytes).map_err(|_| ContractError::Request)?;
+        if !satisfies("EvidenceRequest", &value) {
+            return Err(ContractError::Request);
+        }
+        let request: Self = serde_json::from_value(value).map_err(|_| ContractError::Request)?;
+        let mut ids = std::collections::BTreeSet::new();
+        if request.checks.iter().all(|check| ids.insert(&check.id)) {
+            Ok(request)
+        } else {
+            Err(ContractError::DuplicateId)
+        }
+    }
+}
+
+impl CheckResult {
+    /// Whether the check completed with the positive status of its route.
+    #[implements("FR-114-AC-10")]
+    fn is_positive(&self) -> bool {
+        let Outcome::Domain { result } = &self.outcome else {
+            return false;
+        };
+        let (member, positive) = self.route.status();
+        text(result, member) == Some(positive)
+            && (self.route != Route::SignedResponse
+                || result.get("window_open") == Some(&Value::Bool(true)))
+    }
+
+    /// The report lines of this check.
+    fn write_report(&self, report: &mut String) -> std::fmt::Result {
+        write!(report, "{} [{}] ", self.id, self.route.as_str())?;
+        let result = match &self.outcome {
+            Outcome::Refused { code } => return writeln!(report, "refused: {code}"),
+            Outcome::Domain { result } => result,
+        };
+        let (member, _) = self.route.status();
+        writeln!(report, "{}", text(result, member).unwrap_or("no status"))?;
+        let reasons = result.get("reasons").and_then(Value::as_array);
+        for reason in text(result, "reason")
+            .into_iter()
+            .chain(reasons.into_iter().flatten().filter_map(Value::as_str))
+        {
+            writeln!(report, "  reason: {reason}")?;
+        }
+        if result.get("window_open") == Some(&Value::Bool(false)) {
+            writeln!(report, "  reason: request window closed")?;
+        }
+        let checks = result.get("checks").and_then(Value::as_array);
+        for check in checks.into_iter().flatten() {
+            if let (Some(id), Some(state)) = (text(check, "checkId"), text(check, "state"))
+                && state != "satisfied"
+            {
+                let code = text(check, "code").unwrap_or("no code");
+                writeln!(report, "  {id}: {state} ({code})")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn text<'a>(value: &'a Value, member: &str) -> Option<&'a str> {
+    value.get(member).and_then(Value::as_str)
+}
+
+impl ResultDocument {
+    /// The result of checks given in request order.
+    #[must_use]
+    pub const fn new(checks: Vec<CheckResult>) -> Self {
         Self {
             protocol: RESULT_PROTOCOL,
             checks,
         }
     }
 
-    /// Render a plain-text account of each domain status or refusal.
+    /// Whether every check completed with the positive status of its route.
+    #[implements("FR-114-AC-10")]
     #[must_use]
-    #[implements("FR-102-AC-3", "FR-102-AC-11")]
+    pub fn all_positive(&self) -> bool {
+        self.checks.iter().all(CheckResult::is_positive)
+    }
+
+    /// The plain-text report.
+    #[must_use]
+    #[implements("FR-114-AC-9")]
     pub fn plain_report(&self) -> String {
-        let mut report = String::from("Offline verification\n");
+        let mut report = String::from(
+            "Offline verification report\n\
+             This report records verification results. It makes no decision.\n\n",
+        );
         for check in &self.checks {
-            let route = serde_json::to_value(check.route)
-                .ok()
-                .and_then(|value| value.as_str().map(str::to_owned))
-                .unwrap_or_else(|| "unknown".into());
-            match &check.outcome {
-                Outcome::Refused { code } => {
-                    report.push_str(&format!("{} [{}] refused: {}\n", check.id, route, code));
-                }
-                Outcome::Domain { result } => {
-                    let status = result
-                        .get("status")
-                        .or_else(|| result.get("grade"))
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("domain_result");
-                    report.push_str(&format!("{} [{}] {}\n", check.id, route, status));
-                    if let Some(reasons) =
-                        result.get("reasons").and_then(serde_json::Value::as_array)
-                    {
-                        for reason in reasons.iter().filter_map(serde_json::Value::as_str) {
-                            report.push_str(&format!("  reason: {reason}\n"));
-                        }
-                    }
-                    if let Some(reason) = result.get("reason").and_then(serde_json::Value::as_str) {
-                        report.push_str(&format!("  reason: {reason}\n"));
-                    }
-                }
-            }
+            // Writing to a string does not fail.
+            let _ = check.write_report(&mut report);
         }
         report
     }
 
-    /// Encode the result after validating it against the generated schema.
+    /// The result as one JSON line that satisfies the generated schema.
     ///
     /// # Errors
     ///
-    /// Returns an error if serialization or generated-schema validation fails.
-    #[implements("FR-102-AC-3")]
-    pub fn encode(&self) -> Result<Vec<u8>, RequestError> {
-        let value = serde_json::to_value(self).map_err(|_| RequestError::Protocol)?;
-        let validator = generated_validator("EvidenceResult")?;
-        if !validator.is_valid(&value) {
-            return Err(RequestError::Protocol);
+    /// Returns [`ContractError::Result`] when it cannot be encoded.
+    #[implements("FR-114-AC-9")]
+    pub fn encode(&self) -> Result<Vec<u8>, ContractError> {
+        let value = serde_json::to_value(self).map_err(|_| ContractError::Result)?;
+        if !satisfies("EvidenceResult", &value) {
+            return Err(ContractError::Result);
         }
-        serde_json::to_vec(&value).map_err(|_| RequestError::Protocol)
+        let mut line = serde_json::to_vec(&value).map_err(|_| ContractError::Result)?;
+        line.push(b'\n');
+        Ok(line)
     }
 }

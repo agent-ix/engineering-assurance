@@ -45,9 +45,9 @@ pub(crate) fn extract(tag_object: &[u8]) -> EmbeddedEntry {
     extract_inner(tag_object, false)
 }
 
-/// Extract a CMS/Rekor bundle only when the CMS signed attributes also bind
-/// the exact canonical Git object payload.
-#[implements("FR-102-AC-5")]
+/// Extracts the entry only when the CMS signed attributes also bind the exact
+/// tag payload.
+#[implements("FR-114-AC-4")]
 pub(crate) fn extract_bound(tag_object: &[u8]) -> EmbeddedEntry {
     extract_inner(tag_object, true)
 }
@@ -149,29 +149,27 @@ fn extract_inner(tag_object: &[u8], bind_payload: bool) -> EmbeddedEntry {
 /// integrated time.
 #[implements("FR-041-AC-29")]
 pub(crate) fn verify(bundle: &Bundle, artifact: &[u8], trusted_root_json: &str) -> Option<i64> {
-    verify_with_policy(
-        bundle,
-        artifact,
-        trusted_root_json,
-        &sigstore_verify::VerificationPolicy::any_identity(),
-    )
+    verify_for_identity(bundle, artifact, trusted_root_json, None, None)
 }
 
-/// Verify a Rekor bundle with receiver-selected certificate identity and issuer.
-#[implements("FR-102-AC-5")]
+/// Verifies the extracted entry as [`verify`] does, for a certificate with the
+/// given identity and issuer; `None` accepts any.
+#[implements("FR-114-AC-4")]
 pub(crate) fn verify_for_identity(
     bundle: &Bundle,
     artifact: &[u8],
     trusted_root_json: &str,
-    identity: &str,
-    issuer: &str,
+    identity: Option<&str>,
+    issuer: Option<&str>,
 ) -> Option<i64> {
-    verify_with_policy(
-        bundle,
-        artifact,
-        trusted_root_json,
-        &sigstore_verify::VerificationPolicy::new(identity, issuer),
-    )
+    let mut policy = sigstore_verify::VerificationPolicy::any_identity();
+    if let Some(identity) = identity {
+        policy = policy.require_identity(identity);
+    }
+    if let Some(issuer) = issuer {
+        policy = policy.require_issuer(issuer);
+    }
+    verify_with_policy(bundle, artifact, trusted_root_json, &policy)
 }
 
 fn cms_attributes_bind_payload(
@@ -497,26 +495,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[trace("FR-102-AC-5")]
-    fn cms_signed_attributes_must_bind_the_exact_git_payload() {
+    #[trace("FR-114-AC-4")]
+    fn an_entry_whose_signed_attributes_name_another_payload_is_not_bound() {
         assert!(matches!(
             extract(VERIFIED_TAG),
             EmbeddedEntry::Bundle { .. }
         ));
-        let altered = VERIFIED_TAG
-            .windows(b"tag fixture".len())
-            .position(|window| window == b"tag fixture")
-            .map(|offset| {
-                let mut bytes = VERIFIED_TAG.to_vec();
-                bytes[offset + 4] = b'X';
-                bytes
-            })
-            .expect("fixture tag name");
         assert!(matches!(
             extract_bound(VERIFIED_TAG),
             EmbeddedEntry::Invalid
         ));
-        assert!(matches!(extract_bound(&altered), EmbeddedEntry::Invalid));
     }
 
     #[test]

@@ -37,9 +37,9 @@ use crate::{
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.attestation-verify-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.attestation-verify-result/v1";
-const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_ARTIFACTS: usize = 64;
+pub(crate) const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const MAX_ARTIFACTS: usize = 64;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 const REMOVED_GIT_ENVIRONMENT: [&str; 12] = [
     "GIT_DIR",
@@ -506,7 +506,7 @@ pub(crate) fn sha256_canonical_bytes(canonical: &[u8]) -> Result<String, ()> {
     sha256_file(file.path())
 }
 
-fn absolute_file(path: &Path, max_bytes: u64) -> Result<PathBuf, ()> {
+pub(crate) fn absolute_file(path: &Path, max_bytes: u64) -> Result<PathBuf, ()> {
     if !path.is_absolute() {
         return Err(());
     }
@@ -517,7 +517,7 @@ fn absolute_file(path: &Path, max_bytes: u64) -> Result<PathBuf, ()> {
     Ok(path.to_path_buf())
 }
 
-fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ()> {
+pub(crate) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ()> {
     absolute_file(path, max_bytes)?;
     let file = File::open(path).map_err(|_| ())?;
     let mut bytes = Vec::new();

@@ -1079,35 +1079,6 @@ pub fn classify_gitsign(
         .with_signature_kind(Some(SignatureKind::Gitsign))
 }
 
-/// Classify an in-process CMS verification after the caller has authenticated
-/// the exact signed attributes, Rekor proof, certificate and receiver policy.
-///
-/// This constructor keeps the established domain result shape while avoiding
-/// an external `gitsign` probe in the offline adapter.
-#[implements("FR-102-AC-5")]
-#[must_use]
-pub fn classify_verified_gitsign(kind: TargetKind, trust: &GitsignTrust) -> Verdict {
-    let identity = &trust.identity;
-    let signer = trust
-        .registry
-        .principal(
-            &identity.certificate_identity,
-            &identity.certificate_oidc_issuer,
-        )
-        .map_or_else(
-            || Signer::unmapped(SignerSource::GitsignRegistry),
-            |principal| Signer::mapped(SignerSource::GitsignRegistry, principal.to_owned()),
-        );
-    Verdict {
-        certificate: Some(Certificate {
-            identity: identity.certificate_identity.clone(),
-            oidc_issuer: identity.certificate_oidc_issuer.clone(),
-        }),
-        ..Verdict::signed(kind, Status::SignedValid, signer)
-    }
-    .with_signature_kind(Some(SignatureKind::Gitsign))
-}
-
 fn probe_gitsign(
     kind: TargetKind,
     trust: &GitsignTrust,
@@ -1309,51 +1280,4 @@ pub fn is_plain_revision(revision: &str) -> bool {
         && !revision
             .chars()
             .any(|c| c.is_control() || c.is_whitespace())
-}
-
-#[cfg(test)]
-mod offline_tests {
-    use super::{
-        GitsignIdentity, GitsignTrust, IdentityRegistry, RegistryEntry, Status, TargetKind,
-        classify_verified_gitsign,
-    };
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-102-AC-5")]
-    fn tc_offline_verified_gitsign_preserves_domain_certificate_and_principal() {
-        let identity = GitsignIdentity::new(
-            "https://github.com/fictional/repo/.github/workflows/release.yml@refs/tags/v1".into(),
-            "https://token.actions.githubusercontent.com".into(),
-        )
-        .expect("valid receiver identity");
-        let registry = IdentityRegistry::new(vec![
-            RegistryEntry::new(
-                identity.certificate_identity().to_owned(),
-                identity.certificate_oidc_issuer().to_owned(),
-                "Example Reviewer".into(),
-            )
-            .expect("valid receiver principal mapping"),
-        ])
-        .expect("unique receiver registry entry");
-        let trust = GitsignTrust::new(identity, registry);
-
-        let verdict = classify_verified_gitsign(TargetKind::Tag, &trust);
-
-        assert_eq!(verdict.status, Status::SignedValid);
-        assert_eq!(
-            verdict
-                .signer
-                .as_ref()
-                .and_then(|signer| signer.principal.as_deref()),
-            Some("Example Reviewer")
-        );
-        assert_eq!(
-            verdict
-                .certificate
-                .as_ref()
-                .map(|certificate| certificate.oidc_issuer.as_str()),
-            Some("https://token.actions.githubusercontent.com")
-        );
-    }
 }

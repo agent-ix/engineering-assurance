@@ -590,7 +590,7 @@ package-membership = ["dep:serde", "dep:thiserror"]
 scope-footprint = ["content-rights", "dep:serde", "dep:thiserror"]
 # FR-036, FR-040: pure classification of git's and `gitsign`'s verdict on a signed
 # commit or tag; the git, `ssh-keygen` and `gitsign` adapter lives in the binary.
-signature-verify = ["dep:serde", "dep:ix-trace-rs", "ix-signet/runtime"]
+signature-verify = ["dep:serde", "dep:ix-trace-rs", "dep:ix-signet"]
 # FR-041: pure decision of whether a signed tag approves a record; the trailer
 # reading and every signature rule stay in `signature-verify`.
 approval-verify = ["signature-verify", "dep:serde"]
@@ -729,6 +729,7 @@ full = [
   "semantics",
   "signature-verify",
   "ix-signet/runtime",
+  "dep:aws-lc-rs",
   "dep:ssh-key",
   "source-audit",
   "structured-yaml",
@@ -756,8 +757,9 @@ full = [
 ]
 
 [dependencies]
-ix-signet = { git = "https://github.com/agent-ix/signet", rev = "f091dbc80ccc1adc5f7419a5aaa5658a55c06049", default-features = false, features = ["runtime"], optional = true }
-ssh-key = { version = "0.6.7", default-features = false, features = ["crypto", "std"], optional = true }
+ix-signet = { git = "https://github.com/agent-ix/signet", rev = "f091dbc80ccc1adc5f7419a5aaa5658a55c06049", default-features = false, optional = true }
+ssh-key = { version = "0.6.7", default-features = false, features = ["ecdsa", "std"], optional = true }
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys"], optional = true }
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }
 der = { version = "0.7", optional = true }
@@ -798,7 +800,6 @@ jsonwebtoken = { version = "11.1.0", default-features = false, features = ["aws_
 child-tree-windows = { version = "0.2.4", optional = true }
 
 [dev-dependencies]
-ed25519-dalek = "2.2.0"
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", rev = "2ce4ebf47f726b9d76388220545cd0abda8a5cfb", version = "0.1.0" }
 tempfile = "3.27"
 serde_json = "1.0"

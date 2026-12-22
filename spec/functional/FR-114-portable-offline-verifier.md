@@ -33,8 +33,8 @@ own contracts.
 
 ## Inputs
 
-- `--request`: one JSON document, protocol `portable-evidence-check/v1`, from a file or
-  standard input, with 1 to 32 `checks`. Each check has a unique `id`, a `route`, the
+- `--request`: one JSON document, protocol `portable-evidence-check/v1`, or `-` to read
+  it from standard input, with 1 to 32 `checks`. Each check has a unique `id`, a `route`, the
   absolute local path of the `artifact`, and the `trust` inputs of that route. The
   request schema is generated from `typespec/offline-evidence.tsp`.
 - `--report`: optional path of a plain-text report.
@@ -79,10 +79,11 @@ own contracts.
 - Git objects SHALL be read by id from the local object database. A shallow repository or
   one with replace refs is refused.
 - An SSH signature SHALL be checked in process for Ed25519, ECDSA P-256, P-384 and P-521,
-  and their FIDO Ed25519 and ECDSA P-256 forms. Any other key type, a certificate, and an
-  allowed-signers entry for the signing key with a pattern principal or an unknown option
-  are refused. The namespace and validity window of the entry are applied at the tagger
-  time of a tag, and at the host clock when the tag has none.
+  and their FIDO Ed25519 and ECDSA P-256 forms. A tag signed with any other key type or a
+  certificate is `unverifiable`. A check whose signing key has an allowed-signers entry
+  with a pattern principal or an unknown option is refused. The namespace and validity
+  window of the entry are applied at the tagger time of a tag, and at the host clock when
+  the tag has none. A window time without a zone is read as UTC.
 - A gitsign tag SHALL be accepted only when its CMS signature covers the exact tag payload
   and its embedded log entry verifies against the supplied trusted root. An entry that is
   missing is not looked up.
