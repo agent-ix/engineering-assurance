@@ -25,9 +25,6 @@ Cedar's stdout JSON and exit code without interpreting the policy result.
 The exact CLI spelling and exit behavior below were measured with the official
 Cedar Policy CLI release `4.16.0`, tag
 [`cedar-policy-cli-v4.16.0`](https://github.com/cedar-policy/cedar/releases/tag/cedar-policy-cli-v4.16.0).
-The Linux x86_64 release asset
-`cedar-policy-cli-x86_64-unknown-linux-gnu.tar.xz` matched its published
-SHA-256 `2b059030fabe8c1580121fe112d5cef5751a4e46f78814fa24cebfd8b5250c59`.
 This is the measured release used for the fixtures, not a tool-version pin:
 each request SHALL carry the actual selected CLI release in the FR-019
 `producer.version` field.
@@ -39,7 +36,7 @@ The producer definition fixes these request fields:
 | Request field | Cedar validation request value |
 | --- | --- |
 | `protocol` | `engineering-assurance.producer-execution-request/v1`. |
-| `producer` | `name` `cedar`; `version` the actual selected Cedar Policy CLI release (measured fixture release `4.16.0`); `sourceRevision` and executable identity as required by FR-019; `executable` the absolute path of the selected binary. The definition does not pin `version`. |
+| `producer` | `name` `cedar`; `version` the actual selected Cedar Policy CLI release (measured fixture release `4.16.0`); `executable` the absolute path of the selected binary. The definition does not pin `version` or add fields beyond the published FR-019 producer object. |
 | `caller` | `{"kind":"engineering-assurance.authorization-policy-validate","version":"1"}`. |
 | `procedure` | `direct`. |
 | `capabilityRoot` | An absolute directory holding `in/` for the staged policy and schema and `out/` for the caller-provided HOME, configuration, and temporary directories. |
@@ -56,10 +53,67 @@ The producer definition fixes these request fields:
 The caller SHALL stage one explicit policy file and its one explicit schema
 file from an [`authorization_policy` record](ix://agent-ix/spec-objects-security/FR-054)
 at the request input paths. The caller owns selecting those two paths; this
-request never silently chooses one element from a collection. The values in
-`producer.version`, `arguments`, `inputs`, `environment`, `stdin`, `outputs`,
-`containment`, `cancellation`, `budget`, and `response` SHALL satisfy FR-019
-and FR-029 exactly.
+request never silently chooses one element from a collection. A profile
+conformance test SHALL check the fixed request values against the published
+request schema. The generic request decoder SHALL reject malformed requests
+and unsupported generic bindings according to FR-019 and FR-029; it does not
+implement Cedar-specific profile mutation checks.
+
+### Measured fixture bytes
+
+The following fixture files use UTF-8 and LF line endings, including the final
+newline shown. The expected Cedar spans are zero-based byte offsets in the
+named source file; no generated or normalized copy is used by the test.
+
+`in/schema.cedarschema`:
+
+```cedar
+namespace Example {
+ entity User {};
+ action "view" appliesTo { principal: [User], resource: [User] };
+}
+```
+
+`in/schema.cedarschema.json`:
+
+```json
+{
+  "Example": {
+    "entityTypes": {"User": {"shape": {"type": "Record", "attributes": {}}}},
+    "actions": {"view": {"appliesTo": {"principalTypes": ["User"], "resourceTypes": ["User"], "context": {"type": "Record", "attributes": {}}}}}
+  }
+}
+```
+
+`in/policies.cedar` for the successful cases:
+
+```cedar
+permit(principal, action == Example::Action::"view", resource);
+```
+
+`in/policies.cedar` for the syntax-error case (the error is the semicolon at
+the end of line 3):
+
+```cedar
+// valid policy before line 3
+// fixture padding
+permit(principal, action == Example::Action::"view", resource) when { ;
+```
+
+`in/policies.cedar` for the schema-aware undeclared-entity case:
+
+```cedar
+permit(principal, action == Example::Action::"view", resource) when { principal is Example::Ghost };
+```
+
+`in/schema.cedarschema` for the malformed-schema case (the final namespace
+brace is absent):
+
+```cedar
+namespace Example {
+ entity User {};
+ action "view" appliesTo { principal: [User], resource: [User] };
+```
 
 ## Outputs
 
@@ -69,11 +123,11 @@ and FR-029 exactly.
 - The unmodified Cedar stdout JSON and process stderr, retained in bounded
   process evidence by FR-019. Cedar's JSON `filename` may be empty; it SHALL
   NOT be replaced with a producer-invented path, span, line, or column.
-- The FR-019 input bindings identify the staged policy and schema source paths
-  separately from Cedar's diagnostic bytes. A consuming adapter may interpret
-  the retained diagnostic and associate its byte spans with those source
-  inputs; Engineering Assurance SHALL NOT add a Cedar JSON reader or policy
-  validation verdict.
+- The completed FR-019 result does not contain the original request or input
+  bindings. A consumer that needs source attribution SHALL use the initiating
+  request to associate Cedar's retained diagnostic bytes with the staged policy
+  or schema path. Engineering Assurance SHALL NOT add a Cedar JSON reader or
+  policy validation verdict.
 
 ## Behavior
 
@@ -87,12 +141,17 @@ and FR-029 exactly.
   used.
 - Cedar Policy CLI 4.16.0 SHALL exit 1 for the supplied syntax-error policy.
 - Cedar Policy CLI 4.16.0 SHALL exit 1 for the supplied malformed schema.
-- Cedar Policy CLI 4.16.0 SHALL exit 3 for a syntactically valid policy whose
-  attribute access is absent from its schema.
-- FR-019 SHALL refuse a referenced input that is absent, unreadable,
-  non-regular, or outside the capability root before Cedar launches.
-- Engineering Assurance SHALL NOT represent a refused input as a Cedar
-  validation result.
+- Cedar Policy CLI 4.16.0 SHALL exit 3 for a syntactically valid policy that
+  references an entity type absent from its schema.
+- FR-029 SHALL reject a non-relative or non-normalized request input path,
+  such as `/policies.cedar` or `in/../outside.cedar`, with its existing typed
+  `producer_execute_request_structure_invalid` error and process exit status 2.
+- FR-029 SHALL return no producer result and launch no producer for a
+  request-structure rejection.
+- FR-019 SHALL refuse a structurally valid input path whose file is absent,
+  unreadable, or non-regular under the capability root before Cedar launches.
+- Engineering Assurance SHALL NOT represent a request-structure rejection or
+  refused input as a Cedar validation result.
 - A missing Cedar executable SHALL return FR-019 state `unavailable`.
 - FR-019 SHALL return state `failed` for a signal termination or a normal exit
   code not admitted by the request.
@@ -115,13 +174,13 @@ and FR-029 exactly.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-112-AC-1 | A Rust test asserts the complete request against the published schema and checks every fixed field value: protocol, Cedar producer name, caller kind/version, direct procedure, ordered arguments, environment, two retained input roles/paths, null stdin, empty outputs, containment, built-in process-evidence response binding, and admitted exits 0/1/3. Caller-selected version, executable, cancellation binding, and in-bound budget remain variable as allowed by FR-019. Mutating a fixed field or omitting a required field is refused. | Test |
+| FR-112-AC-1 | A Rust profile-conformance test asserts the complete request fixture against the published schema and checks every fixed Cedar profile value: protocol, producer name, caller kind/version, direct procedure, ordered arguments, environment, two retained input roles/paths, null stdin, empty outputs, containment, built-in process-evidence response binding, and admitted exits 0/1/3. Caller-selected version, executable, cancellation binding, and in-bound budget remain variable as allowed by FR-019. The profile test fails if its fixed fixture drifts; the generic decoder rejects malformed requests and unsupported generic bindings, not a different well-formed caller value. | Test |
 | FR-112-AC-2 | With a fictional Cedar-format schema, the exact argument sequence uses `--schema-format cedar`; the measured Cedar CLI 4.16.0 exits 0, emits JSON with message `policy set validation passed`, and the completed producer result retains that unmodified stdout and exit code. | Test |
 | FR-112-AC-3 | With a fictional `.cedarschema.json` schema, the exact argument sequence uses `--schema-format json`; the measured Cedar CLI 4.16.0 exits 0, emits JSON with message `policy set validation passed`, and the completed producer result retains that unmodified stdout and exit code. | Test |
-| FR-112-AC-4 | A fixture with a syntax error on line 3 makes Cedar 4.16.0 exit 1 and emit `failed to parse policy set` with a label span of byte offset 119 and length 1 in the staged `policies` input. The completed result retains the exact diagnostic and its input binding; no adapter adds a filename or a valid/invalid verdict. | Test |
-| FR-112-AC-5 | A valid policy with `principal.foo` against a schema that omits `foo` makes Cedar 4.16.0 exit 3 and emit `policy set validation failed` with a label span at byte offset 70 and length 13 in the staged `policies` input. The schema input remains separately bound; the process-evidence adapter does not label the policy span as schema source. | Test |
-| FR-112-AC-6 | A malformed Cedar-format schema makes Cedar 4.16.0 exit 1 and emits `failed to parse schema from file` with a label span at byte offset 102 and length 0 in the staged `schema` input. The completed result retains the exact diagnostic and both input bindings. | Test |
-| FR-112-AC-7 | An absent, unreadable, non-regular, or path-escaping input produces an FR-019 pre-launch refusal and no Cedar process evidence; it does not become an exit-1 `invalid` policy result. | Test |
+| FR-112-AC-4 | With the exact three-line syntax fixture defined below, Cedar 4.16.0 exits 1 and emits `failed to parse policy set` with a label span at byte offset 119 and length 1. Its JSON `filename` is empty; the integration test uses the originating request's `policies` path `in/policies.cedar` to identify the source file and checks the span against those exact bytes. The completed result retains the unmodified diagnostic and exitCode without input bindings or a policy verdict. | Test |
+| FR-112-AC-5 | With the exact undeclared-entity fixture below and the valid Cedar-format schema below, Cedar 4.16.0 exits 3 and emits `unrecognized entity type \`Example::Ghost\`` with a label span at byte offset 83 and length 14. Its JSON `filename` is empty; the integration test uses the originating request's `policies` path `in/policies.cedar` to identify the source and checks the span against those exact bytes. | Test |
+| FR-112-AC-6 | With the exact malformed schema fixture below, Cedar 4.16.0 exits 1 and emits `failed to parse schema from file` with a label span at byte offset 102 and length 0. Its JSON `filename` is empty; the integration test uses the originating request's `schema` input path to identify the source file. The completed result retains the unmodified diagnostic and exitCode without input bindings. | Test |
+| FR-112-AC-7 | A non-relative or non-normalized input path such as `/policies.cedar` or `in/../outside.cedar` is rejected by the generic FR-029 decoder with `producer_execute_request_structure_invalid`, exit status 2, no launch, and no FR-019 result. A structurally valid path to an absent, unreadable, or non-regular file under the capability root returns FR-019 state `refused` before Cedar launches. | Test |
 | FR-112-AC-8 | A missing executable yields `unavailable`; a signal or non-admitted exit yields `failed`; a slow fake that exceeds its configured timeout yields `timed_out`. None is classified as a Cedar policy outcome. | Test |
 | FR-112-AC-9 | `make cedar-integration` exits non-zero before running tests when `EA_TEST_CEDAR` is unset, relative, not a regular executable file, or not executable; each refusal names `EA_TEST_CEDAR`. With a valid path, the target reports the selected executable version and runs the integration fixtures without requiring a pinned release. The default suite runs without Cedar or a solver. | Test |
 | FR-112-AC-10 | Inspection finds no Cedar parser, Cedar output reader, Cedar validator, policy evaluator, or symbolic solver in the production implementation; the only production result is the existing FR-019/FR-029 result document with retained execution evidence. | Inspection |
