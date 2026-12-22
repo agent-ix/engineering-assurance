@@ -758,6 +758,116 @@ fn tc_328_a_gitsign_tag_is_approved_by_the_registry_principal() {
 }
 
 #[test]
+#[trace("FR-041-AC-42", "FR-036-AC-26")]
+fn the_name_inside_a_gitsign_signed_tag_must_be_the_requested_tag_name() {
+    let fixture = fixture();
+    let object = forged_tag(&fixture, "v1", &good_message(), CMS_BLOCK);
+    git(&fixture.repo(), &["update-ref", "refs/tags/v2", &object]);
+    for name in ["v1", "refs/tags/v1"] {
+        let approved = result(&fixture, &request(&fixture, name, true));
+        assert_eq!(approved["status"], "approved", "{name}: {approved}");
+    }
+    for name in ["v2", "refs/tags/v2"] {
+        let mismatch = result(&fixture, &request(&fixture, name, true));
+        assert_eq!(mismatch["status"], "unverifiable", "{name}: {mismatch}");
+        assert_eq!(mismatch["reason"], "tag_name_mismatch", "{mismatch}");
+        assert_eq!(mismatch["signature"]["signature_kind"], "gitsign");
+        assert_eq!(mismatch["tag_object_id"], object, "{mismatch}");
+        assert!(mismatch.get("approver").is_none(), "{mismatch}");
+        assert!(mismatch["signature"].get("signer").is_none(), "{mismatch}");
+    }
+}
+
+/// Installs a `gitsign` that checks the signature of `payload` against a tag
+/// object it has read and written again.
+fn install_reencoding_gitsign(fixture: &Fixture, payload: &str) {
+    let program = fixture.bin().join("gitsign");
+    fs::remove_file(&program).expect("remove the scripted stand-in");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gitsign_reencoded_tag.rs");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc)
+        .args(["--edition", "2024", "-o"])
+        .args([&program, &source])
+        .output()
+        .expect("build the gitsign stand-in");
+    assert!(built.status.success(), "{built:?}");
+    fs::write(fixture.bin().join("signed-payload"), payload).expect("signed payload");
+}
+
+#[test]
+#[trace("FR-041-AC-42", "FR-036-AC-26")]
+fn a_tag_with_a_non_standard_header_is_unverifiable() {
+    let fixture = fixture();
+    let repo = fixture.repo();
+    let registry = git(&repo, &["rev-parse", "refs/heads/registry"]);
+    let other = registry.trim();
+    let id = forged_tag(&fixture, "v1", &good_message(), CMS_BLOCK);
+    let object = git(&repo, &["cat-file", "tag", &id]);
+    let payload = object.strip_suffix(CMS_BLOCK).expect("signature block");
+    install_reencoding_gitsign(&fixture, payload);
+    let (target, _) = object.split_once('\n').expect("object line");
+    let tagger = object
+        .lines()
+        .find(|line| line.starts_with("tagger "))
+        .expect("tagger line");
+    let block = |line: &str| {
+        format!(
+            "{tagger}\ngpgsig -----BEGIN SSH SIGNATURE-----\n {line}\n -----END SSH SIGNATURE-----\n"
+        )
+    };
+    let tagger_line = format!("{tagger}\n");
+    let other_target = object.replacen(target, &format!("object {other}"), 1);
+    let cases = [
+        (
+            "repeated-tag",
+            object.replacen("tag v1\n", "tag repeated-tag\n tag v1\n", 1),
+        ),
+        (
+            "v1",
+            other_target.replacen("tag v1\n", &format!("tag v1\n {target}\n"), 1),
+        ),
+        (
+            "tag-in-block",
+            object
+                .replacen("tag v1\n", "tag tag-in-block\n", 1)
+                .replacen(&tagger_line, &block("tag v1"), 1),
+        ),
+        ("v1", other_target.replacen(&tagger_line, &block(target), 1)),
+        (
+            "v1",
+            object.replacen(target, &format!("{target}{}", "0".repeat(24)), 1),
+        ),
+        ("v1", object.replacen(target, &format!("{target} "), 1)),
+    ];
+    let mut found = Vec::new();
+    for (name, edited) in &cases {
+        assert_ne!(*edited, object, "{name}");
+        let id = run_program(
+            &repo,
+            "git",
+            &["hash-object", "--literally", "-t", "tag", "-w", "--stdin"],
+            Some(edited.as_bytes()),
+        );
+        let id = String::from_utf8(id).expect("UTF-8 object id");
+        // `git update-ref` refuses an object it cannot parse.
+        fs::write(repo.join(".git/refs/tags").join(name), id).expect("tag ref");
+        let result = result(&fixture, &request(&fixture, name, true));
+        found.push((
+            result["status"].clone(),
+            result["reason"].clone(),
+            result["signature"].get("signer").is_some(),
+        ));
+    }
+    let expected = (json!("unverifiable"), json!("tag_name_mismatch"), false);
+    assert_eq!(found, vec![expected; cases.len()]);
+    // The unchanged object is accepted by the same verifier.
+    fs::write(repo.join(".git/refs/tags/v1"), format!("{id}\n")).expect("tag ref");
+    let approved = result(&fixture, &request(&fixture, "v1", true));
+    assert_eq!(approved["status"], "approved", "{approved}");
+}
+
+#[test]
 #[trace("FR-041-AC-14")]
 fn tc_325_the_trust_echoes_the_registry_and_the_commit_it_resolved_to() {
     let fixture = fixture();

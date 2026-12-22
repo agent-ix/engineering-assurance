@@ -41,8 +41,8 @@ use engineering_assurance::signature_verify::{
     SplitTag, SshCheck, SshVerificationObservation, Status, TagObservation, TargetKind,
     TrustSourceAddress, TrustedKeys, Verdict, classify_commit, classify_gitsign, classify_tag,
     commit_signature_format, config_sets_gitsign_key, is_plain_revision, is_ssh_sha256_fingerprint,
-    object_message, read_trusted_keys, signed_off_meaning, split_tag_object, tagger_signed_at,
-    trailer_values, unchecked_reason,
+    names_tag, object_message, read_trusted_keys, signed_off_meaning, split_tag_object,
+    tagger_signed_at, trailer_values, unchecked_reason,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
@@ -977,16 +977,17 @@ pub(crate) fn committed_trust_blob(
     .read_optional_trust_blob(commit, path)
 }
 
-/// Verifies a tag read by [`load_listed_tag`], exactly as [`check_tag`] verifies it.
+/// Verifies a tag read by [`load_listed_tag`] for the tag name `name`, exactly
+/// as [`check_tag`] verifies it.
 #[implements("FR-095-AC-6")]
 pub(crate) fn verify_loaded_tag(
     repository: &Path,
     allowed_signers: &AllowedSignersSnapshot,
     gitsign: Option<&LoadedGitsign>,
-    loaded: LoadedTag,
+    (name, loaded): (&str, LoadedTag),
     grading: Grading<'_>,
 ) -> CheckedTag {
-    Verifier::new(repository, allowed_signers, gitsign, grading).verify_loaded(loaded)
+    Verifier::new(repository, allowed_signers, gitsign, grading).verify_loaded(name, loaded)
 }
 
 struct Git<'a> {
@@ -1392,7 +1393,10 @@ impl<'a> Verifier<'a> {
             tag_object: None,
         };
         match self.git.load(revision) {
-            Ok(Some(loaded)) => self.verify_loaded(loaded),
+            Ok(Some(loaded)) => {
+                let name = revision.strip_prefix("refs/tags/").unwrap_or(revision);
+                self.verify_loaded(name, loaded)
+            }
             Ok(None) => without_message(classify_tag(&TagObservation::Lightweight, || {
                 self.trusted_keys()
             })),
@@ -1400,10 +1404,22 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    /// Verifies a loaded tag exactly as `tag_checked` does.
-    fn verify_loaded(&self, loaded: LoadedTag) -> CheckedTag {
+    /// Verifies a loaded tag exactly as `tag_checked` does. `name` is the
+    /// requested tag name without `refs/tags/`. It is compared with the object
+    /// that was read by id and verified, so a ref that moves does not matter.
+    #[implements("FR-036-AC-26", "FR-041-AC-42", "FR-047-AC-26")]
+    fn verify_loaded(&self, name: &str, loaded: LoadedTag) -> CheckedTag {
         let split = split_tag_object(&loaded.object);
-        let reading = self.tag_verdict(&loaded.id, split.as_ref());
+        let reading = self
+            .tag_verdict(&loaded.id, split.as_ref())
+            .and_then(|reading| {
+                if reading.verdict.status == Status::SignedValid
+                    && !names_tag(&loaded.object, &loaded.id, name)
+                {
+                    return Err(Reason::TagNameMismatch);
+                }
+                Ok(reading)
+            });
         let mut checked = self.snapshot.finish_tag(
             self.grading,
             loaded,

@@ -352,6 +352,33 @@ fn tc_250_valid_commit_and_tag_are_signed_valid() {
 }
 
 #[test]
+#[trace("FR-036-AC-26")]
+fn only_a_valid_tag_signature_is_replaced_by_a_tag_name_mismatch() {
+    let fixture = fixture();
+    plain_commit(&fixture, "base");
+    let repo = fixture.repo();
+    signed_tag(&fixture, "a", "valid");
+    git(&repo, None, &["tag", "-a", "-m", "plain tag", "unsigned"]);
+    for name in ["valid", "unsigned"] {
+        let object = git(&repo, None, &["rev-parse", &format!("refs/tags/{name}")]);
+        let other = format!("refs/tags/{name}-other");
+        git(&repo, None, &["update-ref", &other, object.trim()]);
+    }
+    let altered = rewrite(&fixture, "tag", "valid", |object| {
+        object.replace("tag message", "altered message")
+    });
+    assert_eq!(status(&fixture, "valid", "tag")["status"], "signed_valid");
+    let mismatch = status(&fixture, "valid-other", "tag");
+    assert_eq!(mismatch["status"], "unverifiable", "{mismatch}");
+    assert_eq!(mismatch["reason"], "tag_name_mismatch", "{mismatch}");
+    assert!(mismatch.get("signer").is_none(), "{mismatch}");
+    for (revision, expected) in [("unsigned-other", "unsigned"), (&altered, "signed_bad")] {
+        let result = status(&fixture, revision, "tag");
+        assert_eq!(result["status"], expected, "{result}");
+    }
+}
+
+#[test]
 #[trace("FR-036-AC-2")]
 fn tc_251_unsigned_commit_and_tag_are_unsigned() {
     let fixture = fixture();
@@ -3031,13 +3058,19 @@ fn a_byte_changed_after_the_second_signature_is_second_signature_bad() {
     for (name, changed) in cases {
         let same = name == "unchanged";
         assert_eq!(changed == signed, same, "{name}");
+        // The ref has the name inside the tag, which one case changes.
+        let tag = if name == "tag-name" {
+            "approvel"
+        } else {
+            "approval"
+        };
         second::write_tag(
             &repo,
-            name,
+            tag,
             &fixture.root().join("a"),
             &second::carried(&changed, &value),
         );
-        let result = status(&fixture, name, "tag");
+        let result = status(&fixture, tag, "tag");
         let (expected, state) = if same {
             ("signed_valid", "verified")
         } else {

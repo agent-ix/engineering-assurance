@@ -845,7 +845,6 @@ fn tc_358_hostile_tag_names_are_listed_and_run_nothing() {
         "2026-05-01T09:00:00+0000",
     );
     let repo = fixture.repo();
-    let id = git(&repo, &["rev-parse", "refs/tags/base"]);
     let names = [
         "--help",
         "--end-of-options",
@@ -857,11 +856,10 @@ fn tc_358_hostile_tag_names_are_listed_and_run_nothing() {
         "a\"b",
         "b`touch${IFS}pwned`",
     ];
+    // `git tag` refuses some of these names, so the objects are made by hand.
+    let text = format!("{}\n", good("approved"));
     for name in names {
-        git(
-            &repo,
-            &["update-ref", &format!("refs/tags/{name}"), id.trim()],
-        );
+        forged_signed_tag(&fixture, "a", name, text.as_bytes());
     }
     let result = trail(&fixture);
     let mut listed = tags(&result);
@@ -1021,7 +1019,7 @@ fn tc_364_a_tag_over_the_output_bound_is_listed_with_the_approval_verify_reason(
 }
 
 #[test]
-#[trace("FR-043-AC-17")]
+#[trace("FR-043-AC-17", "FR-036-AC-26")]
 fn tc_366_entries_carry_the_verified_tag_object_id() {
     let fixture = fixture();
     signed_tag(
@@ -1045,6 +1043,10 @@ fn tc_366_entries_carry_the_verified_tag_object_id() {
     let result = trail(&fixture);
     assert_eq!(entry(&result, "v-1")["object"], id.trim());
     assert_eq!(entry(&result, "v-1-copy")["object"], id.trim());
+    // The name inside the signed tag is `v-1`.
+    assert_eq!(entry(&result, "v-1")["status"], "approved");
+    assert_eq!(entry(&result, "v-1-copy")["status"], "unverifiable");
+    assert_eq!(entry(&result, "v-1-copy")["reason"], "tag_name_mismatch");
     assert_eq!(entry(&result, "v-2")["object"], other.trim());
 }
 

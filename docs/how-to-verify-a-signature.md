@@ -208,6 +208,11 @@ does not report `signed_bad`. A forged signature is not ruled out. Put an
 `ssh-keygen` that reads every listed key first on `PATH`, or fix the entry that
 no version can read, and verify again.
 
+The reason `tag_name_mismatch` means that the name inside the signed tag is not
+the name you asked for, or that the tag does not have the standard header.
+Nothing is verified for the requested name. Treat it like any other
+`unverifiable`.
+
 ## Result
 
 You know whether the signature is good and who holds the key. Whether that person

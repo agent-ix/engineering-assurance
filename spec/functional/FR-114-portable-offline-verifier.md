@@ -89,8 +89,8 @@ own contracts.
   loaded. A tag, commit, note, tree or release SBOM over 8 MiB is not read, nor is a
   release record over 16 MiB. A check is refused when the changes of its release commit
   span more than 65,536 directories.
-- The `tag` header inside an annotated tag object SHALL equal the requested tag name.
-  Otherwise the check is refused.
+- An annotated tag object SHALL have the standard header of FR-036 with the requested
+  tag name. Otherwise the check is refused.
 - The trailers of a tag SHALL be read only when they can be read in one way: the last
   paragraph of the message is not its only one and consists entirely of single
   `Token: value` lines, with a token of letters, digits and hyphens and a value that is not

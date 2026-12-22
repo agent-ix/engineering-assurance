@@ -262,6 +262,9 @@ carried by commits, merge commits or notes.
   a CMS-signed tag the isolated ref is the `refs/tags/verified` ref of the
   isolated tag snapshot that FR-040 defines, and a refusal to verify it stays
   `unverifiable`, never `signed_bad` or `untrusted_signer`.
+- If the tag object does not have the standard header of FR-036 with the
+  requested tag name, then the command SHALL report `unverifiable` with the
+  FR-036 reason `tag_name_mismatch`.
 - The command SHALL report a lightweight tag as `unsigned` and a revision that
   does not resolve to a tag as `unverifiable`, as FR-040 defines, and SHALL
   accept no commit, merge commit or note as the approval object.
@@ -465,6 +468,7 @@ criteria use real signatures from throwaway keys generated in the test.
 | FR-041-AC-39 | With the inherited process group selected, a helper that exits or times out while leaving a descendant holding its pipes is cleaned up within the process host's bounded cleanup interval. The helper outcome is retained and the enclosing verifier is able to return its result. | Test |
 | FR-041-AC-40 | For an approved SSH tag with a genuine RFC 3161 response over the exact tag object and a configured trust root, the command returns the authenticated `trusted_at` with source `rfc3161`, identifies the captured trust file by SHA-256 and retains `signed_at` and the signature verdict. A response over unsigned content or another signed object, a damaged response and a root whose authority rejects the TSA time each leave the approval verdict intact and report `rfc3161_unverified`. An absent sidecar reports `rfc3161_missing`. A tag that is not approved carries no time evidence. | Test |
 | FR-041-AC-41 | Relative paths and unexpected timestamp-evidence members fail request validation. Unreadable, oversized, malformed and empty trust roots refuse with `approval_verify_timestamp_trust_invalid`. An oversized response or bare CMS token without a `TimeStampResp` envelope fails evidence verification and yields no trusted time. | Test |
+| FR-041-AC-42 | An SSH-signed and a gitsign-signed tag that are `approved` when requested by the name inside the tag, as a bare name and as `refs/tags/<name>`, yield `unverifiable` with reason `tag_name_mismatch` and the resolved `tag_object_id` when requested by another ref name in either form. A tag object without the standard header yields the same when the verifier accepts its signature. | Test |
 
 ## Dependencies
 

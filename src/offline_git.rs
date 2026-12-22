@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use engineering_assurance::signature_verify::{
-    is_plain_revision, object_message, split_tag_object,
+    header_lines, is_plain_revision, names_tag, object_message, split_tag_object,
 };
 use git2::{ObjectType, Oid};
 use ix_trace_rs::implements;
@@ -128,7 +128,7 @@ impl LocalRepository {
             return Ok(TagTarget::Commit);
         }
         let object = self.object(id, ObjectType::Tag)?;
-        if !names_tag(&object, name) {
+        if !names_tag(&object, &id.to_string(), name) {
             return Err(LocalGitError::TagName);
         }
         let commit = headers(&object, "type ")
@@ -322,25 +322,9 @@ fn full_id(id: &str) -> Result<Oid> {
         .ok_or(LocalGitError::Object)
 }
 
-/// The header lines of a commit or tag object, which end at its message.
-fn header_lines(object: &[u8]) -> impl Iterator<Item = &[u8]> {
-    object
-        .split(|byte| *byte == b'\n')
-        .take_while(|line| !line.is_empty())
-}
-
 /// The values of a header of a commit or tag object.
 fn headers<'a>(object: &'a [u8], name: &'a str) -> impl Iterator<Item = &'a str> {
     header_lines(object).filter_map(move |line| std::str::from_utf8(line).ok()?.strip_prefix(name))
-}
-
-/// Whether the one `tag` header of a tag object, which its signature covers,
-/// is `name`.
-#[implements("FR-114-AC-2", "FR-114-AC-7")]
-pub(crate) fn names_tag(object: &[u8], name: &str) -> bool {
-    header_lines(object)
-        .filter_map(|line| line.strip_prefix(b"tag "))
-        .eq([name.as_bytes()])
 }
 
 /// The trailers of a tag message, one `Token: value` line each, as

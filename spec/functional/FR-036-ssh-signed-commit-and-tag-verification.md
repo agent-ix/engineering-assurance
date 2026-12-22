@@ -101,14 +101,15 @@ existing command's delegation behavior or result protocol.
     carries its `grading` member, and `signed_valid` is reported only when
     grading reaches it.
 - `reason` is present only for `unsigned` with value `lightweight_tag` and for
-  `unverifiable`, where it is exactly one of the ten codes below and, for
-  gitsign signatures, the four FR-040 adds: `git_not_started`,
+  `unverifiable`, where it is exactly one of the codes below or, for
+  gitsign signatures, one of those FR-040 adds: `git_not_started`,
   `repository_unavailable`, `revision_unresolved`, `timeout`,
   `output_exceeded`, `signature_unchecked` (grade `E`),
   `ssh_keygen_not_started`, `unsupported_signature_format`, `unrecognized_output`,
   `unsupported_key_type` (a signature check failed and `ssh-keygen` does not
-  read some entry of the allowed-signers bytes), and the reason
-  `key_type_unobserved` that FR-097 adds.
+  read some entry of the allowed-signers bytes), the reason
+  `key_type_unobserved` that FR-097 adds, and `tag_name_mismatch` (the tag
+  object does not have the standard header with the requested tag name).
 - Every verdict also carries `ea_version` (the running executable's Cargo
   package version), `ea_source_revision` (the full commit id of the Engineering
   Assurance source used to build the executable, or JSON `null` when the build
@@ -244,6 +245,17 @@ existing command's delegation behavior or result protocol.
   code that is not a signature outcome, git times out, its output exceeds the
   capture bound, or its output matches no known outcome, with the matching
   reason, and SHALL NOT report `signed_valid` in those cases.
+- For kind `tag`, the command SHALL report `unverifiable` with reason
+  `tag_name_mismatch` in place of `signed_valid`, before FR-097 grades it,
+  unless the tag object has the standard header and its name is the requested
+  one, without `refs/tags/`. The tag object is the one whose signature was
+  verified. Every other status stands.
+- The standard header of a tag object is these lines, each once and in this
+  order: `object` with a full lowercase hexadecimal id as long as the id of the
+  tag object, `type` with a git object type, `tag` with the name, and then at
+  most one `tagger` line. No line has a carriage return or white space at
+  either end, and there is no other line. A `gpgsig` or `gpgsig-sha256` header
+  is not part of it.
 - Kind `tag` SHALL require an annotated tag. A lightweight tag (a ref directly
   to a commit) carries no signature of its own and SHALL yield `unsigned` with
   reason `lightweight_tag`, never a verification of the commit it points to.
@@ -296,6 +308,7 @@ existing command's delegation behavior or result protocol.
 | FR-036-AC-23 | For one failed signature check reported as `signed_bad` and as `unverifiable` with reason `unsupported_key_type`, `approval-verify` is not `approved`, `approval-trail` lists the tag with the verdict and approves nothing, `release verify` is not `released`, the proof checkpoint is not `verified` and a feature risk rating is not `accepted`. | Test |
 | FR-036-AC-24 | The signature verification how-to states that `unverifiable` never means the signature is good, and that with reason `unsupported_key_type` a forged signature is not ruled out. | Inspection |
 | FR-036-AC-25 | A second failed check of one command against the same captured allowed-signers bytes starts no further entry read and gets the same answer. | Test |
+| FR-036-AC-26 | An SSH-signed and a gitsign-signed annotated tag that are each `signed_valid` under the name inside the tag yield `unverifiable` with reason `tag_name_mismatch` and no `signer` when requested by another ref name. A tag object without the standard header yields the same when the verifier accepts its signature: one with no `tag` line, with two `tag` or two `object` lines, with a longer object id, with a `gpgsig` header or with white space at an end of a line. A tag with the standard header is `signed_valid` with and without a `tagger` line, and in a SHA-256 repository. An unsigned tag stays `unsigned` and a tag altered after signing stays `signed_bad` under another ref name. | Test |
 
 ## Dependencies
 

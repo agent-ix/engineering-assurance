@@ -10,7 +10,7 @@ use engineering_assurance::approval_verify::{
 use engineering_assurance::signature_grade::SignatureGrade;
 use engineering_assurance::signature_verify::{
     Mapping, Presence, Reason, SignatureKind, SignedAt, SignedOffMeaning, Signer, SignerSource,
-    Status, TargetKind, Verdict, tagger_signed_at, trailer_values,
+    Status, TargetKind, Verdict, names_tag, tagger_signed_at, trailer_values,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -329,6 +329,70 @@ const COMMIT: &str = "object 0123456789012345678901234567890123456789\ntype comm
 
 fn tag_with_tagger(tagger: &str) -> Vec<u8> {
     format!("{COMMIT}tagger {tagger}\n\nsubject\n").into_bytes()
+}
+
+#[test]
+#[trace("FR-036-AC-26", "FR-041-AC-42", "FR-114-AC-2", "FR-114-AC-7")]
+fn a_tag_object_is_named_only_by_the_standard_header() {
+    const SHA1: &str = "0123456789012345678901234567890123456789";
+    const SHA256: &str = "0123456789012345678901234567890123456789012345678901234567890123";
+    const TAGGER: &str = "tagger A <a@x.test> 1772598600 +0530\n";
+    let standard = |target: &str, name: &str, more: &str| {
+        format!("object {target}\ntype commit\ntag {name}\n{more}\ntag v2\n").into_bytes()
+    };
+    for id in [SHA1, SHA256] {
+        assert!(names_tag(&standard(id, "v1", TAGGER), id, "v1"));
+    }
+    assert!(names_tag(&standard(SHA1, "a/b", ""), SHA1, "a/b"));
+    let mut latin = standard(SHA1, "v1", "tagger J\u{1} <a@x.test> 1772598600 +0530\n");
+    let at = latin.iter().position(|byte| *byte == 1).expect("marker");
+    latin[at] = 0xe9;
+    assert!(names_tag(&latin, SHA1, "v1"));
+
+    // Another name, another length of the object id.
+    for name in ["v2", "refs/tags/v1", "v", ""] {
+        assert!(
+            !names_tag(&standard(SHA1, "v1", TAGGER), SHA1, name),
+            "{name:?}"
+        );
+    }
+    assert!(!names_tag(&standard(SHA256, "v1", TAGGER), SHA1, "v1"));
+    assert!(!names_tag(&standard(SHA1, "v1", TAGGER), SHA256, "v1"));
+    // White space that a trimming reader drops from the end of the name.
+    for name in ["v1 ", "v1\t", "v1\r", "v1\u{a0}", "v1\u{85}", "v1\u{3000}"] {
+        assert!(
+            !names_tag(&standard(SHA1, name, TAGGER), SHA1, name),
+            "{name:?}"
+        );
+    }
+    let target = format!("object {SHA1}\n");
+    for header in [
+        // A missing line, a repeated line or another order.
+        format!("{target}type commit\n{TAGGER}"),
+        format!("{target}tag v1\n{TAGGER}"),
+        format!("type commit\ntag v1\n{TAGGER}"),
+        format!("{target}type commit\ntag v1\ntag v1\n{TAGGER}"),
+        format!("{target}type commit\ntag v1\n tag v2\n{TAGGER}"),
+        format!("{target}type commit\ntag v1\n{TAGGER}{TAGGER}"),
+        format!("{target}{target}type commit\ntag v1\n{TAGGER}"),
+        format!("{target}type commit\ntag v1\n{TAGGER} {target}"),
+        format!("{target}tag v1\ntype commit\n{TAGGER}"),
+        format!("{target}type commit\n{TAGGER}tag v1\n"),
+        // A line that is not standard.
+        format!(" {target}type commit\ntag v1\n{TAGGER}"),
+        format!("object {}\ntype commit\ntag v1\n{TAGGER}", "A".repeat(40)),
+        format!("{target}type commit \ntag v1\n{TAGGER}"),
+        format!("{target}type other\ntag v1\n{TAGGER}"),
+        format!("{target}type commit\ntag v1\n {TAGGER}"),
+        format!("{target}type commit\ntag v1\ntagger A <a@x.test> 1 +0000\u{a0}\n"),
+        format!("{target}type commit\ntag v1\ntagger A\r <a@x.test> 1 +0000\n"),
+        format!("{target}type commit\ntag v1\nencoding UTF-8\n"),
+        format!("{target}type commit\ntag v1\n{TAGGER}gpgsig -----BEGIN\n AAAA\n"),
+        format!("{target}type commit\ntag v1\n{TAGGER} \n"),
+    ] {
+        let object = format!("{header}\ntag v1\n");
+        assert!(!names_tag(object.as_bytes(), SHA1, "v1"), "{header:?}");
+    }
 }
 
 #[test]
