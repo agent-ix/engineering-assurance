@@ -1,9 +1,11 @@
 # Measurement walkthrough: from a MeasurementPlan to a report
 
 This walkthrough records one measurement against a `MeasurementPlan` and reads
-it back. It uses Quoin's `quoin measurement record` and `quoin report`
-commands. Engineering Assurance supplies the `MeasurementPlan` type; Quoin owns
-the collection format and the measurement store.
+it back. It uses `quoin measurement record` of the current Quoin and the `report`
+command of Quoin 0.46.0. The [README](../README.md#install) installs Quoin 0.46.0
+beside the current release and names it `$QUOIN_0_46`. Engineering Assurance
+supplies the `MeasurementPlan` type; Quoin owns the collection format and the
+measurement store.
 
 The service and harness are fictional. Run the commands from the
 repository root, or pass `--repo <repo_root>`.
@@ -168,7 +170,7 @@ a new id for each run.
 ## 4. Read it back
 
 ```bash
-quoin report
+"$QUOIN_0_46" report
 ```
 
 ```text
@@ -195,8 +197,8 @@ Other views:
 
 | Command | Shows |
 | --- | --- |
-| `quoin report --series request_retention_rate` | Every recorded value of one metric. |
-| `quoin report --format json` | The same data as JSON. |
+| `"$QUOIN_0_46" report --series request_retention_rate` | Every recorded value of one metric. |
+| `"$QUOIN_0_46" report --format json` | The same data as JSON. |
 
 To decide whether a recorded measure moves the plan to its next `stage`, use
 the `measurement-promotion` workflow through the `assurance-onboarding` skill.

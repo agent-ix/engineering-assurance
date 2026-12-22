@@ -17,6 +17,8 @@ its default modules and the Engineering Assurance module from the revision
 being rehearsed. Set these variables to absolute paths:
 
 - `EA_TEST_QUOIN`, `EA_TEST_QUIRE`, `EA_TEST_IX_FLOW`: the installed commands.
+  `EA_TEST_QUOIN` names Quoin 0.46.0, the last release with `release snapshot`
+  and `anomaly report`.
 - `EA_TEST_CONFIG_ROOT`: the selected configuration root (with `filament/modules`).
 - `EA_TEST_REHEARSAL_OUTPUT`: a fresh existing directory for the retained
   synthetic reports and actual local CI output, outside the fixture repository.

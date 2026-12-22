@@ -26,7 +26,9 @@ use.
 ## Prepare the project
 
 Install Engineering Assurance, Quoin, Quire, and required modules as described
-in the [repository README](../README.md#install). Choose a repository boundary
+in the [repository README](../README.md#install). The commands on this page that
+start with `"$QUOIN_0_46"` need Quoin 0.46.0, which the README installs beside
+the current release. Choose a repository boundary
 and name its risk and release owners.
 
 Author requirements, the hazard-to-harm chain, controls, estimates, and risk
@@ -42,7 +44,7 @@ quire matrix --strict
 Give Quoin a person-authored policy to report class-driven activities:
 
 ```sh
-quoin class obligations --class-policy <policy-file> <scope>
+"$QUOIN_0_46" class obligations --class-policy <policy-file> <scope>
 ```
 
 ## Assemble release evidence
@@ -51,16 +53,16 @@ Create SOUP records from the software inventory. Review the report with its
 clause binding and evaluation date.
 
 ```sh
-quoin soup promote <sbom-file>
-quoin soup report --binding <binding-file> --as-of <RFC-3339-time>
+"$QUOIN_0_46" soup promote <sbom-file>
+"$QUOIN_0_46" soup report --binding <binding-file> --as-of <RFC-3339-time>
 ```
 
 Check anomalies against Git history and review the risk summary. Keep unresolved
 items visible to the release owner.
 
 ```sh
-quoin anomaly check <scope>
-quoin risk-summary <scope>
+"$QUOIN_0_46" anomaly check <scope>
+"$QUOIN_0_46" risk-summary <scope>
 ```
 
 Complete the change-assurance review and its signed approval tag after this
@@ -86,10 +88,11 @@ Follow these steps:
 3. Prepare SOUP records and review the report.
 4. Check anomalies, then complete the signed change-assurance approval.
 5. Present the Release record to its owner and verify the signed release tag.
-6. Generate the dossier and export it through Quoin and Quire.
+6. Generate the dossier and export it through Quoin 0.46.0 and Quire.
 
-Dossier generation and export find your installed modules. See Quoin's
-"Generate dossier documents" and "Export a dossier" how-tos.
+Dossier generation and export find your installed modules. See
+`docs/how-to-generate-a-dossier.md` and `docs/how-to-export-a-dossier.md` at tag
+`v0.46.0` of the Quoin repository.
 
 ## Result
 
