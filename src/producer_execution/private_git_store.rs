@@ -847,7 +847,11 @@ impl ReceiptInputWriter for GitPrivateStore<'_> {
 }
 
 #[cfg(feature = "receipt-record")]
-fn receipt_input_path(
+/// Derives the retained receipt-input path for a repository and merged pull request.
+///
+/// This is shared by the Git-backed and client-cloud private-store adapters so
+/// both adapters address the same record key.
+pub fn receipt_input_path(
     repository: &str,
     merged_pull_request: &str,
 ) -> Result<String, ReceiptInputReadError> {
@@ -893,7 +897,11 @@ struct ApprovalSubject {
     digest: std::collections::BTreeMap<String, String>,
 }
 
-fn statement_matches(
+/// Whether approval statement bytes bind the repository, pull request and merge.
+///
+/// This is shared by private-store adapters to keep the approval-match rules in
+/// one place.
+pub fn statement_matches(
     bytes: &[u8],
     repository: &str,
     pull_request: &str,

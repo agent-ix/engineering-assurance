@@ -14,6 +14,7 @@ use crate::{
 use engineering_assurance::{
     attestation_signing::{BundleVerifier, StatementV1, WorkflowIdentityPolicy},
     identifiers::STATEMENT_V1_TYPE,
+    producer_execution::private_git_store::{receipt_input_path, statement_matches},
     receipt_record::{ReceiptInput, ReceiptInputReadError, ReceiptInputReader, ReceiptInputWriter},
     record_sink::{
         config::SinkKind,
@@ -221,8 +222,14 @@ impl<'a> CloudPrivateStore<'a> {
             .and_then(serde_json::Value::as_str)
             .ok_or(StoreError)?;
         receipt_input_path(self.repository, pull_request).map_err(|_| StoreError)?;
+        let statement_bytes = statement.canonical_bytes().map_err(|_| StoreError)?;
         if merged_commit.is_empty()
-            || !statement_matches(&statement, self.repository, pull_request, merged_commit)
+            || !statement_matches(
+                &statement_bytes,
+                self.repository,
+                pull_request,
+                merged_commit,
+            )?
         {
             return Err(StoreError);
         }
@@ -527,11 +534,13 @@ impl ApprovalStatementReader for CloudPrivateStore<'_> {
                 .canonical_bytes()
                 .map_err(|_| ApprovalStatementReadError)?;
             if !statement_matches(
-                &statement,
+                &statement_bytes,
                 lookup.repository,
                 lookup.merged_pull_request,
                 lookup.merged_commit,
-            ) {
+            )
+            .map_err(|_| ApprovalStatementReadError)?
+            {
                 return Err(ApprovalStatementReadError);
             }
             statements.push(RetainedApprovalStatement {
@@ -736,44 +745,6 @@ fn record_prefix(repository: &str) -> Result<String, StoreError> {
     Reference::repo(repository).map_err(|_| StoreError)?;
     let (owner, name) = repository.split_once('/').ok_or(StoreError)?;
     Ok(format!("records/{}/{}/", hex(owner), hex(name)))
-}
-
-fn receipt_input_path(
-    repository: &str,
-    pull_request: &str,
-) -> Result<String, ReceiptInputReadError> {
-    Reference::repo(repository).map_err(|_| ReceiptInputReadError)?;
-    let (owner, number) = pull_request.split_once('#').ok_or(ReceiptInputReadError)?;
-    if owner != repository || number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return Err(ReceiptInputReadError);
-    }
-    Ok(format!(
-        "receipt-inputs/{}/{}.json",
-        hex(repository),
-        hex(pull_request)
-    ))
-}
-
-fn statement_matches(
-    statement: &StatementV1,
-    repository: &str,
-    pull_request: &str,
-    merged_commit: &str,
-) -> bool {
-    statement.type_ == STATEMENT_V1_TYPE
-        && statement.predicate_type == APPROVAL_PREDICATE_TYPE
-        && matches!(statement.subject.as_slice(), [subject] if subject.name == repository && subject.digest.get("gitCommit").is_some_and(|value| value == merged_commit))
-        && statement
-            .predicate
-            .get("pull_request")
-            .and_then(serde_json::Value::as_str)
-            == Some(pull_request)
-        && statement
-            .predicate
-            .get("merged_commit")
-            .and_then(serde_json::Value::as_str)
-            == Some(merged_commit)
 }
 
 #[cfg(test)]
