@@ -21,11 +21,15 @@ workflow engine's webhook, signed as quoin FR-248 describes.
 
 - `base` and `head`: the commits before and after the push.
 - `scope`: the record directory (default `spec`).
-- `quoin-version`: the exact `@agent-ix/quoin` version to install.
+- `quoin-version`: the exact `@agent-ix/quoin` version to install, 0.45.x or 0.46.x. The published releases
+  before 0.45.1 have no `quoin events`, and the command moved to Dossier in Quoin 0.47.0.
 - The secrets `events_url` (the engine's webhook URL) and `events_secret` (the shared signing secret).
 
 ## Behavior
 
+- If `quoin-version` is an exact version other than 0.45.x or 0.46.x, then the workflow SHALL fail before it installs
+  anything, with an error that starts with `record_events_quoin_version_unsupported` and names `quoin events` and Quoin
+  0.46.0.
 - The workflow SHALL post only when the envelope holds at least one event.
 - The body SHALL be posted byte for byte as `quoin events` wrote it, with `X-Quoin-Signature` set to `sha256=` and the
   lowercase hex HMAC-SHA256 of those bytes under `events_secret`.
@@ -40,6 +44,9 @@ workflow engine's webhook, signed as quoin FR-248 describes.
 | FR-105-AC-1 | The workflow is callable with base, head, scope, version and the two secrets, and its token is `contents: read` only. | Test |
 | FR-105-AC-2 | The signature header is the HMAC-SHA256 of the exact posted file, and nothing is posted when there are no events. | Test |
 | FR-105-AC-3 | No `run:` script interpolates an input, secret or event field with `${{ }}`. | Test |
+| FR-105-AC-4 | The install step installs 0.45.1, 0.46.0 and 0.46.1. It refuses 0.4.5, 0.9.0, 0.43.0, 0.44.9, 0.47.0, 0.51.0, 0.100.0, 0.450.0, 1.45.0 and 1.46.0, and versions whose major or minor number is 2^64 more than a supported one, with `record_events_quoin_version_unsupported`, and runs no npm command. | Test |
+| FR-105-AC-5 | With the published Quoin 0.45.1 and 0.46.0 the report step writes the events of a commit range that adds a record. The published Quoin 0.43.0 and 0.51.0 have no `events` command, and the install step refuses both versions. | Test |
+| FR-105-AC-6 | The workflow-engine guide names the Quoin version to pass as `quoin-version`. | Inspection |
 
 ## Dependencies
 

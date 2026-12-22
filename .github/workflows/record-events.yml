@@ -51,6 +51,12 @@ jobs:
             echo "::error::record_events_bad_quoin_version"
             exit 1
           fi
+          # Only Quoin 0.45.x and 0.46.x have `quoin events`. The version is
+          # compared as text, because shell arithmetic wraps at 2^64.
+          if [[ ! "$QUOIN_VERSION" =~ ^0\.4[56]\. ]]; then
+            echo "::error::record_events_quoin_version_unsupported: Quoin $QUOIN_VERSION is not supported; only Quoin 0.45.x and 0.46.x have the \`quoin events\` command, so set quoin-version to 0.46.0"
+            exit 1
+          fi
           npm install --global "@agent-ix/quoin@$QUOIN_VERSION"
 
       - name: Report the record events

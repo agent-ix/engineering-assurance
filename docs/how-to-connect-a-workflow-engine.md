@@ -32,11 +32,15 @@ jobs:
       base: ${{ github.event.before }}
       head: ${{ github.sha }}
       scope: spec
-      quoin-version: <quoin version>
+      quoin-version: 0.46.0
     secrets:
       events_url: ${{ secrets.WORKFLOW_ENGINE_EVENTS_URL }}
       events_secret: ${{ secrets.WORKFLOW_ENGINE_EVENTS_SECRET }}
 ```
+
+The workflow accepts Quoin 0.45.x and 0.46.x, the only releases with `quoin events`, the command it runs. The command
+moved to Dossier in Quoin 0.47.0. For any other version the workflow stops with
+`record_events_quoin_version_unsupported` before it installs anything.
 
 Set the two secrets to the engine's webhook URL and a random shared secret. The engine checks the
 `X-Quoin-Signature` header against the same secret before it trusts a delivery. Nothing is posted when a push changes

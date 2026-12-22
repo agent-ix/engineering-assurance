@@ -52,7 +52,7 @@ engineering-assurance assurance-package prepare --request prepare-request.json
     "evidenceSetPath": "evidence/evidence-set.json",
     "reportRequestPath": "/work/report-request.json",
     "reportRequestSha256": "1111111111111111111111111111111111111111111111111111111111111111",
-    "rendererExecutable": "/opt/tools/quoin",
+    "rendererExecutable": "/absolute/path/to/quoin-0.46.0/node_modules/@agent-ix/quoin-linux-x64/bin/quoin",
     "rendererSha256": "2222222222222222222222222222222222222222222222222222222222222222",
     "releaseCheckout": "/work/source",
     "trustedRootPath": "/work/trusted-root.json",
@@ -108,7 +108,7 @@ engineering-assurance assurance-package prepare --request prepare-request.json
 | `package_root` | Absolute directory with no symlink in its path. |
 | `evidenceSetPath` | Package-relative path of the evidence set (`engineering-assurance.evidence-set/v1`), also declared as an `evidence` member. At most 8 MiB. |
 | `reportRequestPath`, `reportRequestSha256` | Absolute path and SHA-256 of the report request, described below. |
-| `rendererExecutable`, `rendererSha256` | Absolute path and SHA-256 of the installed Quoin executable. It is outside the release checkout and outside the package. |
+| `rendererExecutable`, `rendererSha256` | Absolute path and SHA-256 of the native executable of [Quoin 0.46.0](#renderer). It is outside the release checkout and outside the package. |
 | `releaseCheckout` | Absolute path of the release checkout. |
 | `trustedRootPath` | Sigstore trusted-root file. |
 | `signedStatements` | One to 256 original producer statements. Identifiers and paths are unique. Each payload and bundle is a declared member of kind `attestation`, `original_bundle` or `evidence`. |
@@ -141,13 +141,34 @@ The members must agree with the evidence set:
 ### Report request
 
 `prepare` runs `<rendererExecutable> dossier assurance-report --request
-<reportRequestPath>` in the package root. Use a Quoin that has this command.
-Quoin 0.40.1 and earlier releases do not have it.
+<reportRequestPath>` in the package root.
+
+#### Renderer
+
+Quoin 0.46.0 is the last Quoin release with this command, which moved to Dossier
+in Quoin 0.47.0. Install it outside the release checkout:
+
+```sh
+npm install --prefix "$HOME/.local/share/quoin-0.46.0" @agent-ix/quoin@0.46.0
+```
 
 `prepare` removes every environment variable except those for the home
 directory, locale and temporary directory. `PATH` is removed, so
 `rendererExecutable` is the native `quoin` binary and not a launcher script that
-looks up an interpreter.
+looks up an interpreter. npm installs the native binary for your platform at
+`node_modules/@agent-ix/quoin-<platform>/bin/quoin`, for example
+`quoin-linux-x64`. Quoin 0.46.0 has native binaries for Linux on x64 and arm64,
+macOS on arm64 and Windows on x64, where the file is `bin/quoin.exe`. Print the two values the request needs:
+
+```sh
+sha256sum "$HOME"/.local/share/quoin-0.46.0/node_modules/@agent-ix/quoin-*/bin/quoin
+```
+
+With a renderer that lacks the command, `prepare` stops with
+`assurance_package_renderer_command_missing`. The message gives the
+install command above and the two request members to set.
+
+#### Request file
 
 The request file is Quoin's contract: requirement FR-239,
 `spec/functional/FR-239-frozen-evidence-assurance-report.md` in the

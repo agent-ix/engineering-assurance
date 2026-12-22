@@ -42,6 +42,7 @@ mod process_host;
 mod producer_execute_host;
 mod producer_identity;
 mod proof_checkpoint_host;
+mod quoin_release;
 mod receipt_host;
 mod release_command_host;
 mod release_decision_host;
@@ -741,7 +742,7 @@ fn release_cut_command() -> Command {
                 .long("quoin")
                 .value_name("PROGRAM")
                 .default_value("quoin")
-                .help("The Quoin executable that writes the anomaly report"),
+                .help("The Quoin 0.46.0 executable that writes the anomaly report"),
         )
         .arg(
             Arg::new("push")

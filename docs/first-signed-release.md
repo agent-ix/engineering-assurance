@@ -24,7 +24,9 @@ Assurance module by following the current [installation steps in the
 README](../README.md#install). The native CLI installation needs the
 `full` Cargo feature. The module installation command installs the schemas and
 skeletons; install the `assurance-onboarding` skill for the agent you use as
-the README describes.
+the README describes. The release steps also need Quoin 0.46.0, which the README
+installs beside the current release and names `$QUOIN_0_46`. See
+[versions that work together](how-to-release.md#versions-that-work-together).
 
 Use Git and OpenSSH with SSH signature support on the release and independent
 verification hosts. Check `git --version` and `ssh -V`. Engineering Assurance
@@ -205,9 +207,9 @@ write the snapshot to a fresh `SNAPSHOT` path before releasing.
 
 For each evidence run, keep the commit or release tag, workflow run, and
 produced report together. A successful workflow run is not itself a human
-acceptance decision. The one-command release command captures Quoin's
-`quoin anomaly report --json` output. Read every listed anomaly, including
-items that are open, unassessed, or closed as `wont-fix`, and inspect every
+acceptance decision. The one-command release command captures the
+`anomaly report --json` output of Quoin 0.46.0. Read every listed anomaly,
+including items that are open, unassessed, or closed as `wont-fix`, and inspect every
 unreadable document path. The owner must explicitly account for each anomaly
 or unreadable path; the command does not accept one automatically. Keep the
 report even when Quoin exits 1 because it found an unreadable document.
@@ -285,8 +287,9 @@ needed to evaluate applicability. Review the report's `binding`,
 `not_binding`, and `unresolved` outcomes; an unresolved clause names missing
 context and remains unresolved until you evaluate it with that fact declared.
 For selecting applicable clause sets and facts, use the policy and context
-owned by the project. Quoin's `Capture release evidence` guide describes the
-suite registry and snapshot inputs.
+owned by the project. The guide `docs/how-to-capture-release-evidence.md` at tag
+`v0.46.0` of the Quoin repository describes the suite registry and snapshot
+inputs.
 
 Generate the snapshot for the same baseline commit. The timestamp makes this
 new output path; Quoin requires that `--out` name a file that does not exist.
@@ -296,7 +299,7 @@ shell variables for the release command below:
 ```sh
 BASELINE=$(git rev-parse HEAD)
 SNAPSHOT="$HOME/release-state/release-snapshot-$BASELINE-$(date -u +%Y%m%dT%H%M%SZ).json"
-quoin release snapshot --repo . \
+"$QUOIN_0_46" release snapshot --repo . \
   --baseline-commit "$BASELINE" \
   --history "$HOME/release-state/release-history.json" \
   --binding "$HOME/release-state/binding.json" \
@@ -322,6 +325,7 @@ created for the selected baseline:
 
 ```sh
 engineering-assurance release v1.0.0 \
+  --quoin "$QUOIN_0_46" \
   --snapshot "$SNAPSHOT" \
   --evidence-status "$HOME/release-state/evidence-status.json" \
   --soup-report "$HOME/release-state/soup-report.json"

@@ -13,18 +13,44 @@ Take the committed `HEAD` from presentation to a verified, signed release tag.
 
 ## Before you start
 
-You need Engineering Assurance, Quoin, `ix-flow`, `jq`, Git, an SSH signing key
-at `$HOME/.ssh/release` and the `assurance-onboarding` skill from the installed
+You need Engineering Assurance, Quoin 0.46.0, `ix-flow`, `jq`, Git, an SSH
+signing key at `$HOME/.ssh/release` and the `assurance-onboarding` skill from the installed
 `engineering-assurance` module (`quoin module ensure-defaults` installs it under
 `$HOME/.ix`; change `skill_root` below if you set `IX_HOME`). Run each command
 from the root of your Git repository.
+
+### Versions that work together
+
+Install Quoin 0.46.0 outside your repository, beside the Quoin you already use:
+
+```sh
+npm install --prefix "$HOME/.local/share/quoin-0.46.0" @agent-ix/quoin@0.46.0
+export QUOIN_0_46="$HOME/.local/share/quoin-0.46.0/node_modules/.bin/quoin"
+```
+
+Quoin 0.46.0 is the last Quoin release with the commands that a release runs.
+They moved to Dossier in Quoin 0.47.0. Use this Quoin release for each step:
+
+| Step | Quoin release |
+| --- | --- |
+| `engineering-assurance release` | 0.46.0, named with `--quoin` |
+| `anomaly report` and `release snapshot` | 0.46.0 |
+| [`assurance-package prepare`](how-to-prepare-a-release-assurance-package.md) | 0.46.0, its native executable |
+| [`record-events.yml`](how-to-connect-a-workflow-engine.md) | 0.45.x or 0.46.x, as `quoin-version` |
+| `module` and `evidence` commands | 0.46.0 or 0.51.0 |
+
+With a later Quoin, `release` stops with `release_quoin_command_missing` before
+it signs anything. The message gives the install command above and the `--quoin`
+option to add.
+
+### What the release contains
 
 The release is the commit you tag: its single parent is the baseline commit, and
 the release commit adds only the release record and the evidence snapshot. No
 document lists the items of a release; the commit fixes every byte.
 
 The snapshot file in this example is a stand-in. Use the output of
-`quoin release snapshot` instead if you also want Quoin's `release-record`
+`"$QUOIN_0_46" release snapshot` instead if you also want Quoin's `release-record`
 dossier document, which reads no other format.
 
 The decision owner is `alice@example.test` in this example. The person who holds
@@ -45,11 +71,11 @@ with the release content committed at `HEAD`, a full clone and a clean working
 tree:
 
 ```sh
-engineering-assurance release v1.0.0
+engineering-assurance release v1.0.0 --quoin "$QUOIN_0_46"
 ```
 
-The command runs `quoin anomaly report --json` at `HEAD`, presents the report to
-you as the decision owner (`user.email`, or `--decision-owner`), builds the
+The command runs `anomaly report --json` of that Quoin at `HEAD`, presents the
+report to you as the decision owner (`user.email`, or `--decision-owner`), builds the
 release commit on top of `HEAD` without moving your branch, signs the tag (one
 key touch), checks it with `release-verify` and pushes only the tag. `--no-push`
 stops after the local check. A repository whose record sink is `none` and whose
@@ -62,13 +88,14 @@ or unassessed in any status. The command refuses until you name each one with
 `--accept-anomaly <path>`. Accepting is your act; the command never infers it:
 
 ```sh
-engineering-assurance release v1.0.0 \
+engineering-assurance release v1.0.0 --quoin "$QUOIN_0_46" \
   --accept-anomaly AN-001 --accept-anomaly spec/anomalies/AN-003.md
 ```
 
 The release name is the last segment of the `origin` URL (`git remote get-url
 origin`, without a trailing `/` or `.git`). Pass `--name` when there is no
-origin or you want another name. `--quoin` names the Quoin executable.
+origin or you want another name. `--quoin` names the Quoin executable; without
+it the command runs the `quoin` on `PATH`.
 `--evidence-status` and `--soup-report` take the matching Quoin files; without
 them the decision shows "not provided".
 
@@ -78,7 +105,7 @@ ed25519 --key <path>` makes a software key for a machine without a security key.
 ### Add a second signature to a release
 
 ```sh
-engineering-assurance release v1.0.0 \
+engineering-assurance release v1.0.0 --quoin "$QUOIN_0_46" \
   --second-signature-key "$HOME/.ssh/release-companion"
 ```
 
@@ -110,7 +137,7 @@ The steps below do the same work with the individual commands.
 
    ```sh
    mkdir -p build "$HOME/release-state"
-   quoin anomaly report --json > build/anomalies.json || true
+   "$QUOIN_0_46" anomaly report --json > build/anomalies.json || true
    test -s build/anomalies.json
    ```
 

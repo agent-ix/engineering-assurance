@@ -15,6 +15,10 @@ use std::process::Command;
 
 use ix_trace_rs::trace;
 
+#[cfg(feature = "real-tool-tests")]
+#[path = "support/quoin_releases.rs"]
+mod quoin_releases;
+
 fn workflow(name: &str) -> String {
     std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -229,15 +233,10 @@ fn record_events_is_read_only_and_takes_its_inputs() {
     }
 }
 
-/// Run the delivery script with a stub `curl` that records what it was sent.
-fn deliver(events: &str) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let record = dir.path().join("curl-args");
-    let stub = bin.join("curl");
+/// Write a stub command that records its arguments, one per line.
+fn stub(path: &Path, record: &Path) {
     std::fs::write(
-        &stub,
+        path,
         format!(
             "#!/usr/bin/env bash\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\n",
             record.display()
@@ -247,16 +246,37 @@ fn deliver(events: &str) -> (tempfile::TempDir, PathBuf) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+}
+
+/// `PATH` with `directory` first.
+fn path_with(directory: &Path) -> String {
+    format!("{}:{}", directory.display(), std::env::var("PATH").unwrap())
+}
+
+/// The script of a record-events step, run without the caller's shell startup
+/// file, which could put another `quoin` first on `PATH`.
+fn record_events_step(step: &str) -> Command {
+    let mut command = Command::new("bash");
+    command
+        .arg("-c")
+        .arg(script_of(&workflow("record-events.yml"), step))
+        .env_remove("BASH_ENV");
+    command
+}
+
+/// Run the delivery script with a stub `curl` that records what it was sent.
+fn deliver(events: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let record = dir.path().join("curl-args");
+    stub(&bin.join("curl"), &record);
     std::fs::write(dir.path().join("events.json"), events).unwrap();
     std::fs::write(dir.path().join("summary"), "").unwrap();
-    let script = script_of(&workflow("record-events.yml"), "Post the signed events");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let status = Command::new("bash")
-        .arg("-c")
-        .arg(script)
-        .env("PATH", path)
+    let status = record_events_step("Post the signed events")
+        .env("PATH", path_with(&bin))
         .env("RUNNER_TEMP", dir.path())
         .env("GITHUB_STEP_SUMMARY", dir.path().join("summary"))
         .env(
@@ -291,4 +311,142 @@ fn nothing_is_posted_without_events() {
     assert!(!record.exists());
     let summary = std::fs::read_to_string(dir.path().join("summary")).unwrap();
     assert!(summary.contains("nothing posted"));
+}
+
+/// Run the install step for `version` with a stub `npm`. Returns whether it
+/// succeeded, what it printed and the arguments npm was given, if any.
+fn install(version: &str) -> (bool, String, Option<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("npm-args");
+    stub(&dir.path().join("npm"), &record);
+    let output = record_events_step("Install quoin")
+        .env("PATH", path_with(dir.path()))
+        .env("QUOIN_VERSION", version)
+        .output()
+        .unwrap();
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).unwrap(),
+        std::fs::read_to_string(record).ok(),
+    )
+}
+
+#[trace("FR-105-AC-4")]
+#[test]
+fn a_quoin_version_without_the_events_command_is_refused_before_any_install() {
+    for version in ["0.45.1", "0.46.0", "0.46.1"] {
+        let (installed, printed, npm) = install(version);
+        assert!(installed, "{version}: {printed}");
+        assert_eq!(
+            npm,
+            Some(format!("install\n--global\n@agent-ix/quoin@{version}\n"))
+        );
+    }
+    for version in [
+        "0.4.5",
+        "0.9.0",
+        "0.43.0",
+        "0.44.9",
+        "0.47.0",
+        "0.51.0",
+        "0.100.0",
+        "0.450.0",
+        "1.45.0",
+        "1.46.0",
+        // 2^64 more than a supported number: shell arithmetic wraps to it.
+        "0.18446744073709551661.0",
+        "0.18446744073709551662.0",
+        "18446744073709551616.46.0",
+    ] {
+        let (installed, printed, npm) = install(version);
+        assert!(!installed, "{version}");
+        assert!(
+            printed.starts_with("::error::record_events_quoin_version_unsupported: "),
+            "{printed}"
+        );
+        assert!(printed.contains("`quoin events`"), "{printed}");
+        assert!(printed.contains("quoin-version to 0.46.0"), "{printed}");
+        assert_eq!(npm, None, "{version}");
+    }
+    let (installed, printed, npm) = install("0.46");
+    assert!(!installed);
+    assert_eq!(printed, "::error::record_events_bad_quoin_version\n");
+    assert_eq!(npm, None);
+}
+
+#[trace("FR-105-AC-5")]
+#[test]
+#[cfg(feature = "real-tool-tests")]
+fn published_quoin_reports_the_events_of_a_push_or_its_version_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = dir.path().join("repository");
+    std::fs::create_dir_all(repository.join("spec/anomalies")).unwrap();
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git")
+            .args(["-c", "user.name=Fixture", "-c", "user.email=f@example.test"])
+            .args(arguments)
+            .current_dir(&repository)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "before"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(
+        repository.join("spec/anomalies/AN-001-fixture.md"),
+        "---\nid: AN-001\ntitle: \"Fictional anomaly\"\ntype: Anomaly\nstatus: identified\n---\n# [AN-001] Fictional anomaly\n",
+    )
+    .unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "after"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let report = |version: &str| {
+        record_events_step("Report the record events")
+            .current_dir(&repository)
+            .env(
+                "PATH",
+                path_with(quoin_releases::quoin(version).parent().unwrap()),
+            )
+            .env("IX_HOME", dir.path().join("ix-home"))
+            .env("RUNNER_TEMP", dir.path())
+            .env("BASE", &base)
+            .env("HEAD", &head)
+            .env("SCOPE", "spec")
+            .env("REPOSITORY", "example/service")
+            .output()
+            .unwrap()
+    };
+
+    // The first and the last published release with the command.
+    for version in ["0.45.1", quoin_releases::WITH_COMMANDS] {
+        let output = report(version);
+        assert!(output.status.success(), "{version}: {output:?}");
+        let events = std::fs::read_to_string(dir.path().join("events.json")).unwrap();
+        assert!(
+            events.contains(r#""schema":"quoin.record-events/v1""#),
+            "{version}: {events}"
+        );
+        assert!(
+            events.contains(r#""kind":"created""#),
+            "{version}: {events}"
+        );
+        assert!(events.contains(r#""id":"AN-001""#), "{version}: {events}");
+        assert!(install(version).0, "{version}");
+    }
+
+    // The last published release before the command, and one after it.
+    for version in ["0.43.0", quoin_releases::WITHOUT_COMMANDS] {
+        let output = report(version);
+        assert!(!output.status.success(), "{version}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("command events not found"),
+            "{version}: {stderr}"
+        );
+        assert!(!install(version).0, "{version}");
+    }
 }

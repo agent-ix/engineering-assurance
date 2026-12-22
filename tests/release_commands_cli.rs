@@ -6,6 +6,7 @@
 //! inside each test.
 
 use std::{
+    ffi::{OsStr, OsString},
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -18,6 +19,9 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "real-tool-tests")]
+#[path = "support/quoin_releases.rs"]
+mod quoin_releases;
 #[path = "support/second_signature.rs"]
 mod second;
 
@@ -980,6 +984,196 @@ fn release_refuses_a_quoin_that_does_not_run_or_prints_no_json_object() {
         "{value}"
     );
     assert_eq!(local_tags(&fixture.repo()), "");
+}
+
+/// The part of `message` between backticks that starts with `start`.
+fn quoted<'a>(message: &'a str, start: &str) -> &'a str {
+    message
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|part| part.starts_with(start))
+        .unwrap_or_else(|| panic!("{start}: {message}"))
+}
+
+/// Checks the refusal of `program`, which lacks `anomaly report`, and does what
+/// its message says: runs the install line in the repository, then `release`
+/// again with the option it names. `path` is the `PATH` that has `npm`.
+fn release_as_the_refusal_says(
+    fixture: &Fixture,
+    refusal: &Output,
+    program: &str,
+    path: &OsStr,
+    accept: &[&str],
+) -> Output {
+    refused(refusal, "release_quoin_command_missing");
+    let value = json(refusal);
+    let message = value["message"].as_str().expect("message");
+    for part in [program, "`anomaly report`", "0.46.0"] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+    let install = quoted(message, "npm install ");
+    let option = quoted(message, "--quoin ");
+    // The release guide installs to the same path.
+    let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/how-to-release.md");
+    let guide = fs::read_to_string(guide).expect("guide").replace('"', "");
+    assert!(guide.contains(install), "{install}");
+    let program = option.strip_prefix("--quoin ").expect("option value");
+    assert!(
+        guide.contains(&format!("QUOIN_0_46={program}\n")),
+        "{program}"
+    );
+
+    let home = fixture.path("home");
+    fs::create_dir(&home).expect("home");
+    let shell = |script: &str| {
+        let output = Command::new("sh")
+            .args(["-c", script])
+            .current_dir(fixture.repo())
+            .env("HOME", &home)
+            .env("PATH", path)
+            .output()
+            .expect("shell starts");
+        assert!(output.status.success(), "{script}: {output:?}");
+        String::from_utf8(output.stdout).expect("utf-8")
+    };
+    shell(install);
+    let option = shell(&format!("printf '%s\\n' {option}"));
+    let mut arguments = vec!["--no-push"];
+    arguments.extend(option.lines());
+    arguments.extend_from_slice(accept);
+    release_invocation(fixture, &fixture.repo(), &arguments)
+        .env("IX_HOME", fixture.path("ix-home"))
+        .output()
+        .expect("release starts")
+}
+
+/// A `PATH` with a stand-in `npm` first. It puts a Quoin that reports no anomaly
+/// where npm would: below the `--prefix` directory, else the working directory.
+fn path_with_npm(fixture: &Fixture) -> OsString {
+    let quoin = fake_quoin(fixture, "installed", EMPTY_REPORT, 0);
+    let directory = fixture.path("npm-bin");
+    fs::create_dir(&directory).expect("npm directory");
+    let npm = directory.join("npm");
+    fs::write(
+        &npm,
+        format!(
+            "#!/bin/sh\nroot=.\nwhile [ $# -gt 0 ]; do\n\
+             if [ \"$1\" = --prefix ]; then root=$2; shift; fi\nshift\ndone\n\
+             mkdir -p \"$root/node_modules\"\n\
+             cp -R '{}' \"$root/node_modules/.bin\"\n\
+             echo '{{}}' > \"$root/package.json\"\n",
+            Path::new(&quoin).parent().expect("directory").display()
+        ),
+    )
+    .expect("npm");
+    fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).expect("mode");
+    let inherited = std::env::var_os("PATH").expect("PATH");
+    std::env::join_paths(std::iter::once(directory).chain(std::env::split_paths(&inherited)))
+        .expect("PATH")
+}
+
+#[trace("FR-094-AC-11")]
+#[test]
+fn release_succeeds_after_the_install_that_the_missing_command_refusal_prints() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let not_found = "Error: command anomaly:report not found";
+    let release_with_stand_in = |label: &str, stderr: &str, status: i32| {
+        let quoin = fixture.path(&format!("quoin-{label}"));
+        fs::write(
+            &quoin,
+            format!("#!/bin/sh\necho '{stderr}' >&2\nexit {status}\n"),
+        )
+        .expect("stand-in");
+        fs::set_permissions(&quoin, fs::Permissions::from_mode(0o755)).expect("mode");
+        let quoin = quoin.display().to_string();
+        let output = release(&fixture, &["--no-push", "--quoin", &quoin]);
+        assert_eq!(local_tags(&fixture.repo()), "");
+        (output, quoin)
+    };
+    // Another status or another message is not that report.
+    for (label, stderr, status) in [
+        ("status", not_found, 1),
+        ("other", "Error: command anomaly:refs not found", 2),
+    ] {
+        let (output, _) = release_with_stand_in(label, stderr, status);
+        refused(&output, "release_input_unreadable");
+    }
+
+    let (refusal, quoin) = release_with_stand_in("missing", not_found, 2);
+    let path = path_with_npm(&fixture);
+    let next = release_as_the_refusal_says(&fixture, &refusal, &quoin, &path, &[]);
+    assert!(next.status.success(), "{next:?}");
+    assert_eq!(json(&next)["status"], "released");
+}
+
+/// `release --no-push` with a published Quoin and no installed module.
+#[cfg(feature = "real-tool-tests")]
+fn release_with(fixture: &Fixture, version: &str, extra: &[&str]) -> Output {
+    let quoin = quoin_releases::quoin(version).display().to_string();
+    let mut arguments = vec!["--no-push", "--quoin", &quoin];
+    arguments.extend_from_slice(extra);
+    release_invocation(fixture, &fixture.repo(), &arguments)
+        .env("IX_HOME", fixture.path("ix-home"))
+        .output()
+        .expect("release starts")
+}
+
+#[trace("FR-094-AC-11")]
+#[test]
+#[cfg(feature = "real-tool-tests")]
+fn published_quoin_reports_the_anomalies_of_a_release_or_is_refused_by_name() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+
+    // Quoin 0.46.0 reads `spec` and fails without it: not a missing command.
+    refused(
+        &release_with(&fixture, quoin_releases::WITH_COMMANDS, &[]),
+        "release_input_unreadable",
+    );
+
+    let anomalies = repo.join("spec/anomalies");
+    fs::create_dir_all(&anomalies).expect("directory");
+    fs::write(
+        anomalies.join("AN-001-fixture.md"),
+        "---\nid: AN-001\ntitle: \"Fictional anomaly\"\ntype: Anomaly\nstatus: identified\n\
+         safety_impact: unassessed\n---\n# [AN-001] Fictional anomaly\n\n## Description\n\nFictional.\n",
+    )
+    .expect("anomaly");
+    fs::write(
+        anomalies.join("AN-002-fixture.md"),
+        "---\nid: AN-002\ntype: Anomaly\n---\n",
+    )
+    .expect("unreadable anomaly");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "anomalies"]);
+
+    let refusal = release_with(&fixture, quoin_releases::WITHOUT_COMMANDS, &[]);
+    refused(&refusal, "release_quoin_command_missing");
+    assert_eq!(local_tags(&repo), "");
+
+    let accept_listed = ["--accept-anomaly", "AN-001"];
+    refused(
+        &release_with(&fixture, quoin_releases::WITH_COMMANDS, &accept_listed),
+        "anomaly_not_accepted",
+    );
+    let accept_both = [
+        "--accept-anomaly",
+        "AN-001",
+        "--accept-anomaly",
+        "spec/anomalies/AN-002-fixture.md",
+    ];
+    let accepted = release_as_the_refusal_says(
+        &fixture,
+        &refusal,
+        quoin_releases::WITHOUT_COMMANDS,
+        &std::env::var_os("PATH").expect("PATH"),
+        &accept_both,
+    );
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(json(&accepted)["status"], "released");
 }
 
 #[trace("FR-094-AC-7")]

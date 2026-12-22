@@ -40,7 +40,7 @@ jobs:
         with:
           tool: cargo-audit@0.22.2
       - run: python -m pip install -e '.[dev]'
-      - run: npm install --global @agent-ix/quire-cli
+      - run: npm install --global @agent-ix/quire-cli @agent-ix/ix-flow
       - run: pnpm --dir .deps/ix-flow install --frozen-lockfile
       - run: pnpm --dir .deps/ix-flow build
       - run: make lint
@@ -50,5 +50,10 @@ jobs:
           REQUIRE_IX_FLOW: "1"
           IX_FLOW_BIN: ${{ github.workspace }}/.deps/ix-flow/bin/ix-flow.js
           MODULE_MANIFEST_SCHEMA: ${{ github.workspace }}/.deps/spec-artifacts-iso/spec_artifacts_iso/module-manifest.schema.json
+      - name: Install the Quoin releases the tests run
+        run: make quoin-releases
+      - run: make quoin-releases-integration
       - run: make package-audit
       - run: make rust-foundation-gate
+        env:
+          EA_TEST_QUOIN_RELEASES: ${{ github.workspace }}/target/quoin-releases
