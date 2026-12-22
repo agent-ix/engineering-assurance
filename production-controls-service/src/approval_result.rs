@@ -13,7 +13,7 @@ use engineering_assurance::{
     signature_verify::{TrustSourceAddress, is_ssh_sha256_fingerprint},
 };
 use ix_trace_rs::implements;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -35,6 +35,8 @@ pub struct ApprovalExpectation<'a> {
 
 /// An FR-041 result whose wire shape and request binding have been checked.
 /// Its authenticity still depends on the operator's trusted verifier.
+#[derive(Serialize)]
+#[serde(transparent)]
 pub struct ValidatedApproval(Value);
 
 impl ValidatedApproval {

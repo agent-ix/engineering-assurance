@@ -3,6 +3,8 @@ id: FR-106
 title: "Retain production deployment and periodic access review control evidence"
 type: FR
 relationships:
+  - target: "ix://agent-ix/engineering-assurance/FR-019"
+    type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-041"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-061"
@@ -74,6 +76,7 @@ A result with `satisfied` false or `status` `unverified` SHALL exit 0, preservin
 - `controls-access-review-verify` SHALL revalidate the review against the supplied governance, recompute its canonical digest, and invoke FR-041 using the caller's repository, signed tag and trust input. It SHALL compare the result's bare tag to the requested tag after removing a single leading `refs/tags/`, as FR-041 does. The command SHALL return `verified` only when the approval is valid, the signer principal equals the review's system owner, the meaning matches, and the FR-041 reported signing time is at or after the review time and the owner's role is active at that time. It SHALL retain the approval verification result, including the immutable tag object id and trust evidence, and return `unverified` for a valid FR-041 result that fails these control checks.
 - The separate `engineering-assurance-production-controls` executable SHALL expose the three commands, accepting a request document or standard input and writing the evidence result to standard output for retention in the caller's private evidence repository. The caller controls retention and review scheduling. These are private documents and are never sent to the public record log.
 - The service SHALL obtain the FR-041 result by invoking `approval-verify` from an operator-selected absolute path to a trusted Engineering Assurance executable from the same package version. The review request SHALL NOT select the executable or supply a precomputed approval result. If the verifier cannot run, fails, produces malformed or oversized output, or reports a different producer version, the service SHALL refuse verification. The service SHALL validate the delegated result's protocol, known status, producer provenance, signature verdict, record and tag echoes and trust input echoes. An `approved` result requires both record bindings to match, a mapped `signed_valid` signer matching its approver, matching signature and approval meaning, signature grading evidence, and the FR-041 signing and trusted-time forms. No new cryptography or signing service is introduced.
+- When running on Linux, the service SHALL delegate verification through the FR-019 `ProducerExecutor` with the `process-group-v1` containment profile and `approval-verify --inherit-process-group --request -`. The service SHALL supply the exact request as retained private stdin and never as a command-line argument. The service SHALL bound each invocation to 120 seconds, 8 MiB each of input, stdout and stderr, and at most 64 observed descendants. The FR-019 executor SHALL own process cleanup and admit only a normal exit 0 to the service's typed FR-041 response adapter. An unsupported containment profile, timeout, containment breach or other incomplete/invalid execution SHALL yield `controls_approval_unavailable` with exit 2. Only a completed typed observation enters the review result.
 
 ## Acceptance Criteria
 
@@ -86,7 +89,7 @@ A result with `satisfied` false or `status` `unverified` SHALL exit 0, preservin
 | FR-106-AC-5 | Open and completed removals remain in the review, with completion time and evidence required for completed removals. The successor of a supplied review cannot omit an outstanding removal or report its completion before the preceding review. | Test |
 | FR-106-AC-6 | A real signed tag binding the review's id, digest and meaning verifies for its authorized owner using either the bare tag or its `refs/tags/` ref, with the same resolved object id. Changed review bytes, another signer, wrong meaning or an unsigned tag do not verify. | Test |
 | FR-106-AC-7 | The CLI reads closed requests and emits private evidence for both successful and failed control checks, with input errors distinct from failed checks. | Test |
-| FR-106-AC-8 | The independent executable verifies a review through a real explicitly selected FR-041 executable. A missing verifier, a relative verifier path, a request-supplied precomputed approval result, a result with an unknown status, or a malformed or inconsistent result with absent or invalid producer provenance, signature, record binding, or trust evidence is refused. | Test |
+| FR-106-AC-8 | The independent executable verifies a review through a real explicitly selected FR-041 executable with the FR-019 inherited process group and retained stdin. A missing verifier, a relative verifier path, a nonterminating verifier exceeding the execution deadline, a request-supplied precomputed approval result, a result with an unknown status, or a malformed or inconsistent result with absent or invalid producer provenance, signature, record binding, or trust evidence is refused. | Test |
 
 ## Constraints
 
@@ -96,5 +99,5 @@ A result with `satisfied` false or `status` `unverified` SHALL exit 0, preservin
 
 ## Dependencies
 
-- **Upstream**: [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md), [FR-061](./FR-061-role-policy-and-distinct-individuals.md) and the governance role assignment declarations.
+- **Upstream**: [FR-019](./FR-019-bounded-producer-execution.md), [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md), [FR-061](./FR-061-role-policy-and-distinct-individuals.md) and the governance role assignment declarations.
 - **Downstream**: private control evidence retention and period reporting.
