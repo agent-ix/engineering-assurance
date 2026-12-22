@@ -1,0 +1,24 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RequestEnvironment.json",
+    "type": "object",
+    "properties": {
+        "principal_type": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/EntityTypeName.json"
+        },
+        "action": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ActionEntityUid.json"
+        },
+        "resource_type": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/EntityTypeName.json"
+        }
+    },
+    "required": [
+        "principal_type",
+        "action",
+        "resource_type"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

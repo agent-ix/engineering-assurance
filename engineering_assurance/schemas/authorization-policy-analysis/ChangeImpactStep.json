@@ -1,0 +1,61 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ChangeImpactStep.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "verdict": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisVerdict.json"
+        },
+        "exit_code": {
+            "type": "integer"
+        },
+        "counterexample": {
+            "anyOf": [
+                {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/Counterexample.json"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "stdout_excerpt": {
+            "type": "string",
+            "maxLength": 4096
+        },
+        "stderr_excerpt": {
+            "type": "string",
+            "maxLength": 4096
+        },
+        "primitive": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "equivalent"
+                },
+                {
+                    "type": "string",
+                    "const": "implies"
+                }
+            ]
+        },
+        "inputs": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/PolicyPairInputs.json"
+        }
+    },
+    "required": [
+        "id",
+        "verdict",
+        "counterexample",
+        "stdout_excerpt",
+        "stderr_excerpt",
+        "primitive",
+        "inputs"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

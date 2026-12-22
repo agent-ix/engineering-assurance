@@ -58,3 +58,7 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 | FR-104-AC-4 | The job permissions are exactly `contents: write` and `pull-requests: write`, and the workflow contains no review, approve, merge or close command. | Test |
 | FR-104-AC-5 | The pull request is created as a draft, and its body names step, subject, tracker URL, request id, agent version, run URL and base commit. | Test |
 | FR-104-AC-6 | The agent's allowed tools are limited to reading and editing files. | Test |
+
+## Dependencies
+
+- **Upstream**: [FR-062](./FR-062-ai-agents-are-never-approvers.md) and `ix://agent-ix/quoin/FR-248` for the trigger.

@@ -1,0 +1,1 @@
+permit(principal is ClinicApp::User, action == ClinicApp::Action::"edit", resource is ClinicApp::Document);

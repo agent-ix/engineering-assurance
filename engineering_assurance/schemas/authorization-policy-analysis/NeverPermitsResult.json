@@ -1,0 +1,50 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/NeverPermitsResult.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+        },
+        "kind": {
+            "type": "string",
+            "const": "never_permits"
+        },
+        "request_env": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RequestEnvironment.json"
+        },
+        "inputs": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/NeverPermitsInputs.json"
+        },
+        "verdict": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisVerdict.json"
+        },
+        "steps": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/NeverPermitsStep.json"
+            },
+            "minItems": 1,
+            "maxItems": 1
+        },
+        "traces": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json"
+            },
+            "uniqueItems": true
+        }
+    },
+    "required": [
+        "id",
+        "kind",
+        "request_env",
+        "inputs",
+        "verdict",
+        "steps",
+        "traces"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

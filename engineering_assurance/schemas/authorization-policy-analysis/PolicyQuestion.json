@@ -1,0 +1,12 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/PolicyQuestion.json",
+    "anyOf": [
+        {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/NeverPermitsQuestion.json"
+        },
+        {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ActionClosedQuestion.json"
+        }
+    ]
+}

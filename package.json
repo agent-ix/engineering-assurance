@@ -17,6 +17,7 @@
     "engineering_assurance/skills/",
     "engineering_assurance/schemas/release-records/",
     "engineering_assurance/schemas/offline-evidence/",
+    "engineering_assurance/schemas/authorization-policy-analysis/",
     "scripts/generate-release-record-schemas.mjs",
     ".claude-plugin/plugin.json",
     ".claude-plugin/marketplace.json",

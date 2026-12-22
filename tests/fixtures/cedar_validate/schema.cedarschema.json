@@ -1,0 +1,6 @@
+{
+  "Example": {
+    "entityTypes": {"User": {"shape": {"type": "Record", "attributes": {}}}},
+    "actions": {"view": {"appliesTo": {"principalTypes": ["User"], "resourceTypes": ["User"], "context": {"type": "Record", "attributes": {}}}}}
+  }
+}

@@ -1,0 +1,7 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/Counterexample.json",
+    "type": "string",
+    "minLength": 1,
+    "description": "The request, context and entities that Cedar printed, verbatim."
+}

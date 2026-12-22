@@ -49,6 +49,7 @@
 //! | `package-audit` | `package_audit` | | `serde`, `serde_json`, `thiserror` |
 //! | `package-lifecycle` | `package_lifecycle` | | `serde`, `serde_json`, `thiserror` |
 //! | `package-membership` | `package_membership` | | `serde`, `thiserror` |
+//! | `policy-analysis` | `policy_analysis`, `policy_change_impact` | `producer-execution` | `ix-trace-rs`, `jsonschema`, `serde`, `serde_json`, `thiserror` |
 //! | `producer-execution` | `producer_execution` | | `rustix`, `serde`, `serde_json`, `serde_json_canonicalizer`, `thiserror` |
 //! | `private-git-store` | `producer_execution::private_git_store` | `producer-execution`, `record-sink`, `attestation-verify` | |
 //! | `record-sink` | `record_sink`, `release_attestation_record` | | `serde`, `serde_json`, `serde_json_canonicalizer`, `thiserror` |
@@ -110,6 +111,8 @@ pub mod evaluation;
 pub mod evaluation_reports;
 #[cfg(feature = "evidence")]
 pub mod evidence;
+#[cfg(any(feature = "full", feature = "policy-analysis"))]
+mod generated_schema;
 /// Third-party identifier URIs.
 pub mod identifiers;
 #[cfg(feature = "integrator-package")]
@@ -130,6 +133,10 @@ pub mod package_audit;
 pub mod package_lifecycle;
 #[cfg(feature = "package-membership")]
 pub mod package_membership;
+#[cfg(feature = "policy-analysis")]
+pub mod policy_analysis;
+#[cfg(feature = "policy-analysis")]
+pub mod policy_change_impact;
 #[cfg(feature = "producer-execution")]
 pub mod producer_execution;
 #[cfg(feature = "receipt")]

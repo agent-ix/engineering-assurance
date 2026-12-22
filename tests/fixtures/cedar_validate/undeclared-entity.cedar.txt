@@ -1,0 +1,1 @@
+permit(principal, action == Example::Action::"view", resource) when { principal is Example::Ghost };

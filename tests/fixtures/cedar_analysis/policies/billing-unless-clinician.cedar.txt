@@ -1,0 +1,1 @@
+permit(principal in ClinicApp::Role::"billing", action == ClinicApp::Action::"view", resource is ClinicApp::Document) unless { principal in ClinicApp::Role::"clinician" };

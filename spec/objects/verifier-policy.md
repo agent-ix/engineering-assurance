@@ -58,6 +58,6 @@ approval it is checking.
 
 ### CutOverNeedsAPostQuantumRule
 
-```quire
+```filament
 present(self.cut_over) implies (self.default_rule.require_post_quantum or exists(self.kind_rules, r | r.rule.require_post_quantum))
 ```

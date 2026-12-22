@@ -1,0 +1,38 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AuthorizationPolicyAnalysisResult.json",
+    "type": "object",
+    "properties": {
+        "schema": {
+            "type": "string",
+            "const": "authorization-policy-analysis-result/v1"
+        },
+        "cedar_version": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ReleaseVersion.json"
+        },
+        "analysis_feature": {
+            "type": "string",
+            "const": "analyze"
+        },
+        "cvc5_version": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ReleaseVersion.json"
+        },
+        "questions": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/PolicyQuestionResult.json"
+            },
+            "minItems": 1
+        }
+    },
+    "required": [
+        "schema",
+        "cedar_version",
+        "analysis_feature",
+        "cvc5_version",
+        "questions"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

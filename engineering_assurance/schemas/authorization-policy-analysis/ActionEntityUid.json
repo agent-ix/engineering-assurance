@@ -1,0 +1,8 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/ActionEntityUid.json",
+    "type": "string",
+    "maxLength": 1024,
+    "pattern": "^([A-Za-z_][A-Za-z0-9_]*::)+\"([^\"\\\\\\x00-\\x1f]|\\\\[^\\x00-\\x1f])*\"$",
+    "description": "An action entity UID, such as `ClinicApp::Action::\"view\"`."
+}

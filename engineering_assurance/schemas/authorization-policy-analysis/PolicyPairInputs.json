@@ -1,0 +1,25 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/PolicyPairInputs.json",
+    "type": "object",
+    "properties": {
+        "policies1_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "policies2_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeFilePath.json"
+        },
+        "schema_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/RelativeSchemaPath.json"
+        }
+    },
+    "required": [
+        "policies1_path",
+        "policies2_path",
+        "schema_path"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "description": "Input names of a comparison of two policy sets."
+}

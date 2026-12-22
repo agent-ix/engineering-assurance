@@ -1,0 +1,8 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/EntityTypeName.json",
+    "type": "string",
+    "maxLength": 1024,
+    "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$",
+    "description": "A namespaced entity type name, such as `ClinicApp::User`."
+}

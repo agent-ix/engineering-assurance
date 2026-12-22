@@ -2246,6 +2246,11 @@ fn ssh_keygen_verify_time(signed_at: &SignedAt) -> Option<OsString> {
 /// `git ls-tree -z` listed for `path`, or `None` when the path is absent or is a
 /// symbolic link, submodule or tree.
 pub(crate) fn regular_file_object(listing: &[u8], path: &str) -> Option<String> {
+    regular_file_entry(listing, path).map(|(_, object)| object)
+}
+
+/// The mode and object id of the entry that [`regular_file_object`] accepts.
+pub(crate) fn regular_file_entry(listing: &[u8], path: &str) -> Option<(String, String)> {
     let mut entries = listing
         .split(|byte| *byte == 0)
         .filter(|entry| !entry.is_empty());
@@ -2257,7 +2262,7 @@ pub(crate) fn regular_file_object(listing: &[u8], path: &str) -> Option<String> 
     let mut fields = header.split(' ');
     let (mode, kind, object) = (fields.next()?, fields.next()?, fields.next()?);
     (name == path && kind == "blob" && matches!(mode, "100644" | "100755"))
-        .then(|| object.to_owned())
+        .then(|| (mode.to_owned(), object.to_owned()))
 }
 
 const fn limits() -> ProcessLimits {

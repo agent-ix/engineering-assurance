@@ -1,6 +1,6 @@
 [package]
 name = "engineering-assurance"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2024"
 rust-version = "1.98.1"
 license = "AGPL-3.0-or-later"
@@ -27,6 +27,13 @@ required-features = ["producer-execution"]
 [[bin]]
 name = "openssh89-fixture"
 path = "tests/fixtures/openssh89_fixture.rs"
+test = false
+doc = false
+required-features = ["full"]
+
+[[bin]]
+name = "cedar-replay-fixture"
+path = "tests/fixtures/cedar_replay_fixture.rs"
 test = false
 doc = false
 required-features = ["full"]
@@ -67,6 +74,21 @@ required-features = ["manifest"]
 name = "campaign"
 path = "tests/campaign.rs"
 required-features = ["campaign"]
+
+[[test]]
+name = "cedar_analysis_cli"
+path = "tests/cedar_analysis_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "cedar_change_impact_cli"
+path = "tests/cedar_change_impact_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "cedar_validate_producer_cli"
+path = "tests/cedar_validate_producer_cli.rs"
+required-features = ["full"]
 
 [[test]]
 name = "claim_strength"
@@ -127,6 +149,16 @@ required-features = ["full"]
 name = "manifest_parity"
 path = "tests/manifest_parity.rs"
 required-features = ["manifest"]
+
+[[test]]
+name = "policy_analysis"
+path = "tests/policy_analysis.rs"
+required-features = ["policy-analysis"]
+
+[[test]]
+name = "policy_change_impact"
+path = "tests/policy_change_impact.rs"
+required-features = ["policy-analysis"]
 
 [[test]]
 name = "measurement"
@@ -584,6 +616,17 @@ onboarding = [
 package-audit = ["dep:serde", "dep:serde_json", "dep:thiserror"]
 package-lifecycle = ["dep:serde", "dep:serde_json", "dep:thiserror"]
 package-membership = ["dep:serde", "dep:thiserror"]
+# FR-115 to FR-117: the policy-analysis question set, Cedar requests, output
+# classification and result document. Pure: staging, git reads and the process
+# runs stay in the binary.
+policy-analysis = [
+  "producer-execution",
+  "dep:ix-trace-rs",
+  "dep:jsonschema",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:thiserror",
+]
 # FR-032: pure declared-scope versus change-footprint verification. It borrows
 # the normalized-relative-path rule of `content-rights`, so it adds no second
 # validator; the git adapter lives in the binary.
@@ -716,6 +759,7 @@ full = [
   "package-audit",
   "package-lifecycle",
   "package-membership",
+  "policy-analysis",
   "producer-execution",
   "record-sink",
   "change-record",
@@ -761,7 +805,7 @@ ssh-key = { version = "0.6.7", default-features = false, features = ["ecdsa", "s
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }
 der = { version = "0.7", optional = true }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", rev = "2ce4ebf47f726b9d76388220545cd0abda8a5cfb", version = "0.1.0", optional = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3", version = "0.1.3", optional = true }
 ix-cli-kit = { git = "https://github.com/agent-ix/ix-cli-kit", branch = "main", version = "0.1.0", optional = true }
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"], optional = true }
 agent-ix-engineering-assurance-campaign = { path = "campaign/generated/rust", version = "0.0.0", optional = true }
@@ -800,7 +844,7 @@ child-tree-windows = { version = "0.2.4", optional = true }
 [dev-dependencies]
 # Signs fixtures with key types that `sigstore-verify` verifies but does not generate.
 aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys"] }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", rev = "2ce4ebf47f726b9d76388220545cd0abda8a5cfb", version = "0.1.0" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3", version = "0.1.3" }
 tempfile = "3.27"
 serde_json = "1.0"
 syn = { version = "3.0", features = ["full", "visit"] }

@@ -1,0 +1,9 @@
+namespace ClinicApp {
+  entity Role;
+  entity Group;
+  entity User in [Group];
+  entity Staff in [Role];
+  entity Document;
+  action "view" appliesTo { principal: [User, Staff], resource: [Document] };
+  action "edit" appliesTo { principal: [User, Staff], resource: [Document] };
+}

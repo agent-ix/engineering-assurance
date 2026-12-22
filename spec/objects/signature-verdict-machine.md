@@ -64,43 +64,43 @@ here, are reached as FR-036 defines without asking the question.
 
 ### CheckFailed
 
-```quire
+```filament
 self.check_failed
 ```
 
 ### EveryEntryRead
 
-```quire
+```filament
 self.every_entry_read
 ```
 
 ### EntryUnread
 
-```quire
+```filament
 self.entry_unread
 ```
 
 ### KeygenNotStarted
 
-```quire
+```filament
 not self.keygen_started
 ```
 
 ### LimitReached
 
-```quire
+```filament
 self.limit_reached
 ```
 
 ### OutputBoundPassed
 
-```quire
+```filament
 self.output_bound_passed
 ```
 
 ### ReadUnobserved
 
-```quire
+```filament
 self.read_unobserved
 ```
 

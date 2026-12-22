@@ -52,7 +52,7 @@ const ROOT_DATA_FILES: [&str; 14] = [
     "pilots/assurance-workflows/workflows/change-assurance/def.yaml",
     "pilots/assurance-workflows/workflows/measurement-promotion/def.yaml",
 ];
-const NPM_ROOT_FILES: [&str; 11] = [
+const NPM_ROOT_FILES: [&str; 12] = [
     "CONTENT_RIGHTS.md",
     "LICENSE",
     "README.md",
@@ -61,12 +61,14 @@ const NPM_ROOT_FILES: [&str; 11] = [
     "engineering_assurance/manifest.yaml",
     "manifest.yaml",
     "scripts/generate-release-record-schemas.mjs",
+    "typespec/authorization-policy-analysis.tsp",
     "typespec/main.tsp",
     "typespec/offline-evidence.tsp",
     "typespec/tspconfig.yaml",
 ];
 const NPM_MODULE_SUBTREES: [&str; 4] = ["contracts/", "fixtures/", "schemas/", "skeletons/"];
-const NPM_RETAINED_MODULE_SUBTREES: [&str; 3] = [
+const NPM_RETAINED_MODULE_SUBTREES: [&str; 4] = [
+    "schemas/authorization-policy-analysis/",
     "schemas/offline-evidence/",
     "schemas/release-records/",
     "skills/assurance-onboarding/",
@@ -999,6 +1001,7 @@ mod tests {
             "engineering_assurance/contracts/".to_owned(),
             "engineering_assurance/fixtures/".to_owned(),
             "engineering_assurance/schemas/".to_owned(),
+            "engineering_assurance/schemas/authorization-policy-analysis/".to_owned(),
             "engineering_assurance/schemas/offline-evidence/".to_owned(),
             "engineering_assurance/schemas/release-records/".to_owned(),
             "engineering_assurance/skeletons/".to_owned(),
@@ -1024,12 +1027,15 @@ mod tests {
             "engineering_assurance/manifest.yaml",
             "contracts/",
             "fixtures/",
+            "schemas/authorization-policy-analysis/",
             "schemas/offline-evidence/",
             "schemas/release-records/",
+            "engineering_assurance/schemas/authorization-policy-analysis/",
             "engineering_assurance/schemas/offline-evidence/",
             "engineering_assurance/schemas/release-records/",
             "scripts/generate-release-record-schemas.mjs",
             "skeletons/",
+            "typespec/authorization-policy-analysis.tsp",
             "typespec/main.tsp",
             "typespec/offline-evidence.tsp",
         ] {

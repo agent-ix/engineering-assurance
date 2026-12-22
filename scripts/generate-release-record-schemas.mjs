@@ -71,9 +71,44 @@ const offlineEvidenceNames = [
   "StatementFilesInput",
   "TransparencyMode",
 ];
+const authorizationPolicyAnalysisNames = [
+  "ActionClosedInputs",
+  "ActionClosedQuestion",
+  "ActionClosedResult",
+  "ActionClosedStep",
+  "ActionEntityUid",
+  "AnalysisText",
+  "AnalysisVerdict",
+  "AuthorizationPolicyAnalysisResult",
+  "AuthorizationPolicyQuestionSet",
+  "ChangeImpactBinding",
+  "ChangeImpactInputs",
+  "ChangeImpactKind",
+  "ChangeImpactResult",
+  "ChangeImpactStep",
+  "Counterexample",
+  "EntityTypeName",
+  "NeverPermitsInputs",
+  "NeverPermitsQuestion",
+  "NeverPermitsResult",
+  "NeverPermitsStep",
+  "PolicyPairInputs",
+  "PolicyQuestion",
+  "PolicyQuestionResult",
+  "PolicySetInputs",
+  "QuestionSetStatus",
+  "RelativeFilePath",
+  "RelativeSchemaPath",
+  "ReleaseVersion",
+  "RequestEnvironment",
+];
 const groups = [
   { directory: "release-records", names: releaseRecordNames },
   { directory: "offline-evidence", names: offlineEvidenceNames },
+  {
+    directory: "authorization-policy-analysis",
+    names: authorizationPolicyAnalysisNames,
+  },
 ];
 
 const scratch = mkdtempSync(join(tmpdir(), "ea-release-record-schemas-"));

@@ -20,8 +20,10 @@ relationships:
 Engineering Assurance SHALL define one producer-execution request shape for
 one Cedar symbolic-analysis primitive. It invokes the real Cedar CLI with its
 `analyze` feature and cvc5 through the existing bounded producer-execution
-boundary. The producer retains process evidence and does not interpret a
-policy verdict.
+boundary. The producer executor retains process evidence and interprets no
+verdict. The runner reads its own version and guard runs, to decide whether a
+primitive may run, and leaves the verdict of each primitive to
+[FR-115](./FR-115-policy-analysis-result-and-classifier.md).
 
 ## Inputs
 
@@ -35,7 +37,7 @@ policy verdict.
   identity. The caller associates the returned observation with its current
   stable child-step id in caller-owned orchestration state; the id is not added
   to the FR-019 request or executor result.
-- No inferred verdict. [FR-115](./FR-115-policy-analysis-result-and-classifier.md)
+- No verdict in the producer result. [FR-115](./FR-115-policy-analysis-result-and-classifier.md)
   classifies each primitive result; [FR-116](./FR-116-policy-change-impact.md)
   aggregates the distinct change-impact primitive requests.
 
@@ -43,10 +45,18 @@ policy verdict.
 
 - The installed entry point is
   `engineering-assurance cedar-analysis --questions <question-set.json>
-  --result <result.json>`. Change-impact mode is
+  --result <result.json> <tool options>`. Change-impact mode is
   `engineering-assurance cedar-analysis --change-impact --questions
   <question-set.json> --repository <repo-dir> --from <revision> --to
-  <revision> --result <result.json>`. The modes are mutually exclusive.
+  <revision> --result <result.json> <tool options>`. The modes are mutually
+  exclusive. `<tool options>` is `--cedar <absolute path> --cedar-version
+  <semver> --cvc5 <absolute path> --cvc5-version <semver>`; all four are
+  required. The help text of the command states the limit of a `holds` verdict
+  given under Behavior.
+- The command exits 0 when it writes a result document, whatever the verdicts,
+  and 2 with the typed machine error of FR-028 for a refusal. A `--result` path
+  that already exists is refused before launch. The command names each tool whose
+  version is not established on stderr.
 - The question-set file is validated against the exact shared closed protocol;
   a conforming document is accepted regardless of whether Quoin's FR-275
   generator has shipped. The runner copies the declared policy and schema
@@ -56,7 +66,11 @@ policy verdict.
   launch with a typed diagnostic naming the field, path or id. A malformed
   Cedar schema is passed only to Cedar's real parser and its completed
   diagnostic is classified as `analysis_failed`; the runner does not parse
-  Cedar. A prelaunch refusal writes no result file.
+  Cedar. An entity type or action UID that is not a plain Cedar name path, or a
+  path followed by one quoted id, is refused by the generated schema, so a
+  question set cannot add policy text to a guard. A prelaunch refusal writes no
+  result file. Each input file is read
+  once, and every run of the invocation is staged from those bytes.
 - Ordinary mode accepts only `status: ready` with at least one question.
   `status: no_work` returns typed `cedar_analysis_no_questions`; it never
   launches Cedar or writes a passing result. FR-116 change-impact mode may use
@@ -71,6 +85,42 @@ policy verdict.
 
 - Each producer request SHALL run exactly one `cedar symcc` primitive.
 - Each producer request SHALL contain no second primitive invocation.
+- Before the first question, the runner SHALL run `<cedar> --version` and
+  `<cvc5> --version` through the producer executor and compare the version token
+  of the first output line (`cedar-policy-cli <version>` and
+  `This is cvc5 version <version> ...`) with the stated version for equality.
+  - A completed run whose token is the stated version admits the tool.
+  - A completed run with another token is refused with `tool_version_mismatch`.
+  - Any other outcome leaves the version not established: the executor cannot
+    start the tool, the run times out, it ends by a signal or a non-zero exit, or
+    its first line has no version token. The runner then SHALL run no guard and
+    no primitive in either mode, and the result records `unavailable` for every
+    question. Cedar can start a solver that the executor cannot, so a later run
+    does not show that the version was checked. The version fields of that result
+    hold the stated versions.
+- Before the first primitive, the runner SHALL run these guards through the
+  producer executor. A refusal by a guard writes no result file. Guards are not
+  entries in the result's `steps`.
+  - For each distinct request environment that is to be analyzed: `cedar
+    validate --deny-warnings` on the one policy `permit(principal is
+    <principal-type>, action == <action-entity-uid>, resource is
+    <resource-type>);` against the staged schema. Exit 0 admits the environment.
+    Exit 3 is refused with `cedar_environment_invalid`. Cedar exits 3 for an
+    environment that the schema does not admit and, with `--deny-warnings`, for
+    any other validation warning, such as a name with mixed scripts. The refusal
+    therefore states no cause: it names the environment, says that Cedar did not
+    accept it, and gives the guard's diagnostic, bounded as an FR-115 excerpt.
+  - For each `never_permits` question: `always-denies` on its `policies2` file in
+    its `request_env`. `does_not_hold` admits the question. `holds` means that
+    the question's policy matches no request, and is refused with
+    `cedar_question_matches_nothing`, naming the question id.
+  - Any other guard outcome becomes the verdict of the questions that depend on
+    it, and their primitives are not run.
+- A `holds` verdict covers only requests and entities that conform to the
+  supplied schema. It says nothing about a service that does not validate its
+  entities against that schema. [FR-112](./FR-112-cedar-policy-validation-producer.md)
+  validation is the separate check that finds a policy which does not fit its
+  schema, and it is not complete either.
 - The measured tool profile is the official `cedar-policy-cli 4.14.1`
   experimental build with `--features analyze`, which enables
   `cedar-policy-symcc 0.8.1`, and cvc5 `1.3.1`. These are the versions checked
@@ -133,6 +183,15 @@ of closed `{role,path}` objects as specified above. The schema path is
 `inputs/schema.cedarschema.json` for JSON schema. These table values use the
 published FR-019 field casing and are checked against the schema named by
 FR-029.
+
+The guard and version requests use the same table, except for `arguments`,
+`inputs` and the admitted exits. The environment guard has the ordered arguments
+`validate`, `--deny-warnings`, `--policies`, `input_artifact(policies)`,
+`--policy-format`, `cedar`, `--schema`, `input_artifact(schema)`,
+`--schema-format`, `<cedar|json>`, the inputs of an `action_closed` request, and
+the admitted exits 0, 1 and 3. The question guard is an `always-denies` request.
+A version request has the one argument `--version`, no inputs, the admitted exit
+0, and the name of its tool, `cedar` or `cvc5`, as `producer.name`.
 
   Exit 0 can mean `holds` or `does_not_hold`; exit 1 is an analysis error;
   exit 2 is admitted for the measured unsupported-option case. Any other
@@ -215,6 +274,11 @@ and are not committed to the repository.
 | FR-117-AC-6 | The guarded integration target names and refuses invalid `EA_TEST_CEDAR` or `EA_TEST_CVC5`; default tests pass without either binary. | Test |
 | FR-117-AC-7 | Inspection finds no Cedar parser, policy evaluator, or SMT encoder in Engineering Assurance; Cedar analysis invokes the configured executable only through the bounded producer executor. | Inspection |
 | FR-117-AC-8 | A hand-authored fixture conforming to the shared closed question-set protocol runs successfully through the producer even when Quoin's FR-275 generator is unavailable; a malformed or unknown-field document is refused before Cedar launch. | Test |
+| FR-117-AC-9 | With real tools and in replay, a tool whose version token differs from the stated version is refused with `tool_version_mismatch` and no result file, including `1.3.10` against `1.3.1`; a tool whose version is not established yields, in both modes, a result whose verdicts are all `unavailable` with no guard and no primitive launched, and stderr names the tool. This covers an absent tool, a non-zero exit, a timeout, a first line without a version token, and a cvc5 that Cedar can execute but the executor cannot open. | Test |
+| FR-117-AC-10 | With real tools and in replay, a request environment for which Cedar's validation exits 3 is refused with `cedar_environment_invalid`, before any primitive of any question and with no result file. The refusal names the environment, claims no cause and carries Cedar's bounded diagnostic. This covers a mistyped type, an inapplicable type, and an action that the schema declares under a mixed-script name; any other failure of that guard becomes the verdict of the questions in that environment and their primitives do not run. | Test |
+| FR-117-AC-11 | With real tools and in replay, a `never_permits` question whose policy names another action than `request_env`, and one whose policy uses a role the principal type cannot belong to, are each refused with `cedar_question_matches_nothing` naming the question id, before any primitive of any question and with no result file. | Test |
+| FR-117-AC-12 | With real tools and in replay, an application policy that grants access only through a relation the schema does not allow yields `holds` for `action_closed` and `never_permits`; the command's help text states that limit. | Test |
+| FR-117-AC-13 | An existing `--result` path, a missing tool option and a relative tool path are refused before launch; a written result exits 0 for every verdict. | Test |
 
 ## Dependencies
 

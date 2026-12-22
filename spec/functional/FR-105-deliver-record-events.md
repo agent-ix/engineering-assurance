@@ -40,3 +40,7 @@ workflow engine's webhook, signed as quoin FR-248 describes.
 | FR-105-AC-1 | The workflow is callable with base, head, scope, version and the two secrets, and its token is `contents: read` only. | Test |
 | FR-105-AC-2 | The signature header is the HMAC-SHA256 of the exact posted file, and nothing is posted when there are no events. | Test |
 | FR-105-AC-3 | No `run:` script interpolates an input, secret or event field with `${{ }}`. | Test |
+
+## Dependencies
+
+- **Upstream**: `ix://agent-ix/quoin/FR-247` for the events and `ix://agent-ix/quoin/FR-248` for the signed delivery.

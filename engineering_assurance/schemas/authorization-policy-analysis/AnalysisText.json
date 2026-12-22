@@ -1,0 +1,9 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/authorization-policy-analysis/AnalysisText.json",
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 16384,
+    "pattern": "\\S",
+    "description": "Text or an id. The bound admits a percent-encoded change-impact id."
+}

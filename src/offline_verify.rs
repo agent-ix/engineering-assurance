@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::assurance_package::request::{SignerPolicy, VerifyPayload};
 use crate::attestation_signing::SourceWorkflowPolicy;
+use crate::generated_schema::{generated_schemas, violation};
 
 /// Request envelope protocol identifier.
 pub const REQUEST_PROTOCOL: &str = "portable-evidence-check/v1";
@@ -25,21 +26,9 @@ pub const RESULT_PROTOCOL: &str = "portable-evidence-result/v1";
 /// Label of an allowed-signers file in [`Check::files`].
 pub const ALLOWED_SIGNERS: &str = "allowed signers";
 
-macro_rules! schemas {
-    ($($name:literal),+ $(,)?) => {
-        [$((
-            $name,
-            include_str!(concat!(
-                "../engineering_assurance/schemas/offline-evidence/",
-                $name,
-                ".json"
-            )),
-        )),+]
-    };
-}
-
 /// The generated schemas, by name.
-const SCHEMAS: [(&str, &str); 32] = schemas![
+const SCHEMAS: &[(&str, &str)] = generated_schemas![
+    "offline-evidence":
     "ApprovalTagCheck",
     "ApprovalTagTrust",
     "CheckId",
@@ -76,26 +65,7 @@ const SCHEMAS: [(&str, &str); 32] = schemas![
 
 /// Whether `value` satisfies the generated schema `name`.
 fn satisfies(name: &str, value: &Value) -> bool {
-    let validator = || {
-        let mut registry = jsonschema::Registry::new();
-        let mut root = None;
-        for (schema_name, text) in SCHEMAS {
-            let schema: Value = serde_json::from_str(text).ok()?;
-            let id = schema.get("$id")?.as_str()?.to_owned();
-            if schema_name == name {
-                root = Some(schema.clone());
-            }
-            registry = registry
-                .add(id, jsonschema::Resource::from_contents(schema))
-                .ok()?;
-        }
-        let registry = registry.prepare().ok()?;
-        jsonschema::options()
-            .with_registry(&registry)
-            .build(&root?)
-            .ok()
-    };
-    validator().is_some_and(|validator| validator.is_valid(value))
+    violation(SCHEMAS, name, value).is_none()
 }
 
 /// A decoded request.
