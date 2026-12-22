@@ -1,0 +1,565 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/access-review-verification-projection-v1.schema.json",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "string",
+      "const": "engineering-assurance.access-review-verification/v1"
+    },
+    "status": {
+      "$ref": "#/$defs/ReviewStatus"
+    },
+    "review": {
+      "$ref": "#/$defs/AccessReview"
+    },
+    "review_digest": {
+      "$ref": "#/$defs/Sha256Digest"
+    },
+    "governance": {
+      "$ref": "#/$defs/ReviewGovernance"
+    },
+    "previous": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AccessReview"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "approval": {
+      "$ref": "#/$defs/ApprovalVerificationProjection"
+    }
+  },
+  "required": [
+    "protocol",
+    "status",
+    "review",
+    "review_digest",
+    "governance",
+    "previous",
+    "approval"
+  ],
+  "unevaluatedProperties": {
+    "not": {}
+  },
+  "$defs": {
+    "ReviewStatus": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "verified"
+        },
+        {
+          "type": "string",
+          "const": "unverified"
+        }
+      ]
+    },
+    "AccessReview": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "engineering-assurance.access-review/v1"
+        },
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "system": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "owner": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "period_start": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        },
+        "period_end": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        },
+        "reviewed_at": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        },
+        "next_due_at": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        },
+        "previous_review_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "access": {
+          "$ref": "#/$defs/ReviewedAccess"
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "system",
+        "owner",
+        "period_start",
+        "period_end",
+        "reviewed_at",
+        "next_due_at",
+        "previous_review_id",
+        "access"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "Sha256Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "ReviewGovernance": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "system": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "scope": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "roles": {
+          "$ref": "#/$defs/GovernanceRoles"
+        },
+        "principals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GovernancePrincipal"
+          }
+        },
+        "assignments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssignmentOutput"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "system",
+        "scope",
+        "roles",
+        "principals",
+        "assignments"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ApprovalVerificationProjection": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "engineering-assurance.approval-verify-result/v1"
+        },
+        "status": {
+          "$ref": "#/$defs/ApprovalStatus"
+        },
+        "tag": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "tag_object_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitObjectId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record_id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalRecordBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "status",
+        "tag",
+        "tag_object_id",
+        "record_id",
+        "record_digest"
+      ],
+      "unevaluatedProperties": {}
+    },
+    "NonEmptyText": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Rfc3339Instant": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ReviewedAccess": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewedAccessEntry"
+          }
+        },
+        "production": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewedAccessEntry"
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewedAccessEntry"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "production",
+        "data"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "GovernanceRoles": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "approver": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "deployer": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "system_owner": {
+          "$ref": "#/$defs/NonEmptyText"
+        }
+      },
+      "required": [
+        "author",
+        "approver",
+        "deployer",
+        "system_owner"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "GovernancePrincipal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "person"
+            },
+            {
+              "type": "string",
+              "const": "agent"
+            },
+            {
+              "type": "string",
+              "const": "service"
+            },
+            {
+              "type": "string",
+              "const": "unknown"
+            }
+          ]
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AccountReference"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "accounts"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "AssignmentOutput": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "assigned_principal": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "assigned_role": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "applies_to_scope": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "start": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rfc3339Instant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "assigned_principal",
+        "assigned_role",
+        "applies_to_scope",
+        "start",
+        "end"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ApprovalStatus": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "approved"
+        },
+        {
+          "type": "string",
+          "const": "wrong_record"
+        },
+        {
+          "type": "string",
+          "const": "untrusted_signer"
+        },
+        {
+          "type": "string",
+          "const": "meaning_missing"
+        },
+        {
+          "type": "string",
+          "const": "signed_bad"
+        },
+        {
+          "type": "string",
+          "const": "unsigned"
+        },
+        {
+          "type": "string",
+          "const": "unverifiable"
+        },
+        {
+          "type": "string",
+          "const": "second_signature_bad"
+        },
+        {
+          "type": "string",
+          "const": "key_type_mismatch"
+        },
+        {
+          "type": "string",
+          "const": "role_mismatch"
+        },
+        {
+          "type": "string",
+          "const": "second_signature_missing"
+        },
+        {
+          "type": "string",
+          "const": "weak_algorithm"
+        },
+        {
+          "type": "string",
+          "const": "below_policy"
+        },
+        {
+          "type": "string",
+          "const": "post_quantum_missing"
+        }
+      ]
+    },
+    "GitObjectId": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "ApprovalRecordBinding": {
+      "type": "object",
+      "properties": {
+        "record_id": {
+          "$ref": "#/$defs/RecordBindingStatus"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/RecordBindingStatus"
+        }
+      },
+      "required": [
+        "record_id",
+        "record_digest"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ReviewedAccessEntry": {
+      "type": "object",
+      "properties": {
+        "principal": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "permission": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "description": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "decision": {
+          "$ref": "#/$defs/ReviewedAccessDecision"
+        }
+      },
+      "required": [
+        "principal",
+        "permission",
+        "description",
+        "decision"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "AccountReference": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        }
+      },
+      "required": [
+        "source",
+        "id"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "RecordBindingStatus": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "match"
+        },
+        {
+          "type": "string",
+          "const": "mismatch"
+        },
+        {
+          "type": "string",
+          "const": "missing"
+        },
+        {
+          "type": "string",
+          "const": "repeated"
+        }
+      ]
+    },
+    "ReviewedAccessDecision": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "retain"
+            }
+          },
+          "required": [
+            "decision"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "remove_open"
+            }
+          },
+          "required": [
+            "decision"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "remove_completed"
+            },
+            "removed_at": {
+              "$ref": "#/$defs/Rfc3339Instant"
+            },
+            "evidence": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "decision",
+            "removed_at",
+            "evidence"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        }
+      ]
+    }
+  }
+}

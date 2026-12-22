@@ -100,4 +100,4 @@ A result with `satisfied` false or `status` `unverified` SHALL exit 0, preservin
 ## Dependencies
 
 - **Upstream**: [FR-019](./FR-019-bounded-producer-execution.md), [FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md), [FR-061](./FR-061-role-policy-and-distinct-individuals.md) and the governance role assignment declarations.
-- **Downstream**: private control evidence retention and period reporting.
+- **Downstream**: private control evidence retention and [FR-110 control-period reporting](./FR-110-control-period-report.md).

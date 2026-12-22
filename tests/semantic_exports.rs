@@ -27,6 +27,12 @@ use serde_json::{Value, json};
 // Assembled from parts so the content-rights URL scan does not see a literal.
 const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 const ID_BASE: &str = "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/";
+const PRIVATE_CONTROL_SCHEMAS: [&str; 4] = [
+    "control-period-request-v1.schema.json",
+    "control-period-selection-v1.schema.json",
+    "control-period-report-v1.schema.json",
+    "access-review-verification-projection-v1.schema.json",
+];
 
 /// RFC 3339 `date-time` as a pattern, kept beside `format: date-time`.
 ///
@@ -409,9 +415,9 @@ fn url_findings(path: &str, text: &str) -> Vec<ContentRightsCategory> {
         .collect()
 }
 
-#[trace("FR-003-AC-7")]
+#[trace("FR-003-AC-7", "FR-017-AC-5")]
 #[test]
-fn content_rights_admits_exactly_the_manifest_data_schema_files() {
+fn content_rights_admits_only_registered_or_explicit_private_schema_ids() {
     let manifest = manifest();
     for entry in declared_types(&manifest) {
         let Some(relative) = entry["data_schema"]["schema"].as_str() else {
@@ -437,8 +443,7 @@ fn content_rights_admits_exactly_the_manifest_data_schema_files() {
             );
         }
     }
-    // Every other schema file is refused the same URL, so the allowlist holds no
-    // file the manifest does not export.
+    // The private control schemas are file contracts without manifest declarations.
     let exported: BTreeSet<String> = declared_types(&manifest)
         .into_iter()
         .filter_map(|entry| entry["data_schema"]["schema"].as_str())
@@ -451,7 +456,7 @@ fn content_rights_admits_exactly_the_manifest_data_schema_files() {
             .file_name()
             .to_string_lossy()
             .into_owned();
-        if exported.contains(&file) {
+        if exported.contains(&file) || PRIVATE_CONTROL_SCHEMAS.contains(&file.as_str()) {
             continue;
         }
         unlisted += 1;
@@ -466,6 +471,43 @@ fn content_rights_admits_exactly_the_manifest_data_schema_files() {
         unlisted > 0,
         "the schemas directory holds non-exported files"
     );
+}
+
+#[test]
+#[trace("FR-017-AC-5", "FR-110-AC-8")]
+fn private_control_schema_urls_are_admitted_only_at_their_exact_paths() {
+    let source_path = "engineering_assurance/typespec/main.tsp";
+    let source =
+        fs::read_to_string(module_root().join("typespec/main.tsp")).expect("TypeSpec source");
+    assert!(url_findings(source_path, &source).is_empty());
+    assert_eq!(
+        url_findings("unlisted.tsp", "model Example {}"),
+        [ContentRightsCategory::UnreviewedFileType]
+    );
+    for file in PRIVATE_CONTROL_SCHEMAS {
+        let schema =
+            fs::read_to_string(module_root().join("schemas").join(file)).expect("generated schema");
+        let id = schema_id(file);
+        let wrong_id = schema_id("foreign.schema.json");
+        for path in [
+            format!("engineering_assurance/schemas/{file}"),
+            format!("schemas/{file}"),
+        ] {
+            assert!(url_findings(&path, &schema).is_empty(), "{path}");
+            assert_eq!(
+                url_findings(&path, &wrong_id),
+                [ContentRightsCategory::UnapprovedExternalUrl]
+            );
+        }
+        assert_eq!(
+            url_findings("unlisted.json", &id),
+            [ContentRightsCategory::UnapprovedExternalUrl]
+        );
+        assert_eq!(
+            url_findings(source_path, &wrong_id),
+            [ContentRightsCategory::UnapprovedExternalUrl]
+        );
+    }
 }
 
 // --- Release archetype ----------------------------------------------------------
@@ -504,7 +546,7 @@ fn there_is_no_baseline_archetype_schema_skeleton_or_manifest_entry() {
     assert!(!manifest.contains("baseline-frontmatter"));
 }
 #[test]
-#[trace("FR-047-AC-7", "FR-051-AC-4")]
+#[trace("FR-047-AC-7", "FR-047-AC-22", "FR-051-AC-4")]
 fn release_skeleton_validates_and_optional_anomalies_may_be_absent() {
     let v = archetype_validator("release");
     assert!(v.is_valid(&frontmatter("Release")));
@@ -523,10 +565,18 @@ fn release_skeleton_validates_and_optional_anomalies_may_be_absent() {
         "Release",
         &json!({"accepted_anomalies": []})
     )));
+    assert!(v.is_valid(&skeleton_with(
+        "Release",
+        &json!({"sbom_artifact": {
+            "artifact_ref": "release/sbom.json",
+            "media_type": "application/vnd.cyclonedx+json",
+            "digest": format!("sha256:{}", "a".repeat(64)),
+        }})
+    )));
 }
 
 #[test]
-#[trace("FR-047-AC-7", "FR-051-AC-4")]
+#[trace("FR-047-AC-7", "FR-047-AC-22", "FR-051-AC-4")]
 fn release_refuses_unknown_members_and_malformed_members() {
     let v = archetype_validator("release");
     let commit = "0123456789abcdef0123456789abcdef01234567";
@@ -544,6 +594,8 @@ fn release_refuses_unknown_members_and_malformed_members() {
         json!({"name": ""}),
         json!({"type": "Other"}),
         json!({"id": "R-1"}),
+        json!({"accepted_anomalies": null}),
+        json!({"sbom_artifact": null}),
         json!({"accepted_anomalies": [""]}),
         json!({"accepted_anomalies": "none"}),
         json!({"baseline_commit": "main"}),
@@ -588,6 +640,7 @@ fn release_schema_has_no_score_decision_or_approval_member() {
             "name",
             "baseline_commit",
             "snapshot_path",
+            "sbom_artifact",
             "decision_owner",
             "accepted_anomalies"
         ])
