@@ -899,9 +899,8 @@ pub fn expected_release_subjects(
         .map(|path| {
             path.strip_prefix(artifact_root)
                 .ok()
-                .and_then(Path::to_str)
-                .map(|name| name.replace('\\', "/"))
                 .ok_or(OfflineReleaseError)
+                .and_then(release_relative_name)
         })
         .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
     let discovered_names = discovered.iter().map(|subject| subject.name.clone()).collect();
@@ -950,7 +949,7 @@ pub fn release_artifact_subjects(
             return Err(OfflineReleaseError);
         }
         let relative = path.strip_prefix(artifact_root).map_err(|_| OfflineReleaseError)?;
-        let name = relative.to_str().map(|name| name.replace('\\', "/")).ok_or(OfflineReleaseError)?;
+        let name = release_relative_name(relative)?;
         let mut file = fs::File::open(&path).map_err(|_| OfflineReleaseError)?;
         if !file.metadata().map_err(|_| OfflineReleaseError)?.is_file() {
             return Err(OfflineReleaseError);
@@ -967,6 +966,18 @@ pub fn release_artifact_subjects(
     }
     subjects.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(subjects)
+}
+
+fn release_relative_name(relative: &Path) -> Result<String, OfflineReleaseError> {
+    let name = relative.to_str().ok_or(OfflineReleaseError)?;
+    #[cfg(windows)]
+    {
+        Ok(name.replace('\\', "/"))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(name.to_owned())
+    }
 }
 
 fn collect_release_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), OfflineReleaseError> {

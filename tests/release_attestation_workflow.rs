@@ -25,6 +25,45 @@ fn reusable_workflow() -> Value {
     yaml_serde::from_slice(&bytes).expect("release-attestation reusable workflow parses as YAML")
 }
 
+#[cfg(unix)]
+#[trace("FR-066-AC-9", "FR-111-AC-5")]
+#[test]
+fn artifact_subjects_binary_preserves_distinct_unix_relative_names() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let artifacts = root.path().join("artifacts");
+    fs::create_dir_all(artifacts.join("dir")).expect("nested artifact directory");
+    fs::write(artifacts.join("dir/file.bin"), b"nested").expect("nested artifact");
+    fs::write(artifacts.join("dir\\file.bin"), b"backslash name").expect("Unix filename");
+    let output = root.path().join("subjects.json");
+    let request = serde_json::json!({
+        "protocol": "engineering-assurance.artifact-subjects-request/v1",
+        "directory": artifacts,
+        "output_path": output,
+    });
+    let command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["artifact-subjects", "--request"])
+        .arg(request.to_string())
+        .output()
+        .expect("run artifact-subjects binary");
+    assert!(
+        command.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&command.stdout),
+        String::from_utf8_lossy(&command.stderr)
+    );
+    let result: Value = serde_json::from_slice(&command.stdout).expect("command result JSON");
+    assert_eq!(result["status"], "written");
+    let subjects: Value = serde_json::from_slice(&fs::read(output).expect("subject file"))
+        .expect("subject JSON");
+    assert_eq!(
+        subjects,
+        serde_json::json!([
+            {"name":"dir/file.bin", "digest":{"sha256":"233562de1a0288b139c4fa40b7d189f806e906eeb048517aeb67f34ac0e2faf1"}},
+            {"name":"dir\\file.bin", "digest":{"sha256":"9a730fbf066d4abfbab6d60d7547606532cd7b888bcbd7ffaae0ffbacceed06c"}}
+        ])
+    );
+}
+
 /// The exporter step writes the Test Result that the attest job signs, and the
 /// attest job neither runs Quoin nor accepts a caller's result.
 #[cfg(unix)]

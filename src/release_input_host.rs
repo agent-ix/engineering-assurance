@@ -5,18 +5,22 @@
 //! list of the downloaded artifacts (FR-066) and the signed checksum file of
 //! the SBOM tool.
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use engineering_assurance::{
     attestation_signing::{BundleVerifier, TransparencyRequirement, WorkflowIdentityPolicy},
     identifiers::GITHUB_ACTIONS_ISSUER,
+    release_provenance,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
 
-use crate::{receipt_host, release_provenance};
+use crate::receipt_host;
 
 const SUBJECTS_REQUEST_PROTOCOL: &str = "engineering-assurance.artifact-subjects-request/v1";
 const SUBJECTS_RESULT_PROTOCOL: &str = "engineering-assurance.artifact-subjects-result/v1";
@@ -81,13 +85,18 @@ pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputErr
     let subjects = release_provenance::release_artifact_subjects(&request.directory)
         .map_err(|_| ReleaseInputError::Subjects)?
         .into_iter()
-        .map(|subject| ArtifactSubject {
-            name: subject.name,
-            digest: ArtifactSubjectDigest {
-                sha256: subject.digest.get("sha256").cloned().ok_or(ReleaseInputError::Subjects)?,
-            },
+        .map(|subject| {
+            let sha256 = subject
+                .digest
+                .get("sha256")
+                .cloned()
+                .ok_or(ReleaseInputError::Subjects)?;
+            Ok(ArtifactSubject {
+                name: subject.name,
+                digest: ArtifactSubjectDigest { sha256 },
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, ReleaseInputError>>()?;
     let document = serde_json::to_vec(&subjects).map_err(|_| ReleaseInputError::Subjects)?;
     fs::write(&request.output_path, document).map_err(|_| ReleaseInputError::Subjects)?;
     line(&json!({
