@@ -38,6 +38,17 @@
       "pattern": "^(?:[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.\\.[^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]+)(?:/(?:[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.[^/.*?\\[\\]{}\\\\ \\u0000-\\u001f\\u007f][^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]*|\\.\\.[^/*?\\[\\]{}\\\\\\u0000-\\u001f\\u007f]+))*$",
       "description": "Repository-relative path of the release evidence snapshot, with the path rules of a repository file. It must differ from the release record's own path; that comparison is made at verification, which knows the record path."
     },
+    "sbom_artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_ref", "media_type", "digest"],
+      "properties": {
+        "artifact_ref": { "type": "string", "minLength": 1 },
+        "media_type": { "const": "application/vnd.cyclonedx+json" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      },
+      "description": "Repository-relative reference, media type and exact-byte digest of the SBOM added to the release commit. The verifier checks the path against the repository path rules and the other release paths."
+    },
     "decision_owner": {
       "type": "string",
       "minLength": 1,

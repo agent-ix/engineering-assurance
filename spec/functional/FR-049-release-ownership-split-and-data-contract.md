@@ -28,6 +28,7 @@ split is:
 | Release archetype, schema, skeleton | owns | none | none |
 | Reading a commit, signature and tag verification, `release-verify` | owns, runs git | runs no git | consumes the result |
 | The `release-verify` result | produces | retains it as data, never re-verifies | consumes it as data |
+| Exact release SBOM evidence | verifies the binding to the release commit and reports its identity (FR-047) | none | consumes evidence supplied by the acquisition adapter |
 | The `release-history` result ([FR-052](./FR-052-release-history-since-the-previous-release.md)) | produces, runs git | takes it as data, runs no git | consumes the snapshot's recorded history |
 | The `release-changes` result ([FR-102](./FR-102-release-changes-since-the-previous-release.md)) | produces, runs git | none | takes it as data |
 | Release comparison, evidence carry-forward classification and standalone change report | checks report placement and pairing under FR-103 | supplies evidence inputs | owns comparison, classification and report generation |
@@ -39,8 +40,10 @@ second is the `release-history` result of FR-052, a list of change-assurance rec
 release evidence snapshot (`ix://agent-ix/quoin/FR-168`). The third is the `release-changes` result of FR-102,
 which Dossier uses for comparison and carry-forward classification (`ix://agent-ix/dossier/FR-271` and
 `ix://agent-ix/dossier/FR-272`). The data contract of the first is: the
-`status`, the `reasons` list, the `approval` member, and on `released` the `release`, `baseline_commit`, `approver`,
-`meaning`, `signed_at` and `accepted_anomalies` members, with the `change_report` member defined by FR-103.
+`status`, the `reasons` list, the `approval` member, and on `released` the
+`release`, `release_commit`, `baseline_commit`, `approver`, `meaning`,
+`signed_at` and `accepted_anomalies` members. The `release.sbom_artifact`
+member comes from FR-047 and the `change_report` member comes from FR-103.
 The `release` command ([FR-094](./FR-094-release-command.md)) runs `quoin anomaly report --json` and
 hands the output to the decision workflow as a file; no other release code starts Quoin. The files
 Engineering Assurance reads from Quoin are the evidence-status, SOUP-report and
@@ -70,6 +73,9 @@ Out of scope: how consumers present, store or report the result, and implementat
   from supplied files only.
 - The `release-verify` result SHALL NOT require its consumer to run git, read
   the repository or re-verify a signature to use it.
+- When a downstream report uses the snapshot or bound SBOM, its acquisition
+  adapter SHALL read those bytes at the verified `release_commit` as FR-047
+  specifies. The downstream report consumes the result and acquired bytes.
 - Engineering Assurance SHALL NOT mutate a Quoin record.
 - Engineering Assurance SHALL NOT embed a Quoin schema copy.
 

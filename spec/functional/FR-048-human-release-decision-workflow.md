@@ -170,8 +170,15 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 - The workflow SHALL record an anomaly acceptance only from the owner's explicit
   naming of the anomaly id.
 - If a run id is reused with a different repository, `name`, baseline commit,
-  `snapshot_path` or decision owner, then the workflow SHALL refuse the run without changing
+  `snapshot_path`, decision owner, or FR-047 `sbom_artifact`, then the workflow SHALL refuse the run without changing
   either run, as FR-005 does.
+- Where a request supplies `sbom_artifact`, the workflow SHALL include it
+  in the run binding and presentation.
+- Where the presentation contains `sbom_artifact`, when the owner chooses
+  release, the workflow SHALL write that tuple into the Release document.
+- If a presentation request supplies an invalid `sbom_artifact` tuple or a
+  reference conflicting with the record or snapshot path, then the workflow SHALL
+  refuse before retaining a presentation.
 
 ## Acceptance Criteria
 
@@ -198,6 +205,7 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 | FR-048-AC-19 | A `release` choice is accepted and refused on exactly the same grounds whether the supplied evaluation is `accepted`, `not_accepted` or `undecided` and whatever the review states, and the presentation names no verdict of its own. | Test |
 | FR-048-AC-21 | A `present` request with no `anomalies` file or with a blank `name` yields `release_decision_request_invalid`; a baseline commit not in the repository yields `baseline_commit_unknown`; a real `quoin anomaly report --json` document, with its `byHazard`, `byRequirement`, `ungrouped` and `unreadable` members, is accepted and presented verbatim, and a `release` that names each listed anomaly id and each unreadable path as accepted writes a Release document whose `accepted_anomalies` are exactly those. | Test |
 | FR-048-AC-20 | A risk summary that is not a JSON object with a `rows` list, an evaluation of another document type and a review of another document type each yield `release_input_unreadable` naming the file and leave the run before the gate. | Test |
+| FR-048-AC-22 | A workflow presented with a valid SBOM identity carries it in the presentation and Release record. A resumed run with a different SBOM reference or digest is refused. | Test |
 
 ## Dependencies
 

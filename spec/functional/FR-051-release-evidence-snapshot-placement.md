@@ -20,8 +20,10 @@ relationships:
 Tracked by Linear EA-101. A release carries a release evidence snapshot: one file that Quoin writes
 (`ix://agent-ix/quoin/FR-166`, format `ix://agent-ix/quoin/FR-167`) stating the evidence state of the baseline.
 The person commits that file into the release commit beside the release record, and the signed release tag binds
-it through git's own commit hash. No digest, hash, manifest or pin of the snapshot is recorded anywhere, because the
+it through git's own commit hash. No digest, hash, manifest or pin of the evidence snapshot is recorded, because the
 commit hash of the release commit already fixes every byte of the snapshot.
+When the Release record declares an SBOM, FR-047 admits an additional file
+at its distinct artifact reference. FR-047 checks the digest of this SBOM.
 
 The ownership split, which extends that of [FR-049](./FR-049-release-ownership-split-and-data-contract.md):
 
@@ -43,7 +45,8 @@ baseline it describes and would be a file of the baseline it reports on. A snaps
 placed in a second commit after the release commit would break the single-parent rule and leave the tag pointing
 before it. A snapshot bound by a digest in the record would add the digest this repository refuses to keep. A single
 release commit that adds the record and the snapshot keeps one parent and leaves the baseline untouched. Its tree
-is the baseline plus those two files, and the standalone change report when one is named under
+is the baseline plus those two files, the SBOM when named under FR-047, and
+the standalone change report when named under
 [FR-103](./FR-103-signed-change-report-in-the-release-commit.md).
 
 The snapshot path must not exist at the baseline commit, so that the release commit adds it and the snapshot is never
@@ -56,7 +59,7 @@ The snapshot is written from the baseline state. Quoin needs the baseline commit
 hash, so no step needs a hash that does not yet exist. The order is: the snapshot is written, the person commits it
 and the record, then signs the tag.
 
-`release-verify` checks presence, never content. It does not parse the snapshot, so it embeds no Quoin schema
+`release-verify` checks the snapshot's presence. It does not parse the snapshot, so it embeds no Quoin schema
 ([FR-049](./FR-049-release-ownership-split-and-data-contract.md)).
 
 Out of scope: the content and format of the snapshot, parsing it, deciding whether its evidence suffices, and any
@@ -71,7 +74,8 @@ git write.
 - If `snapshot_path` exists at the baseline commit, then `release-verify` SHALL report `snapshot_path_present_at_baseline`.
 - If `snapshot_path` equals `record_path`, then `release-verify` SHALL report `record_invalid`.
 - If the record names `change_report_path` equal to `snapshot_path`, then `release-verify` SHALL report `record_invalid`.
-- The release commit SHALL contain only the additions allowed by FR-047, including the named report if present under FR-103.
+- The release commit SHALL contain only the additions allowed by FR-047,
+  including any declared SBOM and any report named under FR-103.
 - `release-verify` SHALL NOT parse the snapshot.
 - `release-verify` SHALL NOT read the snapshot from the working tree.
 - `release-verify` SHALL NOT record, compute or accept a digest, hash or manifest of the snapshot.
@@ -84,7 +88,7 @@ git write.
 | --- | --- | --- |
 | FR-051-AC-1 | A release commit that is the single child of the baseline commit and adds exactly the record and the snapshot yields `released` with `release.snapshot_path`, and the tag's tree differs from the baseline tree by those two paths only. | Test |
 | FR-051-AC-2 | A release commit that adds the record but not `snapshot_path` yields `release_commit_snapshot_not_added`, with the other checks still evaluated. | Test |
-| FR-051-AC-3 | A release commit that adds the record, the snapshot and an unnamed further path yields `release_commit_changes_other_paths`, including when a named change report is also added. A snapshot present only in the working tree, or added in a later commit, yields `release_commit_snapshot_not_added`. A commit adding the record, snapshot and distinct change report named by a valid Release document passes the path allowance when all three are absent from the baseline. | Test |
+| FR-051-AC-3 | A release commit that adds an unnamed path yields `release_commit_changes_other_paths`, including when a named SBOM or change report is also added. A snapshot present only in the working tree, or added in a later commit, yields `release_commit_snapshot_not_added`. A commit adding only the record, snapshot and any distinct SBOM or change report named by a valid Release document passes the path allowance when each added path is absent from the baseline. | Test |
 | FR-051-AC-4 | A Release document whose `snapshot_path` equals the request's `record_path`, breaks the repository path rules (absolute, `..`, glob, control character, space-leading segment), or is missing is refused as `record_invalid`. | Test |
 | FR-051-AC-5 | A snapshot whose bytes are not valid JSON, committed at `snapshot_path`, does not change the verdict. | Test |
 | FR-051-AC-6 | The result carries no member that Engineering Assurance computed from the snapshot's content. | Test |
