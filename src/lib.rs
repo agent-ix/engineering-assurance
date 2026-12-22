@@ -94,6 +94,8 @@ pub mod attestation_signing;
 pub mod attestation_verify;
 #[cfg(feature = "campaign")]
 pub mod campaign;
+#[cfg(feature = "approval-gate")]
+pub mod change_gate;
 #[cfg(feature = "change-record")]
 pub mod change_record;
 #[cfg(feature = "claim-strength")]
