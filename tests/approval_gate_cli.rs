@@ -454,6 +454,7 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
         job["if"],
         "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' || vars.EA_CHANGE_GATE_ENABLED == 'true' }}"
     );
+    assert_eq!(job["permissions"]["checks"], "read");
     assert_eq!(
         workflow["on"]["pull_request"]["types"],
         json!(["opened", "reopened", "synchronize", "ready_for_review"])
@@ -478,7 +479,10 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
         .expect("collector");
     assert!(collect.contains("prepare-review-gate-request.sh"));
     let evaluate = step("Evaluate human and technical evidence");
-    assert_eq!(evaluate["if"], "${{ github.event.pull_request.number != null }}");
+    assert_eq!(
+        evaluate["if"],
+        "${{ github.event.pull_request.number != null }}"
+    );
     assert_eq!(evaluate["env"]["REVIEW_GATE_PREVIEW"], "${{ github.sha }}");
     let command = evaluate["run"].as_str().expect("evaluation command");
     assert!(command.contains("--managed-signers-repository"));

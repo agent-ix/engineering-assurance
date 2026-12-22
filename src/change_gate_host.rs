@@ -49,6 +49,8 @@ struct RequiredCheck {
     id: String,
     context: String,
     app_id: u64,
+    #[serde(default)]
+    paths: Vec<String>,
 }
 
 /// Collect the protected-base selection and GitHub check-run observations.
@@ -111,6 +113,36 @@ fn collect_with_gh(source: &Source<'_>, gh: &OsStr) -> Result<ResultView, &'stat
             &BTreeSet::new(),
         ));
     }
+    let changed_paths = if policy
+        .required_checks
+        .iter()
+        .any(|check| !check.paths.is_empty())
+    {
+        Some(changed_paths(gh, repository, base, head)?)
+    } else {
+        None
+    };
+    let required_checks = policy
+        .required_checks
+        .iter()
+        .filter(|check| {
+            check.paths.is_empty()
+                || changed_paths.as_ref().is_some_and(|changed| {
+                    changed
+                        .iter()
+                        .any(|path| check.paths.iter().any(|prefix| path.starts_with(prefix)))
+                })
+        })
+        .collect::<Vec<_>>();
+    if required_checks.is_empty() {
+        return Ok(change_gate::evaluate(
+            &subject,
+            &[],
+            true,
+            &[],
+            &BTreeSet::new(),
+        ));
+    }
     let response = Command::new(gh)
         .args([
             "api",
@@ -130,10 +162,10 @@ fn collect_with_gh(source: &Source<'_>, gh: &OsStr) -> Result<ResultView, &'stat
         .filter_map(|page| page.get("check_runs").and_then(Value::as_array))
         .flat_map(|page| page.iter())
         .collect();
-    let mut required_ids = Vec::with_capacity(policy.required_checks.len());
-    let mut observations = Vec::with_capacity(policy.required_checks.len());
+    let mut required_ids = Vec::with_capacity(required_checks.len());
+    let mut observations = Vec::with_capacity(required_checks.len());
     let mut issuers = BTreeSet::new();
-    for check in &policy.required_checks {
+    for check in required_checks {
         required_ids.push(check.id.clone());
         let issuer = format!("github-app:{}", check.app_id);
         issuers.insert(issuer.clone());
@@ -194,6 +226,43 @@ fn collect_with_gh(source: &Source<'_>, gh: &OsStr) -> Result<ResultView, &'stat
     ))
 }
 
+fn changed_paths(
+    gh: &OsStr,
+    repository: &str,
+    base: &str,
+    head: &str,
+) -> Result<BTreeSet<String>, &'static str> {
+    let comparison = Command::new(gh)
+        .args([
+            "api",
+            "--paginate",
+            "--slurp",
+            &format!("repos/{repository}/compare/{base}...{head}?per_page=100"),
+        ])
+        .output()
+        .map_err(|_| "change_gate_impact_unavailable")?;
+    if !comparison.status.success() {
+        return Err("change_gate_impact_unavailable");
+    }
+    let pages: Vec<Value> =
+        serde_json::from_slice(&comparison.stdout).map_err(|_| "change_gate_impact_invalid")?;
+    let mut paths = BTreeSet::new();
+    for file in pages
+        .iter()
+        .filter_map(|page| page.get("files").and_then(Value::as_array))
+        .flatten()
+    {
+        let name = file["filename"]
+            .as_str()
+            .ok_or("change_gate_impact_invalid")?;
+        paths.insert(name.to_owned());
+        if let Some(previous) = file["previous_filename"].as_str() {
+            paths.insert(previous.to_owned());
+        }
+    }
+    Ok(paths)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
@@ -231,7 +300,8 @@ mod tests {
                 "required_checks": [{
                     "id": "FR-110-AC-1",
                     "context": "spec-validation / validate",
-                    "app_id": 15368
+                    "app_id": 15368,
+                    "paths": ["spec/"]
                 }]
             })
             .to_string(),
@@ -240,8 +310,10 @@ mod tests {
         run_git(&["add", POLICY_PATH]);
         run_git(&["commit", "--quiet", "-m", "fixture policy"]);
         let base = run_git(&["rev-parse", "HEAD"]).trim().to_owned();
-        fs::write(repository.join("change.txt"), "fictional change").expect("head change writes");
-        run_git(&["add", "change.txt"]);
+        fs::create_dir_all(repository.join("spec")).expect("spec directory writes");
+        fs::write(repository.join("spec/contracts.md"), "fictional change")
+            .expect("head change writes");
+        run_git(&["add", "spec/contracts.md"]);
         run_git(&["commit", "--quiet", "-m", "fixture change"]);
         let head = run_git(&["rev-parse", "HEAD"]).trim().to_owned();
 
@@ -249,7 +321,7 @@ mod tests {
         fs::write(
             &gh,
             format!(
-                "#!/bin/sh\nprintf '%s\\n' '[{{\"check_runs\":[{{\"id\":9,\"run_id\":8,\"run_attempt\":1,\"name\":\"spec-validation / validate\",\"head_sha\":\"{head}\",\"status\":\"completed\",\"conclusion\":\"success\",\"app\":{{\"id\":15368}},\"pull_requests\":[{{\"number\":17}}],\"external_id\":\"run-8\"}}]}}]'\n"
+                "#!/bin/sh\ncase \"$*\" in\n  *compare*) printf '%s\\n' '[{{\"files\":[{{\"filename\":\"spec/contracts.md\"}}]}}]' ;;\n  *) printf '%s\\n' '[{{\"check_runs\":[{{\"id\":9,\"run_id\":8,\"run_attempt\":1,\"name\":\"spec-validation / validate\",\"head_sha\":\"{head}\",\"status\":\"completed\",\"conclusion\":\"success\",\"app\":{{\"id\":15368}},\"pull_requests\":[{{\"number\":17}}],\"external_id\":\"run-8\"}}]}}]' ;;\nesac\n"
             ),
         )
         .expect("fake gh writes");
@@ -276,9 +348,17 @@ fn valid_policy(checks: &[RequiredCheck]) -> bool {
         && checks.iter().all(|check| {
             !check.id.is_empty()
                 && !check.context.is_empty()
+                && check.paths.iter().all(|path| valid_path_prefix(path))
                 && check.app_id != 0
                 && ids.insert(&check.id)
         })
+}
+
+fn valid_path_prefix(path: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.split('/').any(|part| part == ".." || part.is_empty())
 }
 
 fn valid_repository(value: &str) -> bool {

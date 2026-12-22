@@ -64,7 +64,11 @@ set EA_CHANGE_GATE_ENABLED=true. The file must declare the closed
 engineering-assurance.change-gate-policy/v1 protocol and an explicit
 required_checks list. Each row names a stable check ID for the reviewer
 summary, the exact GitHub check context, and the GitHub App ID that is allowed
-to publish it.
+to publish it. Optional `paths` lists repository-relative path prefixes that
+select the check when a changed file matches. Renames match both old and new
+paths. Omitting `paths` or using an empty list selects the check for every
+change. The protected adapter reads changed paths from the base/head
+comparison; an unavailable or malformed comparison fails closed.
 
 The trusted adapter reads this policy from the pull request's protected base,
 not from its candidate head. It asks GitHub for check runs on the exact head
@@ -78,11 +82,19 @@ separately. Passed check IDs remain in the machine-readable decision; their
 output digests are retained in the private receipt when its writer receives
 the receipt input.
 
-The policy selects check contexts for every pull request while this pilot is
-enabled. It does not yet derive a per-change selection from imported API,
-schema, requirement or clause impact reports. Such producer payloads require
-their own origin-bound adapters before their contents can drive a policy
+The policy can select producer checks by changed path, then binds each result
+to the exact head and authorized GitHub App. It does not yet parse producer
+reports to derive requirement, clause or API/schema impact. Such report
+contents require origin-bound adapters before they can drive a policy
 decision.
+
+The reusable agent-step workflow signs an output binding before it opens the
+draft pull request. The predicate records the base and output commits and
+trees, the composed instruction digest, the authenticated GitHub initiator
+and account type, the run and attempt, and the agent version as a reported
+value. The attestation bundle is retained as a workflow artifact. Human review
+and merge authority remain separate. Receipt construction does not yet consume
+and verify this agent-step bundle.
 
 ## Add, rotate or remove a release signer
 

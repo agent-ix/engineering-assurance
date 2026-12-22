@@ -19,6 +19,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  checks: read
 
 concurrency:
   group: review-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -31,6 +32,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      checks: read
     steps:
       - name: Check out protected base policy
         uses: actions/checkout@v7

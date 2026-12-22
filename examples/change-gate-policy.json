@@ -4,7 +4,8 @@
     {
       "id": "FR-110-spec-validation",
       "context": "spec-validation / validate",
-      "app_id": 15368
+      "app_id": 15368,
+      "paths": ["spec/"]
     }
   ]
 }
