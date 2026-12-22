@@ -1,0 +1,53 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SignedTestResultEvidence.json",
+    "type": "object",
+    "properties": {
+        "protocol": {
+            "type": "string",
+            "const": "provider-test-evidence/v1"
+        },
+        "project_id": {
+            "type": "string"
+        },
+        "project_path": {
+            "type": "string"
+        },
+        "commit_sha": {
+            "type": "string"
+        },
+        "pipeline_id": {
+            "type": "string"
+        },
+        "job_id": {
+            "type": "string"
+        },
+        "jti": {
+            "type": "string"
+        },
+        "statement": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/AttestationStatement.json"
+        },
+        "principal": {
+            "type": "string"
+        },
+        "signature": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "protocol",
+        "project_id",
+        "project_path",
+        "commit_sha",
+        "pipeline_id",
+        "job_id",
+        "jti",
+        "statement",
+        "principal",
+        "signature"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

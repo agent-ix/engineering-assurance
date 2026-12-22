@@ -302,7 +302,7 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
 }
 
 #[test]
-#[trace("FR-104-AC-1")]
+#[trace("FR-102-AC-1")]
 fn release_tool_registry_is_closed_to_the_reviewed_platform_assets() {
     assert!(
         findings(
@@ -542,6 +542,56 @@ fn attestation_schema_allowlist_requires_https_and_attestation_path() {
             ContentRightsCategory::UnapprovedExternalUrl
         );
     }
+}
+
+#[test]
+#[trace("FR-017-AC-3")]
+fn release_record_typespec_and_emitted_schemas_have_exact_url_scope() {
+    let tokens: Vec<String> = Vec::new();
+    let source = include_str!("../typespec/main.tsp");
+    assert!(findings("typespec/main.tsp", source.as_bytes(), &tokens).is_empty());
+    let schema_base =
+        "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/";
+    assert!(findings("src/content_rights.rs", schema_base.as_bytes(), &tokens).is_empty());
+    assert!(
+        findings(
+            "tests/content_rights_parity.rs",
+            schema_base.as_bytes(),
+            &tokens
+        )
+        .is_empty()
+    );
+    let schema =
+        include_str!("../engineering_assurance/schemas/release-records/ProviderRunPolicy.json");
+    assert!(
+        findings(
+            "engineering_assurance/schemas/release-records/ProviderRunPolicy.json",
+            schema.as_bytes(),
+            &tokens
+        )
+        .is_empty()
+    );
+    let lookalike = schema.replace(
+        "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/",
+        "https://schemas.agent-ix.org.evil.invalid/agent-ix/engineering-assurance-release-records/",
+    );
+    assert!(
+        !findings(
+            "engineering_assurance/schemas/release-records/ProviderRunPolicy.json",
+            lookalike.as_bytes(),
+            &tokens
+        )
+        .is_empty()
+    );
+    assert!(
+        !findings(
+            "candidate.tsp",
+            "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/"
+                .as_bytes(),
+            &tokens
+        )
+        .is_empty()
+    );
 }
 
 #[test]

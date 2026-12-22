@@ -1,0 +1,36 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SignedRoleApproval.json",
+    "type": "object",
+    "properties": {
+        "principal": {
+            "type": "string"
+        },
+        "role": {
+            "type": "string"
+        },
+        "meaning": {
+            "type": "string"
+        },
+        "timestamp": {
+            "type": "string"
+        },
+        "change_reference": {
+            "type": "string"
+        },
+        "signature": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "principal",
+        "role",
+        "meaning",
+        "timestamp",
+        "change_reference",
+        "signature"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

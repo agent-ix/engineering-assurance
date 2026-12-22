@@ -192,7 +192,7 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-031](./functional/FR-031-integrator-package-publication.md) — publish an
   integrator package bound to its candidate, atomically and idempotently, with
   conflicts instead of winners.
-- [FR-104](./functional/FR-104-portable-release-provenance.md) — produce the
+- [FR-102](./functional/FR-102-portable-release-provenance.md) — produce the
   existing release attestation set across CI providers and supported build
   platforms, with an explicit private signer boundary.
 - [FR-032](./functional/FR-032-declared-scope-footprint-verification.md) — verify a declared

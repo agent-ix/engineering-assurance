@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Closed platform selection and archive verification for release tools (FR-104).
+//! Closed platform selection and archive verification for release tools (FR-102).
 
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Cursor, Write},
     path::{Path, PathBuf},
 };
 
@@ -90,7 +90,7 @@ pub enum ReleaseToolError {
 }
 
 /// Validate the reviewed release tool registry as a closed, exact document.
-#[implements("FR-104-AC-1")]
+#[implements("FR-102-AC-1")]
 pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolError> {
     let registry: Registry =
         serde_json::from_slice(bytes).map_err(|_| ReleaseToolError::InvalidRegistry)?;
@@ -129,7 +129,7 @@ pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolErr
 }
 
 /// Resolve exactly one reviewed release tool for a runner tuple.
-#[implements("FR-104-AC-1", "FR-104-AC-2")]
+#[implements("FR-102-AC-1", "FR-102-AC-2")]
 pub fn resolve_release_tool(
     os: &str,
     architecture: &str,
@@ -145,42 +145,70 @@ pub fn resolve_release_tool(
 }
 
 /// Resolve the tool from the operating system and architecture of this process.
-#[implements("FR-104-AC-2")]
+#[implements("FR-102-AC-2")]
 pub fn resolve_current_release_tool() -> Result<ReleaseToolEntry, ReleaseToolError> {
     resolve_release_tool(std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// Verify and extract only the pinned Syft executable from one downloaded archive.
-#[implements("FR-104-AC-2")]
+#[implements("FR-102-AC-2")]
 pub fn install_release_tool(
     archive_path: &Path,
+    checksums_path: &Path,
     destination: &Path,
 ) -> Result<PathBuf, ReleaseToolError> {
     let entry = resolve_current_release_tool()?;
-    install_selected_entry(&entry, archive_path, destination)
+    let archive = fs::read(archive_path)?;
+    let checksums = fs::read(checksums_path)?;
+    install_selected_entry(&entry, &archive, &checksums, destination)
 }
 
 fn install_selected_entry(
     entry: &ReleaseToolEntry,
-    archive_path: &Path,
+    archive: &[u8],
+    checksums: &[u8],
     destination: &Path,
 ) -> Result<PathBuf, ReleaseToolError> {
-    let actual = sha256_file(archive_path)?;
-    if actual != entry.artifact_sha256 {
+    let actual = Sha256::digest(archive)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let checksum_text =
+        std::str::from_utf8(checksums).map_err(|_| ReleaseToolError::DigestMismatch)?;
+    let matching_rows = checksum_text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let digest = fields.next()?;
+            let name = fields.next()?.trim_start_matches('*');
+            (name == entry.asset_name).then_some(digest)
+        })
+        .collect::<Vec<_>>();
+    let checksum_matches = matching_rows.as_slice() == [entry.artifact_sha256.as_str()];
+    if actual != entry.artifact_sha256 || !checksum_matches {
         return Err(ReleaseToolError::DigestMismatch);
     }
     fs::create_dir_all(destination)?;
     let target = destination.join(&entry.archive_member);
+    if target.exists() {
+        return Err(ReleaseToolError::InvalidArchive);
+    }
+    let mut temporary = tempfile::NamedTempFile::new_in(destination)?;
     if entry.os == "windows" {
-        extract_zip_member(archive_path, &entry.archive_member, &target)?;
+        extract_zip_member(archive, &entry.archive_member, temporary.as_file_mut())?;
     } else {
-        extract_tar_gzip_member(archive_path, &entry.archive_member, &target)?;
+        extract_tar_gzip_member(archive, &entry.archive_member, temporary.as_file_mut())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+            temporary
+                .as_file()
+                .set_permissions(fs::Permissions::from_mode(0o755))?;
         }
     }
+    temporary
+        .persist_noclobber(&target)
+        .map_err(|_| ReleaseToolError::InvalidArchive)?;
     Ok(target)
 }
 
@@ -209,47 +237,28 @@ fn expected_entry(
     }
 }
 
-fn sha256_file(path: &Path) -> Result<String, ReleaseToolError> {
-    let mut file = File::open(path)?;
-    let mut digest = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        digest.update(&buffer[..read]);
-    }
-    Ok(digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
-
 fn extract_zip_member(
-    archive_path: &Path,
+    archive_bytes: &[u8],
     member: &str,
-    target: &Path,
+    output: &mut File,
 ) -> Result<(), ReleaseToolError> {
-    let file = File::open(archive_path)?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|_| ReleaseToolError::InvalidArchive)?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(archive_bytes))
+        .map_err(|_| ReleaseToolError::InvalidArchive)?;
     let mut source = archive
         .by_name(member)
         .map_err(|_| ReleaseToolError::InvalidArchive)?;
-    let mut output = File::create(target)?;
-    io::copy(&mut source, &mut output)?;
+    io::copy(&mut source, output)?;
     output.flush()?;
+    output.sync_all()?;
     Ok(())
 }
 
 fn extract_tar_gzip_member(
-    archive_path: &Path,
+    archive_bytes: &[u8],
     member: &str,
-    target: &Path,
+    output: &mut File,
 ) -> Result<(), ReleaseToolError> {
-    let file = File::open(archive_path)?;
-    let decoder = GzDecoder::new(file);
+    let decoder = GzDecoder::new(Cursor::new(archive_bytes));
     let mut archive = tar::Archive::new(decoder);
     let mut entries = archive
         .entries()
@@ -261,9 +270,9 @@ fn extract_tar_gzip_member(
             if !entry.header().entry_type().is_file() {
                 return Err(ReleaseToolError::InvalidArchive);
             }
-            let mut output = File::create(target)?;
-            io::copy(&mut entry, &mut output)?;
+            io::copy(&mut entry, output)?;
             output.flush()?;
+            output.sync_all()?;
             return Ok(());
         }
     }
@@ -277,7 +286,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    #[trace("FR-104-AC-1")]
+    #[trace("FR-102-AC-1")]
     fn registry_is_closed_exact_and_covers_only_linux_and_windows_x86_64() {
         assert!(validate_release_tool_registry(REGISTRY_JSON.as_bytes()).is_ok());
         assert_eq!(
@@ -308,6 +317,10 @@ mod tests {
                 "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c",
                 "a",
             ),
+            (
+                "\"archive_member\": \"syft.exe\"",
+                "\"archive_member\": \"changed.exe\"",
+            ),
             ("Apache-2.0", "MIT"),
             ("Anchore", "Other"),
             ("release-attestation.yml", "other.yml"),
@@ -321,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-104-AC-2")]
+    #[trace("FR-102-AC-2")]
     fn installer_extracts_only_the_expected_member_after_digest_matches() {
         use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -337,9 +350,20 @@ mod tests {
         writer.finish().unwrap();
 
         let mut entry = resolve_release_tool("windows", "x86_64").unwrap();
-        entry.artifact_sha256 = sha256_file(&archive).unwrap();
+        entry.artifact_sha256 = Sha256::digest(fs::read(&archive).unwrap())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        entry.asset_name = "fixture.zip".to_owned();
+        let checksum = format!("{}  fixture.zip\n", entry.artifact_sha256);
         let destination = directory.path().join("install");
-        let installed = install_selected_entry(&entry, &archive, &destination).unwrap();
+        let installed = install_selected_entry(
+            &entry,
+            &fs::read(&archive).unwrap(),
+            checksum.as_bytes(),
+            &destination,
+        )
+        .unwrap();
         assert_eq!(installed, destination.join("syft.exe"));
         assert_eq!(
             fs::read(installed).unwrap(),
@@ -348,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-104-AC-2")]
+    #[trace("FR-102-AC-2")]
     fn installer_refuses_bad_digest_before_creating_destination() {
         let directory = tempdir().unwrap();
         let archive = directory.path().join("fixture.zip");
@@ -357,7 +381,8 @@ mod tests {
         assert!(matches!(
             install_selected_entry(
                 &resolve_release_tool("windows", "x86_64").unwrap(),
-                &archive,
+                &fs::read(&archive).unwrap(),
+                b"",
                 &destination
             ),
             Err(ReleaseToolError::DigestMismatch)
@@ -366,7 +391,43 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-104-AC-2")]
+    #[trace("FR-102-AC-2")]
+    fn installer_requires_authenticated_checksum_row_for_exact_asset_name() {
+        use zip::{ZipWriter, write::SimpleFileOptions};
+
+        let directory = tempdir().unwrap();
+        let archive_path = directory.path().join("fixture.zip");
+        let mut writer = ZipWriter::new(File::create(&archive_path).unwrap());
+        writer
+            .start_file("syft.exe", SimpleFileOptions::default())
+            .unwrap();
+        writer
+            .write_all(b"fictional pinned syft executable")
+            .unwrap();
+        writer.finish().unwrap();
+        let archive = fs::read(archive_path).unwrap();
+        let digest = Sha256::digest(&archive)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let mut entry = resolve_release_tool("windows", "x86_64").unwrap();
+        entry.artifact_sha256 = digest.clone();
+        entry.asset_name = "fixture.zip".to_owned();
+        let destination = directory.path().join("install");
+        assert!(matches!(
+            install_selected_entry(
+                &entry,
+                &archive,
+                format!("{digest}  other.zip\n").as_bytes(),
+                &destination
+            ),
+            Err(ReleaseToolError::DigestMismatch)
+        ));
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    #[trace("FR-102-AC-2")]
     fn installer_refuses_unsupported_tuple_before_touching_archive_or_destination() {
         let directory = tempdir().unwrap();
         let destination = directory.path().join("install");

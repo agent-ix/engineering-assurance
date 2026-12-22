@@ -103,6 +103,7 @@ const RELEASE_CAPABILITY: &str = "release";
 const RELEASE_SETUP_CAPABILITY: &str = "release-setup";
 const RELEASE_ROLES_CAPABILITY: &str = "release-roles";
 const RELEASE_SUMMARY_CAPABILITY: &str = "release-summary";
+const GITLAB_RELEASE_SIGN_CAPABILITY: &str = "gitlab-release-sign";
 const RELEASE_TOOL_RESOLVE_CAPABILITY: &str = "release-tool-resolve";
 const RELEASE_TOOL_INSTALL_CAPABILITY: &str = "release-tool-install";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
@@ -522,13 +523,14 @@ fn rating_acceptance_command() -> Command {
 }
 
 /// The release commands, the release verification commands and the observation verifier.
-fn release_commands() -> [Command; 9] {
+fn release_commands() -> [Command; 10] {
     [
         release_setup_command(),
         release_cut_command(),
         release_verify_command(),
         release_evidence_verify_command(),
         release_roles_command(),
+        gitlab_release_sign_command(),
         release_summary_command(),
         execution_observation_verify_command(),
         request_command(
@@ -703,6 +705,13 @@ fn release_roles_command() -> Command {
                 .help("Release-roles request document, or - to read it from stdin")
                 .required(true),
         )
+}
+
+fn gitlab_release_sign_command() -> Command {
+    request_command(
+        GITLAB_RELEASE_SIGN_CAPABILITY,
+        "Run protected release gates and produce an offline GitLab-signed release set (receiver policy comes from EA_GITLAB_RELEASE_RECEIVER_CONFIG)",
+    )
 }
 
 fn release_evidence_verify_command() -> Command {
@@ -901,6 +910,7 @@ fn main() -> ExitCode {
             run_release_evidence_verify(arguments)
         }
         Some((RELEASE_ROLES_CAPABILITY, arguments)) => run_release_roles(arguments),
+        Some((GITLAB_RELEASE_SIGN_CAPABILITY, arguments)) => run_gitlab_release_sign(arguments),
         Some((RELEASE_SUMMARY_CAPABILITY, arguments)) => run_release_summary(arguments),
         Some((EXECUTION_OBSERVATION_VERIFY_CAPABILITY, arguments)) => {
             run_execution_observation_verify(arguments)
@@ -1233,6 +1243,7 @@ fn release_tool_install_command() -> Command {
     Command::new(RELEASE_TOOL_INSTALL_CAPABILITY)
         .about("Verify and extract the pinned release tool archive for this runner tuple")
         .arg(required_path_arg("archive"))
+        .arg(required_path_arg("checksums"))
         .arg(required_path_arg("destination"))
 }
 
@@ -1260,18 +1271,24 @@ fn run_release_tool_resolve(arguments: &ArgMatches) -> ExitCode {
     }
 }
 
+#[implements("FR-102-AC-2")]
 fn run_release_tool_install(arguments: &ArgMatches) -> ExitCode {
-    let (Some(archive), Some(destination)) = (
+    let (Some(archive), Some(checksums), Some(destination)) = (
         arguments.get_one::<PathBuf>("archive"),
+        arguments.get_one::<PathBuf>("checksums"),
         arguments.get_one::<PathBuf>("destination"),
     ) else {
         return emit_error(
             RELEASE_TOOL_INSTALL_CAPABILITY,
             "install_request_invalid",
-            "archive or destination is missing",
+            "archive, checksums, or destination is missing",
         );
     };
-    match engineering_assurance::release_tool_registry::install_release_tool(archive, destination) {
+    match engineering_assurance::release_tool_registry::install_release_tool(
+        archive,
+        checksums,
+        destination,
+    ) {
         Ok(path) => {
             match ix_cli_kit::streams::write_primary_stdout(path.to_string_lossy().as_bytes()) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -1994,6 +2011,62 @@ fn run_release_evidence_verify(arguments: &ArgMatches) -> ExitCode {
         "release_evidence_request_unreadable",
         |bytes| {
             release_evidence_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+        },
+    )
+}
+
+#[implements("FR-102-AC-4", "FR-102-AC-5", "FR-102-AC-6")]
+fn run_gitlab_release_sign(arguments: &ArgMatches) -> ExitCode {
+    run_request_line(
+        arguments,
+        GITLAB_RELEASE_SIGN_CAPABILITY,
+        "gitlab_release_sign_request_unreadable",
+        |bytes| {
+            let request: engineering_assurance::release_provenance::OfflineReleaseProductionRequest =
+                serde_json::from_slice(bytes)
+                    .map_err(|_| ("gitlab_release_sign_request_invalid", "request is invalid".to_owned()))?;
+            let config_path = std::env::var_os("EA_GITLAB_RELEASE_RECEIVER_CONFIG")
+                .map(PathBuf::from)
+                .ok_or((
+                    "gitlab_release_sign_config_missing",
+                    "receiver config path is not configured".to_owned(),
+                ))?;
+            let config_metadata = fs::symlink_metadata(&config_path).map_err(|_| {
+                (
+                    "gitlab_release_sign_config_invalid",
+                    "receiver config is unreadable".to_owned(),
+                )
+            })?;
+            if config_metadata.file_type().is_symlink()
+                || !config_metadata.is_file()
+                || config_metadata.len() > 1024 * 1024
+            {
+                return Err((
+                    "gitlab_release_sign_config_invalid",
+                    "receiver config is not a bounded regular file".to_owned(),
+                ));
+            }
+            let config_bytes = fs::read(config_path).map_err(|_| {
+                (
+                    "gitlab_release_sign_config_invalid",
+                    "receiver config is unreadable".to_owned(),
+                )
+            })?;
+            let receiver: engineering_assurance::release_provenance::OfflineReleaseReceiverConfig =
+                serde_json::from_slice(&config_bytes).map_err(|_| {
+                    (
+                        "gitlab_release_sign_config_invalid",
+                        "receiver config is invalid".to_owned(),
+                    )
+                })?;
+            engineering_assurance::release_provenance::produce_offline_release_attempt(
+                &request, &receiver,
+            )
+            .and_then(|result| {
+                serde_json::to_vec(&result)
+                    .map_err(|_| engineering_assurance::release_provenance::OfflineReleaseError)
+            })
+            .map_err(|error| ("gitlab_release_sign_refused", error.to_string()))
         },
     )
 }

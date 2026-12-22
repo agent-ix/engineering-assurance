@@ -362,7 +362,7 @@ fn reusable_release_workflow_checks_tag_and_fails_closed_before_signing_without_
         .keys()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    assert_eq!(job_names, ["attest", "package", "verify"]);
+    assert_eq!(job_names, ["attest", "package", "verify", "windows-sbom"]);
     assert_workflow_inputs_and_permissions(&workflow);
     assert_verify_job(&workflow);
     assert_attest_job(&workflow);
@@ -802,7 +802,7 @@ fn tc_670_missing_or_mismatched_quoin_export_is_rejected_before_handoff() {
     let workflow = reusable_workflow();
     assert_eq!(
         workflow["jobs"]["attest"]["needs"],
-        serde_json::json!(["verify", "package"])
+        serde_json::json!(["verify", "package", "windows-sbom"])
     );
     let verify_steps = workflow["jobs"]["verify"]["steps"]
         .as_array()
@@ -1095,7 +1095,10 @@ fn release_verification_uses_authenticated_openssh_10_6p2() {
 
 fn assert_attest_job(workflow: &Value) {
     let attest = &workflow["jobs"]["attest"];
-    assert_eq!(attest["needs"], serde_json::json!(["verify", "package"]));
+    assert_eq!(
+        attest["needs"],
+        serde_json::json!(["verify", "package", "windows-sbom"])
+    );
     assert_eq!(
         attest["permissions"],
         serde_json::json!({
@@ -1105,7 +1108,7 @@ fn assert_attest_job(workflow: &Value) {
         })
     );
     let attest_steps = attest["steps"].as_array().expect("attest steps");
-    assert_eq!(attest_steps.len(), 7);
+    assert_eq!(attest_steps.len(), 8);
     for step in attest_steps {
         let Some(reference) = step["uses"].as_str() else {
             continue;
@@ -1505,65 +1508,54 @@ fn step_script(workflow: &Value, job: &str, name: &str) -> String {
         .to_owned()
 }
 
-#[cfg(unix)]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "requires Linux process containment for producer-execute"
-)]
-#[trace("FR-066-AC-3", "FR-066-AC-6")]
+#[trace("FR-102-AC-3")]
 #[test]
-fn sbom_step_hands_on_syfts_document_through_the_executor_byte_for_byte() {
+fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
     let workflow = reusable_workflow();
-    let root = tempfile::tempdir().expect("workflow fixture root");
-    let workspace = root.path().join("workspace");
-    let runner_temp = root.path().join("runner-temp");
-    fs::create_dir_all(workspace.join("release-artifacts")).expect("artifacts");
-    fs::create_dir_all(workspace.join("source")).expect("source checkout");
-    fs::write(workspace.join("release-artifacts/one.tar.gz"), "one").expect("artifact");
-    fs::write(workspace.join("source/snapshot.json"), "snapshot-bytes").expect("snapshot");
-    fs::create_dir_all(runner_temp.join("ea-tooling")).expect("tooling");
-    fs::create_dir_all(runner_temp.join("syft")).expect("syft");
-    std::os::unix::fs::symlink(
-        env!("CARGO_BIN_EXE_engineering-assurance"),
-        runner_temp.join("ea-tooling/engineering-assurance"),
-    )
-    .expect("real producer executor");
-    let invocations = root.path().join("syft-invocations");
-    let document = r#"{"bomFormat":"CycloneDX",  "specVersion":"1.6","serialNumber":"urn:x"}"#;
-    // The stand-in sees only the scanned artifacts.
-    write_executable(
-        &runner_temp.join("syft/syft"),
-        &format!(
-            "#!/bin/sh\necho \"$1 $2\" >> '{}'\n[ -f scan/one.tar.gz ] || exit 3\n[ ! -e scan/snapshot.json ] || exit 4\nprintf '%s' '{document}' > out/sbom.cdx.json\n",
-            invocations.display()
-        ),
+    let windows_job = &workflow["jobs"]["windows-sbom"];
+    assert_eq!(windows_job["runs-on"], "windows-2025");
+    let steps = windows_job["steps"].as_array().expect("Windows job steps");
+    let source_build = steps
+        .iter()
+        .find(|step| step["name"] == "Build the pinned Windows release-tool verifier")
+        .expect("pinned EA source build");
+    assert!(source_build["run"].as_str().unwrap().contains(
+        "cargo build --locked --release --features full --bin engineering-assurance -j 4"
+    ));
+    let resolve = steps
+        .iter()
+        .find(|step| step["name"] == "Resolve and install pinned Windows Syft")
+        .expect("pinned Syft installer");
+    let script = resolve["run"].as_str().expect("Windows PowerShell script");
+    assert!(script.contains("blob-signature-verify"));
+    assert!(script.contains("--checksums $checksums"));
+    assert!(script.contains("WaitForExit(120000)"));
+    assert!(script.contains("$process.Kill($true)"));
+    assert!(!script.contains("producer-execute"));
+    let attest = workflow["jobs"]["attest"]["steps"]
+        .as_array()
+        .expect("attest steps");
+    let sbom = attest
+        .iter()
+        .find(|step| step["name"] == "Attest CycloneDX SBOM")
+        .expect("single SBOM statement");
+    assert_eq!(
+        sbom["with"]["sbom-path"],
+        "attestation-inputs/sbom.cdx.json"
     );
-
-    let output = Command::new("bash")
-        .args([
-            "-euo",
-            "pipefail",
-            "-c",
-            &step_script(&workflow, "verify", "Generate the Syft CycloneDX SBOM"),
-        ])
-        .current_dir(&workspace)
-        .env("RUNNER_TEMP", &runner_temp)
-        .output()
-        .expect("run the production SBOM step");
-
+    assert_eq!(
+        attest
+            .iter()
+            .filter(|step| step["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("Attest") && name.contains("SBOM")))
+            .count(),
+        1
+    );
     assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        fs::read_to_string(workspace.join("attestation-inputs/sbom.cdx.json")).expect("SBOM"),
-        document
-    );
-    assert_eq!(
-        fs::read_to_string(invocations).expect("Syft ran"),
-        "scan dir:scan\n"
+        attest
+            .iter()
+            .any(|step| step["name"] == "Attest release verification summary")
     );
 }
 
@@ -1713,7 +1705,28 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
         write_executable(
             &runner_temp.join("ea-tooling/engineering-assurance"),
             &format!(
-                "#!/bin/sh\n[ \"$1\" = blob-signature-verify ] || exit 2\nprintf '%s\\n' '{{\"status\":\"{signature}\"}}'\n"
+                concat!(
+                    "#!/bin/sh\n",
+                    "case \"$1\" in\n",
+                    "  release-tool-resolve) printf '%s\\n' '{{\"asset_name\":\"syft_1.57.1_linux_amd64.tar.gz\",\"release_tag\":\"v1.57.1\"}}' ;;\n",
+                    "  blob-signature-verify) printf '%s\\n' '{{\"status\":\"{}\"}}' ;;\n",
+                    "  release-tool-install)\n",
+                    "    shift; archive= checksums= destination=\n",
+                    "    while [ $# -gt 0 ]; do case \"$1\" in\n",
+                    "      --archive) archive=$2; shift 2 ;;\n",
+                    "      --checksums) checksums=$2; shift 2 ;;\n",
+                    "      --destination) destination=$2; shift 2 ;;\n",
+                    "      *) exit 2 ;;\n",
+                    "    esac; done\n",
+                    "    name=$(basename \"$archive\")\n",
+                    "    expected=$(awk -v name=\"$name\" '$2 == name {{ print $1 }}' \"$checksums\")\n",
+                    "    actual=$(sha256sum \"$archive\" | cut -d' ' -f1)\n",
+                    "    [ -n \"$expected\" ] && [ \"$expected\" = \"$actual\" ] || exit 1\n",
+                    "    tar -xzf \"$archive\" -C \"$destination\" syft ;;\n",
+                    "  *) exit 2 ;;\n",
+                    "esac\n"
+                ),
+                signature
             ),
         );
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -1723,6 +1736,10 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
             .args(["-euo", "pipefail", "-c", &script])
             .env("PATH", path)
             .env("RUNNER_TEMP", &runner_temp)
+            .env(
+                "EA_TOOLING",
+                runner_temp.join("ea-tooling/engineering-assurance"),
+            )
             .status()
             .expect("run the production Syft install step");
         (status.success(), runner_temp.join("syft/syft").exists())

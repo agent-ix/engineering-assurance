@@ -1,0 +1,48 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/RoleEvidenceRecord.json",
+    "type": "object",
+    "properties": {
+        "protocol": {
+            "type": "string",
+            "const": "provider-role-evidence/v1"
+        },
+        "project_id": {
+            "type": "string"
+        },
+        "project_path": {
+            "type": "string"
+        },
+        "commit_sha": {
+            "type": "string"
+        },
+        "pipeline_id": {
+            "type": "string"
+        },
+        "job_id": {
+            "type": "string"
+        },
+        "jti": {
+            "type": "string"
+        },
+        "approvals": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SignedRoleApproval.json"
+            }
+        }
+    },
+    "required": [
+        "protocol",
+        "project_id",
+        "project_path",
+        "commit_sha",
+        "pipeline_id",
+        "job_id",
+        "jti",
+        "approvals"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

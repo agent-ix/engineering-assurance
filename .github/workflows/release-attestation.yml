@@ -367,54 +367,8 @@ jobs:
           fi
           "$EA_TOOLING" release-tool-install \
             --archive "$RUNNER_TEMP/syft/$syft_asset" \
+            --checksums "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt" \
             --destination "$RUNNER_TEMP/syft"
-
-      - name: Generate the Syft CycloneDX SBOM
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/syft-root"
-          mkdir -p "$root/out/home" "$root/out/xdg" "$root/out/tmp"
-          : > "$root/out/empty-config.yaml"
-          cp -R release-artifacts "$root/scan"
-          request="$(jq -n \
-            --arg executable "$RUNNER_TEMP/syft/syft" \
-            --arg root "$(realpath "$root")" \
-            '{
-              protocol: "engineering-assurance.producer-execution-request/v1",
-              producer: {name: "syft", version: "1.57.1", executable: $executable},
-              caller: {kind: "engineering-assurance.sbom-generation", version: "1"},
-              procedure: "direct",
-              capabilityRoot: $root,
-              arguments: (["scan", "dir:scan", "-o", "cyclonedx-json=out/sbom.cdx.json", "-q", "--config", "out/empty-config.yaml"] | map({kind: "literal", value: .})),
-              environment: {
-                SYFT_CHECK_FOR_APP_UPDATE: "false",
-                SYFT_CACHE_DIR: ($root + "/out/cache"),
-                SYFT_FILE_METADATA_SELECTION: "none",
-                HOME: ($root + "/out/home"),
-                XDG_CONFIG_HOME: ($root + "/out/home"),
-                XDG_CONFIG_DIRS: ($root + "/out/xdg"),
-                TMPDIR: ($root + "/out/tmp")
-              },
-              inputs: [],
-              stdin: {kind: "null"},
-              outputs: [{role: "sbom", path: "out/sbom.cdx.json", required: true}],
-              containment: {profile: "process-group-v1", contract: {kind: "engineering-assurance.syft-containment", version: "1"}},
-              cancellation: {kind: "disabled"},
-              budget: {timeoutMillis: 120000, maxStdoutBytes: 65536, maxStderrBytes: 65536, maxInputBytes: 1024, maxOutputArtifacts: 1, maxOutputBytes: 67108864, maxDescendants: 64, maxConcurrency: 4},
-              response: {
-                protocol: {kind: "engineering-assurance.process-evidence", version: "1"},
-                adapter: {kind: "engineering-assurance.cli-process-evidence-adapter", version: "1"},
-                exitCodes: {kind: "exact", codes: [0]}
-              }
-            }')"
-          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" producer-execute --request "$request")"
-          if [[ "$(jq -r '.state.kind // "unknown"' <<<"$result")" != "completed" ]]; then
-            echo "::error::sbom_generation_failed"
-            exit 1
-          fi
-          mkdir -p attestation-inputs
-          cp -- "$root/out/sbom.cdx.json" attestation-inputs/sbom.cdx.json
 
       - name: Verify exact merged-commit approval roles
         id: roles
@@ -494,10 +448,16 @@ jobs:
           $download = Join-Path $env:RUNNER_TEMP "syft-download"
           New-Item -ItemType Directory -Force -Path $download | Out-Null
           gh release download $entry.release_tag --repo $entry.source_repository --pattern $entry.asset_name --dir $download
+          gh release download $entry.release_tag --repo $entry.source_repository --pattern "syft_1.57.1_checksums.txt" --pattern "syft_1.57.1_checksums.txt.sigstore.json" --dir $download
           if ($LASTEXITCODE -ne 0) { throw "Pinned Syft download failed" }
           $archive = Join-Path $download $entry.asset_name
+          $checksums = Join-Path $download "syft_1.57.1_checksums.txt"
+          $bundle = Join-Path $download "syft_1.57.1_checksums.txt.sigstore.json"
+          $verifyRequest = @{ protocol = "engineering-assurance.blob-signature-verify-request/v1"; file_path = $checksums; bundle_path = $bundle; repository = "anchore/syft"; workflow_path = ".github/workflows/release.yaml"; ref = "refs/heads/main" } | ConvertTo-Json -Compress
+          $verified = (& $ea blob-signature-verify --request $verifyRequest | ConvertFrom-Json)
+          if ($LASTEXITCODE -ne 0 -or $verified.status -ne "verified") { throw "Syft checksum signature verification failed" }
           $install = Join-Path $env:RUNNER_TEMP "syft"
-          & $ea release-tool-install --archive $archive --destination $install
+          & $ea release-tool-install --archive $archive --checksums $checksums --destination $install
           if ($LASTEXITCODE -ne 0) { throw "Pinned Syft digest verification or extraction failed" }
           $syft = Join-Path $install "syft.exe"
           $root = Join-Path $env:RUNNER_TEMP "syft-root"
@@ -508,49 +468,28 @@ jobs:
           New-Item -ItemType Directory -Force -Path $home, $xdg, $tmp, (Join-Path $root "scan") | Out-Null
           New-Item -ItemType File -Force -Path (Join-Path $out "empty-config.yaml") | Out-Null
           Copy-Item -Recurse -Force release-artifacts (Join-Path $root "scan/release-artifacts")
-          $literal = { param($value) @{ kind = "literal"; value = $value } }
-          $arguments = @(
-            (& $literal "scan"),
-            (& $literal "dir:scan/release-artifacts"),
-            (& $literal "-o"),
-            (& $literal "cyclonedx-json=out/sbom.cdx.json"),
-            (& $literal "-q"),
-            (& $literal "--config"),
-            (& $literal "out/empty-config.yaml")
-          )
-          $request = @{
-            protocol = "engineering-assurance.producer-execution-request/v1"
-            producer = @{ name = "syft"; version = $entry.version; executable = $syft }
-            caller = @{ kind = "engineering-assurance.sbom-generation"; version = "1" }
-            procedure = "direct"
-            capabilityRoot = $root
-            arguments = $arguments
-            environment = @{
-              SYFT_CHECK_FOR_APP_UPDATE = "false"
-              SYFT_CACHE_DIR = (Join-Path $out "cache")
-              SYFT_FILE_METADATA_SELECTION = "none"
-              HOME = $home
-              XDG_CONFIG_HOME = $home
-              XDG_CONFIG_DIRS = $xdg
-              TMPDIR = $tmp
-            }
-            inputs = @()
-            stdin = @{ kind = "null" }
-            outputs = @(@{ role = "sbom"; path = "out/sbom.cdx.json"; required = $true })
-            containment = @{ profile = "process-group-v1"; contract = @{ kind = "engineering-assurance.syft-containment"; version = "1" } }
-            cancellation = @{ kind = "disabled" }
-            budget = @{ timeoutMillis = 120000; maxStdoutBytes = 65536; maxStderrBytes = 65536; maxInputBytes = 1024; maxOutputArtifacts = 1; maxOutputBytes = 67108864; maxDescendants = 64; maxConcurrency = 4 }
-            response = @{ protocol = @{ kind = "engineering-assurance.process-evidence"; version = "1" }; adapter = @{ kind = "engineering-assurance.cli-process-evidence-adapter"; version = "1" }; exitCodes = @{ kind = "exact"; codes = @(0) } }
-          } | ConvertTo-Json -Depth 20 -Compress
-          $result = (& $ea producer-execute --request $request | ConvertFrom-Json)
-          if ($LASTEXITCODE -ne 0 -or $result.state.kind -ne "completed") { throw "Windows Syft SBOM generation failed" }
-          Copy-Item (Join-Path $out "sbom.cdx.json") (Join-Path $PWD "windows-sbom.cdx.json")
+          $env:SYFT_CHECK_FOR_APP_UPDATE = "false"
+          $env:SYFT_CACHE_DIR = Join-Path $out "cache"
+          $env:SYFT_FILE_METADATA_SELECTION = "none"
+          $env:HOME = $home
+          $env:XDG_CONFIG_HOME = $home
+          $env:XDG_CONFIG_DIRS = $xdg
+          $env:TMPDIR = $tmp
+          $stdout = Join-Path $out "syft.stdout"
+          $stderr = Join-Path $out "syft.stderr"
+          $process = Start-Process -FilePath $syft -ArgumentList @("scan", "dir:scan/release-artifacts", "-o", "cyclonedx-json=out/sbom.cdx.json", "-q", "--config", "out/empty-config.yaml") -WorkingDirectory $root -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          if (-not $process.WaitForExit(120000)) {
+            $process.Kill($true)
+            throw "Windows Syft exceeded its 120 second limit"
+          }
+          if ($process.ExitCode -ne 0) { throw "Windows Syft SBOM generation failed" }
+          Copy-Item (Join-Path $out "sbom.cdx.json") (Join-Path $PWD "sbom.cdx.json")
 
       - name: Upload Windows-generated SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release-sbom
-          path: windows-sbom.cdx.json
+          path: sbom.cdx.json
           if-no-files-found: error
 
   attest:
@@ -580,7 +519,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-release-sbom
-          path: windows-attestation-inputs
+          path: attestation-inputs
 
       - name: Attest SLSA provenance
         id: provenance
@@ -595,14 +534,6 @@ jobs:
         with:
           subject-path: release-artifacts/**
           sbom-path: attestation-inputs/sbom.cdx.json
-          create-storage-record: false
-
-      - name: Attest Windows-generated CycloneDX SBOM
-        id: windows-sbom
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-artifacts/**
-          sbom-path: windows-attestation-inputs/windows-sbom.cdx.json
           create-storage-record: false
 
       - name: Attest Quoin test result

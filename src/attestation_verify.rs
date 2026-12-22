@@ -296,7 +296,7 @@ pub fn build_verification_summary(
 ///
 /// Returns a typed failure when an input is not an authenticated statement of
 /// its required predicate type over the same artifacts.
-#[implements("FR-104-AC-4")]
+#[implements("FR-102-AC-5", "FR-102-AC-7")]
 pub fn build_verification_summary_with(
     facts: &SummaryFacts,
     inputs: ReleaseInputs<'_>,
@@ -316,12 +316,7 @@ pub fn build_verification_summary_with(
     let mut test_passed = false;
     for (document, predicate_type) in required {
         let statement = verify_document(document, predicate_type)?;
-        if statement.predicate_type != predicate_type
-            || statement
-                .canonical_bytes()
-                .map_err(|_| AttestationVerificationError::PredicateInvalid)?
-                != document.payload
-        {
+        if statement.predicate_type != predicate_type {
             return Err(AttestationVerificationError::PredicateInvalid);
         }
         match &artifacts {
@@ -767,6 +762,69 @@ mod tests {
         assert_eq!(
             validate_summary(&statement.predicate, &changed_expected),
             Err(AttestationVerificationError::SummaryInvalid)
+        );
+    }
+
+    #[test]
+    #[trace("FR-102-AC-7")]
+    fn hosted_summary_accepts_authentic_raw_payload_json_ordering() {
+        let subjects = r#"[{"name":"release.tar.gz","digest":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]"#;
+        let payloads = [
+            format!(
+                r#"{{"predicate":{{"build":1}},"predicateType":"{PROVENANCE_PREDICATE}","subject":{subjects},"_type":"{}"}}"#,
+                crate::attestation_signing::STATEMENT_V1_TYPE
+            ),
+            format!(
+                r#"{{"predicate":{{"bomFormat":"CycloneDX"}},"predicateType":"{CYCLONEDX_PREDICATE}","subject":{subjects},"_type":"{}"}}"#,
+                crate::attestation_signing::STATEMENT_V1_TYPE
+            ),
+            format!(
+                r#"{{"predicate":{{"result":"PASSED"}},"predicateType":"{TEST_RESULT_PREDICATE}","subject":{subjects},"_type":"{}"}}"#,
+                crate::attestation_signing::STATEMENT_V1_TYPE
+            ),
+        ];
+        let result = build_verification_summary_with(
+            &SummaryFacts {
+                repository: "fictional/project".to_owned(),
+                tag: "v1.0.0".to_owned(),
+                commit: "b".repeat(40),
+                policy_uri: "fictional-policy".to_owned(),
+                verifier_id: "fictional".to_owned(),
+                resource_uri: None,
+                time_verified: "2026-12-21T00:00:00Z".to_owned(),
+                verdicts: ReleaseVerdicts {
+                    release_verified: true,
+                    roles_satisfied: true,
+                    approval_source: ApprovalSource::SignedTag,
+                },
+            },
+            ReleaseInputs {
+                provenance: SignedStatement {
+                    payload: payloads[0].as_bytes(),
+                    bundle_json: "raw",
+                },
+                sbom: SignedStatement {
+                    payload: payloads[1].as_bytes(),
+                    bundle_json: "raw",
+                },
+                test_result: SignedStatement {
+                    payload: payloads[2].as_bytes(),
+                    bundle_json: "raw",
+                },
+            },
+            |bytes| Ok(sha256_canonical_bytes_for_test(bytes)),
+            |document, expected_predicate| {
+                let statement: StatementV1 = serde_json::from_slice(document.payload)
+                    .map_err(|_| AttestationVerificationError::PredicateInvalid)?;
+                if statement.predicate_type != expected_predicate {
+                    return Err(AttestationVerificationError::PredicateInvalid);
+                }
+                Ok(statement)
+            },
+        );
+        assert!(
+            result.is_ok(),
+            "raw payload ordering is covered by the signature and canonicalized only for its digest"
         );
     }
 

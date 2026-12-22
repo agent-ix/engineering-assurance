@@ -124,15 +124,19 @@ fn the_agent_step_takes_the_contract_inputs() {
 }
 
 #[test]
-#[trace("FR-104-AC-2")]
-fn release_attestation_checks_linux_and_windows_syft_before_sbom_use() {
+#[trace("FR-102-AC-2")]
+fn release_attestation_uses_one_source_built_windows_syft_sbom_without_linux_executor() {
     let text = workflow("release-attestation.yml");
     assert!(text.contains("runs-on: windows-2025"));
-    assert!(text.contains("release_tool=\"$($EA_TOOLING release-tool-resolve)\""));
     assert!(text.contains("$entry = (& $ea release-tool-resolve | ConvertFrom-Json)"));
-    assert!(text.contains("release-tool-install"));
+    assert!(text.contains("--checksums $checksums"));
+    assert!(text.contains("WaitForExit(120000)"));
+    assert!(text.contains("$process.Kill($true)"));
+    assert!(!text.contains("producer-execute --request $request"));
     assert!(text.contains("Build the pinned Windows release-tool verifier"));
     assert!(text.contains("windows-release-sbom"));
+    assert!(!text.contains("Attest Windows-generated CycloneDX SBOM"));
+    assert_eq!(text.matches("uses: actions/attest@").count(), 3);
     assert!(text.contains("Verify the signed release tag against protected policy"));
     assert!(text.contains("Verify exact merged-commit approval roles"));
 }
