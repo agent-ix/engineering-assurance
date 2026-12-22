@@ -315,10 +315,13 @@ carried by commits, merge commits or notes.
   mapping the request supplies, which an auditor holds fixed by supplying the
   `<rev>:<path>` of the mapping in force at signing.
 - When `timestamp_evidence` is given, the command SHALL capture one regular
-  trusted-root file of at most 1 MiB and record the SHA-256 of its exact bytes
-  in `trust.timestamp_trusted_root_sha256`. A root that cannot be captured or
-  read as Sigstore trusted-root JSON with one to 32 timestamp authority
-  chains refuses the request with `approval_verify_timestamp_trust_invalid`.
+  trusted-root file of at most 1 MiB. When the result carries `trust`, the
+  command SHALL record the SHA-256 of the exact captured bytes in
+  `trust.timestamp_trusted_root_sha256`. If Git fails reading the committed
+  allowed-signers source, the result omits the whole `trust` member as in
+  FR-041-AC-35. A root that cannot be captured or read as Sigstore trusted-root
+  JSON with one to 32 timestamp authority chains refuses the request with
+  `approval_verify_timestamp_trust_invalid`.
   The receiver configures each authority's certificate chain and any validity
   window in that file. Other trust anchors in the document grant no TSA trust.
 - Where the request supplies timestamp evidence, the command SHALL read a
@@ -340,12 +343,12 @@ carried by commits, merge commits or notes.
   without Git's storage header or added newline. It SHALL emit the matching
   missing reason when evidence is absent or does not verify. It SHALL perform
   no timestamp network request.
-- The command SHALL take a trusted time only for a gitsign tag whose signature
-  is `signed_valid` with a mapped signer, to grade it under FR-097, and SHALL
-  report it only on an `approved` result whose `signature_kind` is `gitsign`, and only from the Rekor log entry in the CMS
-  signature block of the verified tag object, read from the object bytes it
-  already holds. It SHALL accept the entry as a trusted time only when the
-  `sigstore-verify` library's `Verifier::verify(artifact, bundle, policy)`
+- The command SHALL use Rekor time to grade a gitsign tag under FR-097 only
+  when its signature is `signed_valid` with a mapped signer. The command SHALL
+  report Rekor time only on an `approved` gitsign result. The command SHALL
+  read the Rekor log entry from the CMS signature block of the verified tag
+  object bytes it already holds. It SHALL accept the entry as a trusted time
+  only when `sigstore-verify`'s `Verifier::verify(artifact, bundle, policy)`
   accepts the DER encoding of the CMS signed attributes as an explicit
   universal `SET OF` (the signed-attributes DER) as `artifact`, and a bundle
   built from the Rekor `TransparencyLogEntry`, the CMS signature bytes and the

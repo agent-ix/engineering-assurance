@@ -311,6 +311,7 @@ fn ssh_timestamp_is_bound_to_the_approved_tag_in_verify_and_trail() {
     assert_eq!(trail["entries"][0]["object"], object);
     assert_eq!(trail["entries"][0]["trusted_at"], trusted_at);
     assert_eq!(trail["entries"][0]["trusted_at_source"], "rfc3161");
+    assert_eq!(trail["entries"][0]["time_skew"], checked["time_skew"]);
     assert_eq!(
         trail["entries"][0]["timestamp_response_sha256"],
         proof_digest
@@ -329,10 +330,18 @@ fn ssh_timestamp_is_bound_to_the_approved_tag_in_verify_and_trail() {
     );
     assert!(output.status.success(), "{output:?}");
     let table = String::from_utf8(output.stdout).expect("table");
-    assert!(
-        table.contains(trusted_at) && table.contains("rfc3161_unverified"),
-        "{table}"
-    );
+    let time_cells = |tag| {
+        table
+            .lines()
+            .skip(1)
+            .find_map(|row| {
+                let mut cells = row.split_whitespace().skip(5);
+                (cells.next() == Some(tag)).then(|| cells.collect::<Vec<_>>())
+            })
+            .unwrap_or_else(|| panic!("no row for {tag}:\n{table}"))
+    };
+    assert_eq!(time_cells("v-one"), [trusted_at, "rfc3161", "-"]);
+    assert_eq!(time_cells("v-two"), ["-", "-", "rfc3161_unverified"]);
 
     let renewed_proof = approval_timestamp::response(fixture.root(), &bytes);
     assert_ne!(proof, renewed_proof, "independently issued responses");

@@ -674,6 +674,7 @@ fn load_registry(
 }
 
 /// Runs one request document and returns the result line.
+#[implements("FR-041-AC-41")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
     let producer = ProducerIdentity::sample().ok_or(ApprovalVerifyError::ResultEncoding)?;
     let value: serde_json::Value =

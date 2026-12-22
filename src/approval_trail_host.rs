@@ -459,6 +459,7 @@ struct Parsed {
     producer: ProducerIdentity,
 }
 
+#[implements("FR-043-AC-35")]
 fn parse(bytes: &[u8], producer: ProducerIdentity) -> Result<Parsed, ApprovalTrailError> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| ApprovalTrailError::Unreadable)?;
     let request: Request =

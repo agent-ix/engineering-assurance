@@ -28,10 +28,12 @@ The trail is read from git itself and, only when the receipt policy contains
 `tag_receipts`, from the tag receipts CI wrote
 ([FR-081](./FR-081-tag-receipt-on-approval-and-release-tag-push.md)). Without
 that policy member the command does not read the receipt notes, even when older
-notes are present. It keeps no log of its own, records no digest of the trail
-and writes nothing; its evidence is git's tag refs and, when enabled, the
-configured receipt set. A consumer such as Quoin or a release-record dossier
-retains the machine result as data and never re-verifies it.
+notes are present. With `timestamp_evidence`, the trail also uses detached
+RFC 3161 responses and the receiver's captured TSA trust root to report
+trusted time for approved SSH tags, as FR-041 defines. The command keeps no
+log of its own, records no digest of the trail and writes nothing. A consumer
+such as Quoin or a release-record dossier retains the machine result as data
+and never re-verifies it.
 
 Nothing is hidden. A tag that names the record is listed whatever its verdict:
 `approved`, `wrong_record` (a different digest), `untrusted_signer` (an unmapped
