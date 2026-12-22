@@ -91,6 +91,19 @@ pub struct Blocker {
     pub reason: Reason,
 }
 
+/// Compact origin and digest reference retained for settled check evidence.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct EvidenceReference {
+    /// Protected check identifier.
+    pub check_id: String,
+    /// Authenticated publisher identity observed by the collector.
+    pub issuer: String,
+    /// Canonical digest of the exact GitHub check-run response.
+    pub output_digest: String,
+    /// Digest of the protected check identity and tool reference.
+    pub tool_digest: String,
+}
+
 /// Fail-closed result for one exact revision pair and attempt.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ResultView {
@@ -102,6 +115,8 @@ pub struct ResultView {
     pub empty_selection: bool,
     /// Selected check identifiers whose current exact-subject evidence passed.
     pub settled_checks: Vec<String>,
+    /// Origin-bound references for checks that passed.
+    pub evidence: Vec<EvidenceReference>,
     /// Unresolved conditions.
     pub blockers: Vec<Blocker>,
 }
@@ -119,6 +134,7 @@ pub fn evaluate(
     let mut found: BTreeMap<&str, &Observation> = BTreeMap::new();
     let mut blockers = Vec::new();
     let mut settled_checks = Vec::new();
+    let mut evidence = Vec::new();
     if !selection_complete {
         blockers.push(Blocker {
             check_id: "selection".into(),
@@ -181,6 +197,12 @@ pub fn evaluate(
         let reason = match observation.outcome {
             Outcome::Passed => {
                 settled_checks.push(check_id);
+                evidence.push(EvidenceReference {
+                    check_id: observation.check_id.clone(),
+                    issuer: observation.issuer.clone().unwrap_or_default(),
+                    output_digest: observation.output_digest.clone().unwrap_or_default(),
+                    tool_digest: observation.tool_digest.clone().unwrap_or_default(),
+                });
                 continue;
             }
             Outcome::Failed => Reason::CheckFailed,
@@ -191,11 +213,13 @@ pub fn evaluate(
     }
     blockers.sort_by(|a, b| (&a.check_id, a.reason).cmp(&(&b.check_id, b.reason)));
     settled_checks.sort();
+    evidence.sort_by(|left, right| left.check_id.cmp(&right.check_id));
     ResultView {
         subject: subject.clone(),
         passed: blockers.is_empty(),
         empty_selection: selection_complete && required.is_empty(),
         settled_checks,
+        evidence,
         blockers,
     }
 }
@@ -257,6 +281,9 @@ mod tests {
             &issuers,
         );
         assert!(passed.passed);
+        assert_eq!(passed.evidence.len(), 1);
+        assert_eq!(passed.evidence[0].output_digest.as_str(), "sha256:output-a");
+        assert_eq!(passed.evidence[0].tool_digest.as_str(), "sha256:tool-a");
 
         let failed = evaluate(
             &subject,

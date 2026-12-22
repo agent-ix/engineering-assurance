@@ -78,9 +78,9 @@ An explicit empty list passes and is shown as an empty selection. A missing or
 malformed policy blocks the technical check.
 
 The job summary shows outstanding technical check IDs and human roles
-separately. Passed check IDs remain in the machine-readable decision; their
-output digests are retained in the private receipt when its writer receives
-the receipt input.
+separately. Passed check IDs, authorized publisher IDs, tool digests, and
+canonical check-run output digests remain in the machine-readable decision.
+The signed statement binds that complete decision to the exact review subject.
 
 The protected review workflow also signs a decision statement bound to the
 repository, PR, base, head, attempt, and exact result digest. Its bundle is
