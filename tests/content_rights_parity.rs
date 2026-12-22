@@ -620,7 +620,11 @@ fn offline_evidence_typespec_and_emitted_schemas_have_exact_url_scope() {
         "https://schemas.agent-ix.org.evil.invalid/agent-ix/offline-evidence/",
     );
     assert!(!findings(path, lookalike.as_bytes(), &tokens).is_empty());
-    for elsewhere in ["candidate.tsp", "typespec/main.tsp", "src/offline_verify.rs"] {
+    for elsewhere in [
+        "candidate.tsp",
+        "typespec/main.tsp",
+        "src/offline_verify.rs",
+    ] {
         assert!(
             !findings(elsewhere, schema_base.as_bytes(), &tokens).is_empty(),
             "{elsewhere}"
