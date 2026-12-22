@@ -7,6 +7,13 @@
 //! git paths name a change-assurance record. History walking stays in the
 //! binary's git adapter.
 
+use std::collections::BTreeSet;
+use std::fmt;
+
+use ix_trace_rs::implements;
+use serde::de::{Error, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer};
+
 /// Most bytes a `record_id` path segment may have.
 pub const MAX_RECORD_ID_BYTES: usize = 256;
 
@@ -118,6 +125,7 @@ pub struct ChangeRequest {
 /// Whether `value` is a Linear workspace URL key: 1 to 64 characters from
 /// `a-z`, `0-9` and `-`, not starting with `-`.
 #[must_use]
+#[implements("FR-052-AC-18")]
 pub fn is_linear_workspace(value: &str) -> bool {
     (1..=64).contains(&value.len())
         && !value.starts_with('-')
@@ -130,6 +138,7 @@ pub fn is_linear_workspace(value: &str) -> bool {
 /// characters from `A-Z` and `0-9` starting with a letter, `N` of 1 to 9 digits
 /// without a leading zero.
 #[must_use]
+#[implements("FR-052-AC-18")]
 pub fn is_linear_issue(value: &str) -> bool {
     value.split_once('-').is_some_and(|(team, number)| {
         (1..=10).contains(&team.len())
@@ -148,22 +157,147 @@ pub fn is_linear_issue(value: &str) -> bool {
 
 /// The `change_requests` of a record from its committed bytes, in the record's
 /// order: `Some([])` when the record has no such member, and `None` when the
-/// bytes are not a JSON object or the member breaks the grammar. No other
-/// member of the record is read.
+/// bytes are not a JSON object, contain duplicate object names or the member
+/// breaks the grammar. No other member of the record is interpreted.
 #[must_use]
+#[implements("FR-052-AC-6", "FR-052-AC-14", "FR-052-AC-18")]
 pub fn change_requests_of(bytes: &[u8]) -> Option<Vec<ChangeRequest>> {
-    let serde_json::Value::Object(record) = serde_json::from_slice(bytes).ok()? else {
-        return None;
-    };
-    let Some(member) = record.get("change_requests") else {
-        return Some(Vec::new());
-    };
-    let requests: Vec<ChangeRequest> = serde_json::from_value(member.clone()).ok()?;
-    let well_formed = !requests.is_empty()
-        && requests.iter().all(|request| {
-            request.tracker == LINEAR_TRACKER
-                && is_linear_workspace(&request.workspace)
-                && is_linear_issue(&request.issue)
-        });
-    well_formed.then_some(requests)
+    let RecordLinks(requests) = serde_json::from_slice(bytes).ok()?;
+    Some(requests)
+}
+
+/// A record is an object. Only the link member is retained.
+struct RecordLinks(Vec<ChangeRequest>);
+
+impl<'de> Deserialize<'de> for RecordLinks {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RecordVisitor;
+
+        impl<'de> Visitor<'de> for RecordVisitor {
+            type Value = RecordLinks;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a record object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut names = BTreeSet::new();
+                let mut requests = Vec::new();
+                while let Some(name) = map.next_key::<String>()? {
+                    let is_links = name == "change_requests";
+                    if !names.insert(name) {
+                        return Err(A::Error::custom("duplicate record member name"));
+                    }
+                    if is_links {
+                        let entries: Vec<ChangeRequestObject> = map.next_value()?;
+                        requests = entries.into_iter().map(|entry| entry.0).collect();
+                        let valid = !requests.is_empty()
+                            && requests.iter().all(|request| {
+                                request.tracker == LINEAR_TRACKER
+                                    && is_linear_workspace(&request.workspace)
+                                    && is_linear_issue(&request.issue)
+                            })
+                            // Strict ordering also excludes repeated pairs.
+                            && requests.windows(2).all(|pair| {
+                                matches!(pair, [left, right]
+                                    if (&left.issue, &left.workspace) < (&right.issue, &right.workspace))
+                            });
+                        if !valid {
+                            return Err(A::Error::custom("malformed change_requests"));
+                        }
+                    } else {
+                        map.next_value::<UnambiguousJson>()?;
+                    }
+                }
+                Ok(RecordLinks(requests))
+            }
+        }
+
+        deserializer.deserialize_map(RecordVisitor)
+    }
+}
+
+/// Require the closed object form, since derived struct deserializers also
+/// accept positional JSON arrays. The derived type rejects unknown, missing
+/// and duplicate field names.
+struct ChangeRequestObject(ChangeRequest);
+
+impl<'de> Deserialize<'de> for ChangeRequestObject {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor;
+
+        impl<'de> Visitor<'de> for ObjectVisitor {
+            type Value = ChangeRequestObject;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a change request object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                ChangeRequest::deserialize(MapAccessDeserializer::new(map)).map(ChangeRequestObject)
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor)
+    }
+}
+
+/// Check JSON syntax and unique object names recursively without retaining
+/// or interpreting the values of other record members.
+struct UnambiguousJson;
+
+impl<'de> Deserialize<'de> for UnambiguousJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct JsonVisitor;
+
+        impl<'de> Visitor<'de> for JsonVisitor {
+            type Value = UnambiguousJson;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("JSON with unique object names")
+            }
+
+            fn visit_bool<E: Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(UnambiguousJson)
+            }
+
+            fn visit_i64<E: Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(UnambiguousJson)
+            }
+
+            fn visit_u64<E: Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(UnambiguousJson)
+            }
+
+            fn visit_f64<E: Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(UnambiguousJson)
+            }
+
+            fn visit_str<E: Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(UnambiguousJson)
+            }
+
+            fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
+                Ok(UnambiguousJson)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<UnambiguousJson>()?.is_some() {}
+                Ok(UnambiguousJson)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut names = BTreeSet::new();
+                while let Some(name) = map.next_key::<String>()? {
+                    if !names.insert(name) {
+                        return Err(A::Error::custom("duplicate object member name"));
+                    }
+                    map.next_value::<UnambiguousJson>()?;
+                }
+                Ok(UnambiguousJson)
+            }
+        }
+
+        deserializer.deserialize_any(JsonVisitor)
+    }
 }

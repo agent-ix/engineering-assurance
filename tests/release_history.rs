@@ -116,14 +116,25 @@ fn tc_519_the_change_request_grammar_is_linear_only() {
         Some(Vec::new())
     );
     let two = change_requests_of(
-        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-9"},{"tracker":"linear","workspace":"example-co","issue":"APP-2"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"APP-2"},{"tracker":"linear","workspace":"example-co","issue":"ENG-9"}]}"#,
     )
     .expect("two links");
     assert_eq!(
         two.iter()
             .map(|request| request.issue.as_str())
             .collect::<Vec<_>>(),
-        ["ENG-9", "APP-2"]
+        ["APP-2", "ENG-9"]
+    );
+    let same_issue = change_requests_of(
+        br#"{"change_requests":[{"tracker":"linear","workspace":"a","issue":"ENG-9"},{"tracker":"linear","workspace":"b","issue":"ENG-9"}]}"#,
+    )
+    .expect("the same issue identifier in different workspaces");
+    assert_eq!(
+        same_issue
+            .iter()
+            .map(|request| request.workspace.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b"]
     );
     for bad in [
         &b"not json"[..],
@@ -131,6 +142,36 @@ fn tc_519_the_change_request_grammar_is_linear_only() {
         br#"{"change_requests":[]}"#,
         br#"{"change_requests":null}"#,
         br#"{"change_requests":[{"tracker":"linear","workspace":"example-co"}]}"#,
+        br#"{"change_requests":[["linear","example-co","ENG-1"]]}"#,
+        br#"{"change_requests":[{"tracker":"jira","tracker":"linear","workspace":"example-co","issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-1","\u0069ssue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-1"}],"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-2"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-1"},{"tracker":"linear","workspace":"example-co","issue":"ENG-1"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-9"},{"tracker":"linear","workspace":"example-co","issue":"APP-2"}]}"#,
+        br#"{"change_requests":[{"tracker":"linear","workspace":"b","issue":"ENG-9"},{"tracker":"linear","workspace":"a","issue":"ENG-9"}]}"#,
+    ] {
+        assert_eq!(
+            change_requests_of(bad),
+            None,
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+}
+
+#[trace("FR-052-AC-6", "FR-052-AC-18")]
+#[test]
+fn tc_520_other_record_members_must_be_unambiguous_json() {
+    assert_eq!(
+        change_requests_of(br#"{"unrelated":[null,true,false,-1,1,1.5,"text",{"a":1},{"a":2}]}"#),
+        Some(Vec::new()),
+        "Other members have no release-history schema"
+    );
+    for bad in [
+        &br#"{"other":1,"other":2}"#[..],
+        br#"{"other":[{"key":1,"\u006bey":2}]}"#,
+        br#"{"other":{"key":1,"key":2}}"#,
+        br#"{"other":[1,]}"#,
     ] {
         assert_eq!(
             change_requests_of(bad),

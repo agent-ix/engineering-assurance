@@ -321,7 +321,13 @@ fn tc_505_working_tree_edits_change_nothing_and_unreadable_committed_records_are
 
     repo.git(&["checkout", "-q", "--", "."]);
     fs::remove_dir_all(repo.path().join(DIR).join("c")).expect("untracked removed");
-    for bytes in ["not json at all", "[]", "\"text\""] {
+    for bytes in [
+        "not json at all",
+        "[]",
+        "\"text\"",
+        r#"{"other":1,"other":2}"#,
+        r#"{"other":[{"key":1,"key":2}]}"#,
+    ] {
         let broken = repo.commit(&[(&record("a", 1), bytes)]);
         let output = run(&self::request(&repo, &broken, Some("v1")));
         assert_eq!(
@@ -660,17 +666,20 @@ fn linked(issue: &str) -> Value {
 fn tc_518_each_record_carries_the_change_requests_committed_at_the_baseline() {
     let repo = Repo::new();
     first_release(&repo);
-    let two = json!({ "record_id": "a", "change_requests": [linked("ENG-9"), linked("APP-2")] });
-    let tip = repo.commit(&[
-        (&record("a", 1), &two.to_string()),
+    let original = json!({ "change_requests": [linked("INIT-1")] });
+    let adding = repo.commit(&[
+        (&record("a", 1), &original.to_string()),
         (&record("b", 1), r#"{"record_id":"b"}"#),
     ]);
-    let request = request(&repo, &tip, Some("v1"));
+    let two = json!({ "record_id": "a", "change_requests": [linked("APP-2"), linked("ENG-9")] });
+    let baseline = repo.commit(&[(&record("a", 1), &two.to_string())]);
+    let request = request(&repo, &baseline, Some("v1"));
     let result = listed(&request);
     assert_eq!(
         result["records"][0]["change_requests"],
-        json!([linked("ENG-9"), linked("APP-2")])
+        json!([linked("APP-2"), linked("ENG-9")])
     );
+    assert_eq!(result["records"][0]["commit"], json!(adding));
     assert_eq!(result["records"][1]["change_requests"], json!([]));
 
     let before = run(&request).stdout;
@@ -678,15 +687,33 @@ fn tc_518_each_record_carries_the_change_requests_committed_at_the_baseline() {
     fs::write(repo.path().join(record("b", 1)), edited.to_string()).expect("edit");
     assert_eq!(run(&request).stdout, before, "the working tree is not read");
     repo.git(&["checkout", "-q", "--", "."]);
+    let later = repo.commit(&[(&record("a", 1), &edited.to_string())]);
+    assert_eq!(
+        run(&request).stdout,
+        before,
+        "later HEAD is not the requested baseline"
+    );
+    assert_eq!(
+        listed(&self::request(&repo, &later, Some("v1")))["records"][0]["change_requests"],
+        json!([linked("OPS-1")])
+    );
 
     for member in [
         json!([]),
+        json!(null),
         json!(linked("ENG-1")),
+        json!([["linear", "example-co", "ENG-1"]]),
         json!([{ "tracker": "jira", "workspace": "example-co", "issue": "ENG-1" }]),
         json!([{ "tracker": "linear", "workspace": "example-co", "issue": "ENG-1", "url": "x" }]),
         json!([{ "tracker": "linear", "workspace": "example-co", "issue": "eng-1" }]),
         json!([{ "tracker": "linear", "workspace": "example-co", "issue": "ENG-01" }]),
         json!([{ "tracker": "linear", "workspace": "Example", "issue": "ENG-1" }]),
+        json!([linked("ENG-1"), linked("ENG-1")]),
+        json!([linked("ENG-9"), linked("APP-2")]),
+        json!([
+            { "tracker": "linear", "workspace": "b", "issue": "ENG-1" },
+            { "tracker": "linear", "workspace": "a", "issue": "ENG-1" }
+        ]),
     ] {
         let record_bytes = json!({ "change_requests": member }).to_string();
         let broken = repo.commit(&[(&record("c", 1), &record_bytes)]);
@@ -694,6 +721,18 @@ fn tc_518_each_record_carries_the_change_requests_committed_at_the_baseline() {
             refused(&self::request(&repo, &broken, Some("v1"))),
             "release_history_record_unreadable",
             "{member}"
+        );
+        repo.change(&[], &[&record("c", 1)], None);
+    }
+    for bytes in [
+        r#"{"change_requests":[{"tracker":"linear","tracker":"linear","workspace":"example-co","issue":"ENG-1"}]}"#,
+        r#"{"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-1"}],"change_requests":[{"tracker":"linear","workspace":"example-co","issue":"ENG-2"}]}"#,
+    ] {
+        let broken = repo.commit(&[(&record("c", 1), bytes)]);
+        assert_eq!(
+            refused(&self::request(&repo, &broken, Some("v1"))),
+            "release_history_record_unreadable",
+            "{bytes}"
         );
         repo.change(&[], &[&record("c", 1)], None);
     }

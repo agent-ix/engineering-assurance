@@ -5,8 +5,8 @@
 //!
 //! The history is read with the `signature-verify` adapter's isolated git and
 //! object access only: no working tree and no ref written. Of a record's
-//! content only its `change_requests` is read, from its blob at the baseline
-//! commit. The pure request rules, the record path grammar and the
+//! content only its `change_requests` is interpreted, from its blob at the
+//! baseline commit. The pure request rules, the record path grammar and the
 //! change-request grammar come from the library; this adapter walks the
 //! first-parent history and renders the one result line.
 
@@ -17,6 +17,7 @@ use engineering_assurance::release_history::{
     ChangeRequest, RecordPath, change_requests_of, is_commit_hash, is_records_dir, is_tag_name,
     record_of_path,
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -74,10 +75,10 @@ pub(crate) enum ReleaseHistoryError {
     /// A record path fits the grammar but cannot be reported.
     #[error("release-history record path fits the grammar but cannot be reported")]
     RecordUnrepresentable,
-    /// A listed record at the baseline is not a JSON object, or its
-    /// `change_requests` breaks the grammar.
+    /// A listed record at the baseline is not a JSON object with unique
+    /// member names, or its `change_requests` breaks the grammar.
     #[error(
-        "release-history record at the baseline is not a JSON object or its change_requests is malformed"
+        "release-history record at the baseline is not a JSON object with unique member names or its change_requests is malformed"
     )]
     RecordUnreadable,
     /// The repository is a shallow clone.
@@ -93,6 +94,7 @@ pub(crate) enum ReleaseHistoryError {
 
 impl ReleaseHistoryError {
     /// Stable machine error code.
+    #[implements("FR-052-AC-6", "FR-052-AC-18")]
     pub(crate) const fn code(&self) -> &'static str {
         match self {
             Self::Unreadable => "release_history_request_unreadable",
@@ -141,6 +143,7 @@ struct ResultLine<'a> {
 }
 
 /// Runs one request document and returns the result line.
+#[implements("FR-052-AC-6", "FR-052-AC-18")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseHistoryError> {
     let value: Value =
         serde_json::from_slice(bytes).map_err(|_| ReleaseHistoryError::Unreadable)?;
@@ -299,6 +302,7 @@ fn range_is_empty(
 }
 
 /// Records added by a commit of `range` and present at `baseline`, in result order.
+#[implements("FR-052-AC-6", "FR-052-AC-14", "FR-052-AC-18")]
 fn records_added(
     repository: &Path,
     baseline: &str,
@@ -380,6 +384,7 @@ fn records_added(
 }
 
 /// The bytes of the blob `object`, read from the object database.
+#[implements("FR-052-AC-14")]
 fn blob_bytes(repository: &Path, object: &str) -> Result<Vec<u8>, GitFailure> {
     let output = git(repository, &["cat-file", "blob", object])?;
     if !output.status.success() {
@@ -389,6 +394,7 @@ fn blob_bytes(repository: &Path, object: &str) -> Result<Vec<u8>, GitFailure> {
 }
 
 /// The blob paths under `records_dir` at `commit`, each with its object id.
+#[implements("FR-052-AC-14")]
 fn files_at(
     repository: &Path,
     commit: &str,

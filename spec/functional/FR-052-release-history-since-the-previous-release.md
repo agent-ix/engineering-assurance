@@ -55,10 +55,11 @@ Each listed record also carries the tracker issues it links, so a release's chan
 requests the release implements. Change requests live in the client's own tracker, and a change-assurance record
 names its issues in its optional `change_requests` member (`ix://agent-ix/quoin/FR-063`, Change requests); Linear is
 the one tracker. The command reads that one member from the record's blob at the baseline commit, by git object
-access, and copies it into the entry. It reads no other member, and checks the member against the grammar FR-063
-states and nothing more: it does not contact Linear, validate the rest of the record, or compute a digest. A record
-without the member gets an empty list. Reading the blob at the baseline commit, never the working tree, keeps the
-answer what was merged.
+access, and copies it into the entry. It checks the JSON for duplicate object member names and checks
+`change_requests` against FR-063's grammar for stored entries, including order and uniqueness. It does not
+interpret any other record member, contact Linear, validate the rest of the record's schema, or compute a digest.
+A record without the member gets an empty list. Reading the blob at the baseline commit keeps the answer what
+was merged.
 
 Out of scope: verifying that the previous tag is a signed release (that is `release-verify`), validating a record
 beyond its `change_requests`, confirming that a linked issue exists, and any git write.
@@ -87,8 +88,8 @@ beyond its `change_requests`, confirming that a linked issue exists, and any git
   `release_history_previous_tag_unknown`, `release_history_previous_not_a_release_commit`,
   `release_history_previous_not_ancestor`, `release_history_previous_not_on_first_parent`,
   `release_history_repository_shallow`, `release_history_record_unrepresentable`,
-  `release_history_record_unreadable` (a listed record at the baseline commit is not a JSON object, or its
-  `change_requests` breaks the grammar), `release_history_request_unreadable`,
+  `release_history_record_unreadable` (a listed record at the baseline commit is not a JSON object, contains
+  duplicate object member names, or its `change_requests` breaks the grammar), `release_history_request_unreadable`,
   `release_history_git_failed` (git could not answer a read the list needs) and `release_history_result_encoding_failed`.
   `revision` in the result is an integer.
 
@@ -127,12 +128,11 @@ beyond its `change_requests`, confirming that a linked issue exists, and any git
   working tree.
 - The command SHALL copy a listed record's `change_requests` into its entry in the record's order, and SHALL write
   `[]` for a record without the member.
-- If a listed record's blob is not a JSON object, or its `change_requests` is not a non-empty list of
-  `{ tracker, workspace, issue }` with `tracker` `linear`, `workspace` of 1 to 64 characters from `a-z`, `0-9` and `-`
-  not starting with `-`, and `issue` of the form `TEAM-N` (`TEAM` 1 to 10 characters from `A-Z` and `0-9` starting
-  with a letter, `N` 1 to 9 digits without a leading zero), then the command SHALL report
-  `release_history_record_unreadable` and no partial list.
-- The command SHALL NOT read any member of a record other than `change_requests`, and SHALL NOT hash a record file.
+- If a listed record's blob is not a JSON object, contains duplicate object member names at any depth, or has a
+  `change_requests` member that violates the stored-entry grammar of FR-063 (a non-empty list of closed
+  `{ tracker, workspace, issue }` objects with valid Linear links, strictly ordered by `issue` then `workspace`),
+  then the command SHALL report `release_history_record_unreadable` and no partial list.
+- The command SHALL NOT interpret any member of a record other than `change_requests`, and SHALL NOT hash a record file.
 - The command SHALL NOT create, move, push or delete any ref.
 - The command SHALL refuse a request with an unknown member, a relative `repository`, or a `-`-leading value with
   `release_history_request_invalid` before starting git.
@@ -150,7 +150,7 @@ beyond its `change_requests`, confirming that a linked issue exists, and any git
 | FR-052-AC-3 | With `previous_release_tag` `null`, every matching file present at the baseline commit is listed and `previous_release` is `null`. | Test |
 | FR-052-AC-4 | A previous release commit that was never merged into the baseline's branch still yields the records added after its parent. | Test |
 | FR-052-AC-5 | A tag that peels to a two-parent commit, a tag that is unknown, a baseline commit that is unknown and a previous baseline that is not an ancestor yield `release_history_previous_not_a_release_commit`, `release_history_previous_tag_unknown`, `release_history_baseline_commit_unknown` and `release_history_previous_not_ancestor` with exit 2. | Test |
-| FR-052-AC-6 | A record file edited in the working tree does not change the result, and a listed record whose committed bytes are not a JSON object yields `release_history_record_unreadable` at exit 2 and no list. | Test |
+| FR-052-AC-6 | A record file edited in the working tree does not change the result, and a listed record whose committed bytes are not a JSON object or contain duplicate object member names yields `release_history_record_unreadable` at exit 2 and no list. | Test |
 | FR-052-AC-7 | The command leaves refs, index and working tree unchanged, and a request with an unknown or missing member, a relative path or a `-`-leading value is refused with `release_history_request_invalid` before git starts. | Test |
 | FR-052-AC-8 | Running the command twice over the same repository state yields byte-identical output. | Test |
 | FR-052-AC-9 | A record added by a side branch and merged into the baseline's first-parent history is reported with the merge commit as `commit`; a path added in two commits of the range is reported with the earlier one in first-parent order, whatever the commit dates. | Test |
@@ -158,11 +158,11 @@ beyond its `change_requests`, confirming that a linked issue exists, and any git
 | FR-052-AC-11 | Revisions 9 and 10 of one record are listed in the order 9, 10; `x.json.tmp`, a `v2.json` name, a deeper path and a staging directory under `records_dir` are ignored without an error. | Test |
 | FR-052-AC-12 | A `baseline_commit` that is a branch name, a short hash or an upper-case hash, and a `records_dir` that is empty, absolute, contains `..` or contains a glob character, are each refused with `release_history_request_invalid` before git starts. | Test |
 | FR-052-AC-13 | A shallow repository yields `release_history_repository_shallow`; a branch with the name of a missing tag yields `release_history_previous_tag_unknown`; a tag that peels to a tree or a blob yields `release_history_previous_not_a_release_commit`; a branch named `refs/tags/v2` and a tag named `refs/tags/v3` do not make `v2` or `v3` resolve. | Test |
-| FR-052-AC-14 | Static inspection shows that this command reads a record only as a blob at the baseline commit, reads no member but `change_requests`, and hashes no record file. | Inspection |
+| FR-052-AC-14 | Static inspection shows that this command reads a record only as a blob at the baseline commit, interprets no member but `change_requests`, and hashes no record file. | Inspection |
 | FR-052-AC-15 | A previous baseline that is an ancestor of the baseline commit only through a merge (a release cut on a branch and merged back) yields `release_history_previous_not_on_first_parent` and no records. | Test |
 | FR-052-AC-16 | A git that cannot read the repository yields `release_history_git_failed` at exit 2 and no list, and a replace ref or a graft in the repository changes neither the commits walked nor the records listed. | Test |
 | FR-052-AC-17 | A listed path with a revision above 18446744073709551615 or a non-UTF-8 `record_id` yields `release_history_record_unrepresentable`, and the same path deleted before the baseline commit does not. | Test |
-| FR-052-AC-18 | A listed record committed with two Linear `change_requests` is listed with both in the record's order; a record without the member is listed with `[]`; a working-tree edit to the member changes nothing; and a record whose committed member is empty, names another tracker, has an undeclared member, a lower-case team or a leading zero yields `release_history_record_unreadable`. | Test |
+| FR-052-AC-18 | A listed record committed with two Linear `change_requests` is listed with both in the record's canonical order; a record without the member is listed with `[]`; a working-tree edit or a later commit to the member does not change the result for the requested baseline; and a record whose committed member is empty, has a non-object entry, names another tracker, has an undeclared or duplicate member name, a lower-case team, a leading zero, a repeated link or out-of-order links yields `release_history_record_unreadable`. | Test |
 
 ## Dependencies
 
