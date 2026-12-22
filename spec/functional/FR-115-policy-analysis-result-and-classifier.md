@@ -106,14 +106,16 @@ document for a non-empty question set.
   stderr, exactly one `✗ <label>: DOES NOT HOLD` line, then the literal
   `  Counterexample found:\n` marker and exactly this Cedar 4.14.1 block
   grammar through EOF: one line `principal: <EntityUID>, action: <EntityUID>,
-  resource: <EntityUID>`, one line `context: <JSON object>`, then `entities: [`,
-  one or more lines each containing exactly two spaces and one Cedar EntityUID
-  (a comma follows every item except the last), and a closing `]` line. Each
-  line ends in LF, including the closing line; the closing line is the final
-  bytes of stdout. `<EntityUID>` uses Cedar's canonical EntityUID syntax and
-  `<JSON object>` must parse as one JSON object. This grammar rejects blank,
-  extra, or interleaved lines, including a valid witness followed by output
-  that might otherwise be mistaken for a longer witness. FR-019 retains exact
+  resource: <EntityUID>`, one opaque Cedar display line beginning `context: `,
+  then an `entities: [` line, one or more lines each containing exactly two
+  spaces and one Cedar EntityUID, and a closing `]` line. The entity list
+  accepts either measured punctuation style: every entity line has a trailing
+  comma, including the last, or no entity line has a trailing comma. No mixed
+  punctuation style is accepted. Each line ends in LF, including the closing
+  line; the closing line is the final bytes of stdout. `<EntityUID>` uses
+  Cedar's canonical EntityUID syntax. The context display is opaque but must
+  occupy exactly one line. This grammar rejects blank, extra, or interleaved
+  lines, and any bytes after the closing `]` plus LF. FR-019 retains exact
   stdout; this result retains the exact bounded block.
 - Before parsing a verdict line, the classifier removes ANSI control sequences,
   strips a leading Cedar terminal-wrap glyph `│` from continuation lines, and
@@ -143,7 +145,7 @@ document for a non-empty question set.
 |----|----------|--------------|
 | FR-115-AC-1 | The generated TypeSpec schema accepts every declared question and child-step field and refuses missing required fields, unknown properties, unknown kinds/verdicts, and an empty question or step array. It does not claim to enforce uniqueness by an `id` property. | Test |
 | FR-115-AC-2 | The measured disjoint fixture's exact stdout and exit 0 in the FR-019 observation classify as `holds`; the overlapping fixture's exact stdout, counterexample block, and exit 0 classify as `does_not_hold` in the result document. | Test |
-| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. A failing verdict followed by a valid witness plus any interleaved bytes, blank witness line, or bytes after the final closing `]` plus LF is rejected. | Test |
+| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. The measured overlapping disjoint fixture with a trailing comma on every entity line and a measured equivalent fixture with no entity commas both classify as `does_not_hold`; a valid witness followed by interleaved bytes, a blank line, mixed comma style, or any bytes after the final closing `]` plus LF is rejected. | Test |
 | FR-115-AC-4 | Analysis failure, unavailable tools, and timeout each map to the exact closed verdict; no non-holds verdict becomes a passing result. | Test |
 | FR-115-AC-5 | Serializing identical question-set inputs and exact FR-019 evidence twice yields byte-identical result documents with stable question order. | Test |
 | FR-115-AC-6 | An ordinary question contains one `:run` child step whose verdict equals the question verdict; its `id` matches the stable id held by the current-operation orchestrator beside that FR-019 observation, and the id is absent from the FR-019 request/result fields. | Test |
