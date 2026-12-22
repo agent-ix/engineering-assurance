@@ -82,6 +82,11 @@ separately. Passed check IDs remain in the machine-readable decision; their
 output digests are retained in the private receipt when its writer receives
 the receipt input.
 
+The protected review workflow also signs a decision statement bound to the
+repository, PR, base, head, attempt, and exact result digest. Its bundle is
+retained with the workflow run for receipt verification against
+the protected review-workflow identity policy.
+
 The policy can select producer checks by changed path, then binds each result
 to the exact head and authorized GitHub App. It does not yet parse producer
 reports to derive requirement, clause or API/schema impact. Such report

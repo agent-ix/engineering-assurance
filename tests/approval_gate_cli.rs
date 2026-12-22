@@ -455,6 +455,8 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
         "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' || vars.EA_CHANGE_GATE_ENABLED == 'true' }}"
     );
     assert_eq!(job["permissions"]["checks"], "read");
+    assert_eq!(job["permissions"]["id-token"], "write");
+    assert_eq!(job["permissions"]["attestations"], "write");
     assert_eq!(
         workflow["on"]["pull_request"]["types"],
         json!(["opened", "reopened", "synchronize", "ready_for_review"])
@@ -488,6 +490,15 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
     assert!(command.contains("--managed-signers-repository"));
     assert!(command.contains("--change-gate-policy-checkout"));
     assert!(command.contains("jq -e '.status == \"satisfied\"'"));
+    let attestation = step("Sign the exact reviewer decision");
+    assert_eq!(
+        attestation["with"]["predicate-type"],
+        "https://schemas.agent-ix.ai/attestation/change-gate-decision/v1"
+    );
+    assert_eq!(
+        attestation["with"]["subject-path"],
+        "reviewer-decision/subject.json"
+    );
     let reviewer_view = steps
         .iter()
         .find(|step| step["name"] == "Publish the unresolved reviewer view")

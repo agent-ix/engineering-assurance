@@ -33,6 +33,8 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
+      id-token: write
+      attestations: write
     steps:
       - name: Check out protected base policy
         uses: actions/checkout@v7
@@ -134,3 +136,58 @@ jobs:
           echo '## Engineering Assurance reviewer view' >> "$GITHUB_STEP_SUMMARY"
           jq -c '{status, review_summary: (.review_summary // []), change_gate: (.change_gate // null)}' result.json \
             >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare the exact reviewer decision statement
+        id: decision-statement
+        if: ${{ always() && github.event.pull_request.number != null }}
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ ! -s result.json ]]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p reviewer-decision
+          decision_digest="sha256:$(sha256sum result.json | cut -d ' ' -f 1)"
+          jq -n \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg pull_request "$PR_NUMBER" \
+            --arg base "$BASE_SHA" \
+            --arg head "$HEAD_SHA" \
+            --arg decision_digest "$decision_digest" \
+            '{repository:$repository,pull_request:$pull_request,base:$base,head:$head,decision_digest:$decision_digest}' \
+            > reviewer-decision/subject.json
+          jq -n \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg pull_request "$PR_NUMBER" \
+            --arg base "$BASE_SHA" \
+            --arg head "$HEAD_SHA" \
+            --arg decision_digest "$decision_digest" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --slurpfile result result.json \
+            '{version:1,repository:$repository,pull_request:$pull_request,base:$base,head:$head,decision_digest:$decision_digest,run_id:$run_id,run_attempt:$run_attempt,result:$result[0]}' \
+            > reviewer-decision/predicate.json
+          echo "present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the exact reviewer decision
+        if: ${{ always() && steps.decision-statement.outputs.present == 'true' }}
+        id: reviewer-attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: reviewer-decision/subject.json
+          predicate-type: https://schemas.agent-ix.ai/attestation/change-gate-decision/v1
+          predicate-path: reviewer-decision/predicate.json
+          create-storage-record: false
+
+      - name: Retain the signed reviewer decision
+        if: ${{ always() && steps.reviewer-attestation.outputs.bundle-path != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reviewer-decision-attestation
+          path: ${{ steps.reviewer-attestation.outputs.bundle-path }}
+          if-no-files-found: error
