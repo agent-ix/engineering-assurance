@@ -13,7 +13,8 @@ use std::{
 };
 
 use crate::{
-    package_tree_host::inspect_package_tree, quoin_release::MissingCommand,
+    package_tree_host::inspect_package_tree,
+    quoin_release::{MissingCommand, QuoinCommand},
     release_input_host::ArtifactSubject,
 };
 use engineering_assurance::{
@@ -1861,7 +1862,7 @@ fn run_report_renderer(
     } else {
         Err(MissingCommand::from_output(
             executable.display().to_string(),
-            "dossier assurance-report",
+            QuoinCommand::AssuranceReport,
             &output,
         )
         .map_or(

@@ -36,11 +36,12 @@ They moved to Dossier in Quoin 0.47.0. Use this Quoin release for each step:
 | `engineering-assurance release` | 0.46.0, named with `--quoin` |
 | `anomaly report` and `release snapshot` | 0.46.0 |
 | [`assurance-package prepare`](how-to-prepare-a-release-assurance-package.md) | 0.46.0, its native executable |
-| [`record-events.yml`](how-to-connect-a-workflow-engine.md) | 0.46.0, as `quoin-version` |
+| [`record-events.yml`](how-to-connect-a-workflow-engine.md) | 0.45.x or 0.46.x, as `quoin-version` |
 | `module` and `evidence` commands | 0.46.0 or 0.51.0 |
 
 With a later Quoin, `release` stops with `release_quoin_command_missing` before
-it signs anything. The message names Quoin 0.46.0 and its install command.
+it signs anything. The message gives the install command above and the `--quoin`
+option to add.
 
 ### What the release contains
 

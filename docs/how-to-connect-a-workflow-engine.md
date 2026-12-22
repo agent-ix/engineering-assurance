@@ -38,8 +38,9 @@ jobs:
       events_secret: ${{ secrets.WORKFLOW_ENGINE_EVENTS_SECRET }}
 ```
 
-Quoin 0.46.0 is the last release with `quoin events`, the command the workflow runs. The command moved to Dossier in
-Quoin 0.47.0. The workflow stops with `record_events_quoin_version_unsupported` for 0.47.0 and later.
+The workflow accepts Quoin 0.45.x and 0.46.x, the only releases with `quoin events`, the command it runs. The command
+moved to Dossier in Quoin 0.47.0. For any other version the workflow stops with
+`record_events_quoin_version_unsupported` before it installs anything.
 
 Set the two secrets to the engine's webhook URL and a random shared secret. The engine checks the
 `X-Quoin-Signature` header against the same secret before it trusts a delivery. Nothing is posted when a push changes

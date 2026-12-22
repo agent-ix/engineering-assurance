@@ -25,7 +25,7 @@ use thiserror::Error;
 
 use crate::approval_tag_host::{ApprovalTagError, Git, SecondFailure, SecondSigner, SigningRun};
 use crate::process_host::{self, ProcessLimits};
-use crate::quoin_release::MissingCommand;
+use crate::quoin_release::{MissingCommand, QuoinCommand};
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::signature_verify_host::AllowedSignersSource;
 use crate::{release_decision_host, release_host};
@@ -420,15 +420,16 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
         .ok()
         .filter(Value::is_object)
         .ok_or_else(|| {
-            MissingCommand::from_output(&options.quoin, "anomaly report", &completed).map_or_else(
-                || {
-                    unreadable(format!(
-                        "{} anomaly report --json did not write one JSON object",
-                        options.quoin
-                    ))
-                },
-                ReleaseError::QuoinCommandMissing,
-            )
+            MissingCommand::from_output(&options.quoin, QuoinCommand::AnomalyReport, &completed)
+                .map_or_else(
+                    || {
+                        unreadable(format!(
+                            "{} anomaly report --json did not write one JSON object",
+                            options.quoin
+                        ))
+                    },
+                    ReleaseError::QuoinCommandMissing,
+                )
         })?;
     serde_json::to_vec(&report).map_err(|_| ReleaseError::Encoding)
 }

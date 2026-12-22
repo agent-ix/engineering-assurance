@@ -52,7 +52,7 @@ engineering-assurance assurance-package prepare --request prepare-request.json
     "evidenceSetPath": "evidence/evidence-set.json",
     "reportRequestPath": "/work/report-request.json",
     "reportRequestSha256": "1111111111111111111111111111111111111111111111111111111111111111",
-    "rendererExecutable": "/work/quoin-0.46.0/node_modules/@agent-ix/quoin-linux-x64/bin/quoin",
+    "rendererExecutable": "/absolute/path/to/quoin-0.46.0/node_modules/@agent-ix/quoin-linux-x64/bin/quoin",
     "rendererSha256": "2222222222222222222222222222222222222222222222222222222222222222",
     "releaseCheckout": "/work/source",
     "trustedRootPath": "/work/trusted-root.json",
@@ -149,7 +149,7 @@ Quoin 0.46.0 is the last Quoin release with this command, which moved to Dossier
 in Quoin 0.47.0. Install it outside the release checkout:
 
 ```sh
-npm install --prefix /work/quoin-0.46.0 @agent-ix/quoin@0.46.0
+npm install --prefix "$HOME/.local/share/quoin-0.46.0" @agent-ix/quoin@0.46.0
 ```
 
 `prepare` removes every environment variable except those for the home
@@ -157,15 +157,16 @@ directory, locale and temporary directory. `PATH` is removed, so
 `rendererExecutable` is the native `quoin` binary and not a launcher script that
 looks up an interpreter. npm installs the native binary for your platform at
 `node_modules/@agent-ix/quoin-<platform>/bin/quoin`, for example
-`quoin-linux-x64`. Print the two values the request needs:
+`quoin-linux-x64`. Quoin 0.46.0 has native binaries for Linux on x64 and arm64,
+macOS on arm64 and Windows on x64. Print the two values the request needs:
 
 ```sh
-sha256sum /work/quoin-0.46.0/node_modules/@agent-ix/quoin-*/bin/quoin
+sha256sum "$HOME"/.local/share/quoin-0.46.0/node_modules/@agent-ix/quoin-*/bin/quoin
 ```
 
 With a renderer that lacks the command, `prepare` stops with
-`assurance_package_renderer_command_missing`. The message names Quoin 0.46.0 and
-its install command.
+`assurance_package_renderer_command_missing`. The message gives the
+install command above and the two request members to set.
 
 #### Request file
 
