@@ -1,38 +1,21 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/EvidenceCheck.json",
-    "type": "object",
-    "properties": {
-        "id": {
-            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/CheckId.json"
+    "anyOf": [
+        {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ApprovalTagCheck.json"
         },
-        "route": {
-            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/RouteKind.json"
+        {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignedResponseCheck.json"
         },
-        "artifact": {
-            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReceiptCheck.json"
         },
-        "trust": {
-            "anyOf": [
-                {
-                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignatureTrust.json"
-                },
-                {
-                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignerSetTrust.json"
-                },
-                {
-                    "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/BundleTrust.json"
-                }
-            ]
+        {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReleaseAttestationCheck.json"
+        },
+        {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignedPackageCheck.json"
         }
-    },
-    "required": [
-        "id",
-        "route",
-        "artifact",
-        "trust"
-    ],
-    "unevaluatedProperties": {
-        "not": {}
-    }
+    ]
 }

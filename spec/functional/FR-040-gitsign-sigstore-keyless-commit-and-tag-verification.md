@@ -57,7 +57,7 @@ The existing gitsign command route is not hermetic: it contacts the Sigstore TUF
 repository and the Rekor transparency log, so a gitsign run needs network
 access. This is accepted for gitsign signatures only; the SSH path of FR-036
 stays offline. The separate client-facing `offline-verify` route is defined by
-[FR-102](./FR-102-portable-offline-verifier.md); it uses receiver-supplied
+[FR-114](./FR-114-portable-offline-verifier.md); it uses receiver-supplied
 local Sigstore roots and the native CMS/hashedrekord bindings specified there,
 and makes no network request. It does not change this existing command's
 behavior or result protocol.

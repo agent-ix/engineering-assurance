@@ -1,0 +1,29 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReleaseAttestationCheck.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/CheckId.json"
+        },
+        "route": {
+            "type": "string",
+            "const": "release-attestation"
+        },
+        "artifact": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "trust": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ReleaseAttestationTrust.json"
+        }
+    },
+    "required": [
+        "id",
+        "route",
+        "artifact",
+        "trust"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

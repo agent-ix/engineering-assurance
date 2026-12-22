@@ -305,6 +305,9 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-111](./functional/FR-111-portable-release-provenance.md) — produce the
   existing release attestation set across CI providers and supported build
   platforms, with an explicit private signer boundary.
+- [FR-114](./functional/FR-114-portable-offline-verifier.md) — check approval tags,
+  Signet responses, receipts, release attestations and sealed packages offline in one
+  binary and write a plain report.
 
 ### Non-Functional Requirements
 

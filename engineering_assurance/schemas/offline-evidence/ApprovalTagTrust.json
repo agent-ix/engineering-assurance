@@ -1,0 +1,31 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/ApprovalTagTrust.json",
+    "type": "object",
+    "properties": {
+        "tag": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "record_id": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "record_digest": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "allowed_signers_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "gitsign": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/GitsignInput.json"
+        }
+    },
+    "required": [
+        "tag",
+        "record_id",
+        "record_digest",
+        "allowed_signers_path"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

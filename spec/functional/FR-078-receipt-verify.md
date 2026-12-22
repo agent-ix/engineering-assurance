@@ -21,7 +21,7 @@ Tracked by Linear EA-98. The `receipt-verify` command verifies the receipt of on
 
 This requirement governs the existing `receipt-verify` command. The portable
 client route reads a local Git note and uses receiver-supplied local trust
-inputs as defined by [FR-102](./FR-102-portable-offline-verifier.md), without
+inputs as defined by [FR-114](./FR-114-portable-offline-verifier.md), without
 invoking the GitHub-instance root provider of FR-101.
 
 ## Behavior

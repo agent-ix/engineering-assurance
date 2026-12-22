@@ -46,7 +46,7 @@ FR-041 and adds only what a release needs.
 
 This remains the release-specific local Git and signature-helper route. The
 separate portable `offline-verify` route for release and approval evidence is
-defined by [FR-102](./FR-102-portable-offline-verifier.md).
+defined by [FR-114](./FR-114-portable-offline-verifier.md).
 
 The release tag is written with the person's own signing configuration, from the
 message the release-decision workflow ([FR-048](./FR-048-human-release-decision-workflow.md))

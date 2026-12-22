@@ -1,5 +1,6 @@
 import "@typespec/json-schema";
 import "@agent-ix/semantic-core";
+import "./offline-evidence.tsp";
 
 using TypeSpec.JsonSchema;
 using AgentIx.Semantic.Core;

@@ -1,0 +1,16 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/PackageFixedStatementSubject.json",
+    "type": "object",
+    "properties": {
+        "fixed": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/PackageFixedSubject.json"
+        }
+    },
+    "required": [
+        "fixed"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

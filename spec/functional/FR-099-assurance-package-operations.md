@@ -32,7 +32,7 @@ A valid package signature SHALL NOT imply human approval.
 
 The existing package commands retain their FR-099 operation and result
 contracts. The portable client route for a sealed package is defined by
-[FR-102](./FR-102-portable-offline-verifier.md) and supplies receiver-selected
+[FR-114](./FR-114-portable-offline-verifier.md) and supplies receiver-selected
 local roots and expected identities to the same typed package verification
 contract.
 

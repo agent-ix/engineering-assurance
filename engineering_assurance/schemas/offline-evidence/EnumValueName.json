@@ -1,7 +1,0 @@
-{
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://schemas.agent-ix.org/semantic-core/0.4.5/EnumValueName.json",
-    "type": "string",
-    "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*$",
-    "description": "An enum member name may use single, internal hyphens for exact external spellings."
-}

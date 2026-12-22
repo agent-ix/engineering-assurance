@@ -1,0 +1,41 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/offline-evidence/SignedResponseTrust.json",
+    "type": "object",
+    "properties": {
+        "policy_directory": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "policy_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "purpose": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "audience": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "subject_digest": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "principal": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
+        "evaluation_time": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+        }
+    },
+    "required": [
+        "policy_directory",
+        "purpose",
+        "audience",
+        "subject_digest",
+        "principal",
+        "evaluation_time"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}
