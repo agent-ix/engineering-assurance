@@ -622,9 +622,9 @@ change-record = [
   "dep:thiserror",
   "dep:uuid",
 ]
-# FR-052: pure request rules and record path grammar of the release history; the
-# git adapter lives in the binary.
-release-history = []
+# FR-052: pure request rules, record path grammar and the change_requests
+# grammar of the release history; the git adapter lives in the binary.
+release-history = ["dep:ix-trace-rs", "dep:serde", "dep:serde_json"]
 semantics = [
   "claim-strength",
   "exact-numbers",
