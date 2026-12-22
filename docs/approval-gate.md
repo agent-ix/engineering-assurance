@@ -69,14 +69,16 @@ select the check when a changed file matches. Renames match both old and new
 paths. Omitting `paths` or using an empty list selects the check for every
 change. The protected adapter reads changed paths from the base/head
 comparison; an unavailable or malformed comparison fails closed.
-Checks may additionally declare `impact_ids`. When present, the exact
-authorized check run must include a JSON impact report in its GitHub output
-text with protocol `engineering-assurance.change-impact-report/v1`, the exact
-repository, base, head and policy digest, plus a non-empty `impacted_ids`
-array drawn only from that check's protected `impact_ids`. Missing, malformed,
-wrong-origin or unassigned impact reports make that check unknown and block
-the gate. The authorized GitHub App and exact check-run subject bind the
-report's origin, and the full output remains retained by digest.
+Every selected check declares `supervisor_workflow_path` naming the protected
+workflow that signs its output. The exact authorized check run includes a JSON
+impact report in its GitHub output text with protocol
+`engineering-assurance.change-impact-report/v1`, the exact repository, base,
+head, policy digest, check ID, run ID and attempt. Its non-empty
+`impacted_ids` array must name only the protected `impact_ids`; an empty
+`impact_ids` list binds the report to the check's own ID. The supervisor
+statement and certificate must bind the same report digest, tool digest,
+workflow, run and source head. Missing, malformed, wrong-origin, or unassigned
+reports make the check unknown and block the gate.
 
 The trusted adapter reads this policy from the pull request's protected base,
 not from its candidate head. It asks GitHub for check runs on the exact head
@@ -125,6 +127,10 @@ on: pull_request
 permissions:
   contents: read
   pull-requests: read
+  checks: read
+  actions: read
+  id-token: write
+  attestations: write
 jobs:
   review:
     uses: agent-ix/engineering-assurance/.github/workflows/review-gate.yml@APPROVED_COMMIT

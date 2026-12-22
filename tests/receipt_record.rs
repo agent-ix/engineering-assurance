@@ -252,6 +252,8 @@ fn signed_gate_decision() -> (GateDecisionReference, TestVerifier, WorkflowIdent
             decision_id: "decision-7-attempt-2".to_owned(),
             digest,
             attestation_subject_digest,
+            run_id: 41,
+            run_attempt: 2,
             artifact: String::from_utf8(artifact).expect("canonical result is UTF-8"),
             bundle,
             subject,
@@ -527,6 +529,7 @@ fn statements_for_input(
         expected_gate_names: &["focused"],
         test_result: &test_result(false),
         receipt_input,
+        gate_decision_status: "not_required",
         role_policy: &role_policy(),
         approvals: approvals(),
         record_id: record_id(),
@@ -580,6 +583,7 @@ fn receipt_statements_for_gate(
         expected_gate_names: &["focused"],
         test_result: &test_result(false),
         receipt_input: Some(&input()),
+        gate_decision_status: "not_required",
         role_policy: &role_policy(),
         approvals: approvals(),
         record_id: record_id(),
@@ -796,6 +800,8 @@ fn passing_gate_reference_is_bound_to_exact_pr_and_projected_by_digest() {
         decision_id: "decision-7-attempt-2".to_owned(),
         digest: gate_digest,
         attestation_subject_digest: format!("sha256:{}", "e".repeat(64)),
+        run_id: 7,
+        run_attempt: 2,
         artifact: String::from_utf8(gate_bytes).expect("canonical gate JSON is UTF-8"),
         bundle: "fixture-attestation-bundle".to_owned(),
         subject: gate_subject,
@@ -818,6 +824,50 @@ fn passing_gate_reference_is_bound_to_exact_pr_and_projected_by_digest() {
     retained.gate_decision.as_mut().expect("decision").status = "failed".to_owned();
     let invalid = serde_json::to_vec(&retained).expect("invalid input encodes");
     assert!(ReceiptInput::parse(&invalid, PR).is_err());
+}
+
+#[trace("FR-110-AC-6", "FR-110-AC-8")]
+#[test]
+fn missing_gate_reference_keeps_other_receipt_evidence_and_names_gate_failure() {
+    let retained = input();
+    let gate_results = ReceiptGateResults {
+        protocol: RECEIPT_GATE_RESULTS_PROTOCOL.to_owned(),
+        commit: subject().commit,
+        results: vec![ReceiptGateResult {
+            name: "focused".to_owned(),
+            exit_code: 0,
+        }],
+    };
+    let statements = build_receipt_statements(ReceiptRecordInput {
+        subject: &subject(),
+        gate_results: &gate_results,
+        expected_gate_names: &["focused"],
+        test_result: &test_result(false),
+        receipt_input: Some(&retained),
+        gate_decision_status: "missing",
+        role_policy: &role_policy(),
+        approvals: approvals(),
+        record_id: record_id(),
+        created_at: "2026-11-14T12:00:00Z",
+        verifier_id: "https://github.com/fictional/project/.github/workflows/change-receipt.yml@refs/heads/main",
+        policy_uri: "https://github.com/fictional/project/blob/main/.engineering-assurance/approval-policy.json",
+    })
+    .expect("a failed receipt retains independent evidence");
+    let change: Value = serde_json::from_slice(&statements.change_record).expect("change record");
+    assert_eq!(change["predicate"]["status"], "failed");
+    assert_eq!(change["predicate"]["failures"], json!(["gate_failed"]));
+    assert_eq!(
+        change["predicate"]["reviews"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        statements
+            .private_form
+            .change_record
+            .as_ref()
+            .expect("private change record")["gateDecisionStatus"],
+        "missing"
+    );
 }
 
 #[trace("FR-110-AC-8")]
@@ -924,6 +974,7 @@ fn squash_merged_pull_request_with_three_covering_approvals_passes_on_merge_comm
         expected_gate_names: &["focused"],
         test_result: &exported_test_result,
         receipt_input: Some(&retained_input),
+        gate_decision_status: "verified",
         role_policy: &policy,
         approvals,
         record_id: record_id(),
@@ -1319,6 +1370,7 @@ fn receipt_publication_refuses_a_valid_signature_from_the_wrong_workflow_identit
         expected_gate_names: &["focused"],
         test_result: &test_result(false),
         receipt_input: Some(&input()),
+        gate_decision_status: "not_required",
         role_policy: &role_policy(),
         approvals: approvals(),
         record_id: record_id(),
@@ -1444,6 +1496,7 @@ fn failed_gate_is_recorded_with_failed_summary() {
         expected_gate_names: &["focused"],
         test_result: &exported_test_result,
         receipt_input: Some(&input()),
+        gate_decision_status: "not_required",
         role_policy: &role_policy(),
         approvals: approvals(),
         record_id: record_id(),
@@ -1458,6 +1511,7 @@ fn failed_gate_is_recorded_with_failed_summary() {
         expected_gate_names: &["protected-gate"],
         test_result: &test_result(true),
         receipt_input: Some(&input()),
+        gate_decision_status: "not_required",
         role_policy: &role_policy(),
         approvals: approvals(),
         record_id: record_id(),
@@ -1650,6 +1704,7 @@ fn absent_receipt_input_and_approvals_yield_a_failed_record() {
         expected_gate_names: &["focused"],
         test_result: &test_result(false),
         receipt_input: None,
+        gate_decision_status: "not_required",
         role_policy: &role_policy(),
         approvals: approvals(),
         record_id: record_id(),
@@ -1677,6 +1732,7 @@ fn absent_receipt_input_and_approvals_yield_a_failed_record() {
         expected_gate_names: &["focused"],
         test_result: &test_result(false),
         receipt_input: None,
+        gate_decision_status: "not_required",
         role_policy: &role_policy(),
         approvals: vec![],
         record_id: record_id(),

@@ -134,13 +134,22 @@ fn change_gate_cli_reads_protected_selection_and_exact_head_check_runs() {
             "required_checks": [{
                 "id": "FR-110-AC-1",
                 "context": "spec-validation / validate",
-                "app_id": 15368
+                "app_id": 15368,
+                "supervisor_workflow_path": ".github/workflows/spec.yml"
             }]
         })
         .to_string(),
     )
     .expect("protected gate policy writes");
-    git(&["add", ".engineering-assurance/change-gate-policy.json"]);
+    fs::write(
+        policy_repo.join(".engineering-assurance/workflow-identities.json"),
+        json!({"protocol":"engineering-assurance.workflow-identities/v1","identities":[{"role":"execution_observer","issuer":"fixture","repository":"fictional/project","workflow_path":".github/workflows/spec.yml","ref":"refs/heads/main"}]}).to_string(),
+    ).expect("protected workflow identities write");
+    git(&[
+        "add",
+        ".engineering-assurance/change-gate-policy.json",
+        ".engineering-assurance/workflow-identities.json",
+    ]);
     git(&["commit", "--quiet", "-m", "protected gate policy"]);
     let base = git(&["rev-parse", "HEAD"]).trim().to_owned();
     fs::write(policy_repo.join("candidate.txt"), "fictional head").expect("candidate writes");
@@ -169,6 +178,8 @@ fn change_gate_cli_reads_protected_selection_and_exact_head_check_runs() {
         policy_repo.display().to_string(),
         "--change-gate-repository".to_owned(),
         "fictional/project".to_owned(),
+        "--change-gate-base-ref".to_owned(),
+        "refs/heads/main".to_owned(),
         "--change-gate-pull-request".to_owned(),
         "17".to_owned(),
         "--change-gate-base".to_owned(),
@@ -189,19 +200,35 @@ fn change_gate_cli_reads_protected_selection_and_exact_head_check_runs() {
     });
     request["reviews"][0]["commit"] = json!(git(&["rev-parse", "HEAD"]).trim());
     request["reviews"][0]["pull_request"] = json!("fictional/project#17");
-    let passed = run_with_env(&request, &args, &path, "success");
-    assert_eq!(passed["status"], "satisfied");
+    let missing_supervisor = run_with_env(&request, &args, &path, "success");
+    assert_eq!(missing_supervisor["status"], "unsatisfied");
     assert_eq!(
-        passed["change_gate"]["settled_checks"],
-        json!(["FR-110-AC-1"])
+        missing_supervisor["change_gate"]["settled_checks"],
+        json!([])
     );
-    assert_eq!(passed["review_summary"]["technical_blockers"], json!([]));
-    assert_eq!(passed["review_summary"]["human_signoffs"], json!([]));
+    assert!(
+        !missing_supervisor["change_gate"]["blockers"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !missing_supervisor["review_summary"]["technical_blockers"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        missing_supervisor["review_summary"]["human_signoffs"],
+        json!([])
+    );
     let failed = run_with_env(&request, &args, &path, "failure");
     assert_eq!(failed["status"], "unsatisfied");
-    assert_eq!(
-        failed["review_summary"]["technical_blockers"][0]["reason"],
-        "check_failed"
+    assert!(
+        !failed["review_summary"]["technical_blockers"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
     assert_eq!(failed["review_summary"]["human_signoffs"], json!([]));
     let mut missing_review = request.clone();
@@ -214,7 +241,7 @@ fn change_gate_cli_reads_protected_selection_and_exact_head_check_runs() {
     );
     assert_eq!(
         failed["review_summary"]["technical_blockers"][0]["reason"],
-        "check_failed"
+        "origin_unverified"
     );
 }
 
@@ -372,7 +399,8 @@ fn workflow_is_explicitly_opt_in_and_has_no_signing_identity() {
     assert!(workflow.contains("contents: read"));
     assert!(workflow.contains("pull-requests: read"));
     assert!(workflow.contains("bash engine/scripts/prepare-review-gate-request.sh"));
-    assert!(!workflow.contains("id-token:"));
+    assert!(workflow.contains("id-token: write"));
+    assert!(workflow.contains("attestations: write"));
     assert!(!workflow.contains("pull_request_target"));
     assert!(!workflow.contains("workflow_run"));
     assert!(workflow.contains("ref: ${{ github.event.pull_request.base.sha || github.sha }}"));

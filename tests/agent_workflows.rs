@@ -137,6 +137,20 @@ fn step_and_request_id_are_checked_before_any_install() {
     assert!(script.contains(r#"[[ ! -f ".github/agent-steps/$STEP.md" ]]"#));
 }
 
+#[trace("FR-104-AC-5", "FR-110-AC-5")]
+#[test]
+fn review_gate_verifies_the_linked_agent_launch_attestation() {
+    let text = workflow("review-gate.yml");
+    assert!(text.contains("name: Verify linked agent launch artifact"));
+    assert!(text.contains("gh run download"));
+    assert!(text.contains("execution-observation-verify"));
+    assert!(text.contains(".predicate.instruction_reference"));
+    assert!(text.contains(".predicate.tracker_url"));
+    assert!(text.contains("Verified agent launch"));
+    assert!(text.contains(".predicate.initiating_actor"));
+    assert!(text.contains("PR_HEAD"));
+}
+
 #[trace("FR-104-AC-4", "FR-110-AC-5")]
 #[test]
 fn the_agent_step_can_only_push_a_branch_and_open_a_draft() {
@@ -192,10 +206,13 @@ fn the_draft_pull_request_records_its_provenance() {
         );
     }
     let text = workflow("agent-step.yml");
-    assert!(text.contains("predicate-type: https://schemas.agent-ix.ai/attestation/agent-step/v1"));
+    assert!(
+        text.contains("predicate-type: application/vnd.agent-ix.execution-observation.v1+json")
+    );
     assert!(text.contains("initiating_actor_type:$initiating_actor_type"));
     assert!(text.contains("instruction_digest:$prompt_digest"));
     assert!(text.contains("output_tree:$output_tree"));
+    assert!(text.contains("[{name:\"agent-step-output\",digest:{sha256:$digest}}]"));
     assert!(text.contains("uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6"));
     assert!(
         text.find("- name: Sign the protected launch and output binding")

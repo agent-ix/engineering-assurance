@@ -1909,6 +1909,52 @@ mod tests {
         );
     }
 
+    #[trace("FR-110-AC-9")]
+    #[test]
+    fn readback_covers_each_in_scope_commit_without_requiring_a_change_record() {
+        // ReceiptHistoryEntry is constructed from the verified first-parent
+        // interval, including commits with no change-assurance file or record.
+        let history = [
+            ReceiptHistoryEntry {
+                commit: "d".repeat(40),
+                pushed_at_unix: None,
+                receipt_run_in_progress: false,
+                state: ReceiptCheckState::StatusUnknown,
+            },
+            ReceiptHistoryEntry {
+                commit: "c".repeat(40),
+                pushed_at_unix: Some(3),
+                receipt_run_in_progress: false,
+                state: ReceiptCheckState::Verified,
+            },
+            ReceiptHistoryEntry {
+                commit: "b".repeat(40),
+                pushed_at_unix: Some(2),
+                receipt_run_in_progress: false,
+                state: ReceiptCheckState::NoNote,
+            },
+            ReceiptHistoryEntry {
+                commit: "a".repeat(40),
+                pushed_at_unix: Some(1),
+                receipt_run_in_progress: false,
+                state: ReceiptCheckState::NoNote,
+            },
+        ];
+        assert_eq!(
+            find_missing_receipts(&history, &"b".repeat(40), 0, 10).unwrap(),
+            vec![
+                MissingReceipt {
+                    commit: "d".repeat(40),
+                    reason: MissingReceiptReason::StatusUnknown,
+                },
+                MissingReceipt {
+                    commit: "b".repeat(40),
+                    reason: MissingReceiptReason::NoNote,
+                },
+            ]
+        );
+    }
+
     #[trace("FR-077-AC-1", "FR-077-AC-2", "FR-077-AC-3")]
     #[test]
     fn missing_receipt_report_distinguishes_absent_invalid_unknown_and_failed() {

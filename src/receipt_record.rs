@@ -86,6 +86,10 @@ pub struct GateDecisionReference {
     pub digest: String,
     /// SHA-256 of the attestation subject file bytes.
     pub attestation_subject_digest: String,
+    /// Exact GitHub Actions workflow run that produced the decision.
+    pub run_id: u64,
+    /// Exact retry within the workflow run.
+    pub run_attempt: u64,
     /// Canonical JSON bytes of the complete gate decision.
     pub artifact: String,
     /// Sigstore bundle for the protected reviewer workflow's statement.
@@ -164,6 +168,18 @@ pub fn verify_gate_decision_reference(
             .get("decision_digest")
             .and_then(Value::as_str)
             == Some(decision.digest.as_str())
+        && statement
+            .predicate
+            .get("run_id")
+            .and_then(Value::as_str)
+            .and_then(|run| run.parse::<u64>().ok())
+            == Some(decision.run_id)
+        && statement
+            .predicate
+            .get("run_attempt")
+            .and_then(Value::as_str)
+            .and_then(|attempt| attempt.parse::<u64>().ok())
+            == Some(decision.run_attempt)
         && statement.predicate.get("result") == Some(&decision_value)
 }
 
@@ -240,6 +256,8 @@ fn valid_gate_decision(decision: &GateDecisionReference, pull_request: &str) -> 
         && canonical == decision.artifact.as_bytes()
         && digest == decision.digest
         && decision.status == "satisfied"
+        && decision.run_id > 0
+        && decision.run_attempt > 0
         && value["status"] == "satisfied"
         && value["change_gate"]["passed"] == true
         && value["change_gate"]["subject"] == subject
@@ -360,6 +378,8 @@ pub struct ReceiptRecordInput<'a> {
     pub test_result: &'a Value,
     /// Receipt input read from the private store for the PR.
     pub receipt_input: Option<&'a ReceiptInput>,
+    /// Verified state of the pre-merge reviewer gate reference.
+    pub gate_decision_status: &'a str,
     /// Protected role policy.
     pub role_policy: &'a RolePolicy,
     /// Exact verified role decisions from approval lookup.
@@ -550,6 +570,12 @@ pub fn publish_receipt(
 pub fn build_receipt_statements(
     mut input: ReceiptRecordInput<'_>,
 ) -> Result<ReceiptStatements, ReceiptRecordError> {
+    if !matches!(
+        input.gate_decision_status,
+        "verified" | "not_required" | "missing" | "invalid" | "conflicting"
+    ) {
+        return Err(ReceiptRecordError::ReceiptInput);
+    }
     validate_gate_results(&input)?;
     let test_statement = validated_test_statement(&input)?;
     validate_retained_receipt_input(&input)?;
@@ -663,6 +689,9 @@ fn receipt_failures(input: &ReceiptRecordInput<'_>) -> Vec<crate::change_record:
     {
         failures.push(crate::change_record::Failure::GateFailed);
     }
+    if !matches!(input.gate_decision_status, "verified" | "not_required") {
+        failures.push(crate::change_record::Failure::GateFailed);
+    }
     if input.receipt_input.is_none() {
         failures.push(crate::change_record::Failure::ContractMissing);
     }
@@ -714,6 +743,7 @@ fn private_receipt_form(
                 "criteria": retained.criteria,
                 "specCriteria": retained.spec_criteria,
                 "reviews": retained.reviews,
+                "gateDecisionStatus": input.gate_decision_status,
             })
         },
     );
@@ -724,6 +754,7 @@ fn private_receipt_form(
         change_record["gateDecision"] =
             serde_json::to_value(decision).map_err(|_| ReceiptRecordError::ReceiptInput)?;
     }
+    change_record["gateDecisionStatus"] = Value::String(input.gate_decision_status.to_owned());
     private_form.change_record = Some(change_record);
     private_form.ticket_text = input
         .receipt_input
