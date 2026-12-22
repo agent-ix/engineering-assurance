@@ -662,6 +662,7 @@ receipt = [
   "dep:thiserror",
 ]
 receipt-record = [
+  "release-history",
   "receipt",
   "attestation-signing",
   "private-git-store",

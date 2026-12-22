@@ -476,91 +476,10 @@ fn approval_gate_command() -> Command {
                 .requires("managed-signers-repository"),
         )
         .arg(
-            Arg::new("change-gate-policy-checkout")
-                .long("change-gate-policy-checkout")
+            Arg::new("change-gate-policy")
+                .long("change-gate-policy")
                 .value_parser(clap::value_parser!(PathBuf))
-                .requires_all([
-                    "change-gate-repository",
-                    "change-gate-base-ref",
-                    "change-gate-pull-request",
-                    "change-gate-base",
-                    "change-gate-head",
-                    "change-gate-attempt",
-                ])
-                .help("Checkout containing the protected base revision's change-gate policy"),
-        )
-        .arg(
-            Arg::new("change-gate-repository")
-                .long("change-gate-repository")
-                .requires_all([
-                    "change-gate-policy-checkout",
-                    "change-gate-base-ref",
-                    "change-gate-pull-request",
-                    "change-gate-base",
-                    "change-gate-head",
-                    "change-gate-attempt",
-                ]),
-        )
-        .arg(
-            Arg::new("change-gate-base-ref")
-                .long("change-gate-base-ref")
-                .requires_all([
-                    "change-gate-policy-checkout",
-                    "change-gate-repository",
-                    "change-gate-pull-request",
-                    "change-gate-base",
-                    "change-gate-head",
-                    "change-gate-attempt",
-                ]),
-        )
-        .arg(
-            Arg::new("change-gate-pull-request")
-                .long("change-gate-pull-request")
-                .value_parser(clap::value_parser!(u64))
-                .requires_all([
-                    "change-gate-policy-checkout",
-                    "change-gate-repository",
-                    "change-gate-base-ref",
-                    "change-gate-base",
-                    "change-gate-head",
-                    "change-gate-attempt",
-                ]),
-        )
-        .arg(
-            Arg::new("change-gate-base")
-                .long("change-gate-base")
-                .requires_all([
-                    "change-gate-policy-checkout",
-                    "change-gate-repository",
-                    "change-gate-base-ref",
-                    "change-gate-pull-request",
-                    "change-gate-head",
-                    "change-gate-attempt",
-                ]),
-        )
-        .arg(
-            Arg::new("change-gate-head")
-                .long("change-gate-head")
-                .requires_all([
-                    "change-gate-policy-checkout",
-                    "change-gate-repository",
-                    "change-gate-base-ref",
-                    "change-gate-pull-request",
-                    "change-gate-base",
-                    "change-gate-attempt",
-                ]),
-        )
-        .arg(
-            Arg::new("change-gate-attempt")
-                .long("change-gate-attempt")
-                .requires_all([
-                    "change-gate-policy-checkout",
-                    "change-gate-repository",
-                    "change-gate-base-ref",
-                    "change-gate-pull-request",
-                    "change-gate-base",
-                    "change-gate-head",
-                ]),
+                .help("Change-gate policy from the protected base revision"),
         )
 }
 
@@ -1857,36 +1776,15 @@ fn run_approval_gate(arguments: &ArgMatches) -> ExitCode {
                 merge_preview,
             },
         );
-    let change_gate_source = arguments
-        .get_one::<PathBuf>("change-gate-policy-checkout")
-        .zip(arguments.get_one::<String>("change-gate-repository"))
-        .zip(arguments.get_one::<String>("change-gate-base-ref"))
-        .zip(arguments.get_one::<u64>("change-gate-pull-request"))
-        .zip(arguments.get_one::<String>("change-gate-base"))
-        .zip(arguments.get_one::<String>("change-gate-head"))
-        .zip(arguments.get_one::<String>("change-gate-attempt"))
-        .map(
-            |(
-                (((((policy_checkout, repository), base_ref), pull_request), base), head),
-                attempt,
-            )| {
-                change_gate_host::Source {
-                    policy_checkout,
-                    repository,
-                    base_ref,
-                    pull_request: *pull_request,
-                    base,
-                    head,
-                    attempt,
-                }
-            },
-        );
+    let change_gate_policy = arguments
+        .get_one::<PathBuf>("change-gate-policy")
+        .map(PathBuf::as_path);
     run_request_line(
         arguments,
         APPROVAL_GATE_CAPABILITY,
         "review_gate_request_unreadable",
         |bytes| {
-            approval_gate_host::execute(bytes, managed, change_gate_source)
+            approval_gate_host::execute(bytes, managed, change_gate_policy)
                 .map_err(|error| (error.code(), error.to_string()))
         },
     )

@@ -1,313 +1,264 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
-//! Revision-bound fail-closed check selection (FR-110).
+
+//! Protected path policy and exact-head GitHub check decisions (FR-110).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-/// Immutable subject selected by the trusted collector for one attempt.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+const GITHUB_ACTIONS_APP_ID: u64 = 15368;
+
+/// Rules read from the protected base revision.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Subject {
-    /// Stable repository identity.
-    pub repository: String,
-    /// Pull request number.
-    pub pull_request: u64,
-    /// Protected base commit.
-    pub base: String,
-    /// Exact candidate head.
-    pub head: String,
-    /// Digest of the base policy.
-    pub policy_digest: String,
-    /// Unique evaluation attempt.
-    pub attempt: String,
+pub struct Policy {
+    rules: Vec<Rule>,
 }
 
-/// Trusted supervisor observation for an exact check output.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct Observation {
-    /// Protected check identifier.
-    pub check_id: String,
-    /// Exact subject evaluated.
-    pub subject: Subject,
-    /// Outcome from the approved adapter.
-    pub outcome: Outcome,
-    /// Issuer of the supervisor attestation.
-    pub issuer: Option<String>,
-    /// Digest of retained output bytes.
-    pub output_digest: Option<String>,
-    /// Tool digest bound by the supervisor.
-    pub tool_digest: Option<String>,
-    /// Full subject bound by the supervisor.
-    pub attested_subject: Option<Subject>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    prefix: String,
+    check: String,
+    app_id: u64,
 }
 
-/// Closed outcome vocabulary.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    /// Approved check completed successfully.
-    Passed,
-    /// Check completed with a failure.
-    Failed,
-    /// Check did not establish complete coverage.
-    Unknown,
-    /// Check could not be run or read.
-    Unavailable,
-}
-
-/// Stable reason why the gate remains blocked.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+/// A stable reason for withholding a technical pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
-    /// Protected-base selection is incomplete.
-    SelectionIncomplete,
-    /// A required result is missing.
-    EvidenceMissing,
-    /// Duplicate results claim one check ID.
-    DuplicateResult,
-    /// Result does not match repository, PR, base, head, policy or attempt.
+    /// A repository, pull request or revision is missing or invalid.
+    SubjectInvalid,
+    /// GitHub reports a different repository, pull request or revision.
     SubjectMismatch,
-    /// Result lacks an authorized trusted issuer.
-    OriginUnverified,
-    /// Attestation does not bind the exact subject and retained output/tool.
-    OriginMismatch,
-    /// Required check failed.
+    /// The authoritative pull request could not be read.
+    PullRequestUnavailable,
+    /// The protected base policy could not be read.
+    PolicyUnavailable,
+    /// The protected base policy has an invalid rule.
+    PolicyInvalid,
+    /// GitHub's changed-file response could not be read.
+    ChangedFilesUnavailable,
+    /// The response does not account for every changed file.
+    ChangedFilesIncomplete,
+    /// No policy rule covers the changed path.
+    PathUncovered,
+    /// GitHub's check-run response could not be read.
+    ChecksUnavailable,
+    /// The check-run pages do not account for the reported total.
+    ChecksIncomplete,
+    /// The required check name is absent.
+    CheckMissing,
+    /// The check name is present only from other origins.
+    CheckWrongApp,
+    /// The required App's check does not match the exact head.
+    CheckStale,
+    /// The required App has more than one current run for this check.
+    CheckAmbiguous,
+    /// The required check has not completed.
+    CheckPending,
+    /// The completed check lacks a successful conclusion.
     CheckFailed,
-    /// Required check did not establish complete coverage.
-    CoverageUnknown,
-    /// Required check could not be run or read.
-    CheckUnavailable,
 }
 
-/// One unresolved condition in deterministic order.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// An outstanding technical condition, with a policy check or path when known.
+#[derive(Debug, Eq, PartialEq, Serialize)]
 pub struct Blocker {
-    /// Check identifier, or selection.
-    pub check_id: String,
-    /// Stable reason.
-    pub reason: Reason,
+    reason: Reason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
 }
 
-/// Compact origin and digest reference retained for settled check evidence.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct EvidenceReference {
-    /// Protected check identifier.
-    pub check_id: String,
-    /// Authenticated publisher identity observed by the collector.
-    pub issuer: String,
-    /// Canonical digest of the exact GitHub check-run response.
-    pub output_digest: String,
-    /// Digest of the protected check identity and tool reference.
-    pub tool_digest: String,
-}
-
-/// Fail-closed result for one exact revision pair and attempt.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ResultView {
-    /// Evaluated subject.
-    pub subject: Subject,
-    /// Whether every selected check passed with trusted exact-subject evidence.
-    pub passed: bool,
-    /// Whether the protected selection was completely empty.
-    pub empty_selection: bool,
-    /// Selected check identifiers whose current exact-subject evidence passed.
-    pub settled_checks: Vec<String>,
-    /// Origin-bound references for checks that passed.
-    pub evidence: Vec<EvidenceReference>,
-    /// Unresolved conditions.
-    pub blockers: Vec<Blocker>,
-}
-
-/// Evaluate trusted-base check selection against supervisor-verified evidence.
-#[implements("FR-110-AC-1", "FR-110-AC-2", "FR-110-AC-3")]
-pub fn evaluate(
-    subject: &Subject,
-    required: &[String],
-    selection_complete: bool,
-    observations: &[Observation],
-    authorized_issuers: &BTreeSet<String>,
-) -> ResultView {
-    let selected: BTreeSet<_> = required.iter().cloned().collect();
-    let mut found: BTreeMap<&str, &Observation> = BTreeMap::new();
-    let mut blockers = Vec::new();
-    let mut settled_checks = Vec::new();
-    let mut evidence = Vec::new();
-    if !selection_complete {
-        blockers.push(Blocker {
-            check_id: "selection".into(),
-            reason: Reason::SelectionIncomplete,
-        });
-    }
-    for observation in observations
-        .iter()
-        .filter(|item| selected.contains(&item.check_id))
-    {
-        if found.insert(&observation.check_id, observation).is_some() {
-            blockers.push(Blocker {
-                check_id: observation.check_id.clone(),
-                reason: Reason::DuplicateResult,
-            });
+impl Blocker {
+    /// A blocker that affects the source or policy as a whole.
+    #[must_use]
+    pub const fn source(reason: Reason) -> Self {
+        Self {
+            reason,
+            check: None,
+            path: None,
         }
     }
-    for check_id in selected {
-        let Some(observation) = found.get(check_id.as_str()) else {
-            blockers.push(Blocker {
-                check_id,
-                reason: Reason::EvidenceMissing,
-            });
-            continue;
-        };
-        if observation.subject != *subject {
-            blockers.push(Blocker {
-                check_id,
-                reason: Reason::SubjectMismatch,
-            });
-            continue;
-        }
-        let Some(issuer) = &observation.issuer else {
-            blockers.push(Blocker {
-                check_id,
-                reason: Reason::OriginUnverified,
-            });
-            continue;
-        };
-        if !authorized_issuers.contains(issuer) {
-            blockers.push(Blocker {
-                check_id,
-                reason: Reason::OriginUnverified,
-            });
-            continue;
-        }
-        if observation.attested_subject.as_ref() != Some(subject)
-            || observation
-                .output_digest
-                .as_deref()
-                .is_none_or(str::is_empty)
-            || observation.tool_digest.as_deref().is_none_or(str::is_empty)
-        {
-            blockers.push(Blocker {
-                check_id,
-                reason: Reason::OriginMismatch,
-            });
-            continue;
-        }
-        let reason = match observation.outcome {
-            Outcome::Passed => {
-                settled_checks.push(check_id);
-                evidence.push(EvidenceReference {
-                    check_id: observation.check_id.clone(),
-                    issuer: observation.issuer.clone().unwrap_or_default(),
-                    output_digest: observation.output_digest.clone().unwrap_or_default(),
-                    tool_digest: observation.tool_digest.clone().unwrap_or_default(),
-                });
-                continue;
+}
+
+impl Policy {
+    /// Read a protected policy and reject invalid or conflicting check definitions.
+    ///
+    /// # Errors
+    ///
+    /// Returns `PolicyInvalid` when the policy is malformed or specifies an
+    /// invalid check name, path prefix or GitHub App.
+    pub fn parse(bytes: &[u8]) -> Result<Self, Reason> {
+        let policy: Self = serde_json::from_slice(bytes).map_err(|_| Reason::PolicyInvalid)?;
+        let mut apps = BTreeMap::new();
+        for rule in &policy.rules {
+            if (!rule.prefix.is_empty()
+                && !valid_path(rule.prefix.strip_suffix('/').unwrap_or(&rule.prefix)))
+                || rule.check.is_empty()
+                || rule.check.trim() != rule.check
+                || rule.check.chars().any(char::is_control)
+                || matches!(rule.app_id, 0 | GITHUB_ACTIONS_APP_ID)
+                || apps
+                    .insert(rule.check.as_str(), rule.app_id)
+                    .is_some_and(|app| app != rule.app_id)
+            {
+                return Err(Reason::PolicyInvalid);
             }
-            Outcome::Failed => Reason::CheckFailed,
-            Outcome::Unknown => Reason::CoverageUnknown,
-            Outcome::Unavailable => Reason::CheckUnavailable,
-        };
-        blockers.push(Blocker { check_id, reason });
+        }
+        Ok(policy)
     }
-    blockers.sort_by(|a, b| (&a.check_id, a.reason).cmp(&(&b.check_id, b.reason)));
-    settled_checks.sort();
-    evidence.sort_by(|left, right| left.check_id.cmp(&right.check_id));
-    ResultView {
-        subject: subject.clone(),
-        passed: blockers.is_empty(),
-        empty_selection: selection_complete && required.is_empty(),
-        settled_checks,
-        evidence,
-        blockers,
+
+    /// Select all checks matching each changed path and report uncovered paths.
+    /// Empty prefixes apply to all changed paths.
+    #[implements("FR-110-AC-1")]
+    #[must_use]
+    pub fn select(&self, paths: &BTreeSet<String>) -> (BTreeMap<&str, u64>, Vec<Blocker>) {
+        let mut checks = BTreeMap::new();
+        let mut blockers = Vec::new();
+        for path in paths {
+            let matching = self
+                .rules
+                .iter()
+                .filter(|rule| path.starts_with(&rule.prefix));
+            let mut matching = matching.peekable();
+            if matching.peek().is_none() {
+                blockers.push(Blocker {
+                    reason: Reason::PathUncovered,
+                    check: None,
+                    path: Some(path.clone()),
+                });
+            }
+            checks.extend(matching.map(|rule| (rule.check.as_str(), rule.app_id)));
+        }
+        (checks, blockers)
     }
+}
+
+/// A GitHub check run as observed by the trusted Checks API client.
+///
+/// GitHub supplies additional fields which are not inputs to this decision.
+#[derive(Deserialize)]
+pub struct CheckRun {
+    name: String,
+    head_sha: String,
+    status: String,
+    conclusion: Option<String>,
+    app: Option<App>,
+}
+
+#[derive(Deserialize)]
+struct App {
+    id: u64,
+}
+
+/// Report the checks lacking exactly one successful run from the required App.
+#[implements("FR-110-AC-1")]
+#[must_use]
+pub fn check_blockers(head: &str, checks: &BTreeMap<&str, u64>, runs: &[CheckRun]) -> Vec<Blocker> {
+    checks
+        .iter()
+        .filter_map(|(&name, &app)| {
+            check_reason(head, name, app, runs).map(|reason| Blocker {
+                reason,
+                check: Some(name.to_owned()),
+                path: None,
+            })
+        })
+        .collect()
+}
+
+fn check_reason(head: &str, name: &str, app: u64, runs: &[CheckRun]) -> Option<Reason> {
+    let named = runs.iter().filter(|run| run.name == name);
+    let mut trusted = named
+        .clone()
+        .filter(|run| run.app.as_ref().is_some_and(|issuer| issuer.id == app));
+    let Some(run) = trusted.next() else {
+        return Some(if named.count() == 0 {
+            Reason::CheckMissing
+        } else {
+            Reason::CheckWrongApp
+        });
+    };
+    if trusted.next().is_some() {
+        return Some(Reason::CheckAmbiguous);
+    }
+    if run.head_sha != head {
+        return Some(Reason::CheckStale);
+    }
+    if run.status != "completed" {
+        return Some(Reason::CheckPending);
+    }
+    (run.conclusion.as_deref() != Some("success")).then_some(Reason::CheckFailed)
+}
+
+/// Validate a repository-relative path used for literal prefix matching.
+#[must_use]
+pub fn valid_path(path: &str) -> bool {
+    !path.chars().any(char::is_control)
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use ix_trace_rs::trace;
 
-    use super::{Blocker, Observation, Outcome, Reason, Subject, evaluate};
+    use super::*;
 
-    fn subject() -> Subject {
-        Subject {
-            repository: "fictional/project".into(),
-            pull_request: 7,
-            base: "base-a".into(),
-            head: "head-a".into(),
-            policy_digest: "sha256:policy-a".into(),
-            attempt: "run-1/attempt-1".into(),
-        }
-    }
+    const POLICY: &[u8] = br#"{"rules":[{"prefix":"src/","check":"spec","app_id":123}]}"#;
+    const BEFORE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const AFTER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-    fn observation(subject: &Subject, outcome: Outcome) -> Observation {
-        Observation {
-            check_id: "FR-110-AC-1".into(),
-            subject: subject.clone(),
-            outcome,
-            issuer: Some("https://runner.example.invalid/workflow".into()),
-            output_digest: Some("sha256:output-a".into()),
-            tool_digest: Some("sha256:tool-a".into()),
-            attested_subject: Some(subject.clone()),
+    fn run(head: &str, conclusion: &str, app_id: u64) -> CheckRun {
+        CheckRun {
+            name: "spec".to_owned(),
+            head_sha: head.to_owned(),
+            status: "completed".to_owned(),
+            conclusion: Some(conclusion.to_owned()),
+            app: Some(App { id: app_id }),
         }
     }
 
     #[test]
-    #[trace("FR-110-AC-2")]
-    fn complete_empty_selection_passes_but_incomplete_selection_blocks() {
-        let selected = evaluate(&subject(), &[], true, &[], &BTreeSet::new());
-        assert!(selected.passed);
-        assert!(selected.empty_selection);
-
-        let incomplete = evaluate(&subject(), &[], false, &[], &BTreeSet::new());
-        assert!(!incomplete.passed);
-        assert_eq!(incomplete.blockers[0].reason, Reason::SelectionIncomplete);
-    }
-
-    #[test]
-    #[trace("FR-110-AC-1", "FR-110-AC-2", "FR-110-AC-3")]
-    fn exact_verified_pass_is_required_for_selected_check() {
-        let subject = subject();
-        let required = vec!["FR-110-AC-1".into()];
-        let issuers = BTreeSet::from(["https://runner.example.invalid/workflow".into()]);
-        let passed = evaluate(
-            &subject,
-            &required,
-            true,
-            &[observation(&subject, Outcome::Passed)],
-            &issuers,
-        );
-        assert!(passed.passed);
-        assert_eq!(passed.evidence.len(), 1);
-        assert_eq!(passed.evidence[0].output_digest.as_str(), "sha256:output-a");
-        assert_eq!(passed.evidence[0].tool_digest.as_str(), "sha256:tool-a");
-
-        let failed = evaluate(
-            &subject,
-            &required,
-            true,
-            &[observation(&subject, Outcome::Failed)],
-            &issuers,
+    #[trace("FR-110-AC-1")]
+    fn failed_head_requires_a_successful_check_for_the_corrected_head() {
+        let policy = Policy::parse(POLICY).expect("fixture policy");
+        let paths = BTreeSet::from(["src/example.rs".to_owned()]);
+        let (checks, blockers) = policy.select(&paths);
+        assert!(blockers.is_empty());
+        assert_eq!(
+            check_blockers(BEFORE, &checks, &[run(BEFORE, "failure", 123)])[0].reason,
+            Reason::CheckFailed,
         );
         assert_eq!(
-            failed.blockers,
-            vec![Blocker {
-                check_id: "FR-110-AC-1".into(),
-                reason: Reason::CheckFailed
-            }]
+            check_blockers(AFTER, &checks, &[run(BEFORE, "success", 123)])[0].reason,
+            Reason::CheckStale,
         );
+        assert!(check_blockers(AFTER, &checks, &[run(AFTER, "success", 123)]).is_empty());
+    }
 
-        let mut wrong_subject = observation(&subject, Outcome::Passed);
-        wrong_subject.subject.head = "head-b".into();
-        let wrong = evaluate(&subject, &required, true, &[wrong_subject], &issuers);
-        assert_eq!(wrong.blockers[0].reason, Reason::SubjectMismatch);
-
-        let mut untrusted = observation(&subject, Outcome::Passed);
-        untrusted.issuer = Some("https://untrusted.example.invalid".into());
-        let refused = evaluate(&subject, &required, true, &[untrusted], &issuers);
-        assert_eq!(refused.blockers[0].reason, Reason::OriginUnverified);
+    #[test]
+    #[trace("FR-110-AC-1")]
+    fn missing_wrong_origin_and_ambiguous_checks_cannot_pass() {
+        let checks = BTreeMap::from([("spec", 123)]);
+        for (runs, expected) in [
+            (vec![], Reason::CheckMissing),
+            (vec![run(BEFORE, "success", 456)], Reason::CheckWrongApp),
+            (
+                vec![run(BEFORE, "success", 123), run(BEFORE, "failure", 123)],
+                Reason::CheckAmbiguous,
+            ),
+        ] {
+            assert_eq!(check_blockers(BEFORE, &checks, &runs)[0].reason, expected);
+        }
+        let shared_actions_policy =
+            br#"{"rules":[{"prefix":"src/","check":"spec","app_id":15368}]}"#;
+        assert!(matches!(
+            Policy::parse(shared_actions_policy),
+            Err(Reason::PolicyInvalid)
+        ));
     }
 }

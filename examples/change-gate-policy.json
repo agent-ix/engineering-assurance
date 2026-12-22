@@ -1,11 +1,6 @@
 {
-  "protocol": "engineering-assurance.change-gate-policy/v1",
-  "required_checks": [
-    {
-      "id": "FR-110-spec-validation",
-      "context": "spec-validation / validate",
-      "app_id": 15368,
-      "paths": ["spec/"]
-    }
+  "rules": [
+    { "prefix": "", "check": "spec-validation", "app_id": 424242 },
+    { "prefix": "src/", "check": "spec-conformance", "app_id": 424242 }
   ]
 }

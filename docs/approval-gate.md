@@ -47,68 +47,13 @@ candidate ref in the isolated sandbox.
 [`examples/main-review-gate-ruleset.json`](../examples/main-review-gate-ruleset.json)
 is a manually applied sandbox ruleset payload. It targets `main`, requires
 the strict `review-gate / review-gate` status check from GitHub Actions, and
-has no bypass actors.
+permits organization admins to bypass through pull requests.
 `scripts/install-review-gate-ruleset.sh` is restricted to a
 private `agent-ix/ea-109-sandbox-*` repo, defaults to a dry run, and requires
 `--apply` to create or update that sandbox's ruleset. Applying a ruleset is an
 explicit repository administration step. This project does not apply it to any
 active repository; use it only where the approval policy is intended to block
 merges until distinct eligible humans approve.
-
-## Gate required specification checks
-
-To make the same protected workflow require revision-bound specification
-evidence, commit the example change-gate policy as
-.engineering-assurance/change-gate-policy.json on the protected branch and
-set EA_CHANGE_GATE_ENABLED=true. The file must declare the closed
-engineering-assurance.change-gate-policy/v1 protocol and an explicit
-required_checks list. Each row names a stable check ID for the reviewer
-summary, the exact GitHub check context, and the GitHub App ID that is allowed
-to publish it. Optional `paths` lists repository-relative path prefixes that
-select the check when a changed file matches. Renames match both old and new
-paths. Omitting `paths` or using an empty list selects the check for every
-change. The protected adapter reads changed paths from the base/head
-comparison; an unavailable or malformed comparison fails closed.
-Every selected check declares `supervisor_workflow_path` naming the protected
-workflow that signs its output. The exact authorized check run includes a JSON
-impact report in its GitHub output text with protocol
-`engineering-assurance.change-impact-report/v1`, the exact repository, base,
-head, policy digest, check ID, run ID and attempt. Its non-empty
-`impacted_ids` array must name only the protected `impact_ids`; an empty
-`impact_ids` list binds the report to the check's own ID. The supervisor
-statement and certificate must bind the same report digest, tool digest,
-workflow, run and source head. Missing, malformed, wrong-origin, or unassigned
-reports make the check unknown and block the gate.
-
-The trusted adapter reads this policy from the pull request's protected base,
-not from its candidate head. It asks GitHub for check runs on the exact head
-commit, then accepts only a run whose context and App ID match the protected
-selection. No matching run, a pending run, or a failed run blocks the gate.
-An explicit empty list passes and is shown as an empty selection. A missing or
-malformed policy blocks the technical check.
-
-The job summary shows outstanding technical check IDs and human roles
-separately. Passed check IDs, authorized publisher IDs, tool digests, and
-canonical check-run output digests remain in the machine-readable decision.
-The signed statement binds that complete decision to the exact review subject.
-
-The protected review workflow also signs a decision statement bound to the
-repository, PR, base, head, attempt, and exact result digest. Its bundle is
-retained with the workflow run for receipt verification against
-the protected review-workflow identity policy.
-
-The policy selects configured checks by changed path and can require
-origin-bound producer impact reports for their assigned requirement, clause
-or API/schema identifiers. Policy changes remain sourced only from the
-protected base.
-
-The reusable agent-step workflow signs an output binding before it opens the
-draft pull request. The predicate records the base and output commits and
-trees, the composed instruction digest, the authenticated GitHub initiator
-and account type, the run and attempt, and the agent version as a reported
-value. The attestation bundle is retained as a workflow artifact. Human review
-and merge authority remain separate. Receipt construction does not yet consume
-and verify this agent-step bundle.
 
 ## Add, rotate or remove a release signer
 
@@ -127,10 +72,6 @@ on: pull_request
 permissions:
   contents: read
   pull-requests: read
-  checks: read
-  actions: read
-  id-token: write
-  attestations: write
 jobs:
   review:
     uses: agent-ix/engineering-assurance/.github/workflows/review-gate.yml@APPROVED_COMMIT
@@ -265,3 +206,71 @@ The workflow uses GraphQL `lastEditedAt` and review edit-history metadata. If
 that metadata cannot be read completely, it returns `unavailable`; it never
 uses the current edited body as the submitted body. An edited approval is
 ignored and must be resubmitted.
+
+## Require specification checks for agent work
+
+Use [the required workflow](../examples/required-spec-review.yml) in a
+protected workflow repository. Pin `EA_SPEC_GATE_REF` to the reviewed
+Engineering Assurance commit containing this gate. Require the workflow in
+the target branch ruleset, with an up-to-date branch and no bypass actors.
+Protect the workflow itself independently of the proposed change. A check
+name alone cannot distinguish two workflows run by GitHub Actions. This
+example covers every PR, including agent work pushed by a human.
+
+Install the approval policy above. Copy
+[the path policy](../examples/change-gate-policy.json) to
+`.engineering-assurance/change-gate-policy.json`. Replace
+the fictional App ID and check names with those of your dedicated GitHub
+App running specification checks. The App must publish on the PR head
+commit. The shared GitHub Actions App cannot identify a specific producer.
+The gate reads GitHub's check results without running candidate code.
+
+Every matching prefix adds a required check. The empty prefix applies
+everywhere. A change under `src/` in the example needs both
+`spec-validation` and `spec-conformance`. Renames count on both paths.
+An uncovered path, incomplete file list, ambiguous result or pending check
+holds the PR. Re-run the gate after the App completes if it finished later
+than the gate. A new head needs fresh checks and reviews.
+
+The job publishes only `review_summary`. A failed conformance check with
+all roles covered shows one technical blocker and no human signoffs.
+After the fix, only roles still awaiting review appear. The final status
+test makes the required job fail until both lists are empty.
+
+## Trace an agent change from a release
+
+Use the same reviewed version of the receipt CLI as the gate and give its
+trusted record job pull-request read access. Older pinned receipt binaries
+do not validate attribution. Before merging, have the trusted producer
+store the final reviewed head's private receipt input under its exact
+`owner/repo#number`. In addition to the normal receipt fields, supply the
+Linear ticket and these session details.
+
+```json
+{
+  "ticket": {"kind": "linear_issue", "id": "DEMO-42"},
+  "session": {
+    "harness": "example-agent",
+    "model": "example-model",
+    "plugins": [],
+    "mcp_servers": [],
+    "facts": {
+      "instruction": "dispatch-17/instruction-3",
+      "initiated_by": "example-operator",
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tracker_url": "/example/issue/DEMO-42"
+    }
+  }
+}
+```
+
+Use the canonical issue path relative to the Linear origin (`linear.app`),
+`/<workspace>/issue/DEMO-42`, without a title slug or query string.
+
+Any of these four facts opts the session into attribution and requires
+all four. The producer reports the session and initiator. The receipt
+checks the merged PR head against GitHub and takes approving people from
+verified human approvals. For a release commit, use the receipt's Change
+Record to locate the matching private record, verify its digest and read
+`change_record.attribution` and `change_record.change_requests`. Keep the
+instruction, model and identities in the private store.

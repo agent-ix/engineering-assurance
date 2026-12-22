@@ -2716,7 +2716,6 @@ mod tests {
             spec_criteria: vec!["FR-074-AC-1".to_owned()],
             reviews: vec![],
             session: None,
-            gate_decision: None,
         };
         let destination = "agent-ix/private-records";
         store

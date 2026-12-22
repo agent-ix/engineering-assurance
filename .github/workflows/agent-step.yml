@@ -37,8 +37,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      id-token: write
-      attestations: write
     steps:
       - name: Check out the calling repository
         uses: actions/checkout@v4
@@ -107,13 +105,13 @@ jobs:
           name: agent-step-transcript
           path: ${{ runner.temp }}/transcript.json
 
-      - name: Push the proposed change branch
-        id: proposal
+      - name: Propose the change as a draft pull request
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           STEP: ${{ inputs.step }}
           SUBJECT: ${{ inputs.subject }}
+          TRACKER_URL: ${{ inputs.tracker_url }}
           REQUEST_ID: ${{ inputs.request_id }}
           AGENT_VERSION: ${{ steps.agent.outputs.agent_version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -122,7 +120,6 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$(git status --porcelain)" ]]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "The agent changed no file; no pull request opened." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -133,113 +130,18 @@ jobs:
           git add --all
           git commit --quiet --message "Agent step $STEP for $SUBJECT"
           git push --quiet origin "$branch"
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "head_branch=$branch" >> "$GITHUB_OUTPUT"
-
-      - name: Bind the protected launch and output
-        if: ${{ steps.proposal.outputs.changed == 'true' }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STEP: ${{ inputs.step }}
-          SUBJECT: ${{ inputs.subject }}
-          TRACKER_URL: ${{ inputs.tracker_url }}
-          REQUEST_ID: ${{ inputs.request_id }}
-          AGENT_VERSION: ${{ steps.agent.outputs.agent_version }}
-          INITIATING_ACTOR: ${{ github.actor }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BASE_SHA: ${{ github.sha }}
-          INSTRUCTION_REF: ${{ github.repository }}/.github/agent-steps/${{ inputs.step }}@${{ github.sha }}
-        run: |
-          set -euo pipefail
-          output_commit="$(git rev-parse HEAD)"
-          output_tree="$(git rev-parse 'HEAD^{tree}')"
-          initiating_actor_type="$(gh api "users/$INITIATING_ACTOR" --jq .type)"
-          if [[ "$initiating_actor_type" != 'User' && "$initiating_actor_type" != 'Bot' ]]; then
-            echo "::error::agent_step_initiator_type_unavailable"
-            exit 1
-          fi
-          prompt_digest="sha256:$(sha256sum "$RUNNER_TEMP/prompt.md" | cut -d ' ' -f 1)"
-          subject_path="$GITHUB_WORKSPACE/agent-step-attestation-input/subject.json"
-          predicate_path="$GITHUB_WORKSPACE/agent-step-attestation-input/predicate.json"
-          mkdir -p "$GITHUB_WORKSPACE/agent-step-attestation-input"
-          output_subject_digest="$(printf '%s:%s' "$output_commit" "$output_tree" | sha256sum | cut -d ' ' -f 1)"
-          jq -n \
-            --arg digest "$output_subject_digest" \
-            '[{name:"agent-step-output",digest:{sha256:$digest}}]' > "$subject_path"
-          jq -n \
-            --arg step "$STEP" \
-            --arg subject "$SUBJECT" \
-            --arg request_id "$REQUEST_ID" \
-            --arg agent_version_reported "$AGENT_VERSION" \
-            --arg initiating_actor "$INITIATING_ACTOR" \
-            --arg initiating_actor_type "$initiating_actor_type" \
-            --arg run_url "$RUN_URL" \
-            --arg run_id "$GITHUB_RUN_ID" \
-            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
-            --arg base_commit "$BASE_SHA" \
-            --arg output_commit "$output_commit" \
-            --arg output_tree "$output_tree" \
-            --arg prompt_digest "$prompt_digest" \
-            --arg tracker_url "$TRACKER_URL" \
-            --arg instruction_ref "$INSTRUCTION_REF" \
-            '{version:1,step:$step,subject:$subject,request_id:$request_id,tracker_url:$tracker_url,instruction_reference:$instruction_ref,agent_version_reported:$agent_version_reported,initiating_actor:$initiating_actor,initiating_actor_type:$initiating_actor_type,run_url:$run_url,run_id:$run_id,run_attempt:$run_attempt,base_commit:$base_commit,output_commit:$output_commit,output_tree:$output_tree,instruction_digest:$prompt_digest}' \
-            > "$predicate_path"
-
-      - name: Sign the protected launch and output binding
-        if: ${{ steps.proposal.outputs.changed == 'true' }}
-        id: agent-attestation
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: agent-step-attestation-input/subject.json
-          predicate-type: application/vnd.agent-ix.execution-observation.v1+json
-          predicate-path: agent-step-attestation-input/predicate.json
-          create-storage-record: false
-
-      - name: Place signature bundle with the launch binding
-        if: ${{ steps.proposal.outputs.changed == 'true' && steps.agent-attestation.outputs.bundle-path != '' }}
-        shell: bash
-        env:
-          BUNDLE_PATH: ${{ steps.agent-attestation.outputs.bundle-path }}
-        run: cp "$BUNDLE_PATH" agent-step-attestation-input/attestation.bundle.json
-
-      - name: Retain the signed launch binding
-        if: ${{ steps.proposal.outputs.changed == 'true' && steps.agent-attestation.outputs.bundle-path != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: agent-step-attestation
-          path: agent-step-attestation-input/
-          if-no-files-found: error
-
-      - name: Propose the attested change as a draft pull request
-        if: ${{ steps.proposal.outputs.changed == 'true' }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STEP: ${{ inputs.step }}
-          SUBJECT: ${{ inputs.subject }}
-          TRACKER_URL: ${{ inputs.tracker_url }}
-          REQUEST_ID: ${{ inputs.request_id }}
-          AGENT_VERSION: ${{ steps.agent.outputs.agent_version }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BASE_SHA: ${{ github.sha }}
-          BASE_REF: ${{ github.ref_name }}
-          HEAD_BRANCH: ${{ steps.proposal.outputs.head_branch }}
-        run: |
-          set -euo pipefail
           {
             printf 'Drafted by an agent step for a person to review. Nothing was approved or signed.\n\n'
             printf -- '- Step: %s\n' "$STEP"
             printf -- '- Subject: %s\n' "$SUBJECT"
             printf -- '- Tracker issue: %s\n' "${TRACKER_URL:-none}"
             printf -- '- Request id: %s\n' "$REQUEST_ID"
-            printf -- '- Agent version (reported): %s\n' "$AGENT_VERSION"
+            printf -- '- Agent: %s\n' "$AGENT_VERSION"
             printf -- '- Run: %s\n' "$RUN_URL"
             printf -- '- Base commit: %s\n' "$BASE_SHA"
-            printf -- '- Signed launch binding: agent-step-attestation artifact in the linked run\n'
           } > "$RUNNER_TEMP/body.md"
           gh pr create --draft \
             --base "$BASE_REF" \
-            --head "$HEAD_BRANCH" \
+            --head "$branch" \
             --title "Agent step $STEP: $SUBJECT" \
             --body-file "$RUNNER_TEMP/body.md"

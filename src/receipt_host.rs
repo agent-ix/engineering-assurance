@@ -30,8 +30,8 @@ use engineering_assurance::{
     },
     receipt_record::{
         RECEIPT_GATE_RESULTS_PROTOCOL, ReceiptGateResults, ReceiptInput, ReceiptInputReader,
-        ReceiptPublishContext, ReceiptRecordInput, build_receipt_statements, publish_receipt,
-        verified_receipt_approvals,
+        ReceiptPublishContext, ReceiptRecordError, ReceiptRecordInput, build_receipt_statements,
+        build_receipt_statements_for_merged_head, publish_receipt, verified_receipt_approvals,
     },
     record_sink::{
         config::{PolicySource, SinkConfig, SinkKind, Visibility, resolve_sink_for_repository},
@@ -217,8 +217,6 @@ struct RecordRequest {
     base_branch: String,
     commit: String,
     merged_pull_request: Option<String>,
-    #[serde(default)]
-    gate_decision: Option<engineering_assurance::receipt_record::GateDecisionReference>,
     gate_results: PathBuf,
     test_result: PathBuf,
     record_id: String,
@@ -343,203 +341,11 @@ struct ReceiptRecordEvidence {
     test_result: Value,
     subject: ExpectedReceiptSubject,
     receipt_input: Option<ReceiptInput>,
-    gate_decision_status: &'static str,
+    merged_head: Option<String>,
     approvals: Vec<(
         String,
         engineering_assurance::change_record::ApprovalDecision,
     )>,
-}
-
-fn verified_gate_decision_for_merge(
-    decision: &engineering_assurance::receipt_record::GateDecisionReference,
-    pull_request: &str,
-    subject: &ExpectedReceiptSubject,
-    repository_path: &Path,
-    verifier: &SigstoreBundleVerifier,
-    signer_policy: &engineering_assurance::attestation_signing::WorkflowIdentityPolicy,
-) -> bool {
-    let Some((repository, number)) = pull_request.split_once('#') else {
-        return false;
-    };
-    if repository != subject.repository
-        || decision.subject.repository != repository
-        || decision.subject.pull_request.to_string() != number
-    {
-        return false;
-    }
-    let Ok(number) = number.parse::<u64>() else {
-        return false;
-    };
-    let Ok(pull) = gh_api_json(&format!("repos/{repository}/pulls/{number}")) else {
-        return false;
-    };
-    if pull["number"].as_u64() != Some(number)
-        || pull["merged_at"].as_str().is_none()
-        || pull["merge_commit_sha"].as_str() != Some(subject.commit.as_str())
-        || pull["head"]["sha"].as_str() != Some(decision.subject.head.as_str())
-    {
-        return false;
-    }
-    let Some(merged_at) = pull["merged_at"].as_str() else {
-        return false;
-    };
-    let Ok(parents) = git_output(
-        repository_path,
-        &["rev-list", "--parents", "-n", "1", &subject.commit],
-    ) else {
-        return false;
-    };
-    let Ok(parents) = String::from_utf8(parents) else {
-        return false;
-    };
-    let parent_ids = parents.split_whitespace().skip(1).collect::<Vec<_>>();
-    let Ok(head_commit) = gh_api_json(&format!(
-        "repos/{repository}/git/commits/{}",
-        decision.subject.head
-    )) else {
-        return false;
-    };
-    let Some(head_tree) = head_commit["tree"]["sha"].as_str() else {
-        return false;
-    };
-    if !squash_boundary_matches(
-        &parent_ids,
-        &decision.subject.base,
-        &subject.tree,
-        head_tree,
-    ) {
-        return false;
-    }
-    let Some(Some(policy_digest)) =
-        change_gate_policy_digest_at_base(repository_path, &decision.subject.base)
-    else {
-        return false;
-    };
-    if policy_digest != decision.subject.policy_digest {
-        return false;
-    }
-    let Some((run_id, run_attempt)) =
-        latest_gate_run_before_merge(repository, &decision.subject.head, merged_at)
-    else {
-        return false;
-    };
-    run_id == decision.run_id
-        && run_attempt == decision.run_attempt
-        && engineering_assurance::receipt_record::verify_gate_decision_reference(
-            decision,
-            pull_request,
-            verifier,
-            signer_policy,
-        )
-}
-
-fn squash_boundary_matches(
-    parents: &[&str],
-    tested_base: &str,
-    merge_tree: &str,
-    tested_head_tree: &str,
-) -> bool {
-    parents == [tested_base] && merge_tree == tested_head_tree
-}
-
-fn merge_parent_commit(repository: &Path, commit: &str) -> Option<String> {
-    let parents = git_output(repository, &["rev-list", "--parents", "-n", "1", commit]).ok()?;
-    let parents = String::from_utf8(parents).ok()?;
-    let ids = parents.split_whitespace().skip(1).collect::<Vec<_>>();
-    (ids.len() == 1).then(|| ids[0].to_owned())
-}
-
-fn change_gate_policy_digest_at_base(repository: &Path, base: &str) -> Option<Option<String>> {
-    let bytes = match git_output(
-        repository,
-        &[
-            "show",
-            &format!("{base}:.engineering-assurance/change-gate-policy.json"),
-        ],
-    ) {
-        Ok(bytes) => bytes,
-        Err(_) => return Some(None),
-    };
-    let value: Value = serde_json::from_slice(&bytes).ok()?;
-    if value["protocol"] != "engineering-assurance.change-gate-policy/v1" {
-        return None;
-    }
-    engineering_assurance::change_record::canonical_digest(&value)
-        .ok()
-        .map(Some)
-}
-
-fn latest_gate_run_before_merge(
-    repository: &str,
-    head: &str,
-    merged_at: &str,
-) -> Option<(u64, u64)> {
-    let runs = gh_api_paginated_json(&format!(
-        "repos/{repository}/commits/{head}/check-runs?per_page=100"
-    ))
-    .ok()?;
-    let latest = runs
-        .iter()
-        .filter_map(|page| page["check_runs"].as_array())
-        .flatten()
-        .filter(|run| {
-            run["name"] == "review-gate / review-gate"
-                && run["conclusion"] == "success"
-                && run["completed_at"]
-                    .as_str()
-                    .is_some_and(|completed| completed <= merged_at)
-                && run["details_url"].as_str().is_some()
-        })
-        .max_by_key(|run| {
-            run["details_url"]
-                .as_str()
-                .and_then(|url| {
-                    url.split("/actions/runs/")
-                        .nth(1)
-                        .and_then(|tail| tail.split('/').next())
-                        .and_then(|id| id.parse::<u64>().ok())
-                })
-                .unwrap_or_default()
-        })?;
-    let run_id = latest["details_url"]
-        .as_str()?
-        .split("/actions/runs/")
-        .nth(1)?
-        .split('/')
-        .next()?
-        .parse::<u64>()
-        .ok()?;
-    let run = gh_api_json(&format!("repos/{repository}/actions/runs/{run_id}")).ok()?;
-    let run_attempt = run["run_attempt"].as_u64().filter(|attempt| *attempt > 0)?;
-    (run["run_id"].as_u64() == Some(run_id)
-        && run["conclusion"] == "success"
-        && run["completed_at"]
-            .as_str()
-            .is_some_and(|completed| completed <= merged_at))
-    .then_some((run_id, run_attempt))
-}
-
-fn receipt_input_without_gate_decision(
-    bytes: &[u8],
-    pull_request: &str,
-) -> Option<(
-    ReceiptInput,
-    Option<engineering_assurance::receipt_record::GateDecisionReference>,
-    bool,
-)> {
-    let mut value: Value = serde_json::from_slice(bytes).ok()?;
-    let object = value.as_object_mut()?;
-    let stored_decision = object
-        .remove("gateDecision")
-        .filter(|decision| !decision.is_null());
-    let (decision, invalid) =
-        stored_decision.map_or((None, false), |value| match serde_json::from_value(value) {
-            Ok(decision) => (Some(decision), false),
-            Err(_) => (None, true),
-        });
-    let input_bytes = serde_json::to_vec(&value).ok()?;
-    let input = ReceiptInput::parse(&input_bytes, pull_request).ok()?;
-    Some((input, decision, invalid))
 }
 
 fn load_record_evidence(
@@ -548,7 +354,7 @@ fn load_record_evidence(
     store: &GitPrivateStore<'_>,
     verifier: &SigstoreBundleVerifier,
 ) -> Result<ReceiptRecordEvidence, ReceiptHostError> {
-    let mut gate_results: ReceiptGateResults =
+    let gate_results: ReceiptGateResults =
         serde_json::from_slice(&read_bounded(&request.gate_results, 1024 * 1024)?)
             .map_err(|_| ReceiptHostError::RecordRequest)?;
     if gate_results.protocol != RECEIPT_GATE_RESULTS_PROTOCOL
@@ -595,56 +401,20 @@ fn load_record_evidence(
         .private_store_destination
         .as_deref()
         .ok_or(ReceiptHostError::RecordRequest)?;
-    let merge_base = merge_parent_commit(&request.repository, &subject.commit)
-        .ok_or(ReceiptHostError::RecordRequest)?;
-    let change_gate_required = change_gate_policy_digest_at_base(&request.repository, &merge_base)
-        .ok_or(ReceiptHostError::RecordRequest)?
-        .is_some();
-    let (mut receipt_input, stored_decision, stored_decision_invalid) = if pull_request.is_empty() {
-        (None, None, false)
+    let receipt_input = if pull_request.is_empty() {
+        None
     } else {
         store
             .read_receipt_input(private_destination, &subject.repository, &pull_request)
-            .ok()
-            .flatten()
-            .and_then(|bytes| receipt_input_without_gate_decision(&bytes, &pull_request))
-            .map_or((None, None, false), |(input, decision, invalid)| {
-                (Some(input), decision, invalid)
-            })
+            .map_err(|_| ReceiptRecordError::ReceiptInput)?
+            .map(|bytes| ReceiptInput::parse(&bytes, &pull_request))
+            .transpose()?
     };
-    let conflicting_decisions = stored_decision
+    let merged_head = receipt_input
         .as_ref()
-        .zip(request.gate_decision.as_ref())
-        .is_some_and(|(stored, requested)| stored != requested);
-    let candidate_decision = request.gate_decision.clone().or(stored_decision);
-    let gate_decision_status = if !change_gate_required && candidate_decision.is_none() {
-        "not_required"
-    } else if conflicting_decisions || stored_decision_invalid {
-        "conflicting"
-    } else if let Some(decision) = candidate_decision.as_ref() {
-        if verified_gate_decision_for_merge(
-            decision,
-            &pull_request,
-            &subject,
-            &request.repository,
-            verifier,
-            &protected.approval_signer,
-        ) {
-            if let Some(input) = receipt_input.as_mut() {
-                input.gate_decision = Some(decision.clone());
-            }
-            "verified"
-        } else {
-            "invalid"
-        }
-    } else {
-        "missing"
-    };
-    if change_gate_required && gate_decision_status != "verified" {
-        if let Some(result) = gate_results.results.first_mut() {
-            result.exit_code = 1;
-        }
-    }
+        .filter(|retained| retained.requests_attribution())
+        .map(|_| merged_pull_request_head(request, &pull_request))
+        .transpose()?;
     let approvals = verified_receipt_approvals(
         store,
         private_destination,
@@ -658,9 +428,59 @@ fn load_record_evidence(
         test_result,
         subject,
         receipt_input,
-        gate_decision_status,
+        merged_head,
         approvals,
     })
+}
+
+fn merged_pull_request_head(
+    request: &RecordRequest,
+    pull_request: &str,
+) -> Result<String, ReceiptRecordError> {
+    let number = pull_request
+        .split_once('#')
+        .and_then(|(_, number)| number.parse::<u64>().ok())
+        .filter(|number| *number > 0)
+        .ok_or(ReceiptRecordError::ReceiptInput)?;
+    let response = gh_api_json(&format!(
+        "repos/{}/pulls/{number}",
+        request.github_repository
+    ))
+    .map_err(|()| ReceiptRecordError::ReceiptInput)?;
+    observed_merged_head(
+        &response,
+        &request.github_repository,
+        &request.base_branch,
+        &request.commit,
+        number,
+    )
+    .map(str::to_owned)
+    .ok_or(ReceiptRecordError::ReceiptInput)
+}
+
+#[implements("FR-110-AC-2")]
+fn observed_merged_head<'a>(
+    response: &'a Value,
+    repository: &str,
+    base_branch: &str,
+    merge_commit: &str,
+    number: u64,
+) -> Option<&'a str> {
+    if response["number"].as_u64() != Some(number)
+        || response["merged"].as_bool() != Some(true)
+        || response["merge_commit_sha"].as_str() != Some(merge_commit)
+        || response
+            .pointer("/base/repo/full_name")
+            .and_then(Value::as_str)
+            != Some(repository)
+        || response.pointer("/base/ref").and_then(Value::as_str) != Some(base_branch)
+    {
+        return None;
+    }
+    response
+        .pointer("/head/sha")
+        .and_then(Value::as_str)
+        .filter(|sha| is_full_object_id(sha))
 }
 
 fn publish_record_evidence(
@@ -688,20 +508,23 @@ fn publish_record_evidence(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let statements = build_receipt_statements(ReceiptRecordInput {
+    let receipt = ReceiptRecordInput {
         subject: &evidence.subject,
         gate_results: &evidence.gate_results,
         expected_gate_names: &expected_gate_names,
         test_result: &evidence.test_result,
         receipt_input: evidence.receipt_input.as_ref(),
-        gate_decision_status: evidence.gate_decision_status,
         role_policy: &protected.role_policy,
         approvals: evidence.approvals,
         record_id: record_id.clone(),
         created_at: &created_at,
         verifier_id: &workflow_id,
         policy_uri: &policy_uri,
-    })?;
+    };
+    let statements = match evidence.merged_head.as_deref() {
+        Some(head) => build_receipt_statements_for_merged_head(receipt, head),
+        None => build_receipt_statements(receipt),
+    }?;
     let log = HttpReceiptLog;
     let ports = Ports {
         store,
@@ -1815,21 +1638,6 @@ pub(crate) fn gh_api_json_with(gh: &OsStr, endpoint: &str) -> Result<Value, ()> 
     serde_json::from_slice(&output).map_err(|_| ())
 }
 
-fn gh_api_paginated_json(endpoint: &str) -> Result<Vec<Value>, ()> {
-    let output = run_host_tool(
-        OsStr::new("gh"),
-        &[
-            OsStr::new("api"),
-            OsStr::new("--paginate"),
-            OsStr::new("--slurp"),
-            OsStr::new(endpoint),
-        ],
-        None,
-        8 * 1024 * 1024,
-    )?;
-    serde_json::from_slice(&output).map_err(|_| ())
-}
-
 /// The commit of a protected default branch, from which every trusted policy
 /// document is read.
 pub(crate) struct ProtectedBase {
@@ -2282,6 +2090,46 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[trace("FR-110-AC-2")]
+    #[test]
+    fn merged_head_must_belong_to_the_exact_pull_request_and_merge() {
+        let merge = "a".repeat(40);
+        let head = "b".repeat(40);
+        let response = json!({
+            "number": 3,
+            "merged": true,
+            "merge_commit_sha": merge,
+            "base": {"repo": {"full_name": "fictional/project"}, "ref": "main"},
+            "head": {"sha": head},
+        });
+        assert_eq!(
+            observed_merged_head(&response, "fictional/project", "main", &merge, 3),
+            Some(head.as_str())
+        );
+        assert_eq!(
+            observed_merged_head(&response, "fictional/other", "main", &merge, 3),
+            None
+        );
+        assert_eq!(
+            observed_merged_head(&response, "fictional/project", "next", &merge, 3),
+            None
+        );
+        assert_eq!(
+            observed_merged_head(&response, "fictional/project", "main", &head, 3),
+            None
+        );
+        assert_eq!(
+            observed_merged_head(&response, "fictional/project", "main", &merge, 4),
+            None
+        );
+        let mut unmerged = response;
+        unmerged["merged"] = json!(false);
+        assert_eq!(
+            observed_merged_head(&unmerged, "fictional/project", "main", &merge, 3),
+            None
+        );
+    }
 
     fn test_git(repository: &Path, arguments: &[&OsStr]) -> std::process::Output {
         let mut command_arguments = vec![OsStr::new("-C"), repository.as_os_str()];

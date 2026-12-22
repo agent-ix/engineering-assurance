@@ -19,8 +19,6 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  checks: read
-  actions: read
 
 concurrency:
   group: review-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -28,15 +26,11 @@ concurrency:
 
 jobs:
   review-gate:
-    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' || vars.EA_CHANGE_GATE_ENABLED == 'true' }}
+    if: ${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
-      checks: read
-      actions: read
-      id-token: write
-      attestations: write
     steps:
       - name: Check out protected base policy
         uses: actions/checkout@v7
@@ -79,7 +73,6 @@ jobs:
           REVIEW_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REVIEW_GATE_REPOSITORY: ${{ github.repository }}
           REVIEW_GATE_PULL_REQUEST: ${{ github.event.pull_request.number }}
-          REVIEW_GATE_ATTEMPT: ${{ github.run_id }}/${{ github.run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
@@ -89,71 +82,27 @@ jobs:
             "$REVIEW_GATE_REPOSITORY" \
             "$REVIEW_GATE_PULL_REQUEST" > request.json
 
-      - name: Verify linked agent launch artifact
-        if: ${{ github.event.pull_request.number != null }}
+      - name: Evaluate the review policy
+        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED != 'true' && github.event.pull_request.number != null }}
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
-          body="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
-          run_ref="$(printf '%s\n' "$body" | grep -oE 'actions/runs/[0-9]+' | head -n1 || true)"
-          if [[ -z "$run_ref" ]]; then
-            exit 0
-          fi
-          run_id="${run_ref##*/}"
-          artifact_dir="$RUNNER_TEMP/agent-step-attestation"
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name agent-step-attestation --dir "$artifact_dir"
-          jq -n \
-            --arg repository "$GITHUB_WORKSPACE/policy" \
-            --arg github_repository "$GITHUB_REPOSITORY" \
-            --arg base_branch "$BASE_BRANCH" \
-            --arg bundle_path "$artifact_dir/attestation.bundle.json" \
-            --arg subject_path "$artifact_dir/subject.json" \
-            '{protocol:"engineering-assurance.execution-observation-verify-request/v1",repository:$repository,github_repository:$github_repository,base_branch:$base_branch,bundle_path:$bundle_path,subject_path:$subject_path}' \
-            > "$RUNNER_TEMP/agent-step-request.json"
-          engine/target/release/engineering-assurance execution-observation-verify \
-            --request "$RUNNER_TEMP/agent-step-request.json" > "$RUNNER_TEMP/agent-step-result.json"
-          jq -e --arg head "$PR_HEAD" --arg run_id "$run_id" --arg repo "$GITHUB_REPOSITORY" \
-            '.status == "verified" and .predicate.output_commit == $head and .commit == .predicate.base_commit and (.run_id|tostring) == $run_id and (.predicate.run_id|tostring) == $run_id and (.predicate.run_attempt|tostring) == (.run_attempt|tostring) and (.predicate.initiating_actor|length) > 0 and (.predicate.initiating_actor_type == "User" or .predicate.initiating_actor_type == "Bot") and (.predicate.agent_version_reported|length) > 0 and (.predicate.tracker_url|length) > 0 and .predicate.instruction_reference == ($repo + "/.github/agent-steps/" + .predicate.step + "@" + .predicate.base_commit)' \
-            "$RUNNER_TEMP/agent-step-result.json" >/dev/null
-          echo '### Verified agent launch' >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"Actor: \(.predicate.initiating_actor) (\(.predicate.initiating_actor_type))\nStep: \(.predicate.step)\nAgent version: \(.predicate.agent_version_reported)\nTracker: \(.predicate.tracker_url)\nInstruction: \(.predicate.instruction_reference)\nOutput commit: \(.predicate.output_commit)"' \
-            "$RUNNER_TEMP/agent-step-result.json" >> "$GITHUB_STEP_SUMMARY"
+          engine/target/release/engineering-assurance review-gate --request - < request.json \
+            | tee result.json
+          jq -e '.status == "satisfied"' result.json >/dev/null
 
-      - name: Evaluate human and technical evidence
-        if: ${{ github.event.pull_request.number != null }}
+      - name: Evaluate reviews and the signed signer policy change
+        if: ${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}
         env:
-          GH_TOKEN: ${{ github.token }}
           REVIEW_GATE_PREVIEW: ${{ github.sha }}
           REVIEW_GATE_PROTECTED_BRANCH: ${{ github.event.pull_request.base.ref }}
-          REVIEW_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          REVIEW_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          REVIEW_GATE_REPOSITORY: ${{ github.repository }}
-          REVIEW_GATE_PULL_REQUEST: ${{ github.event.pull_request.number }}
-          REVIEW_GATE_ATTEMPT: ${{ github.run_id }}/${{ github.run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
-          args=(review-gate --request -)
-          if [[ "${{ vars.EA_MANAGED_SIGNERS_ENABLED }}" == 'true' ]]; then
-            args+=(--managed-signers-repository "$GITHUB_WORKSPACE/proposal")
-            args+=(--protected-ref "refs/remotes/origin/$REVIEW_GATE_PROTECTED_BRANCH")
-            args+=(--merge-preview "$REVIEW_GATE_PREVIEW")
-          fi
-          if [[ "${{ vars.EA_CHANGE_GATE_ENABLED }}" == 'true' ]]; then
-            args+=(--change-gate-policy-checkout "$GITHUB_WORKSPACE/policy")
-            args+=(--change-gate-repository "$REVIEW_GATE_REPOSITORY")
-            args+=(--change-gate-base-ref "refs/heads/$REVIEW_GATE_PROTECTED_BRANCH")
-            args+=(--change-gate-pull-request "$REVIEW_GATE_PULL_REQUEST")
-            args+=(--change-gate-base "$REVIEW_GATE_BASE_SHA")
-            args+=(--change-gate-head "$REVIEW_GATE_HEAD_SHA")
-            args+=(--change-gate-attempt "$REVIEW_GATE_ATTEMPT")
-          fi
-          engine/target/release/engineering-assurance "${args[@]}" < request.json > result.json
+          engine/target/release/engineering-assurance review-gate --request - \
+            --managed-signers-repository "$GITHUB_WORKSPACE/proposal" \
+            --protected-ref "refs/remotes/origin/$REVIEW_GATE_PROTECTED_BRANCH" \
+            --merge-preview "$REVIEW_GATE_PREVIEW" < request.json | tee result.json
           jq -e '.status == "satisfied"' result.json >/dev/null
 
       - name: Reject unsupported workflow event
@@ -161,78 +110,3 @@ jobs:
         run: |
           echo 'review-gate requires a pull_request event with a pull request number' >&2
           exit 1
-
-      - name: Publish the unresolved reviewer view
-        if: ${{ always() && github.event.pull_request.number != null }}
-        shell: bash
-        run: |
-          if [[ ! -f result.json ]]; then
-            echo '## Engineering Assurance reviewer view' >> "$GITHUB_STEP_SUMMARY"
-            echo 'The gate did not produce a decision.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          echo '## Engineering Assurance reviewer view' >> "$GITHUB_STEP_SUMMARY"
-          jq -c '{status, review_summary: (.review_summary // []), unresolved_change_evidence: (.change_gate.blockers // [])}' result.json \
-            >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Prepare the exact reviewer decision statement
-        id: decision-statement
-        if: ${{ always() && github.event.pull_request.number != null }}
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [[ ! -s result.json ]]; then
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          mkdir -p reviewer-decision
-          decision_digest="sha256:$(jq -cS . result.json | tr -d '\n' | sha256sum | cut -d ' ' -f 1)"
-          jq -n \
-            --arg repository "$GITHUB_REPOSITORY" \
-            --arg pull_request "$PR_NUMBER" \
-            --arg base "$BASE_SHA" \
-            --arg head "$HEAD_SHA" \
-            --arg decision_digest "$decision_digest" \
-            '{repository:$repository,pull_request:$pull_request,base:$base,head:$head,decision_digest:$decision_digest}' \
-            > reviewer-decision/subject.json
-          jq -n \
-            --arg repository "$GITHUB_REPOSITORY" \
-            --arg pull_request "$PR_NUMBER" \
-            --arg base "$BASE_SHA" \
-            --arg head "$HEAD_SHA" \
-            --arg decision_digest "$decision_digest" \
-            --arg run_id "$GITHUB_RUN_ID" \
-            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
-            --slurpfile result result.json \
-            '{version:1,repository:$repository,pull_request:$pull_request,base:$base,head:$head,decision_digest:$decision_digest,run_id:$run_id,run_attempt:$run_attempt,result:$result[0]}' \
-            > reviewer-decision/predicate.json
-          echo "present=true" >> "$GITHUB_OUTPUT"
-
-      - name: Sign the exact reviewer decision
-        if: ${{ always() && steps.decision-statement.outputs.present == 'true' }}
-        id: reviewer-attestation
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: reviewer-decision/subject.json
-          predicate-type: https://schemas.agent-ix.ai/attestation/change-gate-decision/v1
-          predicate-path: reviewer-decision/predicate.json
-          create-storage-record: false
-
-      - name: Place the signature bundle with its decision
-        if: ${{ always() && steps.reviewer-attestation.outputs.bundle-path != '' }}
-        shell: bash
-        env:
-          BUNDLE_PATH: ${{ steps.reviewer-attestation.outputs.bundle-path }}
-        run: cp "$BUNDLE_PATH" reviewer-decision/attestation.bundle.json
-
-      - name: Retain the signed reviewer decision
-        if: ${{ always() && steps.reviewer-attestation.outputs.bundle-path != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reviewer-decision-attestation
-          path: reviewer-decision/
-          if-no-files-found: error

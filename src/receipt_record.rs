@@ -16,8 +16,7 @@ use crate::{
     approval_statement::ApprovalStatementLookup,
     attestation_signing::{STATEMENT_V1_TYPE, StatementV1, SubjectV1},
     attestation_verify::{TEST_RESULT_PREDICATE, VERIFICATION_SUMMARY_PREDICATE},
-    change_gate::Subject as ChangeGateSubject,
-    change_record::{AgentSession, ReviewKind, ReviewVerdict, Ticket},
+    change_record::{AgentSession, ApprovalDecision, ReviewKind, ReviewVerdict, Ticket},
     receipt::ExpectedReceiptSubject,
     record_sink::{
         config::{ErrorCode, SinkKind, Visibility},
@@ -27,6 +26,7 @@ use crate::{
         },
         sink::{ApprovalStatementReader, SinkLayer},
     },
+    release_history::{ChangeRequest, LINEAR_TRACKER, is_linear_issue, is_linear_workspace},
 };
 
 /// Closed private-store receipt-input protocol.
@@ -36,6 +36,7 @@ pub const RECEIPT_RECORD_RESULT_PROTOCOL: &str = "engineering-assurance.receipt-
 /// Unprivileged gates-job artifact protocol.
 pub const RECEIPT_GATE_RESULTS_PROTOCOL: &str = "engineering-assurance.receipt-gate-results/v1";
 const MAX_RECEIPT_INPUT_BYTES: usize = 8 * 1024 * 1024;
+const ATTRIBUTION_FACTS: [&str; 4] = ["instruction", "initiated_by", "tracker_url", "head_sha"];
 
 /// Private review result supplied by the pre-merge flow.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -69,124 +70,6 @@ pub struct ReceiptInput {
     pub reviews: Vec<ReceiptReview>,
     /// Producer-reported agent session descriptor.
     pub session: Option<AgentSession>,
-    /// Verified reference to the exact pre-merge gate decision.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gate_decision: Option<GateDecisionReference>,
-}
-
-/// Reference binding the private receipt to one passing, exact-subject gate result.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct GateDecisionReference {
-    /// Protocol identifier.
-    pub protocol: String,
-    /// Immutable decision identifier in private custody.
-    pub decision_id: String,
-    /// SHA-256 digest of the canonical gate decision bytes.
-    pub digest: String,
-    /// SHA-256 of the attestation subject file bytes.
-    pub attestation_subject_digest: String,
-    /// Exact GitHub Actions workflow run that produced the decision.
-    pub run_id: u64,
-    /// Exact retry within the workflow run.
-    pub run_attempt: u64,
-    /// Canonical JSON bytes of the complete gate decision.
-    pub artifact: String,
-    /// Sigstore bundle for the protected reviewer workflow's statement.
-    pub bundle: String,
-    /// Exact repository, PR, revision pair, policy and attempt.
-    pub subject: ChangeGateSubject,
-    /// Gate status, which must be satisfied for a receipt reference.
-    pub status: String,
-}
-
-/// Verify a retained reviewer decision under the protected review-workflow identity.
-pub fn verify_gate_decision_reference(
-    decision: &GateDecisionReference,
-    pull_request: &str,
-    verifier: &dyn crate::attestation_signing::BundleVerifier,
-    signer_policy: &crate::attestation_signing::WorkflowIdentityPolicy,
-) -> bool {
-    use crate::attestation_signing::{
-        ExpectedSubject, SubjectKind, VerificationStatus, verify_statement,
-    };
-
-    if !valid_gate_decision(decision, pull_request)
-        || !valid_sha256(&decision.attestation_subject_digest)
-        || decision.bundle.is_empty()
-    {
-        return false;
-    }
-    let Ok(bundle) = sigstore_types::Bundle::from_json(&decision.bundle) else {
-        return false;
-    };
-    let sigstore_types::SignatureContent::DsseEnvelope(envelope) = bundle.content else {
-        return false;
-    };
-    let payload = envelope.payload.as_ref();
-    let Some(attestation_subject_hex) = decision.attestation_subject_digest.strip_prefix("sha256:")
-    else {
-        return false;
-    };
-    if verify_statement(
-        verifier,
-        payload,
-        &decision.bundle,
-        signer_policy,
-        ExpectedSubject {
-            kind: SubjectKind::Sha256,
-            value: attestation_subject_hex,
-        },
-    ) != Ok(VerificationStatus::Verified)
-    {
-        return false;
-    }
-    let Ok(statement) = serde_json::from_slice::<StatementV1>(payload) else {
-        return false;
-    };
-    let Ok(decision_value) = serde_json::from_str::<Value>(&decision.artifact) else {
-        return false;
-    };
-    let expected_pull_request_number = decision.subject.pull_request.to_string();
-    statement.predicate_type == "https://schemas.agent-ix.ai/attestation/change-gate-decision/v1"
-        && statement
-            .predicate
-            .get("repository")
-            .and_then(Value::as_str)
-            == Some(decision.subject.repository.as_str())
-        && statement
-            .predicate
-            .get("pull_request")
-            .and_then(Value::as_str)
-            == Some(expected_pull_request_number.as_str())
-        && statement.predicate.get("base").and_then(Value::as_str)
-            == Some(decision.subject.base.as_str())
-        && statement.predicate.get("head").and_then(Value::as_str)
-            == Some(decision.subject.head.as_str())
-        && statement
-            .predicate
-            .get("decision_digest")
-            .and_then(Value::as_str)
-            == Some(decision.digest.as_str())
-        && statement
-            .predicate
-            .get("run_id")
-            .and_then(Value::as_str)
-            .and_then(|run| run.parse::<u64>().ok())
-            == Some(decision.run_id)
-        && statement
-            .predicate
-            .get("run_attempt")
-            .and_then(Value::as_str)
-            .and_then(|attempt| attempt.parse::<u64>().ok())
-            == Some(decision.run_attempt)
-        && statement.predicate.get("result") == Some(&decision_value)
-}
-
-fn valid_sha256(value: &str) -> bool {
-    value
-        .strip_prefix("sha256:")
-        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 impl ReceiptInput {
@@ -223,51 +106,21 @@ impl ReceiptInput {
                 .any(|review| review.artifact.len() > 1_048_576)
             || has_duplicates(&input.criteria)
             || has_duplicates(&input.spec_criteria)
-            || input
-                .gate_decision
-                .as_ref()
-                .is_some_and(|decision| !valid_gate_decision(decision, &input.pull_request))
         {
             return Err(ReceiptRecordError::ReceiptInput);
         }
         Ok(input)
     }
-}
 
-fn valid_gate_decision(decision: &GateDecisionReference, pull_request: &str) -> bool {
-    let expected = format!(
-        "{}#{}",
-        decision.subject.repository, decision.subject.pull_request
-    );
-    let Ok(value) = serde_json::from_str::<Value>(&decision.artifact) else {
-        return false;
-    };
-    let Ok(canonical) = serde_json_canonicalizer::to_vec(&value) else {
-        return false;
-    };
-    let Ok(digest) = crate::change_record::canonical_digest(&value) else {
-        return false;
-    };
-    let Ok(subject) = serde_json::to_value(&decision.subject) else {
-        return false;
-    };
-    decision.protocol == "engineering-assurance.change-gate-decision/v1"
-        && valid_identifier(&decision.decision_id)
-        && canonical == decision.artifact.as_bytes()
-        && digest == decision.digest
-        && decision.status == "satisfied"
-        && decision.run_id > 0
-        && decision.run_attempt > 0
-        && value["status"] == "satisfied"
-        && value["change_gate"]["passed"] == true
-        && value["change_gate"]["subject"] == subject
-        && valid_commit_id(&decision.subject.head)
-        && valid_commit_id(&decision.subject.base)
-        && expected == pull_request
-}
-
-fn valid_commit_id(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    /// Whether the producer requested attribution by supplying any reserved session fact.
+    #[must_use]
+    pub fn requests_attribution(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            ATTRIBUTION_FACTS
+                .iter()
+                .any(|key| session.facts.contains_key(*key))
+        })
+    }
 }
 
 /// Bounded reader for receipt input keyed by repository and PR ref.
@@ -378,8 +231,6 @@ pub struct ReceiptRecordInput<'a> {
     pub test_result: &'a Value,
     /// Receipt input read from the private store for the PR.
     pub receipt_input: Option<&'a ReceiptInput>,
-    /// Verified state of the pre-merge reviewer gate reference.
-    pub gate_decision_status: &'a str,
     /// Protected role policy.
     pub role_policy: &'a RolePolicy,
     /// Exact verified role decisions from approval lookup.
@@ -568,22 +419,37 @@ pub fn publish_receipt(
 /// Returns a typed refusal for invalid gate/Test Result data or failed
 /// canonical statement construction.
 pub fn build_receipt_statements(
-    mut input: ReceiptRecordInput<'_>,
+    input: ReceiptRecordInput<'_>,
 ) -> Result<ReceiptStatements, ReceiptRecordError> {
-    if !matches!(
-        input.gate_decision_status,
-        "verified" | "not_required" | "missing" | "invalid" | "conflicting"
-    ) {
-        return Err(ReceiptRecordError::ReceiptInput);
-    }
+    build_receipt_statements_with_head(input, None)
+}
+
+/// Build a receipt with an independently observed head of the exact merged PR.
+///
+/// # Errors
+///
+/// Also refuses incomplete opted-in attribution and any counted approval
+/// whose subject, identity, or head differs from the verified merge evidence.
+pub fn build_receipt_statements_for_merged_head(
+    input: ReceiptRecordInput<'_>,
+    merged_head: &str,
+) -> Result<ReceiptStatements, ReceiptRecordError> {
+    build_receipt_statements_with_head(input, Some(merged_head))
+}
+
+fn build_receipt_statements_with_head(
+    mut input: ReceiptRecordInput<'_>,
+    merged_head: Option<&str>,
+) -> Result<ReceiptStatements, ReceiptRecordError> {
     validate_gate_results(&input)?;
     let test_statement = validated_test_statement(&input)?;
     validate_retained_receipt_input(&input)?;
     let failures = receipt_failures(&input);
-    let reviews = receipt_reviews(&input)?;
-    let private_form = private_receipt_form(&input)?;
+    let reviews = receipt_reviews(&input);
     let approvals =
         normalize_role_decisions(input.role_policy, std::mem::take(&mut input.approvals));
+    let release = release_attribution(&input, merged_head, &approvals)?;
+    let private_form = private_receipt_form(&input, release)?;
     let built = build_receipt_change_record(&input, reviews, approvals, failures, private_form)?;
     let change_json =
         serde_json::to_value(&built.statement).map_err(|_| ReceiptRecordError::Construction)?;
@@ -669,10 +535,6 @@ fn validate_retained_receipt_input(
     if input.receipt_input.is_some_and(|retained| {
         retained.protocol != RECEIPT_INPUT_PROTOCOL
             || retained.pull_request != input.subject.merged_pull_request
-            || retained
-                .gate_decision
-                .as_ref()
-                .is_some_and(|decision| !valid_gate_decision(decision, &retained.pull_request))
     }) {
         return Err(ReceiptRecordError::ReceiptInput);
     }
@@ -689,9 +551,6 @@ fn receipt_failures(input: &ReceiptRecordInput<'_>) -> Vec<crate::change_record:
     {
         failures.push(crate::change_record::Failure::GateFailed);
     }
-    if !matches!(input.gate_decision_status, "verified" | "not_required") {
-        failures.push(crate::change_record::Failure::GateFailed);
-    }
     if input.receipt_input.is_none() {
         failures.push(crate::change_record::Failure::ContractMissing);
     }
@@ -704,58 +563,188 @@ fn receipt_failures(input: &ReceiptRecordInput<'_>) -> Vec<crate::change_record:
     failures
 }
 
-fn receipt_reviews(
-    input: &ReceiptRecordInput<'_>,
-) -> Result<Vec<crate::change_record::ReviewInput>, ReceiptRecordError> {
-    let Some(retained) = input.receipt_input else {
-        return Ok(Vec::new());
+fn receipt_reviews(input: &ReceiptRecordInput<'_>) -> Vec<crate::change_record::ReviewInput> {
+    input.receipt_input.map_or_else(Vec::new, |retained| {
+        retained
+            .reviews
+            .iter()
+            .map(|review| crate::change_record::ReviewInput {
+                kind: review.kind,
+                verdict: review.verdict,
+                artifact_bytes: review.artifact.as_bytes().to_vec(),
+            })
+            .collect()
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrivateReceiptDetails<'a> {
+    protocol: &'a str,
+    pull_request: &'a str,
+    ticket_text: Option<&'a str>,
+    criteria: &'a [String],
+    spec_criteria: &'a [String],
+    reviews: &'a [ReceiptReview],
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    release: Option<PrivateReleaseDetails<'a>>,
+}
+
+#[derive(Serialize)]
+struct PrivateReleaseDetails<'a> {
+    attribution: ReceiptAttribution<'a>,
+    change_requests: [ChangeRequest; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReceiptAttribution<'a> {
+    reported_agent: &'a str,
+    reported_model: &'a str,
+    reported_instruction: &'a str,
+    reported_initiator: &'a str,
+    head_sha: &'a str,
+    tracker_url: &'a str,
+    approvers: BTreeMap<&'a str, &'a str>,
+}
+
+#[implements("FR-110-AC-2", "FR-110-AC-4")]
+fn release_attribution<'a>(
+    input: &ReceiptRecordInput<'a>,
+    merged_head: Option<&str>,
+    approvals: &'a [(String, ApprovalDecision)],
+) -> Result<Option<PrivateReleaseDetails<'a>>, ReceiptRecordError> {
+    let Some(retained) = input
+        .receipt_input
+        .filter(|value| value.requests_attribution())
+    else {
+        return Ok(None);
     };
-    let mut reviews: Vec<_> = retained
-        .reviews
-        .iter()
-        .map(|review| crate::change_record::ReviewInput {
-            kind: review.kind,
-            verdict: review.verdict,
-            artifact_bytes: review.artifact.as_bytes().to_vec(),
-        })
-        .collect();
-    if let Some(decision) = &retained.gate_decision {
-        reviews.push(crate::change_record::ReviewInput {
-            kind: ReviewKind::SpecReview,
-            verdict: ReviewVerdict::Pass,
-            artifact_bytes: decision.artifact.as_bytes().to_vec(),
-        });
+    let session = retained
+        .session
+        .as_ref()
+        .ok_or(ReceiptRecordError::ReceiptInput)?;
+    let fact = |key| {
+        session
+            .facts
+            .get(key)
+            .map(String::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or(ReceiptRecordError::ReceiptInput)
+    };
+    let [instruction, initiated_by, tracker_url, head_sha] = ATTRIBUTION_FACTS;
+    let head_sha = fact(head_sha)?;
+    if Some(head_sha) != merged_head
+        || GitObjectId::try_from(head_sha).is_err()
+        || session.harness.trim().is_empty()
+        || session.model.trim().is_empty()
+    {
+        return Err(ReceiptRecordError::ReceiptInput);
     }
-    Ok(reviews)
+    let tracker_url = fact(tracker_url)?;
+    let ticket = retained
+        .ticket
+        .as_ref()
+        .ok_or(ReceiptRecordError::ReceiptInput)?;
+    let tracker =
+        linear_change_request(tracker_url, &ticket.id).ok_or(ReceiptRecordError::ReceiptInput)?;
+    Ok(Some(PrivateReleaseDetails {
+        attribution: ReceiptAttribution {
+            reported_agent: &session.harness,
+            reported_model: &session.model,
+            reported_instruction: fact(instruction)?,
+            reported_initiator: fact(initiated_by)?,
+            head_sha,
+            tracker_url,
+            approvers: counted_approvers(input, head_sha, approvals)?,
+        },
+        change_requests: [tracker],
+    }))
+}
+
+fn linear_change_request(url: &str, ticket_id: &str) -> Option<ChangeRequest> {
+    let mut segments = url.strip_prefix('/')?.split('/');
+    let workspace = segments
+        .next()
+        .filter(|workspace| is_linear_workspace(workspace))?;
+    if segments.next() != Some("issue")
+        || segments.next() != Some(ticket_id)
+        || segments.next().is_some()
+        || !is_linear_issue(ticket_id)
+    {
+        return None;
+    }
+    Some(ChangeRequest {
+        tracker: LINEAR_TRACKER.to_owned(),
+        workspace: workspace.to_owned(),
+        issue: ticket_id.to_owned(),
+    })
+}
+
+fn counted_approvers<'a>(
+    input: &ReceiptRecordInput<'_>,
+    head: &str,
+    approvals: &'a [(String, ApprovalDecision)],
+) -> Result<BTreeMap<&'a str, &'a str>, ReceiptRecordError> {
+    let lookup = ApprovalStatementLookup {
+        repository: &input.subject.repository,
+        merged_pull_request: &input.subject.merged_pull_request,
+        merged_commit: &input.subject.commit,
+        merged_commit_sha256: &input.subject.commit_sha256,
+    };
+    let mut approvers = BTreeMap::new();
+    let mut individuals = BTreeSet::new();
+    for (role, decision) in approvals {
+        let ApprovalDecision::Covered {
+            individual,
+            statement,
+            ..
+        } = decision
+        else {
+            continue;
+        };
+        let bytes =
+            serde_json::to_vec(statement).map_err(|_| ReceiptRecordError::ApprovalEvidence)?;
+        let approval = crate::approval_statement::approval_from_statement(&bytes, lookup)
+            .map_err(|_| ReceiptRecordError::ApprovalEvidence)?;
+        if approval.commit != head
+            || &approval.role != role
+            || !input
+                .role_policy
+                .individuals
+                .get(individual)
+                .is_some_and(|accounts| accounts.contains(&approval.account))
+            || !individuals.insert(individual)
+        {
+            return Err(ReceiptRecordError::ApprovalEvidence);
+        }
+        approvers.insert(role.as_str(), individual.as_str());
+    }
+    if approvers.is_empty() {
+        return Err(ReceiptRecordError::ApprovalEvidence);
+    }
+    Ok(approvers)
 }
 
 fn private_receipt_form(
     input: &ReceiptRecordInput<'_>,
+    release: Option<PrivateReleaseDetails<'_>>,
 ) -> Result<crate::record_sink::form::PrivateRecord, ReceiptRecordError> {
     let mut private_form = crate::record_sink::form::PrivateRecord::new(input.record_id.clone());
-    let mut change_record = input.receipt_input.map_or_else(
-        || json!({"protocol": RECEIPT_INPUT_PROTOCOL, "pullRequest": input.subject.merged_pull_request}),
-        |retained| {
-            json!({
-                "protocol": retained.protocol,
-                "pullRequest": retained.pull_request,
-                "ticketText": retained.ticket_text,
-                "criteria": retained.criteria,
-                "specCriteria": retained.spec_criteria,
-                "reviews": retained.reviews,
-                "gateDecisionStatus": input.gate_decision_status,
-            })
-        },
-    );
-    if let Some(decision) = input
-        .receipt_input
-        .and_then(|retained| retained.gate_decision.as_ref())
-    {
-        change_record["gateDecision"] =
-            serde_json::to_value(decision).map_err(|_| ReceiptRecordError::ReceiptInput)?;
-    }
-    change_record["gateDecisionStatus"] = Value::String(input.gate_decision_status.to_owned());
-    private_form.change_record = Some(change_record);
+    private_form.change_record = Some(if let Some(retained) = input.receipt_input {
+        serde_json::to_value(PrivateReceiptDetails {
+            protocol: &retained.protocol,
+            pull_request: &retained.pull_request,
+            ticket_text: retained.ticket_text.as_deref(),
+            criteria: &retained.criteria,
+            spec_criteria: &retained.spec_criteria,
+            reviews: &retained.reviews,
+            release,
+        })
+        .map_err(|_| ReceiptRecordError::Construction)?
+    } else {
+        json!({"protocol": RECEIPT_INPUT_PROTOCOL, "pullRequest": input.subject.merged_pull_request})
+    });
     private_form.ticket_text = input
         .receipt_input
         .and_then(|retained| retained.ticket_text.clone());
