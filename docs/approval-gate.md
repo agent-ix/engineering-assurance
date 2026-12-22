@@ -37,7 +37,7 @@ The standalone review gate is enabled by repository variable
 `EA_REVIEW_GATE_ENABLED=true`. `EA_MANAGED_SIGNERS_ENABLED=true` enables both
 role review and managed signer verification, even when the standalone flag is
 unset. Set either flag after installing the workflow and protected policy. The workflow requests
-only `contents: read` and `pull-requests: read`, and declares no signing or
+only `contents: read`, `checks: read` and `pull-requests: read`, and declares no signing or
 identity-token permission. Its status check is
 `review-gate / review-gate` from the GitHub Actions integration. Reusable
 workflow callers should pin the workflow ref to an approved commit or release;
@@ -209,7 +209,7 @@ ignored and must be resubmitted.
 
 ## Require specification checks for agent work
 
-Use [the required workflow](../examples/required-spec-review.yml) in a
+Set `EA_CHANGE_GATE_ENABLED=true` for [review-gate](../.github/workflows/review-gate.yml) in a
 protected workflow repository. Pin `EA_SPEC_GATE_REF` to the reviewed
 Engineering Assurance commit containing this gate. Require the workflow in
 the target branch ruleset, with an up-to-date branch and no bypass actors.

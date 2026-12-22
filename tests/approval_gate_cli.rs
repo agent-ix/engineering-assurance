@@ -317,7 +317,7 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
     let job = &workflow["jobs"]["review-gate"];
     assert_eq!(
         job["if"],
-        "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' }}"
+        "${{ vars.EA_REVIEW_GATE_ENABLED == 'true' || vars.EA_MANAGED_SIGNERS_ENABLED == 'true' || vars.EA_CHANGE_GATE_ENABLED == 'true' }}"
     );
     assert_eq!(
         workflow["on"]["pull_request"]["types"],
@@ -345,7 +345,7 @@ fn managed_signers_alone_require_the_review_gate_on_the_pull_request_run() {
     let evaluate = step("Evaluate reviews and the signed signer policy change");
     assert_eq!(
         evaluate["if"],
-        "${{ vars.EA_MANAGED_SIGNERS_ENABLED == 'true' && github.event.pull_request.number != null }}"
+        "${{ github.event.pull_request.number != null }}"
     );
     assert_eq!(evaluate["env"]["REVIEW_GATE_PREVIEW"], "${{ github.sha }}");
     let command = evaluate["run"].as_str().expect("evaluation command");
@@ -598,22 +598,27 @@ fn spec_failure_holds_an_approved_pr_until_the_fixed_head_passes_and_is_reviewed
 #[test]
 fn required_spec_review_uses_base_policy_and_enforces_the_result() {
     let workflow: Value =
-        yaml_serde::from_str(include_str!("../examples/required-spec-review.yml")).unwrap();
+        yaml_serde::from_str(include_str!("../.github/workflows/review-gate.yml")).unwrap();
     assert_eq!(
         workflow["permissions"],
         json!({"contents":"read","pull-requests":"read","checks":"read"})
     );
-    let steps = workflow["jobs"]["spec-review"]["steps"].as_array().unwrap();
+    let steps = workflow["jobs"]["review-gate"]["steps"].as_array().unwrap();
     assert_eq!(
         steps[0]["with"]["ref"],
-        "${{ github.event.pull_request.base.sha }}"
+        "${{ github.event.pull_request.base.sha || github.sha }}"
     );
-    let command = steps.last().unwrap()["run"].as_str().unwrap();
+    let command = steps
+        .iter()
+        .find(|step| step["name"] == "Evaluate reviews and the signed signer policy change")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
     assert!(
         command
             .contains("--change-gate-policy policy/.engineering-assurance/change-gate-policy.json")
     );
-    assert!(command.contains(".review_summary | @json | @html"));
+    assert!(command.contains(".review_summary // {missing, error}) | @json | @html"));
     assert!(
         command
             .trim_end()
