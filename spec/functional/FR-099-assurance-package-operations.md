@@ -77,6 +77,9 @@ contract.
 - If statement signing fails, then the command SHALL report `assurance_package_signing_unavailable`.
 - Preparation SHALL verify the evidence-set digest, required signed statement population, producer identities, and explicit member inventory before rendering.
 - Preparation SHALL invoke only the explicitly selected installed renderer whose executable digest matches the request, with fixed arguments, bounded execution, and release credentials removed.
+- If the renderer exits 2 and reports `dossier assurance-report` as a command that is not found, then preparation SHALL refuse with `assurance_package_renderer_command_missing`. Quoin 0.46.0 is the last Quoin release with the command, which moved to Dossier in Quoin 0.47.0.
+- The `assurance_package_renderer_command_missing` message SHALL name the renderer, the missing command, Quoin 0.46.0 and `npm install @agent-ix/quoin@0.46.0`.
+- Every other renderer failure SHALL keep `assurance_package_renderer_failed`.
 - Preparation SHALL verify that report outputs bind the declared input evidence.
 - Preparation SHALL reject package members absent from or different from the explicit inventory.
 - Sealing SHALL validate every handoff member's exact bytes and create canonical manifest bytes.
@@ -126,6 +129,8 @@ contract.
 | FR-099-AC-22 | `verify` refuses a `softwareSubjects` statement without both the expected source revision and the expected run invocation URI. | Test |
 | FR-099-AC-23 | The preparation and release-check guides describe both subject forms, what a binding does and does not prove, same-attempt signing, the version 2 move for callers, the trust root for public-log producer statements, and that `verify-release` does not repeat the statement checks. | Inspection |
 | FR-099-AC-24 | A `timestamp_only` producer statement whose certificate claims `public` visibility is untrusted; the same certificate under `public_log`, a `private`, `internal` or absent claim, and the manifest and context signatures are not refused by this rule. | Test |
+| FR-099-AC-25 | `prepare` with the native executable of the published Quoin 0.46.0 renders the report and returns a prepare result. With that of a later published Quoin that has no `dossier assurance-report`, `prepare` yields `assurance_package_renderer_command_missing` with a message that names the command, Quoin 0.46.0 and its npm install command. A renderer that fails for another reason yields `assurance_package_renderer_failed`. | Test |
+| FR-099-AC-26 | The preparation guide names the Quoin release that `prepare` needs, how to install it and where its native executable is. | Inspection |
 
 ## Dependencies
 
