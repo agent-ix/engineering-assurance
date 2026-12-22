@@ -115,6 +115,7 @@ const RELEASE_SUMMARY_CAPABILITY: &str = "release-summary";
 const GITLAB_RELEASE_SIGN_CAPABILITY: &str = "gitlab-release-sign";
 const RELEASE_TOOL_RESOLVE_CAPABILITY: &str = "release-tool-resolve";
 const RELEASE_TOOL_INSTALL_CAPABILITY: &str = "release-tool-install";
+const RELEASE_SBOM_BIND_CAPABILITY: &str = "release-sbom-bind";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
 const ARTIFACT_SUBJECTS_CAPABILITY: &str = "artifact-subjects";
 const BLOB_SIGNATURE_VERIFY_CAPABILITY: &str = "blob-signature-verify";
@@ -160,6 +161,7 @@ fn command() -> Command {
         )
         .subcommand(release_tool_resolve_command())
         .subcommand(release_tool_install_command())
+        .subcommand(release_sbom_bind_command())
         .subcommand(
             Command::new(EVALUATION_AGGREGATE_CAPABILITY)
                 .about("Build a complete-only aggregate of retained evaluation reports")
@@ -917,6 +919,7 @@ fn main() -> ExitCode {
         Some((CONTENT_RIGHTS_TREE_CAPABILITY, arguments)) => run_content_rights_tree(arguments),
         Some((RELEASE_TOOL_RESOLVE_CAPABILITY, arguments)) => run_release_tool_resolve(arguments),
         Some((RELEASE_TOOL_INSTALL_CAPABILITY, arguments)) => run_release_tool_install(arguments),
+        Some((RELEASE_SBOM_BIND_CAPABILITY, arguments)) => run_release_sbom_bind(arguments),
         Some((EVALUATION_AGGREGATE_CAPABILITY, arguments)) => run_evaluation_aggregate(arguments),
         Some((INTEGRATION_EVIDENCE_CAPABILITY, arguments)) => run_integration_evidence(arguments),
         Some((MANIFEST_VALIDATE_CAPABILITY, arguments)) => run_manifest_validate(arguments),
@@ -1276,6 +1279,44 @@ fn release_tool_install_command() -> Command {
         .arg(required_path_arg("archive"))
         .arg(required_path_arg("checksums"))
         .arg(required_path_arg("destination"))
+}
+
+fn release_sbom_bind_command() -> Command {
+    Command::new(RELEASE_SBOM_BIND_CAPABILITY)
+        .about("Bind a CycloneDX SBOM to a selected release product file")
+        .arg(required_path_arg("artifact-root"))
+        .arg(
+            Arg::new("product-artifact-path")
+                .long("product-artifact-path")
+                .value_name("RELATIVE_PATH")
+                .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                .required(true),
+        )
+        .arg(required_path_arg("input"))
+        .arg(required_path_arg("output"))
+}
+
+fn run_release_sbom_bind(arguments: &ArgMatches) -> ExitCode {
+    let (Some(root), Some(product), Some(input), Some(output)) = (
+        arguments.get_one::<PathBuf>("artifact-root"),
+        arguments.get_one::<String>("product-artifact-path"),
+        arguments.get_one::<PathBuf>("input"),
+        arguments.get_one::<PathBuf>("output"),
+    ) else {
+        return emit_error(
+            RELEASE_SBOM_BIND_CAPABILITY,
+            "release_sbom_request_invalid",
+            "artifact root, product path, input or output is missing",
+        );
+    };
+    match release_input_host::bind_release_sbom(root, product, input, output) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => emit_error(
+            RELEASE_SBOM_BIND_CAPABILITY,
+            error.code(),
+            &error.to_string(),
+        ),
+    }
 }
 
 fn run_release_tool_resolve(arguments: &ArgMatches) -> ExitCode {

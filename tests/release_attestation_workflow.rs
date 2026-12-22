@@ -53,8 +53,8 @@ fn artifact_subjects_binary_preserves_distinct_unix_relative_names() {
     );
     let result: Value = serde_json::from_slice(&command.stdout).expect("command result JSON");
     assert_eq!(result["status"], "written");
-    let subjects: Value = serde_json::from_slice(&fs::read(output).expect("subject file"))
-        .expect("subject JSON");
+    let subjects: Value =
+        serde_json::from_slice(&fs::read(output).expect("subject file")).expect("subject JSON");
     assert_eq!(
         subjects,
         serde_json::json!([
@@ -979,6 +979,11 @@ fn assert_workflow_inputs_and_permissions(workflow: &Value) {
             "quoin_tooling_tag": {"required": true, "type": "string"},
             "record_path": {"required": true, "type": "string"},
             "allowed_signers_path": {"required": true, "type": "string"},
+            "product_artifact_path": {
+                "description": "Exact product file path relative to the release artifact root, with slash separators.",
+                "required": true,
+                "type": "string"
+            },
             "artifact_name": {"required": false, "type": "string", "default": "release-artifacts"},
             "evidence_artifact": {"required": false, "type": "string", "default": "release-evidence"},
             "assurance_package_artifact": {
@@ -1547,7 +1552,81 @@ fn step_script(workflow: &Value, job: &str, name: &str) -> String {
         .to_owned()
 }
 
-#[trace("FR-111-AC-3")]
+#[trace("FR-111-AC-9")]
+#[test]
+fn release_sbom_names_the_exact_selected_artifacts_sha256() {
+    let root = tempfile::tempdir().expect("release fixture root");
+    let artifacts = root.path().join("release-artifacts");
+    fs::create_dir_all(artifacts.join("windows")).expect("release artifact directory");
+    fs::write(artifacts.join("windows/product.exe"), b"abc").expect("Windows artifact");
+    fs::write(artifacts.join("product-linux"), b"different bytes").expect("Linux artifact");
+    let raw = include_bytes!("fixtures/osv-scanner/pypi/sbom.cdx.json");
+    let scanned: Value = serde_json::from_slice(raw).expect("real Syft fixture");
+    assert!(scanned.pointer("/metadata/component/hashes").is_none());
+    let input = root.path().join("syft.cdx.json");
+    fs::write(&input, raw).expect("write original SBOM");
+    let destination = root.path().join("sbom.cdx.json");
+
+    let bind = |product: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+        command
+            .arg("release-sbom-bind")
+            .arg("--artifact-root")
+            .arg(&artifacts)
+            .arg("--input")
+            .arg(&input)
+            .arg("--output")
+            .arg(&destination);
+        if let Some(path) = product {
+            command.arg(format!("--product-artifact-path={path}"));
+        }
+        command
+            .output()
+            .expect("run the release SBOM binding command")
+    };
+    for product in [None, Some(""), Some("missing.exe"), Some("../product.exe")] {
+        let refused = bind(product);
+        assert!(!refused.status.success(), "{product:?} selected a product");
+        assert!(!destination.exists(), "refused inputs published an SBOM");
+    }
+
+    fs::write(&input, br#"{"bomFormat":"CycloneDX","specVersion":"1.7"}"#)
+        .expect("write SBOM without a described component");
+    let refused = bind(Some("windows/product.exe"));
+    assert!(!refused.status.success());
+    assert!(!destination.exists(), "invalid CycloneDX published an SBOM");
+    fs::write(&input, raw).expect("restore original SBOM");
+
+    let bound = bind(Some("windows/product.exe"));
+    assert!(
+        bound.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&bound.stdout),
+        String::from_utf8_lossy(&bound.stderr)
+    );
+    let actual: Value = serde_json::from_slice(&fs::read(destination).expect("bound SBOM file"))
+        .expect("bound CycloneDX SBOM");
+    assert_eq!(
+        actual
+            .pointer("/metadata/component/hashes")
+            .expect("release SBOM has a product hash"),
+        &serde_json::json!([{
+            "alg": "SHA-256",
+            "content": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        }])
+    );
+    assert_eq!(
+        actual["metadata"]["component"]["name"],
+        "windows/product.exe"
+    );
+    assert_eq!(
+        actual["metadata"]["component"]["bom-ref"],
+        scanned["metadata"]["component"]["bom-ref"]
+    );
+    assert_eq!(actual["components"], scanned["components"]);
+}
+
+#[trace("FR-111-AC-3", "FR-111-AC-9")]
 #[test]
 fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
     let workflow = reusable_workflow();
@@ -1570,9 +1649,30 @@ fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
     assert!(script.contains("--checksums $checksums"));
     assert!(script.contains("WaitForExit(120000)"));
     assert!(script.contains("$process.Kill($true)"));
-    assert!(script.contains("$sbom.bomFormat -ne \"CycloneDX\""));
-    assert!(script.contains("Copy-Item $sbomPath"));
+    assert_eq!(
+        resolve["env"]["PRODUCT_ARTIFACT_PATH"],
+        "${{ inputs.product_artifact_path }}"
+    );
+    assert!(
+        script.find("release-sbom-bind").expect("bind the product")
+            > script
+                .find("Syft SBOM generation failed")
+                .expect("complete the scan")
+    );
+    assert!(script.contains("--product-artifact-path=$env:PRODUCT_ARTIFACT_PATH"));
+    assert!(script.contains("--artifact-root (Join-Path $PWD \"release-artifacts\")"));
+    assert!(script.contains("--input $sbomPath"));
+    assert!(script.contains("--output (Join-Path $PWD \"sbom.cdx.json\")"));
+    assert!(
+        script
+            .contains("if ($LASTEXITCODE -ne 0) { throw \"Release SBOM product binding failed\" }")
+    );
     assert!(!script.contains("producer-execute"));
+    let upload = steps
+        .iter()
+        .find(|step| step["name"] == "Upload Windows-generated SBOM")
+        .expect("upload the bound SBOM");
+    assert_eq!(upload["with"]["path"], "sbom.cdx.json");
     let attest = workflow["jobs"]["attest"]["steps"]
         .as_array()
         .expect("attest steps");

@@ -53,6 +53,13 @@ values. Each supported archive SHALL match both its reviewed digest and an
 exact filename/digest row in the authenticated upstream checksum file before
 extraction or execution.
 
+The reusable workflow SHALL require the caller to select one uploaded product
+file by its exact path relative to the release artifact root. The Windows SBOM
+job SHALL add the SHA-256 of that file to CycloneDX
+`metadata.component.hashes` before uploading the SBOM. An empty path or a
+path outside the release artifact inventory SHALL fail the job. The attestation
+subjects still include every release file.
+
 GitLab admission SHALL verify an RS256 ID token using receiver-pinned JWKs,
 exact issuer and audience, pinned project id/path, protected release tag, and
 exact top-level configuration URI and commit. Pipeline id, job id, token id,
@@ -109,6 +116,7 @@ for machine provenance or CI attestations.
 | FR-111-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
 | FR-111-AC-7 | GitHub and GitLab fixture release sets preserve identical predicate types and artifact subject digests and verify under explicitly selected trust roots; private signing does not contact a public signing service. | Test |
 | FR-111-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |
+| FR-111-AC-9 | For a release artifact containing distinct product files, the reusable workflow uploads the CycloneDX SBOM with exactly one product SHA-256 under `metadata.component.hashes`, computed from the exact file selected by `product_artifact_path`. A missing, empty or unmatched selection produces no SBOM for signing. | Test |
 
 ## Dependencies
 

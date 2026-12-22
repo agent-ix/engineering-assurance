@@ -23,6 +23,10 @@ on:
         required: false
         type: string
         default: release-artifacts
+      product_artifact_path:
+        description: Exact product file path relative to the release artifact root, with slash separators.
+        required: true
+        type: string
       evidence_artifact:
         required: false
         type: string
@@ -442,6 +446,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          PRODUCT_ARTIFACT_PATH: ${{ inputs.product_artifact_path }}
         run: |
           $ea = Join-Path $PWD "ea-tooling-source/target/release/engineering-assurance.exe"
           $entry = (& $ea release-tool-resolve | ConvertFrom-Json)
@@ -484,9 +489,12 @@ jobs:
           }
           if ($process.ExitCode -ne 0) { throw "Windows Syft SBOM generation failed" }
           $sbomPath = Join-Path $out "sbom.cdx.json"
-          $sbom = Get-Content -Raw $sbomPath | ConvertFrom-Json
-          if ($sbom.bomFormat -ne "CycloneDX" -or -not $sbom.specVersion) { throw "Windows Syft output is not a CycloneDX document" }
-          Copy-Item $sbomPath (Join-Path $PWD "sbom.cdx.json")
+          & $ea release-sbom-bind `
+            --artifact-root (Join-Path $PWD "release-artifacts") `
+            "--product-artifact-path=$env:PRODUCT_ARTIFACT_PATH" `
+            --input $sbomPath `
+            --output (Join-Path $PWD "sbom.cdx.json")
+          if ($LASTEXITCODE -ne 0) { throw "Release SBOM product binding failed" }
 
       - name: Upload Windows-generated SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

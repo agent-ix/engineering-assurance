@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! The two inputs the release workflow checks before it uses them: the subject
-//! list of the downloaded artifacts (FR-066) and the signed checksum file of
-//! the SBOM tool.
+//! Release artifact subjects, signed tool checksums and the product SBOM binding.
 
 use std::{
     fs,
@@ -16,7 +14,7 @@ use engineering_assurance::{
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::receipt_host;
@@ -27,6 +25,7 @@ const SIGNATURE_REQUEST_PROTOCOL: &str = "engineering-assurance.blob-signature-v
 const SIGNATURE_RESULT_PROTOCOL: &str = "engineering-assurance.blob-signature-verify-result/v1";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_SIGNED_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_RELEASE_SBOM_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub(crate) enum ReleaseInputError {
@@ -36,6 +35,12 @@ pub(crate) enum ReleaseInputError {
     Subjects,
     #[error("the file does not verify under the named workflow identity")]
     Signature,
+    #[error("the product path does not name a release artifact")]
+    ProductArtifact,
+    #[error("the input is not a bounded CycloneDX document with a described component")]
+    Sbom,
+    #[error("the bound SBOM could not be published at its output path")]
+    SbomOutput,
 }
 
 impl ReleaseInputError {
@@ -44,6 +49,9 @@ impl ReleaseInputError {
             Self::Request => "release_input_request_invalid",
             Self::Subjects => "release_artifact_subject_invalid",
             Self::Signature => "blob_signature_invalid",
+            Self::ProductArtifact => "release_product_artifact_invalid",
+            Self::Sbom => "release_sbom_invalid",
+            Self::SbomOutput => "release_sbom_output_unavailable",
         }
     }
 }
@@ -103,6 +111,53 @@ pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputErr
         "status": "written",
         "count": subjects.len(),
     }))
+}
+
+/// Bind the CycloneDX source component to the exact selected release file.
+#[implements("FR-111-AC-9")]
+pub(crate) fn bind_release_sbom(
+    artifact_root: &Path,
+    product_path: &str,
+    input: &Path,
+    output: &Path,
+) -> Result<(), ReleaseInputError> {
+    let subjects = crate::release_provenance_host::release_artifact_subjects(artifact_root)
+        .map_err(|_| ReleaseInputError::Subjects)?;
+    let product = subjects
+        .iter()
+        .find(|subject| subject.name == product_path)
+        .ok_or(ReleaseInputError::ProductArtifact)?;
+    let digest = product
+        .digest
+        .get("sha256")
+        .ok_or(ReleaseInputError::Subjects)?;
+
+    let bytes = crate::attestation_verify_host::read_bounded(input, MAX_RELEASE_SBOM_BYTES)
+        .map_err(|()| ReleaseInputError::Sbom)?;
+    let mut sbom: Value = serde_json::from_slice(&bytes).map_err(|_| ReleaseInputError::Sbom)?;
+    if sbom["bomFormat"] != "CycloneDX" || sbom["specVersion"].as_str().is_none_or(str::is_empty) {
+        return Err(ReleaseInputError::Sbom);
+    }
+    let component = sbom
+        .pointer_mut("/metadata/component")
+        .and_then(Value::as_object_mut)
+        .ok_or(ReleaseInputError::Sbom)?;
+    component.insert("type".to_owned(), json!("file"));
+    component.insert("name".to_owned(), json!(product.name));
+    component.insert(
+        "hashes".to_owned(),
+        json!([{ "alg": "SHA-256", "content": digest }]),
+    );
+
+    let directory = output.parent().ok_or(ReleaseInputError::SbomOutput)?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(directory).map_err(|_| ReleaseInputError::SbomOutput)?;
+    serde_json::to_writer(temporary.as_file_mut(), &sbom)
+        .map_err(|_| ReleaseInputError::SbomOutput)?;
+    temporary
+        .persist_noclobber(output)
+        .map_err(|_| ReleaseInputError::SbomOutput)?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
