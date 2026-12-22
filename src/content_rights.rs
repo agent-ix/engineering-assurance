@@ -1025,6 +1025,8 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
             | "deny.toml"
             | "client-evidence-service/Cargo.toml"
             | "client-evidence-service/Cargo.lock"
+            | "production-controls-service/Cargo.toml"
+            | "production-controls-service/Cargo.lock"
     );
     let campaign_schema = path.starts_with("campaign/generated/json-schema/")
         && std::path::Path::new(path)
