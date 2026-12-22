@@ -26,8 +26,8 @@ document for a non-empty question set.
 
 ## Outputs
 
-- One closed result document with `schema`, `cedar_version`, `cvc5_version`,
-  and a non-empty `questions` array.
+- One closed result document with `schema`, `cedar_version`, `analysis_feature`,
+  `cvc5_version`, and a non-empty `questions` array.
 - A JSON Schema generated from the generic `AuthorizationPolicyAnalysisResult`
   TypeSpec model on `@agent-ix/semantic-core`. The generated schema is
   authoritative; the repository does not maintain hand-written schema JSON.
@@ -39,9 +39,11 @@ document for a non-empty question set.
   `steps`, `traces` (requirement or acceptance-criterion ids), and optional
   `change_impact` classification. `steps` is a non-empty ordered array of
   child primitive results; every child contains `id`, `primitive`, `verdict`,
-  `inputs`, `request_id`, nullable verbatim `counterexample`, and bounded
-  `stdout_excerpt` and `stderr_excerpt`. `request_id` identifies its distinct
-  retained FR-019 producer request and process evidence.
+  `inputs`, `exit_code` when FR-019 has a completed observation, nullable verbatim
+  `counterexample`, and bounded `stdout_excerpt` and `stderr_excerpt`.
+  The child `id` is the stable caller step id carried in FR-019 domain-request
+  context; it associates the result with the existing FR-019 observation and
+  is unique within the document. No executor request id or storage is added.
 - An ordinary question has exactly one child step, with id
   `<question-id>:run`; its question-level `verdict` equals the child verdict.
   A `change_impact` question has the ordered child steps specified in FR-116.
@@ -52,26 +54,51 @@ document for a non-empty question set.
   `widened_and_narrowed`, or the exact non-holds failure category of the first
   child that prevents classification. A failed aggregate has no
   `change_impact` value.
-- `inputs` contains repository-relative paths and, for change impact, the
-  caller-supplied `from` and `to` revision strings. It contains no digest and
-  no copied policy source.
+- Before serialization, the producer verifies this cross-field coherence: an
+  ordinary aggregate verdict equals its single child verdict; a change-impact
+  verdict and classification agree with the ordered equivalent and directional
+  child verdicts; and every child `id` and primitive has the kind-specific
+  shape from FR-114/FR-116. A contradiction is `analysis_failed`, with no
+  change-impact classification, and cannot be serialized as a passing result.
+- The closed `inputs` object contains `policy_path` and `schema_path` for all
+  questions; `policies2_path` for `never_permits`; no extra policy path for
+  `action_closed`; and `source_policy_path`, `source_schema_path`, `from`, and
+  `to` for `change_impact`. Each child step's closed `inputs` object contains
+  `policies1_path`, `policies2_path`, and `schema_path`. Paths are normalized
+  repository-relative paths from the question set; revision fields contain
+  only caller-supplied expressions. No object contains a digest or copied
+  policy source.
 - The external `schema` value is exactly
   `authorization-policy-analysis-result/v1`; the TypeSpec model and all field
   names remain generic. Cedar versions and execution identity remain evidence
   values, not part of the type name.
+- `cedar_version` is the exact semver release string; `analysis_feature` is
+  exactly `analyze`; `cvc5_version` is caller-owned solver provenance. For the
+  measured profile these values are `4.14.1`, `analyze`, and `1.3.1`.
 - The closed verdict vocabulary is exactly `holds`, `does_not_hold`,
   `analysis_failed`, `unrecognized_output`, `unavailable`, and `timed_out`.
-- For each child step, `holds` requires exit 0 and exactly one matching
-  `✓ <property>: VERIFIED` line. `does_not_hold` requires exit 0 and exactly
-  one matching `✗ <property>: DOES NOT HOLD` line; Cedar counterexample text
-  is retained verbatim when emitted.
-- A non-zero analysis exit, parser/type-check error, or solver operation
-  failure is `analysis_failed`. A missing Cedar executable,
-  missing cvc5 diagnostic, or a Cedar executable that rejects the required
-  `--cvc5-path` option is
-  `unavailable`. An FR-019 timeout is `timed_out`.
-- Exit 0 with no verdict line, multiple verdict lines, a malformed line, or a
-  line for a different primitive is `unrecognized_output`, never pass.
+- The property labels are exact and primitive-specific: `disjoint` accepts
+  only `Policy sets are disjoint`; `equivalent` accepts only
+  `Policy sets are equivalent`; `implies` accepts only
+  `Policy set 1 implies policy set 2`; and `always-denies` accepts only
+  `Policy set always denies`. A `holds` child requires exit 0, empty
+  stderr, and exactly one `✓ <label>: VERIFIED` line with no other stdout
+  content except its final newline. A `does_not_hold` child requires exit 0,
+  empty stderr, exactly one `✗ <label>: DOES NOT HOLD` line, and one non-empty
+  counterexample block beginning `  Counterexample found:` after the verdict.
+  The complete block is retained verbatim; trailing or interleaved output is
+  rejected.
+- Before parsing a verdict line, the classifier checks the exact measured
+  template warning `first policy set contains <n> policy template(s), which
+  will be ignored by analysis` on stderr; any such warning is
+  `analysis_failed`, even if stdout says `VERIFIED` and exit is 0. The exact
+  missing-cvc5 diagnostic and unsupported-`--cvc5-path` exit-2 diagnostic are
+  `unavailable`. Exit 1 is `analysis_failed`; any other non-completed FR-019
+  state maps to `timed_out`, `unavailable`, or `analysis_failed` by its exact
+  state, and a completed unexpected exit is `analysis_failed`.
+- Exit 0 with no verdict line, multiple verdict lines, a malformed line, any
+  extra stdout, or a line for a different primitive is `unrecognized_output`,
+  never pass. Template warnings take precedence as `analysis_failed`.
 - The result preserves question-set order and deterministic JSON field order.
   It does not copy complete Cedar stdout or counterexample bytes into Quoin
   evidence entries; the result file is the retained source and consumers use
@@ -81,14 +108,18 @@ document for a non-empty question set.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-115-AC-1 | The generated TypeSpec schema accepts every declared question and child-step field and refuses missing required fields, unknown properties, unknown kinds/verdicts, missing or duplicate step ids, and an empty question or step array. | Test |
-| FR-115-AC-2 | The measured disjoint fixture classifies `VERIFIED`/exit 0 as `holds`; the overlapping fixture classifies `DOES NOT HOLD`/exit 0 as `does_not_hold` and retains the counterexample. | Test |
-| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`. | Test |
+| FR-115-AC-1 | The generated TypeSpec schema accepts every declared question and child-step field and refuses missing required fields, unknown properties, unknown kinds/verdicts, and an empty question or step array. It does not claim to enforce uniqueness by an `id` property. | Test |
+| FR-115-AC-2 | The measured disjoint fixture's exact stdout and exit 0 in the FR-019 observation classify as `holds`; the overlapping fixture's exact stdout, counterexample block, and exit 0 classify as `does_not_hold` in the result document. | Test |
+| FR-115-AC-3 | Exit 0 with absent, duplicate, malformed, extra, or primitive-mismatched verdict lines classifies as `unrecognized_output`, never `holds`; a correct `VERIFIED` line for a different primitive does not pass. | Test |
 | FR-115-AC-4 | Analysis failure, unavailable tools, and timeout each map to the exact closed verdict; no non-holds verdict becomes a passing result. | Test |
 | FR-115-AC-5 | Serializing identical question-set inputs and exact process evidence twice yields byte-identical result documents with stable question order. | Test |
-| FR-115-AC-6 | An ordinary question contains one `:run` child step whose verdict equals the question verdict; its `request_id` identifies the retained FR-019 producer request record. | Test |
-| FR-115-AC-7 | A change-impact question contains the exact ordered child steps run by FR-116, retains each step's distinct FR-019 request id and evidence, and has only the aggregate `change_impact` classification and verdict. | Test |
+| FR-115-AC-6 | An ordinary question contains one `:run` child step whose verdict equals the question verdict; its `id` matches the stable child id carried in that request's FR-019 caller context. | Test |
+| FR-115-AC-7 | A change-impact question contains the exact ordered child steps run by FR-116, retains each step's distinct stable caller step id and process evidence, and has only the aggregate `change_impact` classification and verdict. | Test |
 | FR-115-AC-8 | Inspection finds no policy text, digest, or invented source path in the result; source attribution uses the initiating request, and the generated schema comes from TypeSpec. | Inspection |
+| FR-115-AC-9 | A real Cedar 4.14.1 template-only policy set emits the measured ignored-template warning on stderr plus a `VERIFIED` line and exit 0; the classifier returns `analysis_failed`, never `holds`. | Test |
+| FR-115-AC-10 | A normal exit 2 with exact unsupported-option diagnostic is retained by the FR-019 completed observation and classifies as `unavailable`; an FR-019 `failed` state that happens to retain exit 0 and a `VERIFIED` line cannot classify as `holds`. | Test |
+| FR-115-AC-11 | The question-set reader and Quoin result reader each check question/step id uniqueness by value before launch or evidence write, respectively; two objects with the same id and different verdicts are refused even though each object independently passes JSON Schema shape validation. | Test |
+| FR-115-AC-12 | When an internally contradictory change-impact child sequence cannot establish a classification, the producer emits `analysis_failed` with no `change_impact` classification; it never serializes a passing aggregate that disagrees with its child results. | Test |
 
 ## Dependencies
 
