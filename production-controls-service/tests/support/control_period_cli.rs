@@ -623,18 +623,17 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
     assert_eq!(complete["sample"]["sampler_reported"], "fictional reviewer");
     assert_eq!(complete["sample"]["independence_reported"], true);
     assert_eq!(complete["deficiencies"], json!([]));
-    // Both auditor views consume this one canonical period report without divergent evidence.
-    let reader_reports = [("SOX", &complete), ("SOC 2", &complete)];
-    assert_eq!(reader_reports[0].0, "SOX");
-    assert_eq!(reader_reports[1].0, "SOC 2");
-    assert_eq!(reader_reports[0].1, reader_reports[1].1);
+    // Separate SOX and SOC 2 reader runs consume the same retained request.
+    let sox_report = period_run(&request, None);
+    let soc2_report = period_run(&request, None);
+    assert_eq!(sox_report, soc2_report);
     assert_eq!(
-        reader_reports[0].1["population_digest"],
-        reader_reports[1].1["population_digest"]
+        sox_report["population_digest"],
+        soc2_report["population_digest"]
     );
     assert_eq!(
-        reader_reports[0].1["sample"]["artifact"],
-        reader_reports[1].1["sample"]["artifact"]
+        sox_report["sample"]["artifact"],
+        soc2_report["sample"]["artifact"]
     );
     let sampled = complete["sample"]["events"].as_array().unwrap();
     assert_eq!(sampled.len(), 3);
