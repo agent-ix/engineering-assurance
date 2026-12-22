@@ -395,12 +395,17 @@ pub(crate) struct ResultLine<'a> {
 }
 
 impl<'a> ResultLine<'a> {
+    /// Whether this approval was evaluated against the captured tag object.
+    pub(crate) fn refers_to_object(&self, object_id: &str) -> bool {
+        self.tag_object_id.as_deref() == Some(object_id)
+    }
+
     #[cfg(feature = "guided-approval")]
     pub(crate) fn confirms_device_touch(&self, object_id: &str, principal: &str) -> bool {
         use engineering_assurance::approval_verify::DeclaredGesture;
         use engineering_assurance::signature_verify::EvidencedGesture;
 
-        self.tag_object_id.as_deref() == Some(object_id)
+        self.refers_to_object(object_id)
             && self.assessment.status() == ApprovalStatus::Approved
             && self
                 .assessment

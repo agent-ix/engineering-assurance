@@ -9,12 +9,14 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use engineering_assurance::release::{MAX_SBOM_BYTES, SBOM_MEDIA_TYPE};
 use ix_trace_rs::trace;
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 #[path = "support/second_signature.rs"]
 mod second;
@@ -22,6 +24,9 @@ mod second;
 const OWNER: &str = "owner@example.test";
 const NAME: &str = "Service";
 const TAG: &str = "v0.0.1";
+const SBOM_PATH: &str = "release/shipped.cdx.json";
+const SBOM: &[u8] =
+    b"{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"version\":1,\"components\":[]}\n";
 /// What `quoin anomaly report spec --json` printed, with exit status 1, for a
 /// repository of two anomalies and one document Quoin could not read.
 const QUOIN_REPORT: &str = include_str!("fixtures/quoin-anomaly-report/with-unreadable.json");
@@ -77,7 +82,7 @@ fn keygen(directory: &Path, name: &str) {
     );
 }
 
-/// A repository with a committed file, a configured identity and a key.
+/// A repository and signing key, with a baseline when an email is configured.
 fn fixture(with_email: bool) -> Fixture {
     let root = tempfile::tempdir().expect("tempdir");
     let fixture = Fixture { root };
@@ -86,21 +91,28 @@ fn fixture(with_email: bool) -> Fixture {
     fs::create_dir(&repo).expect("repo");
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["config", "user.name", "Owner"]);
-    if with_email {
-        git(&repo, &["config", "user.email", OWNER]);
+    if !with_email {
+        return fixture;
     }
+    git(&repo, &["config", "user.email", OWNER]);
     fs::write(repo.join("a.md"), "item\n").expect("item");
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "baseline"]);
     fixture
 }
 
-fn cli(repo: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+fn cli_command(repo: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+    command
         .args(arguments)
         .current_dir(repo)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    command
+}
+
+fn cli(repo: &Path, arguments: &[&str]) -> Output {
+    cli_command(repo, arguments)
         .output()
         .expect("command starts")
 }
@@ -156,7 +168,7 @@ fn fake_quoin(fixture: &Fixture, label: &str, output: &str, status: i32) -> Stri
 }
 
 /// `release` with the empty report and the name `Service` unless `extra` sets them.
-fn release_in(fixture: &Fixture, directory: &Path, extra: &[&str]) -> Output {
+fn release_invocation(fixture: &Fixture, directory: &Path, extra: &[&str]) -> Command {
     let skill = skill_root();
     let label = format!("default{}", RUNS.fetch_add(1, Ordering::Relaxed));
     let quoin = fake_quoin(fixture, &label, EMPTY_REPORT, 0);
@@ -168,7 +180,40 @@ fn release_in(fixture: &Fixture, directory: &Path, extra: &[&str]) -> Output {
         arguments.extend(["--quoin", &quoin]);
     }
     arguments.extend_from_slice(extra);
-    cli(directory, &arguments)
+    cli_command(directory, &arguments)
+}
+
+fn release_in(fixture: &Fixture, directory: &Path, extra: &[&str]) -> Output {
+    release_invocation(fixture, directory, extra)
+        .output()
+        .expect("release starts")
+}
+
+fn flow_that_changes_the_sbom(fixture: &Fixture, shown: &str) -> PathBuf {
+    let inherited = std::env::var_os("PATH").expect("PATH");
+    let program = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("ix-flow"))
+        .find(|path| path.is_file())
+        .expect("real ix-flow");
+    fs::write(
+        fixture.path("real-ix-flow"),
+        program.as_os_str().as_encoded_bytes(),
+    )
+    .expect("ix-flow path");
+    fs::write(fixture.path("expected-display"), shown).expect("expected release diagnostics");
+    let shim = fixture.path("ix-flow-mutation");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = Command::new(rustc)
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/release_ix_flow_sbom_change.rs"),
+        )
+        .arg("-o")
+        .arg(&shim)
+        .output()
+        .expect("build ix-flow fixture");
+    assert!(built.status.success(), "{built:?}");
+    shim
 }
 
 fn release(fixture: &Fixture, extra: &[&str]) -> Output {
@@ -397,6 +442,215 @@ fn release_builds_a_one_parent_commit_and_a_verified_tag_without_moving_the_bran
     assert_eq!(git(&repo, &["rev-parse", "main"]), head);
     assert_eq!(git(&repo, &["status", "--porcelain"]), "");
     assert_eq!(git(&repo, &["cat-file", "-t", TAG]), "tag");
+}
+
+#[trace("FR-094-AC-9")]
+#[test]
+fn release_presents_and_commits_the_exact_sbom_it_verifies() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let baseline = git(&repo, &["rev-parse", "HEAD"]);
+    let source = fixture.path("input.json");
+    fs::write(&source, SBOM).expect("SBOM input");
+    let digest = format!("sha256:{:x}", Sha256::digest(SBOM));
+    let shown = format!(
+        "Release SBOM\n  Artifact: {SBOM_PATH:?}\n  Media type: {SBOM_MEDIA_TYPE}\n  Digest: {digest}\n"
+    );
+    let flow = flow_that_changes_the_sbom(&fixture, &shown);
+    let diagnostics = fixture.path("release-stderr");
+    let stderr = fs::File::create(&diagnostics).expect("release diagnostic file");
+    let output = release_invocation(
+        &fixture,
+        &repo,
+        &[
+            "--no-push",
+            "--ix-flow",
+            flow.to_str().expect("ix-flow fixture path"),
+            "--sbom",
+            source.to_str().expect("source path"),
+            "--sbom-path",
+            SBOM_PATH,
+        ],
+    )
+    .stderr(Stdio::from(stderr))
+    .output()
+    .expect("release starts");
+    let diagnostics = fs::read_to_string(diagnostics).expect("release diagnostics");
+    assert!(output.status.success(), "{output:?}\n{diagnostics}");
+    assert!(diagnostics.contains(&shown), "{diagnostics}");
+    assert_eq!(
+        fs::read(source).expect("mutated SBOM"),
+        b"changed after presentation\n"
+    );
+    let result = json(&output);
+    let commit = result["release_commit"].as_str().expect("release commit");
+    assert_eq!(
+        git(&repo, &["rev-parse", &format!("{TAG}^{{commit}}")]),
+        commit
+    );
+    let changes = git(&repo, &["diff", "--name-status", &baseline, commit]);
+    assert_eq!(
+        changes,
+        format!("A\t{SBOM_PATH}\nA\trelease/{TAG}.md\nA\trelease/{TAG}.snapshot.json")
+    );
+    let blob = Command::new("git")
+        .current_dir(&repo)
+        .args(["cat-file", "blob", &format!("{commit}:{SBOM_PATH}")])
+        .output()
+        .expect("SBOM blob");
+    assert!(blob.status.success(), "{blob:?}");
+    assert_eq!(blob.stdout, SBOM);
+    let expected = json!({
+        "artifact_ref": SBOM_PATH,
+        "media_type": SBOM_MEDIA_TYPE,
+        "digest": digest,
+    });
+    let state_dir = repo.join(".git/engineering-assurance/release");
+    let run_id = format!("release-{TAG}-{}", &baseline[..12]);
+    let status = run(
+        "ix-flow",
+        &repo,
+        &[
+            "status",
+            &run_id,
+            "--state-dir",
+            state_dir.to_str().expect("state path"),
+            "--json",
+        ],
+    );
+    let status: Value = serde_json::from_str(&status).expect("release decision state");
+    assert_eq!(
+        status["data"]["items"]["release_presentation"][0]["sbom_artifact"],
+        expected
+    );
+    let verified = cli(
+        &repo,
+        &[
+            "release-verify",
+            "--request",
+            &json!({
+                "protocol": "engineering-assurance.release-verify-request/v1",
+                "repository": repo,
+                "tag": TAG,
+                "record_path": format!("release/{TAG}.md"),
+                "allowed_signers": repo.join(".engineering-assurance/allowed_signers"),
+            })
+            .to_string(),
+        ],
+    );
+    assert!(verified.status.success(), "{verified:?}");
+    let verified = json(&verified);
+    assert_eq!(verified["status"], "released", "{verified}");
+    assert_eq!(verified["release_commit"], commit);
+    assert_eq!(verified["release"]["sbom_artifact"], expected);
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), baseline);
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+}
+
+#[trace("FR-094-AC-10")]
+#[test]
+fn release_refuses_bad_sbom_sources_and_targets_before_signing() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let baseline = git(&repo, &["rev-parse", "HEAD"]);
+    let source = fixture.path("input.json");
+    let oversized = fixture.path("oversized.json");
+    let missing = fixture.path("missing.json");
+    fs::write(&source, SBOM).expect("SBOM input");
+    fs::File::create(&oversized)
+        .expect("oversized input")
+        .set_len(MAX_SBOM_BYTES + 1)
+        .expect("oversized length");
+    let path = source.to_str().expect("source path");
+    for options in [["--sbom", path], ["--sbom-path", SBOM_PATH]] {
+        let output = release(&fixture, &["--no-push", options[0], options[1]]);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("required"));
+    }
+    for source in [oversized.as_path(), missing.as_path(), fixture.root.path()] {
+        let output = release(
+            &fixture,
+            &[
+                "--no-push",
+                "--sbom",
+                source.to_str().expect("source path"),
+                "--sbom-path",
+                SBOM_PATH,
+            ],
+        );
+        refused(&output, "release_input_unreadable");
+    }
+    for target in [
+        "../other.json",
+        "a.md",
+        "a.md/subdirectory/shipped.cdx.json",
+        "release",
+        "release/v0.0.1.md",
+        "release/v0.0.1.md/shipped.cdx.json",
+        "release/v0.0.1.snapshot.json",
+    ] {
+        let output = release(
+            &fixture,
+            &["--no-push", "--sbom", path, "--sbom-path", target],
+        );
+        refused(&output, "release_sbom_path_invalid");
+    }
+    assert_eq!(local_tags(&repo), "");
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), baseline);
+    assert!(!repo.join(".git/engineering-assurance/release").exists());
+}
+
+#[trace("FR-094-AC-10")]
+#[test]
+fn release_refuses_an_sbom_path_below_an_uninitialized_submodule() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let gitlink = "vendor/dependency";
+    let absent_commit = "f".repeat(git(&repo, &["rev-parse", "HEAD"]).len());
+    fs::create_dir_all(repo.join(gitlink)).expect("uninitialized submodule directory");
+    git(
+        &repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{absent_commit},{gitlink}"),
+        ],
+    );
+    git(&repo, &["commit", "-q", "-m", "add a submodule pointer"]);
+    let baseline = git(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        git(&repo, &["ls-tree", "HEAD", "--", gitlink]),
+        format!("160000 commit {absent_commit}\t{gitlink}"),
+    );
+    let object_check = Command::new("git")
+        .current_dir(&repo)
+        .args(["cat-file", "-e", &absent_commit])
+        .output()
+        .expect("check absent object");
+    assert!(!object_check.status.success(), "{object_check:?}");
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+
+    let source = fixture.path("input.json");
+    fs::write(&source, SBOM).expect("SBOM input");
+    let nested = format!("{gitlink}/evidence/shipped.cdx.json");
+    let output = release(
+        &fixture,
+        &[
+            "--no-push",
+            "--sbom",
+            source.to_str().expect("source path"),
+            "--sbom-path",
+            &nested,
+        ],
+    );
+    refused(&output, "release_sbom_path_invalid");
+    assert_eq!(local_tags(&repo), "");
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), baseline);
+    assert!(!repo.join(".git/engineering-assurance/release").exists());
 }
 
 #[trace("FR-094-AC-2")]

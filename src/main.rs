@@ -570,6 +570,7 @@ fn release_setup_command() -> Command {
         )
 }
 
+#[implements("FR-094-AC-10")]
 fn release_cut_command() -> Command {
     Command::new(RELEASE_CAPABILITY)
         .about("Cut a signed, verified release tag from the committed HEAD and push it")
@@ -592,6 +593,21 @@ fn release_cut_command() -> Command {
                 .value_name("FILE")
                 .value_parser(clap::value_parser!(PathBuf))
                 .help("The release evidence snapshot to commit"),
+        )
+        .arg(
+            Arg::new("sbom")
+                .long("sbom")
+                .value_name("FILE")
+                .value_parser(clap::value_parser!(PathBuf))
+                .requires("sbom-path")
+                .help("The final CycloneDX JSON SBOM to commit"),
+        )
+        .arg(
+            Arg::new("sbom-path")
+                .long("sbom-path")
+                .value_name("PATH")
+                .requires("sbom")
+                .help("Repository-relative destination for the SBOM"),
         )
         .arg(
             Arg::new("evidence-status")
@@ -1808,6 +1824,10 @@ fn run_release(arguments: &ArgMatches) -> ExitCode {
         name: arguments.get_one::<String>("name").cloned(),
         decision_owner: arguments.get_one::<String>("decision-owner").cloned(),
         snapshot: arguments.get_one::<PathBuf>("snapshot").cloned(),
+        sbom: arguments
+            .get_one::<PathBuf>("sbom")
+            .cloned()
+            .zip(arguments.get_one::<String>("sbom-path").cloned()),
         evidence_status: arguments.get_one::<PathBuf>("evidence-status").cloned(),
         soup_report: arguments.get_one::<PathBuf>("soup-report").cloned(),
         accept_anomalies: arguments

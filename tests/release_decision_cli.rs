@@ -731,6 +731,42 @@ fn tc_461_a_supplied_snapshot_is_shown_verbatim_with_its_path_and_an_unsupplied_
 }
 
 #[test]
+#[trace("FR-048-AC-22")]
+fn the_release_decision_keeps_the_presented_sbom_binding() {
+    let fixture = fixture();
+    let run_id = "run-sbom";
+    let binding = json!({
+        "artifact_ref": "release/shipped.cdx.json",
+        "media_type": "application/vnd.cyclonedx+json",
+        "digest": format!("sha256:{}", "7".repeat(64)),
+    });
+    let mut request = present_request(&fixture, run_id);
+    request["sbom_artifact"] = binding.clone();
+    assert_eq!(ok(&request)["presentation"]["sbom_artifact"], binding);
+    let before = tree_snapshot(&fixture.state());
+    let mut decision = decide_request(&fixture, run_id, Some("release"));
+    for (member, value) in [
+        ("artifact_ref", json!("release/substituted.cdx.json")),
+        ("digest", json!(format!("sha256:{}", "2".repeat(64)))),
+    ] {
+        decision["sbom_artifact"] = binding.clone();
+        decision["sbom_artifact"][member] = value;
+        refused(&decision, "workflow_binding_invalid");
+        assert_eq!(tree_snapshot(&fixture.state()), before);
+    }
+    decision["sbom_artifact"] = binding.clone();
+    let release = ok(&decision);
+    let document = release["release"]["document"]
+        .as_str()
+        .expect("release document");
+    let frontmatter = engineering_assurance::release::frontmatter(document).expect("frontmatter");
+    let frontmatter =
+        engineering_assurance::structured_yaml::parse_unambiguous_yaml_json(frontmatter.as_bytes())
+            .expect("valid frontmatter");
+    assert_eq!(frontmatter["sbom_artifact"], binding);
+}
+
+#[test]
 #[trace("FR-048-AC-13")]
 fn tc_462_the_choice_cannot_change_after_the_gate_is_acknowledged() {
     let fixture = fixture();

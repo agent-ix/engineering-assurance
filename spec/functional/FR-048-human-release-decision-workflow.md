@@ -86,6 +86,9 @@ scheduled, or agent-made release choice; signing; pushing the tag.
   the repository-relative `snapshot_path` the owner is to commit the snapshot at.
 - At presentation: the Release document `release_id` (`REL-` and digits, the id the Release schema requires) and the
   repository-relative `record_path` the owner is to commit the Release document at, which differs from `snapshot_path`.
+- The optional FR-047 `sbom_artifact`, with `artifact_ref`, `media_type` and
+  `digest`. The same tuple accompanies the presentation and every resumed
+  choice. Its path can coexist with the record and snapshot as a regular file.
 - With the `release` choice: the `meaning`, the text of the `Signed-off-meaning:` trailer, which the owner states
   because the tag has no default meaning ([FR-037](./FR-037-signer-mapping-and-signed-off-meaning.md)), and the
   accepted anomaly ids.
@@ -100,19 +103,21 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 
 ## Outputs
 
-- The review presentation above, retained with the run. Its size as the workflow engine prints it (indented, at the depth it has in an
+- The review presentation above, including the SBOM tuple when supplied,
+  retained with the run. Its size as the workflow engine prints it (indented, at the depth it has in an
   answer) is bounded (8 MiB, the same bound as every supplied input, so that an ix-flow answer carrying it stays within the host read) so that the run stays readable by every later command.
 - On `release`: the Release document (decision owner, baseline commit,
-  `snapshot_path` and accepted anomaly ids), the repository-relative `record_path` the owner is to
+  `snapshot_path`, accepted anomaly ids, and `sbom_artifact` when supplied), the repository-relative `record_path` the owner is to
   commit it at, and the tag message text (subject paragraph, `Approved-Record-Id`,
   `Signed-off-meaning:` trailer, and the `Approved-Record-Digest` line to be
   completed with the `git-blob:` id of the record at the release commit). The Release document's `name` is the request's `name`, its `title` is "Release of" and that name, and the tag subject
   paragraph is "Release" and that name with whitespace collapsed. The Release document, `record_path` and tag message are retained with the run when the choice is
   acknowledged and a repeated `release` choice returns them unchanged. The
   workflow ends there. The owner commits the record in a release commit whose
-  single parent is the baseline commit and whose only changes are the record and
-  the release evidence snapshot ([FR-051](./FR-051-release-evidence-snapshot-placement.md)), plus any distinct
-  change report the release owner elects to name in the record before signing under FR-103. The owner
+  single parent is the baseline commit and whose only changes are the record,
+  the release evidence snapshot ([FR-051](./FR-051-release-evidence-snapshot-placement.md)),
+  the exact SBOM file when a binding is supplied, and any distinct change
+  report the owner names in the record before signing under FR-103. The owner
   signs the annotated tag with `git tag -s` and their own signing
   configuration; `release-verify` ([FR-047](./FR-047-release-record-and-signed-release-tag.md))
   later reports whether that tag is the release.
@@ -170,8 +175,15 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 - The workflow SHALL record an anomaly acceptance only from the owner's explicit
   naming of the anomaly id.
 - If a run id is reused with a different repository, `name`, baseline commit,
-  `snapshot_path` or decision owner, then the workflow SHALL refuse the run without changing
+  `snapshot_path`, decision owner, or FR-047 `sbom_artifact`, then the workflow SHALL refuse the run without changing
   either run, as FR-005 does.
+- Where a request supplies `sbom_artifact`, the workflow SHALL include it
+  in the run binding and presentation.
+- Where the presentation contains `sbom_artifact`, when the owner chooses
+  release, the workflow SHALL write that tuple into the Release document.
+- If a presentation request supplies an invalid `sbom_artifact` tuple or a
+  reference conflicting with the record or snapshot path, then the workflow SHALL
+  refuse before retaining a presentation.
 
 ## Acceptance Criteria
 
@@ -198,6 +210,7 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 | FR-048-AC-19 | A `release` choice is accepted and refused on exactly the same grounds whether the supplied evaluation is `accepted`, `not_accepted` or `undecided` and whatever the review states, and the presentation names no verdict of its own. | Test |
 | FR-048-AC-21 | A `present` request with no `anomalies` file or with a blank `name` yields `release_decision_request_invalid`; a baseline commit not in the repository yields `baseline_commit_unknown`; a real `quoin anomaly report --json` document, with its `byHazard`, `byRequirement`, `ungrouped` and `unreadable` members, is accepted and presented verbatim, and a `release` that names each listed anomaly id and each unreadable path as accepted writes a Release document whose `accepted_anomalies` are exactly those. | Test |
 | FR-048-AC-20 | A risk summary that is not a JSON object with a `rows` list, an evaluation of another document type and a review of another document type each yield `release_input_unreadable` naming the file and leave the run before the gate. | Test |
+| FR-048-AC-22 | A workflow presented with a valid SBOM identity carries it in the presentation and Release record. A resumed run with a different SBOM reference or digest is refused. | Test |
 
 ## Dependencies
 

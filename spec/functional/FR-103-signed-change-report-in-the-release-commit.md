@@ -33,7 +33,8 @@ apply to the same signed release commit.
 ## Inputs
 
 - The release record's optional `change_report_path` and `previous_release_tag` members as defined by FR-047.
-  Both are required when a report is named. The path is distinct from the record and snapshot paths.
+  Both are required when a report is named. The report path follows the FR-047
+  path grammar and distinctness rules, including when a release also declares an SBOM.
 - The release commit, its parent (the current baseline commit), and the tag named by `previous_release_tag`.
   The previous baseline is the single parent of the commit that tag peels to.
 
@@ -100,7 +101,7 @@ Other fields of the section carry no verification meaning for this command.
 | FR-103-AC-2 | A signed release whose commit adds the named change report, naming the right baselines, verifies `released` with `change_report` `{ path, present }`. | Test |
 | FR-103-AC-3 | A record naming a change report that is missing from the release commit, was already present at the baseline, is a directory or is a symbolic link yields `not_released` with `change_report_missing`. A report naming a different previous baseline or a different current baseline yields `not_released` with `change_report_mismatch`, identifying both expected and found baseline values. | Test |
 | FR-103-AC-4 | A release commit that adds an unnamed extra file still fails as FR-047 states, with or without a change report. | Test |
-| FR-103-AC-5 | A Release document naming a report without a previous tag, with a syntactically invalid tag, with an invalid report path or with a report path equal to the record or snapshot path is refused as `record_invalid`. | Test |
+| FR-103-AC-5 | A Release document naming a report without a previous tag, with a syntactically invalid tag, or with a report path that violates FR-047's path or distinctness rules is refused as `record_invalid`. | Test |
 | FR-103-AC-6 | A previous tag that is unknown, matches only a branch, peels to a non-commit object, names the current release commit, has a parent count other than one or has a parent outside the current baseline's first-parent history yields `not_released` with `change_report_previous_invalid`. | Test |
 | FR-103-AC-7 | A committed report with invalid UTF-8, a missing or repeated Releases heading, missing or repeated baseline fields, a baseline field enclosed in a code block instead of the required list item, or a malformed commit ID yields `not_released` with `change_report_mismatch`. Each missing, ambiguous or invalid found value is `null`. | Test |
 | FR-103-AC-8 | Editing the report only in the working tree or committing a later edit while leaving the signed tag in place does not change verification of the tagged release. Replacing the report in the release commit and retargeting the original signed tag payload to that replacement commit without a valid new signature yields `not_released` under FR-047 and FR-041. | Test |

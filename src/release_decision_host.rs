@@ -18,7 +18,7 @@ use engineering_assurance::{
     approval_tag::is_meaning,
     approval_verify::{RECORD_DIGEST_TRAILER, RECORD_ID_TRAILER},
     onboarding::frontmatter_type,
-    release::is_repository_path,
+    release::{SbomArtifact, is_repository_path},
     signature_verify::MEANING_TOKEN,
     workflow::{
         DecisionChoice, DecisionEvent, REQUEST_PROTOCOL as HOST_PROTOCOL, WorkflowBinding,
@@ -154,6 +154,7 @@ struct Request {
     name: String,
     baseline_commit: String,
     snapshot_path: String,
+    sbom_artifact: Option<SbomArtifact>,
     // `present` only.
     release_id: Option<String>,
     record_path: Option<String>,
@@ -177,6 +178,8 @@ struct Boundary<'a> {
     name: &'a str,
     baseline_commit: &'a str,
     snapshot_path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sbom_artifact: Option<&'a SbomArtifact>,
 }
 
 #[derive(Serialize)]
@@ -245,6 +248,7 @@ fn invalid(detail: impl Into<String>) -> ReleaseDecisionError {
 }
 
 #[implements("FR-048-AC-21")]
+#[implements("FR-048-AC-22")]
 fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
     if request.protocol != REQUEST_PROTOCOL {
         return Err(invalid(format!(
@@ -305,6 +309,15 @@ fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
                     "record_path must be a repository-relative path different from snapshot_path",
                 ));
             }
+            if request
+                .sbom_artifact
+                .as_ref()
+                .is_some_and(|artifact| !artifact.is_valid_for(record_path, &request.snapshot_path))
+            {
+                return Err(invalid(
+                    "sbom_artifact must bind a distinct repository file",
+                ));
+            }
             for (name, file) in [
                 ("evidence_status", &request.evidence_status),
                 ("soup_report", &request.soup_report),
@@ -340,11 +353,13 @@ fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
     Ok(())
 }
 
+#[implements("FR-048-AC-22")]
 fn host_request(request: &Request) -> WorkflowHostRequest {
     let boundary = serde_json::to_string(&Boundary {
         name: &request.name,
         baseline_commit: &request.baseline_commit,
         snapshot_path: &request.snapshot_path,
+        sbom_artifact: request.sbom_artifact.as_ref(),
     })
     .unwrap_or_default();
     WorkflowHostRequest {
@@ -401,6 +416,7 @@ fn present(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisi
 }
 
 #[implements("FR-048-AC-21")]
+#[implements("FR-048-AC-22")]
 fn gather(request: &Request) -> Result<Value, ReleaseDecisionError> {
     let repository = Path::new(&request.repository);
     let baseline_commit = commit_of(repository, &request.baseline_commit)
@@ -459,7 +475,7 @@ fn gather(request: &Request) -> Result<Value, ReleaseDecisionError> {
         Ok(json!({"text": text}))
     })?;
 
-    let presentation = json!({
+    let mut presentation = json!({
         "id": "presentation",
         "owner": request.decision_owner,
         "repository": request.repository,
@@ -475,6 +491,9 @@ fn gather(request: &Request) -> Result<Value, ReleaseDecisionError> {
         },
         "snapshot": {"snapshot_path": request.snapshot_path, "file": snapshot_file},
     });
+    if let Some(artifact) = &request.sbom_artifact {
+        presentation["sbom_artifact"] = json!(artifact);
+    }
     let observed = printed_size(&presentation);
     if observed > MAX_PRESENTATION_BYTES {
         return Err(ReleaseDecisionError::PresentationTooLarge { observed });
@@ -784,6 +803,7 @@ fn prepare_release(
             &request.snapshot_path,
             &request.decision_owner,
             wanted,
+            request.sbom_artifact.as_ref(),
         ),
         record_path: record_path.to_owned(),
         tag_message: tag_message(release_id, name, meaning),
@@ -803,6 +823,7 @@ fn quoted(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
+#[implements("FR-048-AC-22")]
 fn release_document(
     id: &str,
     name: &str,
@@ -810,6 +831,7 @@ fn release_document(
     snapshot_path: &str,
     owner: &str,
     accepted: &[&str],
+    sbom_artifact: Option<&SbomArtifact>,
 ) -> String {
     let accepted_section = if accepted.is_empty() {
         String::new()
@@ -820,9 +842,12 @@ fn release_document(
             .collect();
         format!("accepted_anomalies:\n{}", entries.concat())
     };
+    let sbom_section = sbom_artifact.map_or_else(String::new, |artifact| {
+        format!("sbom_artifact: {}\n", json!(artifact))
+    });
     format!(
         "---\nid: {id}\ntitle: {}\ntype: Release\nname: {}\nbaseline_commit: {}\n\
-         snapshot_path: {}\ndecision_owner: {}\n{accepted_section}---\n\n# Release of {}\n\n\
+         snapshot_path: {}\ndecision_owner: {}\n{sbom_section}{accepted_section}---\n\n# Release of {}\n\n\
          ## Release Summary\n\nThis record names the baseline commit and the decision owner of the \
          release. The release decision is the decision owner's signed release tag; this record \
          is not an approval.\n",
