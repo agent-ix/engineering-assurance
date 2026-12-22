@@ -55,9 +55,12 @@ file from an [`authorization_policy` record](ix://agent-ix/spec-objects-security
 at the request input paths. The caller owns selecting those two paths; this
 request never silently chooses one element from a collection. A profile
 conformance test SHALL check the fixed request values against the published
-request schema. The generic request decoder SHALL reject malformed requests
-and unsupported generic bindings according to FR-019 and FR-029; it does not
-implement Cedar-specific profile mutation checks.
+request schema. The generic request decoder SHALL reject malformed request
+structure according to FR-029. A well-formed request with an unsupported
+response binding SHALL produce an FR-019 `refused` result with reason
+`adapter_binding` and CLI exit status 0. The generic decoder does not implement
+Cedar-specific profile mutation checks; a Rust profile-conformance test checks
+the fixed values below.
 
 ### Measured fixture bytes
 
@@ -174,7 +177,7 @@ namespace Example {
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-112-AC-1 | A Rust profile-conformance test asserts the complete request fixture against the published schema and checks every fixed Cedar profile value: protocol, producer name, caller kind/version, direct procedure, ordered arguments, environment, two retained input roles/paths, null stdin, empty outputs, containment, built-in process-evidence response binding, and admitted exits 0/1/3. Caller-selected version, executable, cancellation binding, and in-bound budget remain variable as allowed by FR-019. The profile test fails if its fixed fixture drifts; the generic decoder rejects malformed requests and unsupported generic bindings, not a different well-formed caller value. | Test |
+| FR-112-AC-1 | A Rust profile-conformance test asserts the complete request fixture against the published schema and checks every fixed Cedar profile value: protocol, producer name, caller kind/version, direct procedure, ordered arguments, environment, two retained input roles/paths, null stdin, empty outputs, containment, built-in process-evidence response binding, and admitted exits 0/1/3. Caller-selected version, executable, cancellation binding, and in-bound budget remain variable as allowed by FR-019. The profile test fails if its fixed fixture drifts. Malformed request structure is rejected by the generic decoder with exit status 2 and no result; a well-formed request with an unsupported response binding returns FR-019 state `refused`, reason `adapter_binding`, and CLI exit status 0. | Test |
 | FR-112-AC-2 | With a fictional Cedar-format schema, the exact argument sequence uses `--schema-format cedar`; the measured Cedar CLI 4.16.0 exits 0, emits JSON with message `policy set validation passed`, and the completed producer result retains that unmodified stdout and exit code. | Test |
 | FR-112-AC-3 | With a fictional `.cedarschema.json` schema, the exact argument sequence uses `--schema-format json`; the measured Cedar CLI 4.16.0 exits 0, emits JSON with message `policy set validation passed`, and the completed producer result retains that unmodified stdout and exit code. | Test |
 | FR-112-AC-4 | With the exact three-line syntax fixture defined below, Cedar 4.16.0 exits 1 and emits `failed to parse policy set` with a label span at byte offset 119 and length 1. Its JSON `filename` is empty; the integration test uses the originating request's `policies` path `in/policies.cedar` to identify the source file and checks the span against those exact bytes. The completed result retains the unmodified diagnostic and exitCode without input bindings or a policy verdict. | Test |
