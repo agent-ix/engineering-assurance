@@ -16,7 +16,7 @@ use engineering_assurance::attestation_verify::{
     verify_release_attestation_set,
 };
 use engineering_assurance::offline_verify::{
-    ReleaseArtifact, ReleaseAttestationTrust, StatementFiles,
+    Fact, ReleaseArtifact, ReleaseAttestationTrust, StatementFiles,
 };
 use engineering_assurance::receipt::ReceiptStatus;
 use engineering_assurance::record_sink::config::{
@@ -52,6 +52,7 @@ pub(crate) fn verify(
     repository: &LocalRepository,
     trust: &ReleaseAttestationTrust,
     host_seconds: u64,
+    facts: &mut Vec<Fact>,
 ) -> Result<Value, Refusal> {
     let [signer_ref] = trust.signer.references.as_slice() else {
         return Err("signer_identity_invalid");
@@ -67,7 +68,7 @@ pub(crate) fn verify(
         return Err("release_input_invalid");
     }
 
-    let (commit, failed) = release(repository, trust, host_seconds)?;
+    let (commit, failed) = release(repository, trust, host_seconds, facts)?;
     if !failed.is_empty() {
         return Ok(json!({
             "status": "not_released",
@@ -126,6 +127,7 @@ fn release(
     repository: &LocalRepository,
     trust: &ReleaseAttestationTrust,
     host_seconds: u64,
+    checked: &mut Vec<Fact>,
 ) -> Result<(Commit, Vec<Reason>), Refusal> {
     let git = LocalGitError::code;
     let signers = TagSigners::capture(&trust.allowed_signers_path, trust.gitsign.as_ref())?;
@@ -138,6 +140,7 @@ fn release(
         return Err("release_tag_invalid");
     };
     let commit = repository.commit(commit).map_err(git)?;
+    checked.push(Fact::new("commit", &commit.id));
     let Some(entry) = repository.entry(&commit, &trust.record_path).map_err(git)? else {
         return Ok((commit, vec![Reason::Check(Check::RecordUnreadable)]));
     };
@@ -154,9 +157,12 @@ fn release(
         return Ok((commit, vec![Reason::Check(Check::RecordInvalid)]));
     };
 
+    let record_digest = format!("git-blob:{}", entry.id);
+    checked.push(Fact::new("record id", &record.id));
+    checked.push(Fact::new("record digest", &record_digest));
     let approval = signers.check(
         target,
-        (&record.id, &format!("git-blob:{}", entry.id)),
+        (&record.id, &record_digest),
         ApprovalKind::Release,
         host_seconds,
     )?;

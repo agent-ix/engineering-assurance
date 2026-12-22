@@ -17,7 +17,6 @@ use der::{Decode, Encode, asn1::OctetString};
 use ix_trace_rs::implements;
 use prost::Message;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sigstore_types::Bundle;
 
 const CMS_BEGIN: &str = "-----BEGIN SIGNED MESSAGE-----";
@@ -214,7 +213,7 @@ fn cms_attributes_bind_payload(
         return false;
     };
     content_type_oid.to_string() == DATA_OID
-        && digest_bytes.as_bytes() == Sha256::digest(payload).as_slice()
+        && digest_bytes.as_bytes() == sigstore_verify::crypto::sha256(payload).as_bytes()
 }
 
 fn verify_with_policy(

@@ -12,8 +12,8 @@ use engineering_assurance::attestation_signing::{
     SigstoreBundleVerifier, SourceWorkflowPolicy, WorkflowIdentityPolicy, git_object_sha256,
 };
 use engineering_assurance::offline_verify::{
-    ApprovalTagTrust, Check, CheckResult, ContractError, GitsignInput, Outcome, ReceiptTrust,
-    Request, ResultDocument, RouteInput,
+    ALLOWED_SIGNERS, ApprovalTagTrust, Check, CheckResult, ContractError, Fact, GitsignInput,
+    Outcome, ReceiptTrust, Request, ResultDocument, RouteInput,
 };
 use engineering_assurance::receipt::{
     ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus,
@@ -38,12 +38,15 @@ use serde_json::Value;
 use crate::approval_rekor::{self, EmbeddedEntry};
 use crate::approval_verify_host::{Assessment, LogLookup, assess};
 use crate::assurance_package_host::{verify_offline_package, workflow_policy};
-use crate::attestation_verify_host::read_bounded;
+use crate::attestation_verify_host::{
+    MAX_ARTIFACT_BYTES, absolute_file, read_bounded, sha256_file,
+};
 use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget, tag_trailers};
 use crate::offline_ssh::{UnsupportedEntry, check_signature};
+use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
-    AllowedSignersSnapshot, AllowedSignersSource, CheckedTag, Grading, LoadedTag, TagReading,
-    capture_allowed_signers, parse_registry,
+    AllowedSignersSnapshot, AllowedSignersSource, CheckedTag, ENROLLMENT_SUFFIX, Grading,
+    LoadedTag, POLICY_SUFFIX, TagReading, capture_allowed_signers, parse_registry,
 };
 use crate::{offline_release_host, offline_signet_host};
 
@@ -57,28 +60,70 @@ const GIT_NAMESPACE: &str = "git";
 pub(crate) type Refusal = &'static str;
 
 /// Runs every check of the request and returns the results in request order.
-#[implements("FR-114-AC-1", "FR-114-AC-9")]
+#[implements("FR-114-AC-1", "FR-114-AC-9", "FR-114-AC-13")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<ResultDocument, ContractError> {
     let request = Request::decode(bytes)?;
-    let host_seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
+    let clock = ProducerIdentity::sample();
+    let host_seconds = clock
+        .as_ref()
+        .map_or(0, ProducerIdentity::generated_seconds);
     let checks = request
         .checks
         .into_iter()
-        .map(|check| CheckResult {
-            route: check.input.route(),
-            outcome: match evaluate(&check, host_seconds) {
+        .map(|check| {
+            let files = file_facts(&check);
+            let mut facts = check.facts();
+            let outcome = match evaluate(&check, host_seconds, &mut facts) {
                 Ok(result) => Outcome::Domain { result },
                 Err(code) => Outcome::Refused { code },
-            },
-            id: check.id,
+            };
+            facts.extend(files);
+            CheckResult {
+                route: check.input.route(),
+                outcome,
+                id: check.id,
+                facts,
+            }
         })
         .collect();
-    Ok(ResultDocument::new(checks))
+    let checked_at = clock.map_or_else(
+        || "unavailable".to_owned(),
+        |clock| clock.generated_at().to_owned(),
+    );
+    Ok(ResultDocument::new(checks, checked_at))
 }
 
-fn evaluate(check: &Check, host_seconds: u64) -> Result<Value, Refusal> {
+/// The files a check names, each with the digest it has when the check starts.
+#[implements("FR-114-AC-16")]
+fn file_facts(check: &Check) -> Vec<Fact> {
+    let mut files = Vec::new();
+    for (label, path) in check.files() {
+        if label == ALLOWED_SIGNERS {
+            files.extend(
+                [
+                    ("authenticator enrollment", ENROLLMENT_SUFFIX),
+                    ("verifier policy", POLICY_SUFFIX),
+                ]
+                .map(|(label, suffix)| (label, format!("{path}{suffix}")))
+                .into_iter()
+                .filter(|(_, path)| Path::new(path).exists()),
+            );
+        }
+        files.push((label, path));
+    }
+    files
+        .into_iter()
+        .map(|(label, path)| {
+            let digest = absolute_file(Path::new(&path), MAX_ARTIFACT_BYTES)
+                .and_then(|path| sha256_file(&path))
+                .map_or_else(|()| "unavailable".to_owned(), |hex| format!("sha256:{hex}"));
+            Fact::new(label, format!("{digest} {path}"))
+        })
+        .collect()
+}
+
+/// Reaches the result of one check, and adds what it read to `facts`.
+fn evaluate(check: &Check, host_seconds: u64, facts: &mut Vec<Fact>) -> Result<Value, Refusal> {
     let artifact = Path::new(&check.artifact);
     if !artifact.is_absolute() {
         return Err("artifact_path_invalid");
@@ -86,7 +131,7 @@ fn evaluate(check: &Check, host_seconds: u64) -> Result<Value, Refusal> {
     match &check.input {
         RouteInput::ApprovalTag(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            encode(&approval_tag(&repository, trust, host_seconds)?)
+            encode(&approval_tag(&repository, trust, host_seconds, facts)?)
         }
         RouteInput::SignedResponse(trust) => offline_signet_host::verify(artifact, trust),
         RouteInput::Receipt(trust) => {
@@ -95,7 +140,7 @@ fn evaluate(check: &Check, host_seconds: u64) -> Result<Value, Refusal> {
         }
         RouteInput::ReleaseAttestation(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            offline_release_host::verify(&repository, trust, host_seconds)
+            offline_release_host::verify(&repository, trust, host_seconds, facts)
         }
         RouteInput::SignedPackage(trust) => {
             if !trust.trusted_root_path.is_absolute() {
@@ -344,10 +389,19 @@ fn approval_tag(
     repository: &LocalRepository,
     trust: &ApprovalTagTrust,
     host_seconds: u64,
+    facts: &mut Vec<Fact>,
 ) -> Result<Assessment, Refusal> {
     let signers = TagSigners::capture(&trust.allowed_signers_path, trust.gitsign.as_ref())?;
+    let target = repository.tag(&trust.tag).map_err(LocalGitError::code)?;
+    if let TagTarget::Annotated {
+        commit: Some(commit),
+        ..
+    } = &target
+    {
+        facts.push(Fact::new("commit", commit));
+    }
     signers.check(
-        repository.tag(&trust.tag).map_err(LocalGitError::code)?,
+        target,
         (&trust.record_id, &trust.record_digest),
         ApprovalKind::ChangeApproval,
         host_seconds,

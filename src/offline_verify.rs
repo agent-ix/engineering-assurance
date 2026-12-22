@@ -8,6 +8,7 @@
 //! plain report; the binary reads the evidence.
 
 use std::fmt::Write as _;
+use std::path::Path;
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,9 @@ use crate::attestation_signing::SourceWorkflowPolicy;
 pub const REQUEST_PROTOCOL: &str = "portable-evidence-check/v1";
 /// Result envelope protocol identifier.
 pub const RESULT_PROTOCOL: &str = "portable-evidence-result/v1";
+
+/// Label of an allowed-signers file in [`Check::files`].
+pub const ALLOWED_SIGNERS: &str = "allowed signers";
 
 macro_rules! schemas {
     ($($name:literal),+ $(,)?) => {
@@ -352,6 +356,154 @@ impl Route {
     }
 }
 
+/// One thing a check was given or read, as the report states it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Fact {
+    label: &'static str,
+    value: String,
+}
+
+impl Fact {
+    /// States `value` under a label of the report.
+    #[must_use]
+    pub fn new(label: &'static str, value: impl Into<String>) -> Self {
+        Self {
+            label,
+            value: value.into(),
+        }
+    }
+}
+
+impl Check {
+    /// What the receiver asked for: the artifact and the expected values of the
+    /// route.
+    #[must_use]
+    #[implements("FR-114-AC-16")]
+    pub fn facts(&self) -> Vec<Fact> {
+        let expected: Vec<(&'static str, String)> = match &self.input {
+            RouteInput::ApprovalTag(trust) => vec![
+                ("tag", trust.tag.clone()),
+                ("record id", trust.record_id.clone()),
+                ("record digest", trust.record_digest.clone()),
+            ],
+            RouteInput::SignedResponse(trust) => vec![
+                ("purpose", trust.purpose.clone()),
+                ("audience", trust.audience.clone()),
+                ("subject digest", trust.subject_digest.clone()),
+                ("principal", trust.principal.clone()),
+                ("evaluation time", trust.evaluation_time.to_string()),
+            ],
+            RouteInput::Receipt(trust) => vec![
+                ("repository", trust.repository.clone()),
+                ("commit", trust.commit.clone()),
+                ("merged pull request", trust.merged_pull_request.clone()),
+            ],
+            RouteInput::ReleaseAttestation(trust) => vec![
+                ("repository", trust.repository.clone()),
+                ("tag", trust.tag.clone()),
+                ("record path", trust.record_path.clone()),
+            ],
+            RouteInput::SignedPackage(trust) => vec![
+                ("package id", trust.expected_package_id.clone()),
+                ("manifest sha256", trust.expected_manifest_sha256.clone()),
+                (
+                    "evidence set sha256",
+                    trust.expected_evidence_set_sha256.clone(),
+                ),
+            ],
+        };
+        std::iter::once(("artifact", self.artifact.clone()))
+            .chain(expected)
+            .map(|(label, value)| Fact::new(label, value))
+            .collect()
+    }
+
+    /// The label and path of every file the `trust` inputs name.
+    #[must_use]
+    #[implements("FR-114-AC-16")]
+    pub fn files(&self) -> Vec<(&'static str, String)> {
+        let mut files = Vec::new();
+        match &self.input {
+            RouteInput::ApprovalTag(trust) => {
+                files.push((ALLOWED_SIGNERS, trust.allowed_signers_path.clone()));
+                gitsign_files(trust.gitsign.as_ref(), &mut files);
+            }
+            RouteInput::SignedResponse(trust) => {
+                let directory = Path::new(&trust.policy_directory);
+                for (label, name) in [
+                    ("policy allowed signers", "allowed-signers"),
+                    ("policy signer record", "trusted-signer.json"),
+                ] {
+                    files.push((label, directory.join(name).to_string_lossy().into_owned()));
+                }
+                files.extend(trust.policy_path.clone().map(|path| ("policy", path)));
+            }
+            RouteInput::Receipt(trust) => receipt_files(trust, &mut files),
+            RouteInput::ReleaseAttestation(trust) => {
+                files.push((ALLOWED_SIGNERS, trust.allowed_signers_path.clone()));
+                gitsign_files(trust.gitsign.as_ref(), &mut files);
+                files.push(("trusted root", trust.trusted_root_path.clone()));
+                files.push(("sink configuration", trust.sink_config_path.clone()));
+                for artifact in &trust.artifacts {
+                    files.push(("released artifact", artifact.path.clone()));
+                }
+                for (labels, statement) in [
+                    (
+                        ["provenance", "provenance bundle"],
+                        &trust.statements.provenance,
+                    ),
+                    (["sbom", "sbom bundle"], &trust.statements.sbom),
+                    (
+                        ["test result", "test result bundle"],
+                        &trust.statements.test_result,
+                    ),
+                    (["summary", "summary bundle"], &trust.statements.summary),
+                ] {
+                    statement_files(labels, statement, &mut files);
+                }
+                if let Some(receipt) = &trust.receipt {
+                    receipt_files(receipt, &mut files);
+                }
+            }
+            RouteInput::SignedPackage(trust) => files.push((
+                "trusted root",
+                trust.trusted_root_path.to_string_lossy().into_owned(),
+            )),
+        }
+        files
+    }
+}
+
+type Files = Vec<(&'static str, String)>;
+
+fn statement_files(
+    [payload, bundle]: [&'static str; 2],
+    statement: &StatementFiles,
+    files: &mut Files,
+) {
+    files.push((payload, statement.payload_path.clone()));
+    files.push((bundle, statement.bundle_path.clone()));
+}
+
+fn gitsign_files(gitsign: Option<&GitsignInput>, files: &mut Files) {
+    if let Some(input) = gitsign {
+        files.push(("identity registry", input.identity_registry_path.clone()));
+        files.push(("gitsign trusted root", input.trusted_root_path.clone()));
+    }
+}
+
+fn receipt_files(trust: &ReceiptTrust, files: &mut Files) {
+    files.push(("receipt trusted root", trust.trusted_root_path.clone()));
+    files.push(("role policy", trust.role_policy_path.clone()));
+    for statement in &trust.approval_statements {
+        statement_files(
+            ["approval statement", "approval statement bundle"],
+            statement,
+            files,
+        );
+    }
+}
+
 /// The ordered results of one request.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ResultDocument {
@@ -359,6 +511,9 @@ pub struct ResultDocument {
     pub protocol: &'static str,
     /// One result per check, in request order.
     pub checks: Vec<CheckResult>,
+    /// UTC time of the checks, for the report.
+    #[serde(skip)]
+    checked_at: String,
 }
 
 /// The result of one check.
@@ -370,6 +525,9 @@ pub struct CheckResult {
     pub route: Route,
     /// What the route reported.
     pub outcome: Outcome,
+    /// What was checked, for the report.
+    #[serde(skip)]
+    pub facts: Vec<Fact>,
 }
 
 /// What a route reported.
@@ -438,21 +596,30 @@ impl CheckResult {
                 || result.get("window_open") == Some(&Value::Bool(true)))
     }
 
-    /// The report lines of this check.
+    /// The report lines of this check. Every value goes through [`one_line`].
+    #[implements("FR-114-AC-16")]
     fn write_report(&self, report: &mut String) -> std::fmt::Result {
-        write!(report, "{} [{}] ", self.id, self.route.as_str())?;
-        let result = match &self.outcome {
-            Outcome::Refused { code } => return writeln!(report, "refused: {code}"),
-            Outcome::Domain { result } => result,
-        };
+        write!(report, "{} [{}] ", one_line(&self.id), self.route.as_str())?;
+        match &self.outcome {
+            Outcome::Refused { code } => writeln!(report, "refused: {code}")?,
+            Outcome::Domain { result } => self.write_domain(result, report)?,
+        }
+        for Fact { label, value } in &self.facts {
+            writeln!(report, "  {label}: {}", one_line(value))?;
+        }
+        Ok(())
+    }
+
+    fn write_domain(&self, result: &Value, report: &mut String) -> std::fmt::Result {
         let (member, _) = self.route.status();
-        writeln!(report, "{}", text(result, member).unwrap_or("no status"))?;
+        let status = text(result, member).unwrap_or("no status");
+        writeln!(report, "{}", one_line(status))?;
         let reasons = result.get("reasons").and_then(Value::as_array);
         for reason in text(result, "reason")
             .into_iter()
             .chain(reasons.into_iter().flatten().filter_map(Value::as_str))
         {
-            writeln!(report, "  reason: {reason}")?;
+            writeln!(report, "  reason: {}", one_line(reason))?;
         }
         if result.get("window_open") == Some(&Value::Bool(false)) {
             writeln!(report, "  reason: request window closed")?;
@@ -463,6 +630,7 @@ impl CheckResult {
                 && state != "satisfied"
             {
                 let code = text(check, "code").unwrap_or("no code");
+                let [id, state, code] = [id, state, code].map(one_line);
                 writeln!(report, "  {id}: {state} ({code})")?;
             }
         }
@@ -470,17 +638,41 @@ impl CheckResult {
     }
 }
 
+/// A value on one line of the report: a control character, a line or paragraph
+/// separator, a mark that changes the text direction and a backslash are
+/// written as escapes.
+#[implements("FR-114-AC-16")]
+fn one_line(value: &str) -> String {
+    let mut line = String::with_capacity(value.len());
+    for character in value.chars() {
+        let hidden = character.is_control()
+            || matches!(
+                character,
+                '\u{61c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            );
+        if hidden {
+            line.extend(character.escape_unicode());
+        } else if character == '\\' {
+            line.push_str("\\\\");
+        } else {
+            line.push(character);
+        }
+    }
+    line
+}
+
 fn text<'a>(value: &'a Value, member: &str) -> Option<&'a str> {
     value.get(member).and_then(Value::as_str)
 }
 
 impl ResultDocument {
-    /// The result of checks given in request order.
+    /// The result of checks given in request order and made at `checked_at`.
     #[must_use]
-    pub const fn new(checks: Vec<CheckResult>) -> Self {
+    pub const fn new(checks: Vec<CheckResult>, checked_at: String) -> Self {
         Self {
             protocol: RESULT_PROTOCOL,
             checks,
+            checked_at,
         }
     }
 
@@ -493,11 +685,15 @@ impl ResultDocument {
 
     /// The plain-text report.
     #[must_use]
-    #[implements("FR-114-AC-9")]
+    #[implements("FR-114-AC-9", "FR-114-AC-16")]
     pub fn plain_report(&self) -> String {
-        let mut report = String::from(
+        let mut report = format!(
             "Offline verification report\n\
-             This report records verification results. It makes no decision.\n\n",
+             This report records verification results. It makes no decision.\n\
+             Tool: engineering-assurance {}\n\
+             Checked at: {}\n\n",
+            env!("CARGO_PKG_VERSION"),
+            one_line(&self.checked_at),
         );
         for check in &self.checks {
             // Writing to a string does not fail.

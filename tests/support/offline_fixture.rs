@@ -7,15 +7,12 @@
 
 use std::path::{Path, PathBuf};
 
-use aws_lc_rs::{
-    rand::SystemRandom,
-    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
-};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use engineering_assurance::attestation_verify::verifier_id;
 use git2::{ObjectType, Oid, build::TreeUpdateBuilder};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sigstore_verify::crypto::KeyPair;
 
 pub const ISSUER: &str = "https://issuer.example";
 pub const RUN: &str = "https://runs.example/1/attempts/1";
@@ -112,18 +109,17 @@ fn claim(number: u8, value: &str) -> Vec<u8> {
     )
 }
 
-/// A P-256 key and the certificate names around it.
-struct Key(EcdsaKeyPair);
+/// A P-256 key of the instance.
+struct Key(KeyPair);
 
 impl Key {
     fn new() -> Self {
-        Self(EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).expect("fixture key"))
+        Self(KeyPair::generate_ecdsa_p256().expect("fixture key"))
     }
 
     fn public(&self) -> Vec<u8> {
-        let algorithm = sequence(&[oid("1.2.840.10045.2.1"), oid("1.2.840.10045.3.1.7")]);
-        let point = [&[0][..], self.0.public_key().as_ref()].concat();
-        sequence(&[algorithm, der(0x03, &point)])
+        let key = self.0.public_key_der().expect("fixture public key");
+        key.as_bytes().to_vec()
     }
 
     fn id(&self) -> [u8; 32] {
@@ -131,8 +127,8 @@ impl Key {
     }
 
     fn sign(&self, message: &[u8]) -> Vec<u8> {
-        let signature = self.0.sign(&SystemRandom::new(), message);
-        signature.expect("fixture signature").as_ref().to_vec()
+        let signature = self.0.sign(message).expect("fixture signature");
+        signature.as_bytes().to_vec()
     }
 }
 
@@ -617,6 +613,31 @@ impl Repository {
         let database = self.repository.odb().expect("object database");
         let id = database.write(ObjectType::Tag, object).expect("tag object");
         self.point(name, &id.to_string());
+    }
+
+    /// Points the tag `name` at the object that the tag `existing` names.
+    pub fn alias(&self, name: &str, existing: &str) {
+        let existing = format!("refs/tags/{existing}");
+        let id = self.repository.refname_to_id(&existing);
+        self.point(name, &id.expect("existing tag").to_string());
+    }
+
+    /// Replaces an object with another through a replace ref.
+    pub fn replace(&self, id: &str, replacement: &str) {
+        let name = format!("refs/replace/{id}");
+        let replacement = id_of(replacement);
+        self.repository
+            .reference(&name, replacement, true, "fixture")
+            .expect("fixture replacement");
+    }
+
+    /// Declares that the history ends at `commit`.
+    pub fn make_shallow(&self, commit: &str) {
+        std::fs::write(
+            self.repository.path().join("shallow"),
+            format!("{commit}\n"),
+        )
+        .expect("shallow file");
     }
 
     /// Points a tag at any object.

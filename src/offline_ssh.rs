@@ -4,17 +4,25 @@
 //! In-process check of an OpenSSH signature and of the allowed-signers entry
 //! that authorizes its key, for `offline-verify` (FR-114).
 //!
-//! A signature or entry this module cannot read is reported as such and never
-//! as a decision: the caller turns it into an unverified result.
+//! `ssh-key` only reads the SSH formats. `sigstore-verify` makes every signature
+//! decision (NFR-010). A signature or entry this module cannot read is reported
+//! as such and never as a decision: the caller turns it into an unverified
+//! result.
 
-use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_ASN1, ECDSA_P384_SHA384_ASN1, ECDSA_P521_SHA512_ASN1, ED25519,
-    UnparsedPublicKey, VerificationAlgorithm,
+use der::{
+    Encode, Tag,
+    asn1::{AnyRef, BitStringRef, ObjectIdentifier},
 };
 use ix_signet::{keys::KeyType, openssh::Flags};
 use ix_trace_rs::implements;
-use sha2::{Digest, Sha256};
+use sigstore_types::{DerPublicKey, SignatureBytes};
+use sigstore_verify::crypto::{SigningScheme, VerificationKey, sha256};
 use ssh_key::public::{EcdsaPublicKey, KeyData};
+
+const ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
+const EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+const P256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+const P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 
 /// Bytes a FIDO signature carries after the signature itself: one flags byte
 /// and a 32-bit counter.
@@ -33,8 +41,9 @@ pub(crate) struct CheckedSignature {
     public_key: (String, String),
 }
 
-/// An allowed-signers entry for the signing key uses a form this module does
-/// not decide: a quoted, pattern or negated principal, or an unknown option.
+/// An allowed-signers entry names the signing key in a form this module does
+/// not decide, such as a pattern principal, a repeated or unknown option, or a
+/// line `ssh-keygen` does not read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct UnsupportedEntry;
 
@@ -48,13 +57,6 @@ pub(crate) fn check_signature(
 ) -> Option<CheckedSignature> {
     let signature = ssh_key::SshSig::from_pem(armored).ok()?;
     let key = signature.public_key();
-    let key_type = match key {
-        KeyData::Ed25519(_) => KeyType::Ed25519,
-        KeyData::Ecdsa(_) => KeyType::Ecdsa,
-        KeyData::SkEd25519(_) => KeyType::Ed25519Sk,
-        KeyData::SkEcdsaSha2NistP256(_) => KeyType::EcdsaSk,
-        _ => return None,
-    };
     if !signature.reserved().is_empty() {
         return None;
     }
@@ -63,37 +65,32 @@ pub(crate) fn check_signature(
     let public_key = (fields.next()?, fields.next()?);
     let signed = ssh_key::SshSig::signed_data(namespace, signature.hash_alg(), payload).ok()?;
     let bytes = signature.signature_bytes();
-    let (verified, flags) = match key {
-        KeyData::Ed25519(key) => (verifies(&ED25519, &key.0, &signed, Some(bytes)), None),
-        KeyData::Ecdsa(key) => {
-            let algorithm: &dyn VerificationAlgorithm = match key {
-                EcdsaPublicKey::NistP256(_) => &ECDSA_P256_SHA256_ASN1,
-                EcdsaPublicKey::NistP384(_) => &ECDSA_P384_SHA384_ASN1,
-                EcdsaPublicKey::NistP521(_) => &ECDSA_P521_SHA512_ASN1,
-            };
-            let der = ecdsa_der(bytes);
-            (
-                verifies(algorithm, key.as_sec1_bytes(), &signed, der.as_deref()),
-                None,
-            )
-        }
+    let (key_type, verified, flags) = match key {
+        KeyData::Ed25519(key) => (
+            KeyType::Ed25519,
+            verifies(&ed25519(&key.0)?, &signed, Some(bytes.to_vec())),
+            None,
+        ),
+        KeyData::Ecdsa(key) => (
+            KeyType::Ecdsa,
+            verifies(&ecdsa(key)?, &signed, ecdsa_der(bytes)),
+            None,
+        ),
         KeyData::SkEd25519(key) => {
             let (bytes, message, flags) = fido_message(key.application(), bytes, &signed)?;
+            let key = ed25519(&key.public_key().0)?;
             (
-                verifies(&ED25519, &key.public_key().0, &message, Some(bytes)),
+                KeyType::Ed25519Sk,
+                verifies(&key, &message, Some(bytes.to_vec())),
                 Some(flags),
             )
         }
         KeyData::SkEcdsaSha2NistP256(key) => {
             let (bytes, message, flags) = fido_message(key.application(), bytes, &signed)?;
-            let der = ecdsa_der(bytes);
+            let key = ecdsa(&EcdsaPublicKey::NistP256(*key.ec_point()))?;
             (
-                verifies(
-                    &ECDSA_P256_SHA256_ASN1,
-                    key.ec_point().as_bytes(),
-                    &message,
-                    der.as_deref(),
-                ),
+                KeyType::EcdsaSk,
+                verifies(&key, &message, ecdsa_der(bytes)),
                 Some(flags),
             )
         }
@@ -113,17 +110,35 @@ pub(crate) fn check_signature(
     })
 }
 
-fn verifies(
-    algorithm: &'static dyn VerificationAlgorithm,
+fn verifies(key: &VerificationKey, message: &[u8], signature: Option<Vec<u8>>) -> bool {
+    signature.is_some_and(|signature| key.verify(message, &SignatureBytes::new(signature)).is_ok())
+}
+
+fn ed25519(key: &[u8]) -> Option<VerificationKey> {
+    verification_key(&ED25519.to_der().ok()?, key, SigningScheme::Ed25519)
+}
+
+/// `None` for a curve `sigstore-verify` has no scheme for.
+fn ecdsa(key: &EcdsaPublicKey) -> Option<VerificationKey> {
+    let (curve, scheme) = match key {
+        EcdsaPublicKey::NistP256(_) => (P256, SigningScheme::EcdsaP256Sha256),
+        EcdsaPublicKey::NistP384(_) => (P384, SigningScheme::EcdsaP384Sha384),
+        EcdsaPublicKey::NistP521(_) => return None,
+    };
+    let algorithm = [EC_PUBLIC_KEY.to_der().ok()?, curve.to_der().ok()?].concat();
+    verification_key(&algorithm, key.as_sec1_bytes(), scheme)
+}
+
+/// The key as the X.509 public key information `sigstore-verify` takes.
+fn verification_key(
+    algorithm: &[u8],
     key: &[u8],
-    message: &[u8],
-    signature: Option<&[u8]>,
-) -> bool {
-    signature.is_some_and(|signature| {
-        UnparsedPublicKey::new(algorithm, key)
-            .verify(message, signature)
-            .is_ok()
-    })
+    scheme: SigningScheme,
+) -> Option<VerificationKey> {
+    let key = BitStringRef::from_bytes(key).ok()?.to_der().ok()?;
+    let information = [der_value(Tag::Sequence, algorithm)?, key].concat();
+    let information = DerPublicKey::new(der_value(Tag::Sequence, &information)?);
+    VerificationKey::from_spki_with_scheme(&information, scheme).ok()
 }
 
 /// Splits a FIDO signature from its trailer and builds the message the
@@ -136,9 +151,12 @@ fn fido_message<'a>(
     let (signature, trailer) =
         bytes.split_at_checked(bytes.len().checked_sub(FIDO_TRAILER_BYTES)?)?;
     let flags = *trailer.first()?;
-    let mut message = Sha256::digest(application.as_bytes()).to_vec();
-    message.extend_from_slice(trailer);
-    message.extend_from_slice(&Sha256::digest(signed));
+    let message = [
+        sha256(application.as_bytes()).as_bytes(),
+        trailer,
+        sha256(signed).as_bytes(),
+    ]
+    .concat();
     Some((signature, message, flags))
 }
 
@@ -150,8 +168,8 @@ fn ecdsa_der(bytes: &[u8]) -> Option<Vec<u8>> {
     if !rest.is_empty() {
         return None;
     }
-    let content = [der_value(0x02, r)?, der_value(0x02, s)?].concat();
-    der_value(0x30, &content)
+    let content = [der_value(Tag::Integer, r)?, der_value(Tag::Integer, s)?].concat();
+    der_value(Tag::Sequence, &content)
 }
 
 fn ssh_string(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -159,15 +177,8 @@ fn ssh_string(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     rest.split_at_checked(usize::try_from(u32::from_be_bytes(*length)).ok()?)
 }
 
-fn der_value(tag: u8, content: &[u8]) -> Option<Vec<u8>> {
-    let length = u8::try_from(content.len()).ok()?;
-    let mut value = vec![tag];
-    if length > 127 {
-        value.push(0x81);
-    }
-    value.push(length);
-    value.extend_from_slice(content);
-    Some(value)
+fn der_value(tag: Tag, content: &[u8]) -> Option<Vec<u8>> {
+    AnyRef::new(tag, content).ok()?.to_der().ok()
 }
 
 impl CheckedSignature {
@@ -181,22 +192,16 @@ impl CheckedSignature {
         unix_seconds: i64,
         required: Option<&str>,
     ) -> Result<Option<String>, UnsupportedEntry> {
-        for line in allowed_signers.lines().map(str::trim) {
-            if line.starts_with('#') {
+        for line in allowed_signers.split('\n') {
+            let line = line.trim_matches([' ', '\t', '\r']);
+            if line.starts_with('#') || !line.contains(&self.public_key.1) {
                 continue;
             }
-            let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-            // The first field names principals, so a key is never read there.
-            let Some(key) = (1..fields.len().saturating_sub(1)).find(|index| {
-                fields[*index] == self.public_key.0 && fields[index + 1] == self.public_key.1
-            }) else {
-                continue;
-            };
-            let principals = fields[0];
-            if principals.contains(['"', '*', '?', '!']) {
-                return Err(UnsupportedEntry);
-            }
-            if !options_permit(&fields[1..key], namespace, unix_seconds)? {
+            let (principals, options) = self.entry(line).ok_or(UnsupportedEntry)?;
+            let permitted = options.map_or(Some(true), |options| {
+                options_permit(options, namespace, unix_seconds)
+            });
+            if !permitted.ok_or(UnsupportedEntry)? {
                 continue;
             }
             let found = principals
@@ -209,31 +214,62 @@ impl CheckedSignature {
         }
         Ok(None)
     }
+
+    /// The principals and the one option field of an entry for this key:
+    /// `principals [options] key-type key [comment]`.
+    fn entry<'a>(&self, line: &'a str) -> Option<(&'a str, Option<&'a str>)> {
+        if line.chars().any(|c| c.is_control() && c != '\t') {
+            return None;
+        }
+        let fields: Vec<&str> = line
+            .split([' ', '\t'])
+            .filter(|field| !field.is_empty())
+            .collect();
+        let is_key = |name: &str, key: &str| name == self.public_key.0 && key == self.public_key.1;
+        let (principals, options) = match fields.as_slice() {
+            [principals, name, key, ..] if is_key(name, key) => (*principals, None),
+            [principals, options, name, key, ..] if is_key(name, key) => {
+                (*principals, Some(*options))
+            }
+            _ => return None,
+        };
+        (!principals.contains(['"', '*', '?', '!'])).then_some((principals, options))
+    }
 }
 
-/// Whether the options of an entry permit `namespace` at `unix_seconds`.
-fn options_permit(
-    fields: &[&str],
-    namespace: &str,
-    unix_seconds: i64,
-) -> Result<bool, UnsupportedEntry> {
-    let mut permitted = true;
-    for option in fields.iter().flat_map(|field| split_options(field)) {
-        let (name, value) = option.split_once('=').ok_or(UnsupportedEntry)?;
-        let value = value
-            .strip_prefix('"')
-            .and_then(|value| value.strip_suffix('"'))
-            .filter(|value| !value.contains('"'))
-            .ok_or(UnsupportedEntry)?;
-        permitted &= match name {
-            "namespaces" if value.contains(['*', '?', '!']) => return Err(UnsupportedEntry),
-            "namespaces" => value.split(',').any(|allowed| allowed == namespace),
-            "valid-after" => unix_seconds >= signer_time(value).ok_or(UnsupportedEntry)?,
-            "valid-before" => unix_seconds <= signer_time(value).ok_or(UnsupportedEntry)?,
-            _ => return Err(UnsupportedEntry),
-        };
+/// Whether the options of an entry permit `namespace` at `unix_seconds`;
+/// `None` for options this module does not decide or `ssh-keygen` refuses.
+fn options_permit(options: &str, namespace: &str, unix_seconds: i64) -> Option<bool> {
+    let mut names = Vec::new();
+    let mut in_namespace = true;
+    let (mut after, mut before) = (None, None);
+    for option in split_options(options) {
+        let (name, value) = option.split_once('=')?;
+        let value = value.strip_prefix('"')?.strip_suffix('"')?;
+        if value.contains(['"', '\\']) || names.contains(&name) {
+            return None;
+        }
+        names.push(name);
+        match name {
+            "namespaces" if !value.contains(['*', '?', '!']) => {
+                in_namespace = value.split(',').any(|allowed| allowed == namespace);
+            }
+            "valid-after" => after = Some(signer_time(value)?),
+            "valid-before" => before = Some(signer_time(value)?),
+            _ => return None,
+        }
     }
-    Ok(permitted)
+    if after
+        .zip(before)
+        .is_some_and(|(after, before)| before <= after)
+    {
+        return None;
+    }
+    Some(
+        in_namespace
+            && after.is_none_or(|after| unix_seconds >= after)
+            && before.is_none_or(|before| unix_seconds <= before),
+    )
 }
 
 /// Splits an option list at the commas outside quotes.
@@ -245,8 +281,8 @@ fn split_options(field: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// An allowed-signers time, `YYYYMMDD[HHMM[SS]][Z]`, read as UTC. A date names
-/// its first second.
+/// An allowed-signers time after 1970, `YYYYMMDD[HHMM[SS]][Z]`, read as UTC. A
+/// date names its first second.
 fn signer_time(value: &str) -> Option<i64> {
     let digits = value.strip_suffix('Z').unwrap_or(value);
     if !digits.bytes().all(|byte| byte.is_ascii_digit()) || !matches!(digits.len(), 8 | 12 | 14) {
@@ -261,11 +297,10 @@ fn signer_time(value: &str) -> Option<i64> {
     let month = time::Month::try_from(number(4)?).ok()?;
     let date = time::Date::from_calendar_date(year, month, number(6)?).ok()?;
     let time = time::Time::from_hms(number(8)?, number(10)?, number(12)?).ok()?;
-    Some(
-        time::PrimitiveDateTime::new(date, time)
-            .assume_utc()
-            .unix_timestamp(),
-    )
+    let seconds = time::PrimitiveDateTime::new(date, time)
+        .assume_utc()
+        .unix_timestamp();
+    (seconds > 0).then_some(seconds)
 }
 
 #[cfg(test)]
@@ -314,10 +349,6 @@ mod tests {
                 TestKey::ecdsa(&ECDSA_P384_SHA384_FIXED_SIGNING, "nistp384"),
                 KeyType::Ecdsa,
             ),
-            (
-                TestKey::ecdsa(&ECDSA_P521_SHA512_FIXED_SIGNING, "nistp521"),
-                KeyType::Ecdsa,
-            ),
             (TestKey::ed25519(2).fido(1), KeyType::Ed25519Sk),
             (
                 TestKey::ecdsa(&ECDSA_P256_SHA256_FIXED_SIGNING, "nistp256").fido(5),
@@ -360,6 +391,10 @@ mod tests {
         .concat();
         let armored = engineering_assurance::second_signature::armor(&STANDARD.encode(envelope));
         assert!(check_signature(armored.as_bytes(), "git", b"payload").is_none());
+        let p521 = TestKey::ecdsa(&ECDSA_P521_SHA512_FIXED_SIGNING, "nistp521");
+        let p521 = p521.sign("git", b"payload");
+        assert!(ssh_key::SshSig::from_pem(&p521).is_ok());
+        assert!(check_signature(p521.as_bytes(), "git", b"payload").is_none());
         assert!(check_signature(b"not a signature", "git", b"payload").is_none());
     }
 
@@ -394,24 +429,59 @@ mod tests {
             format!("alice@example.test valid-before=\"202601021159\" {public}"),
             format!("alice@example.test valid-after=\"20260103\" {public}"),
             format!("# alice@example.test {public}"),
-            public.clone(),
         ] {
             assert_eq!(find(&rejected, noon), Ok(None), "{rejected}");
-        }
-        for ambiguous in [
-            format!("*@example.test {public}"),
-            format!("!alice@example.test,*@example.test {public}"),
-            format!("alice@example.test cert-authority {public}"),
-            format!("alice@example.test namespaces=\"g*\" {public}"),
-            format!("alice@example.test valid-before=\"soon\" {public}"),
-            format!("alice@example.test {other} {public}"),
-        ] {
-            assert_eq!(find(&ambiguous, noon), Err(UnsupportedEntry), "{ambiguous}");
         }
         let allowed = format!("alice@example.test {public}");
         assert_eq!(
             signature.principal(&allowed, "git", noon, Some("bob@example.test")),
             Ok(None)
         );
+    }
+
+    #[test]
+    #[trace("FR-114-AC-3")]
+    fn an_entry_that_is_ambiguous_or_that_ssh_keygen_refuses_never_authorizes() {
+        let key = TestKey::ed25519(1);
+        let signature = checked(&key);
+        let public = key.public_line();
+        let blob = public.split_once(' ').expect("key type and key").1;
+        let other = TestKey::ed25519(9).public_line();
+        for entry in [
+            // Patterns, authorities and options that are not decided here.
+            format!("*@example.test {public}"),
+            format!("!alice@example.test,*@example.test {public}"),
+            format!("\"alice\" {public}"),
+            format!("alice cert-authority {public}"),
+            format!("alice namespaces=\"g*\" {public}"),
+            format!("alice no-touch-required {public}"),
+            // Repeated options.
+            format!("alice namespaces=\"git\",namespaces=\"git\" {public}"),
+            format!("alice valid-after=\"20200101\",valid-after=\"20200101\" {public}"),
+            format!("alice valid-before=\"20300101\",valid-before=\"20300101\" {public}"),
+            // Options split over fields.
+            format!("alice namespaces=\"git\" valid-after=\"20200101\" {public}"),
+            format!("alice namespaces=\"git\", valid-after=\"20200101\" {public}"),
+            // Option lists and values that do not parse.
+            format!("alice namespaces=git {public}"),
+            format!("alice namespaces=\"git {public}"),
+            format!("alice namespaces=\"git\", {public}"),
+            format!("alice namespaces=\"git\"valid-after=\"20200101\" {public}"),
+            format!("alice valid-before=\"soon\" {public}"),
+            format!("alice valid-after=\"19700101\" {public}"),
+            format!("alice valid-after=\"20300101\",valid-before=\"20200101\" {public}"),
+            // Lines without a principal, or whose key is another one.
+            public.clone(),
+            format!("alice {other} {public}"),
+            format!("alice {blob}"),
+            format!("alice\u{c}{public}"),
+            format!("alice {public}\u{0}"),
+        ] {
+            assert_eq!(
+                signature.principal(&entry, "git", 1_767_312_000, None),
+                Err(UnsupportedEntry),
+                "{entry:?}"
+            );
+        }
     }
 }

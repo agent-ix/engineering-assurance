@@ -38,6 +38,9 @@ use crate::offline_ssh_key::TestKey;
 
 /// The approval tag every fixture repository has.
 pub const TAG: &str = "approval-one";
+/// A registered identity and issuer that no fixture certificate has.
+pub const OTHER_IDENTITY: &str = "other@example.invalid";
+pub const OTHER_ISSUER: &str = "https://other.example";
 const PROJECT: &str = "fictional/project";
 const PULL_REQUEST: &str = "fictional/project#1";
 const APPROVAL_PREDICATE: &str = "https://schemas.agent-ix.ai/attestation/approval/v1";
@@ -145,13 +148,25 @@ impl Evidence {
         let payload = tag_payload(tag, &self.base, "REC-1", "sha256:one");
         let object = self.instance.gitsign(email, &payload, true);
         self.repository.tag(tag, &object);
-        let registry = json!({
-            "protocol": "engineering-assurance.gitsign-identity-registry/v1",
-            "entries": [{
-                "certificate_identity": email,
+        // The registry names every pair a test expects, so that only the
+        // certificate can fail to match.
+        let entries: Vec<Value> = [
+            (email, issuer),
+            (OTHER_IDENTITY, issuer),
+            (email, OTHER_ISSUER),
+        ]
+        .into_iter()
+        .map(|(identity, issuer)| {
+            json!({
+                "certificate_identity": identity,
                 "certificate_oidc_issuer": issuer,
                 "principal": "alice"
-            }]
+            })
+        })
+        .collect();
+        let registry = json!({
+            "protocol": "engineering-assurance.gitsign-identity-registry/v1",
+            "entries": entries
         });
         let mut check = tag_check(self, "gitsign", tag);
         check["trust"]["gitsign"] = json!({

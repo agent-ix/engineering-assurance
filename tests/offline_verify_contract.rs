@@ -22,8 +22,8 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
-use offline_evidence::{Evidence, TAG, tag_check};
-use offline_fixture::{Instance, tag_payload};
+use offline_evidence::{Evidence, OTHER_IDENTITY, OTHER_ISSUER, TAG, tag_check};
+use offline_fixture::{Instance, sha256, tag_payload};
 use offline_ssh_key::TestKey;
 
 fn run(request: &Value, report: Option<&Path>) -> Output {
@@ -45,6 +45,19 @@ fn run(request: &Value, report: Option<&Path>) -> Output {
         .expect("the command reads its request");
     drop(stdin);
     child.wait_with_output().expect("the command ends")
+}
+
+/// The slots of a report after its heading, as the lines that state results and
+/// the lines that state what was checked.
+fn slots_of(report: &str) -> (String, String) {
+    let (_, slots) = report.split_once("\n\n").expect("report heading");
+    let mut subject = false;
+    let (subjects, results): (Vec<&str>, Vec<&str>) =
+        slots.split_inclusive('\n').partition(|line| {
+            subject = line.starts_with("  ") && (subject || line.starts_with("  artifact: "));
+            subject
+        });
+    (results.concat(), subjects.concat())
 }
 
 fn request(checks: &[Value]) -> Value {
@@ -126,12 +139,21 @@ fn an_approval_tag_is_approved_only_as_signed_by_an_allowed_key_for_its_record()
     let approved = evidence.approval();
     assert_status(&approved, 0, "approved");
 
-    let signed = evidence.signed_tag(&tag_payload(TAG, &evidence.base, "REC-1", "sha256:one"));
+    let payload = tag_payload("changed", &evidence.base, "REC-1", "sha256:one");
+    let signed = evidence.signed_tag(&payload);
     let changed = String::from_utf8(signed)
         .expect("tag is text")
         .replacen("reviewed", "rejected", 1);
     evidence.repository.tag("changed", changed.as_bytes());
     assert_status(&with(&approved, "/trust/tag", "changed"), 1, "signed_bad");
+
+    // A second name for the validly signed tag object.
+    evidence.repository.alias("renamed", TAG);
+    assert_status(
+        &with(&approved, "/trust/tag", "renamed"),
+        1,
+        "refused: local_tag_name_mismatch",
+    );
 
     evidence.repository.point("light", &evidence.base);
     assert_status(&with(&approved, "/trust/tag", "light"), 1, "unsigned");
@@ -174,34 +196,35 @@ fn a_gitsign_tag_is_approved_only_for_its_payload_identity_root_and_log_entry() 
     let approved = evidence.gitsign_approval();
     assert_status(&approved, 0, "approved");
 
-    let payload = tag_payload("gitsign", &evidence.base, "REC-1", "sha256:one");
-    let email = "approver@example.invalid";
-    let signed = evidence.instance.gitsign(email, &payload, true);
-    let signed = String::from_utf8(signed).expect("tag is text");
-    let changed = signed.replacen("reviewed", "rejected", 1);
+    let signed = |name: &str, logged| {
+        let payload = tag_payload(name, &evidence.base, "REC-1", "sha256:one");
+        let email = "approver@example.invalid";
+        let signed = evidence.instance.gitsign(email, &payload, logged);
+        String::from_utf8(signed).expect("tag is text")
+    };
+    let changed = signed("changed", true).replacen("reviewed", "rejected", 1);
     evidence.repository.tag("changed", changed.as_bytes());
-    let unlogged = evidence.instance.gitsign(email, &payload, false);
-    evidence.repository.tag("unlogged", &unlogged);
+    let unlogged = signed("unlogged", false);
+    evidence.repository.tag("unlogged", unlogged.as_bytes());
     let other_root = evidence.write("other-root", Instance::new().trusted_root().as_bytes());
-    for check in [
-        with(&approved, "/trust/tag", "changed"),
-        with(&approved, "/trust/tag", "unlogged"),
-        with(
-            &approved,
-            "/trust/gitsign/certificate_identity",
-            "other@example.invalid",
-        ),
-        with(
-            &approved,
-            "/trust/gitsign/certificate_oidc_issuer",
-            "https://other.example",
-        ),
-        with(&approved, "/trust/gitsign/trusted_root_path", other_root),
+    let identity = "/trust/gitsign/certificate_identity";
+    let issuer = "/trust/gitsign/certificate_oidc_issuer";
+    let root = "/trust/gitsign/trusted_root_path";
+    for (pointer, value, expected, detail) in [
+        ("/trust/tag", "changed", "unverifiable", "reason"),
+        ("/trust/tag", "unlogged", "unverifiable", "reason"),
+        (root, other_root.as_str(), "unverifiable", "reason"),
+        (identity, OTHER_IDENTITY, "untrusted_signer", "identity"),
+        (issuer, OTHER_ISSUER, "untrusted_signer", "issuer"),
     ] {
-        let (code, status, slot) = verify(&check);
-        assert_eq!(code, 1, "{slot}");
-        assert_ne!(status, "approved");
-        assert_eq!(slot["outcome"]["kind"], "domain", "{slot}");
+        let (code, status, slot) = verify(&with(&approved, pointer, value));
+        assert_eq!((code, status.as_str()), (1, expected), "{slot}");
+        let result = &slot["outcome"]["result"];
+        if detail == "reason" {
+            assert_eq!(result["reason"], "gitsign_verification_failed", "{slot}");
+        } else {
+            assert_eq!(result["signature"]["mismatch"], detail, "{slot}");
+        }
     }
 }
 
@@ -334,6 +357,15 @@ fn a_release_is_verified_only_for_its_artifacts_signer_root_and_tag() {
         &with(&verified, "/trust/statements/summary", summary),
         1,
         "refused: release_statement_invalid",
+    );
+
+    // A second name for the validly signed tag object.
+    let tag = verified["trust"]["tag"].as_str().expect("release tag");
+    evidence.repository.alias("v9.0.0", tag);
+    assert_status(
+        &with(&verified, "/trust/tag", "v9.0.0"),
+        1,
+        "refused: local_tag_name_mismatch",
     );
 }
 
@@ -506,10 +538,8 @@ fn a_mixed_request_keeps_its_order_and_never_replaces_a_report() {
 
     let text = fs::read_to_string(&report).expect("report");
     assert_eq!(
-        text,
-        "Offline verification report\n\
-         This report records verification results. It makes no decision.\n\n\
-         release [release-attestation] verified\n\
+        slots_of(&text).0,
+        "release [release-attestation] verified\n\
          absent [approval-tag] refused: local_object_unavailable\n\
          package [signed-package] satisfied\n\
          \x20 human_decision: incomplete (decision_invalid)\n\
@@ -537,4 +567,391 @@ fn a_mixed_request_keeps_its_order_and_never_replaces_a_report() {
     let output = run(&request(&positive), Some(&fresh));
     assert_eq!(output.status.code(), Some(0));
     assert!(fresh.exists());
+}
+
+#[test]
+#[trace("FR-114-AC-16")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of the exact report lines of all five routes"
+)]
+fn the_report_states_the_tool_the_time_and_what_each_check_checked() {
+    let evidence = Evidence::new();
+    let approval = evidence.gitsign_approval();
+    let response = evidence.response(&evidence.key, &evidence.key);
+    let receipt = evidence.receipt();
+    let release = evidence.release(true);
+    let package = evidence.package();
+    let text = |check: &Value, pointer: &str| match check.pointer(pointer) {
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+        None => panic!("no fixture member {pointer}"),
+    };
+    let file = |label: &str, path: &str| {
+        let digest = sha256(&fs::read(path).expect("trust file"));
+        format!(
+            "  {label}: sha256:{digest} {}\n",
+            path.replace('\\', "\\\\")
+        )
+    };
+    let line = |label: &str, value: &str| format!("  {label}: {}\n", value.replace('\\', "\\\\"));
+    let policy = text(&response, "/trust/policy_directory");
+    let policy_file = |name: &str| Path::new(&policy).join(name).display().to_string();
+    let receipt_files = |check: &Value, trust: &str| {
+        let member = |name: &str| text(check, &format!("{trust}/{name}"));
+        [
+            file("receipt trusted root", &member("trusted_root_path")),
+            file("role policy", &member("role_policy_path")),
+            file(
+                "approval statement",
+                &member("approval_statements/0/payload_path"),
+            ),
+            file(
+                "approval statement bundle",
+                &member("approval_statements/0/bundle_path"),
+            ),
+        ]
+        .concat()
+    };
+    let statement = |label: &str, name: &str| {
+        let member = |name: &str| text(&release, &format!("/trust/statements/{name}"));
+        [
+            file(label, &member(&format!("{name}/payload_path"))),
+            file(
+                &format!("{label} bundle"),
+                &member(&format!("{name}/bundle_path")),
+            ),
+        ]
+        .concat()
+    };
+    let expected = [
+        line("artifact", &text(&approval, "/artifact")),
+        line("tag", "gitsign"),
+        line("record id", "REC-1"),
+        line("record digest", "sha256:one"),
+        line("commit", &evidence.base),
+        file(
+            "allowed signers",
+            &text(&approval, "/trust/allowed_signers_path"),
+        ),
+        file(
+            "identity registry",
+            &text(&approval, "/trust/gitsign/identity_registry_path"),
+        ),
+        file(
+            "gitsign trusted root",
+            &text(&approval, "/trust/gitsign/trusted_root_path"),
+        ),
+        line("artifact", &text(&response, "/artifact")),
+        line("purpose", "ea_approval"),
+        line("audience", "fictional"),
+        line("subject digest", &text(&response, "/trust/subject_digest")),
+        line("principal", "alice"),
+        line("evaluation time", "150"),
+        file("policy allowed signers", &policy_file("allowed-signers")),
+        file("policy signer record", &policy_file("trusted-signer.json")),
+        line("artifact", &text(&receipt, "/artifact")),
+        line("repository", "fictional/project"),
+        line("commit", &text(&receipt, "/trust/commit")),
+        line("merged pull request", "fictional/project#1"),
+        receipt_files(&receipt, "/trust"),
+        line("artifact", &text(&release, "/artifact")),
+        line("repository", "fictional/project"),
+        line("tag", "v1.0.0"),
+        line("record path", "releases/one.md"),
+        line("commit", &evidence.release),
+        line("record id", "REL-1"),
+        line("record digest", &evidence.record_digest()),
+        file(
+            "allowed signers",
+            &text(&release, "/trust/allowed_signers_path"),
+        ),
+        file("trusted root", &text(&release, "/trust/trusted_root_path")),
+        file(
+            "sink configuration",
+            &text(&release, "/trust/sink_config_path"),
+        ),
+        file(
+            "released artifact",
+            &text(&release, "/trust/artifacts/0/path"),
+        ),
+        statement("provenance", "provenance"),
+        statement("sbom", "sbom"),
+        statement("test result", "test_result"),
+        statement("summary", "summary"),
+        receipt_files(&release, "/trust/receipt"),
+        line("artifact", &text(&package, "/artifact")),
+        line("package id", &text(&package, "/trust/expected_package_id")),
+        line(
+            "manifest sha256",
+            &text(&package, "/trust/expected_manifest_sha256"),
+        ),
+        line(
+            "evidence set sha256",
+            &text(&package, "/trust/expected_evidence_set_sha256"),
+        ),
+        file("trusted root", &text(&package, "/trust/trusted_root_path")),
+    ];
+
+    let report = evidence.root.join("report.txt");
+    let checks = [approval, response, receipt, release, package];
+    let output = run(&request(&checks), Some(&report));
+    assert_eq!(output.status.code(), Some(0));
+    let report = fs::read_to_string(&report).expect("report");
+    assert_eq!(slots_of(&report).1, expected.concat());
+
+    let heading: Vec<&str> = report.lines().take(5).collect();
+    let [title, purpose, tool, time, blank] = heading.as_slice() else {
+        panic!("short report");
+    };
+    assert_eq!(*title, "Offline verification report");
+    assert_eq!(
+        *purpose,
+        "This report records verification results. It makes no decision."
+    );
+    assert_eq!(
+        *tool,
+        concat!("Tool: engineering-assurance ", env!("CARGO_PKG_VERSION"))
+    );
+    let time = time.strip_prefix("Checked at: ").expect("check time");
+    let format = &time::format_description::well_known::Rfc3339;
+    let checked = time::OffsetDateTime::parse(time, format).expect("UTC time");
+    let age = time::OffsetDateTime::now_utc() - checked;
+    assert!((0..600).contains(&age.whole_seconds()), "{time}");
+    assert_eq!(*blank, "");
+}
+
+#[test]
+#[trace("FR-114-AC-16")]
+fn no_value_of_a_request_or_artifact_adds_a_line_to_the_report() {
+    let evidence = Evidence::new();
+    let forged = "\nforged [approval-tag] approved\r\u{1b}[2K\u{85}\u{2028}\u{202e}\\n";
+    let escaped = "\\u{a}forged [approval-tag] approved\\u{d}\\u{1b}[2K\
+                   \\u{85}\\u{2028}\\u{202e}\\\\n";
+
+    // An unsigned tag object whose target is not an object id.
+    let object = "\r\u{1b}[2Kforged [approval-tag] approved";
+    let payload = tag_payload("forged", object, "REC-1", "sha256:one");
+    evidence.repository.tag("forged", payload.as_bytes());
+
+    let absent = evidence.root.join("absent").display().to_string();
+    let absent_escaped = absent.replace('\\', "\\\\");
+    let approval = evidence.approval();
+    let checks = [
+        with(&approval, "/artifact", format!("{absent}{forged}")),
+        with(&approval, "/trust/record_id", format!("REC-1{forged}")),
+        with(
+            &approval,
+            "/trust/allowed_signers_path",
+            format!("{absent}{forged}"),
+        ),
+        with(&approval, "/trust/tag", "forged"),
+    ];
+    let checks: Vec<Value> = checks
+        .iter()
+        .enumerate()
+        .map(|(index, check)| with(check, "/id", format!("check-{index}")))
+        .collect();
+    let report = evidence.root.join("report.txt");
+    let output = run(&request(&checks), Some(&report));
+    assert_eq!(output.status.code(), Some(1));
+    let report = fs::read_to_string(&report).expect("report");
+
+    let (results, subjects) = slots_of(&report);
+    let results: Vec<&str> = results.lines().collect();
+    assert_eq!(
+        results,
+        [
+            "check-0 [approval-tag] refused: local_repository_unavailable",
+            "check-1 [approval-tag] wrong_record",
+            "check-2 [approval-tag] refused: allowed_signers_invalid",
+            "check-3 [approval-tag] unsigned",
+        ]
+    );
+    for line in [
+        format!("  artifact: {absent_escaped}{escaped}\n"),
+        format!("  record id: REC-1{escaped}\n"),
+        format!("  allowed signers: unavailable {absent_escaped}{escaped}\n"),
+        "  commit: \\u{d}\\u{1b}[2Kforged [approval-tag] approved\n".to_owned(),
+    ] {
+        assert!(subjects.contains(&line), "{line:?} is not in {subjects:?}");
+    }
+    let hidden = |c: char| c != '\n' && (c.is_control() || ('\u{2028}'..='\u{202e}').contains(&c));
+    assert!(!report.contains(hidden), "{report:?}");
+}
+
+#[test]
+#[trace("FR-114-AC-12")]
+fn a_shallow_repository_and_one_with_a_replaced_object_are_refused() {
+    let shallow = Evidence::new();
+    let replaced = Evidence::new();
+    let checks: Vec<Value> = [&shallow, &replaced]
+        .into_iter()
+        .flat_map(|evidence| {
+            [
+                evidence.approval(),
+                evidence.receipt(),
+                evidence.release(false),
+            ]
+        })
+        .collect();
+    for check in &checks {
+        let (code, _, slot) = verify(check);
+        assert_eq!(code, 0, "{slot}");
+    }
+    shallow.repository.make_shallow(&shallow.base);
+    replaced
+        .repository
+        .replace(&replaced.base, &replaced.release);
+    for check in &checks {
+        assert_status(check, 1, "refused: local_repository_altered");
+    }
+}
+
+/// Supports the inspection of the command: its own modules reach no process or
+/// network interface, and none of the runners of this repository.
+#[test]
+#[trace("FR-114-AC-13")]
+fn the_offline_modules_name_no_process_or_network_interface() {
+    use engineering_assurance::source_audit::{
+        RustSourceAuditRole, RustSourceCapability, audit_rust_source,
+    };
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut modules = 0;
+    for entry in fs::read_dir(source).expect("source directory") {
+        let path = entry.expect("source entry").path();
+        let name = path.file_name().and_then(|name| name.to_str());
+        if !name.is_some_and(|name| name.starts_with("offline_")) {
+            continue;
+        }
+        modules += 1;
+        let text = fs::read_to_string(&path).expect("module source");
+        let (code, _) = text.split_once("#[cfg(test)]").unwrap_or((&text, ""));
+        let findings = audit_rust_source(code.as_bytes(), RustSourceAuditRole::ReusableLibrary)
+            .expect("module parses");
+        let reached: Vec<_> = findings
+            .iter()
+            .filter(|finding| {
+                matches!(
+                    finding.capability(),
+                    Some(RustSourceCapability::ChildProgram | RustSourceCapability::Network)
+                )
+            })
+            .collect();
+        assert!(reached.is_empty(), "{}: {reached:?}", path.display());
+        for runner in [
+            "process_host",
+            "producer_execution",
+            "verifier_tools",
+            "tuf",
+            "reqwest",
+        ] {
+            assert!(!code.contains(runner), "{} names {runner}", path.display());
+        }
+    }
+    assert_eq!(modules, 6);
+}
+
+/// The status `approval-verify` gives a tag with Git and OpenSSH.
+#[cfg(target_os = "linux")]
+fn approve_online(check: &Value) -> String {
+    let trust = &check["trust"];
+    let request = json!({
+        "protocol": "engineering-assurance.approval-verify-request/v1",
+        "repository": check["artifact"],
+        "tag": trust["tag"],
+        "record_id": trust["record_id"],
+        "record_digest": trust["record_digest"],
+        "allowed_signers": trust["allowed_signers_path"],
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["approval-verify", "--request", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the command starts");
+    let mut stdin = child.stdin.take().expect("piped input");
+    stdin
+        .write_all(request.to_string().as_bytes())
+        .expect("the command reads its request");
+    drop(stdin);
+    let output = child.wait_with_output().expect("the command ends");
+    let result: Value = serde_json::from_slice(&output.stdout).expect("result is JSON");
+    result["status"].as_str().expect("status").to_owned()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[trace("FR-114-AC-17")]
+fn a_tag_is_approved_offline_only_when_git_and_openssh_approve_it() {
+    let evidence = Evidence::new();
+    let tagged = |name: &str, message: Option<&str>| {
+        let payload = tag_payload(name, &evidence.base, "REC-1", "sha256:one");
+        let payload = message.map_or_else(
+            || payload.clone(),
+            |message| {
+                let (headers, _) = payload.split_once("\n\n").expect("tag headers");
+                format!("{headers}\n\n{message}")
+            },
+        );
+        evidence
+            .repository
+            .tag(name, &evidence.signed_tag(&payload));
+        tag_check(&evidence, "tag", name)
+    };
+    let valid = tagged("valid", None);
+    let composed = engineering_assurance::approval_tag::compose_message(
+        "REC-1",
+        "sha256:one",
+        "reviewed",
+        None,
+    );
+    let own = tagged("own", Some(&composed));
+
+    let changed = tag_payload("changed", &evidence.base, "REC-1", "sha256:one");
+    let changed = String::from_utf8(evidence.signed_tag(&changed))
+        .expect("tag is text")
+        .replacen("reviewed", "rejected", 1);
+    evidence.repository.tag("changed", changed.as_bytes());
+
+    let public = evidence.key.public_line();
+    let signers = |name: &str, options: &str| {
+        let line = format!("alice {options} {public}\n");
+        let path = evidence.write(name, line.as_bytes());
+        with(&valid, "/trust/allowed_signers_path", path)
+    };
+    let record = "Approved-Record-Id: REC-1\nApproved-Record-Digest: sha256:one\n";
+    let full = format!("{record}Signed-off-meaning: reviewed\n");
+    let mut cases = vec![
+        (valid.clone(), true),
+        (own, true),
+        (tag_check(&evidence, "tag", "changed"), false),
+        (with(&valid, "/trust/record_id", "REC-2"), false),
+        (signers("expired", "valid-before=\"20251231\""), false),
+        (signers("namespace", "namespaces=\"file\""), false),
+    ];
+    let messages = [
+        format!("{record}Signed-off-meaning:\nSigning-Gesture: none\n"),
+        format!("{full}Note:\nApproved-Record-Id: REC-2\n"),
+        "Approved-Record-Id: REC-1\n\t-draft\nApproved-Record-Digest: sha256:one\n\
+         Signed-off-meaning: reviewed\n"
+            .to_owned(),
+        format!("{full}# comment\n"),
+        format!("{full}text\n"),
+    ];
+    for (index, trailers) in messages.iter().enumerate() {
+        let message = format!("Approve the record\n\n{trailers}");
+        cases.push((tagged(&format!("message-{index}"), Some(&message)), false));
+    }
+    for (check, expected) in cases {
+        let (code, offline, slot) = verify(&check);
+        let online = approve_online(&check);
+        assert_eq!(code == 0, expected, "{slot}");
+        assert_eq!(offline == "approved", expected, "{slot}");
+        assert!(
+            !expected || online == "approved",
+            "offline {offline}, online {online}: {check}"
+        );
+    }
 }

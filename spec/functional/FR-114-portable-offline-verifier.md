@@ -13,6 +13,7 @@ relationships:
   - {target: 'ix://agent-ix/engineering-assurance/FR-068', type: references}
   - {target: 'ix://agent-ix/engineering-assurance/FR-078', type: references}
   - {target: 'ix://agent-ix/engineering-assurance/FR-099', type: references}
+  - {target: 'ix://agent-ix/engineering-assurance/NFR-010', type: references}
   - {target: 'ix://agent-ix/signet/FR-020', type: references}
 ---
 
@@ -52,8 +53,13 @@ own contracts.
 - One JSON line, protocol `portable-evidence-result/v1`, with one slot per check in
   request order. A slot holds the domain result of the route, or a refusal code when the
   route could not reach one. There is no overall verdict field.
-- The report lists the same slots in the same order with each status, reason or refusal
-  code. It states that it records verification results and makes no decision.
+- The report names the tool version and the UTC time of the checks once, and states that
+  it records verification results and makes no decision. It lists the same slots in the
+  same order with each status, reason or refusal code, and what was checked: the artifact
+  path; the tag, record id, record digest, repository and commit, or the expected response
+  or package values, that the route has; and the path of each file the `trust` inputs name
+  with the SHA-256 it had when the check started. A file that cannot be read is listed as
+  `unavailable`.
 - Exit status 0 when every check completed with the positive status of its route; 1 when
   any check is negative, incomplete or refused; 2 when the request is rejected or the
   report cannot be written.
@@ -76,14 +82,35 @@ own contracts.
   the enrollment and verifier policy files beside the allowed-signers file are read as in
   FR-095 and FR-097.
 - A check that is refused SHALL keep its slot, and the later checks SHALL still run.
+- The command SHALL start no process and open no network connection.
 - Git objects SHALL be read by id from the local object database. A shallow repository or
   one with replace refs is refused.
-- An SSH signature SHALL be checked in process for Ed25519, ECDSA P-256, P-384 and P-521,
-  and their FIDO Ed25519 and ECDSA P-256 forms. A tag signed with any other key type or a
-  certificate is `unverifiable`. A check whose signing key has an allowed-signers entry
-  with a pattern principal or an unknown option is refused. The namespace and validity
-  window of the entry are applied at the tagger time of a tag, and at the host clock when
-  the tag has none. A window time without a zone is read as UTC.
+- The size and kind of a Git object SHALL be read from its header before the object is
+  loaded. A tag, commit, note, tree or release SBOM over 8 MiB is not read, nor is a
+  release record over 16 MiB. A check is refused when the changes of its release commit
+  span more than 65,536 directories.
+- The `tag` header inside an annotated tag object SHALL equal the requested tag name.
+  Otherwise the check is refused.
+- The trailers of a tag SHALL be read only when they can be read in one way: the last
+  paragraph of the message is not its only one and consists entirely of single
+  `Token: value` lines, with a token of letters, digits and hyphens and a value that is not
+  empty. A tag whose last paragraph holds anything else, such as an empty value, a
+  continuation line or a comment, or whose message holds Git's cut line, has no readable
+  trailers and is not `approved`.
+- Every signature decision SHALL be made by `sigstore-verify`, a delegate of
+  [NFR-010](../non-functional/NFR-010-no-cryptography-of-our-own.md). `ssh-key` only parses
+  the OpenSSH signature and key formats.
+- An SSH signature SHALL be checked for Ed25519, ECDSA P-256 and P-384 keys and for the
+  FIDO forms of Ed25519 and ECDSA P-256. A tag signed with any other key type, such as
+  ECDSA P-521 or RSA, or with a certificate is `unverifiable`.
+- The namespace and validity window of an allowed-signers entry SHALL be applied at the
+  tagger time of a tag, and at the host clock when the tag has none. A window time without
+  a zone is read as UTC.
+- A check whose signing key is on an allowed-signers line that this command does not
+  decide or that `ssh-keygen` refuses SHALL be refused. Such a line has a quoted or pattern
+  principal, no principal, options in more than one field, an unknown, repeated or
+  malformed option, a window that does not end after it starts, or a key that is not where the
+  line format puts it.
 - A gitsign tag SHALL be accepted only when its CMS signature covers the exact tag payload
   and its embedded log entry verifies against the supplied trusted root. An entry that is
   missing is not looked up.
@@ -101,18 +128,24 @@ own contracts.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-114-AC-1 | An unknown member, a duplicate id, an empty or oversized check list, and trust inputs of another route each reject the request with exit status 2 and no result line. | Test |
-| FR-114-AC-2 | An approval tag signed by an allowed key and bound to the record is `approved`. A changed tag, a key outside the allowed-signers file, another record and an expired key are not. | Test |
-| FR-114-AC-3 | Every supported SSH key type verifies, and an altered payload, another namespace, an unsupported key type and an ambiguous allowed-signers entry are not accepted. | Test |
-| FR-114-AC-4 | A gitsign tag is `approved` with the expected identity and trusted root. A changed payload, another identity, another trusted root and a missing log entry are not. | Test |
+| FR-114-AC-2 | An approval tag signed by an allowed key and bound to the record is `approved`. A changed tag, a tag object that names another tag, a key outside the allowed-signers file, another record and an expired key are not. | Test |
+| FR-114-AC-3 | Every supported SSH key type verifies. An altered payload, another namespace, an ECDSA P-521 key and each refused form of allowed-signers entry are not accepted. | Test |
+| FR-114-AC-4 | A gitsign tag is `approved` with the expected identity and trusted root. A changed payload, another identity, another issuer, another trusted root and a missing log entry are not, also when the identity registry names the other identity and issuer. | Test |
 | FR-114-AC-5 | A Signet response is graded `approved` for the enrolled key and expected context. A changed response, another subject, another enrolled key and a closed window are not positive. | Test |
 | FR-114-AC-6 | A receipt is `verified` for its commit. Altered statements, another signer identity, another trusted root, another commit and an absent note are not. | Test |
-| FR-114-AC-7 | A release attestation set is `verified` for its tag, commit and artifacts. An altered artifact, another signer identity, another trusted root, a tag that is not a release and a receipt for another commit are not. | Test |
+| FR-114-AC-7 | A release attestation set is `verified` for its tag, commit and artifacts. An altered artifact, another signer identity, another trusted root, a tag object that names another tag, a tag that is not a release and a receipt for another commit are not. | Test |
 | FR-114-AC-8 | A sealed package is `satisfied` with the expected identity, digests and trusted root. An altered member, another signer identity and another trusted root are not. | Test |
 | FR-114-AC-9 | A mixed request keeps every slot in request order in the result and in the report, with exact statuses and refusal codes. An existing report file is not replaced. | Test |
 | FR-114-AC-10 | The exit status is 0, 1 or 2 as the outputs define. | Test |
 | FR-114-AC-11 | On macOS arm64, Windows x86-64 and Linux x86-64 the release binary gives these results with an empty `PATH`. | Test |
+| FR-114-AC-12 | A repository that is shallow and one that has a replace ref are refused, with the evidence that is accepted without them. | Test |
+| FR-114-AC-13 | The modules of the command name no process or network interface and do not use this repository's process runners, and neither do the functions of other modules that they call. | Inspection |
+| FR-114-AC-14 | Trailers are read from every tag message this repository's approval command writes. Whenever trailers are read they equal what `git interpret-trailers --parse --no-divider` prints, and a message that can be read in two ways has none. | Test |
+| FR-114-AC-15 | A tag, commit, note and tree over the limit are each refused before they are loaded. | Test |
+| FR-114-AC-16 | The report states the tool version, the time and, for each check, what the outputs define, with the digests of the supplied files. A line break or control character in a request or artifact value adds no line to the report. | Test |
+| FR-114-AC-17 | An SSH-signed tag is `approved` only when `approval-verify` with Git and OpenSSH also approves it: valid, changed, for another record, by an expired key, for another namespace, and with a message that can be read in two ways. | Test |
 
 ## Dependencies
 
 - **Upstream**: FR-027, FR-036, FR-037, FR-040, FR-041, FR-047, FR-067, FR-068, FR-078,
-  FR-095, FR-097, FR-098, FR-099 and Signet FR-020.
+  FR-095, FR-097, FR-098, FR-099, NFR-010 and Signet FR-020.
