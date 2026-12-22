@@ -18,13 +18,11 @@ use engineering_assurance::{
     policy_analysis::{
         AnalysisResult, DocumentError, Guard, MAX_INPUT_BYTES, Observation, PRIVATE_DIRECTORIES,
         PolicyFiles, Primitive, Question, QuestionResult, QuestionSet, QuestionSetStatus,
-        RequestEnvironment, RequestProfile, Tool, Tools, classify, environment_guard,
+        RequestEnvironment, RequestProfile, Tool, Tools, classify, diagnostic, environment_guard,
         question_guard, staged_schema_path,
     },
     policy_change_impact::{Comparison, Revisions, TO_POLICIES, compare},
-    producer_execution::{
-        ProducerExecutionRequest, ProducerExecutionResult, ProducerExecutionState,
-    },
+    producer_execution::{ProducerExecutionRequest, ProducerExecutionResult},
 };
 use ix_trace_rs::implements;
 use thiserror::Error;
@@ -91,8 +89,11 @@ pub(crate) enum CedarAnalysisError {
         stated: String,
         reported: String,
     },
-    #[error("the schema does not admit this request environment: {0}")]
-    Environment(RequestEnvironment),
+    #[error("Cedar did not accept the request environment {environment}: {diagnostic}")]
+    Environment {
+        environment: RequestEnvironment,
+        diagnostic: String,
+    },
     #[error("the policy of question {0} matches no request in its environment")]
     MatchesNothing(String),
     #[error("cannot prepare a private directory for a run: {0}")]
@@ -118,7 +119,7 @@ impl CedarAnalysisError {
             Self::ResultInvalid(_) => "cedar_analysis_result_invalid",
             Self::ToolPath(_) => "cedar_analysis_tool_path_invalid",
             Self::ToolVersion { .. } => "tool_version_mismatch",
-            Self::Environment(_) => "cedar_environment_invalid",
+            Self::Environment { .. } => "cedar_environment_invalid",
             Self::MatchesNothing(_) => "cedar_question_matches_nothing",
             Self::Staging(_) => "cedar_analysis_staging_failed",
             Self::Execution(_) => "cedar_analysis_request_invalid",
@@ -212,40 +213,57 @@ impl<'a> Runner<'a> {
         .map_err(CedarAnalysisError::Execution)
     }
 
-    /// Refuses a program that does not report its stated release. A program
-    /// that cannot be started is named on stderr, and the runs that need it
-    /// then report it as unavailable.
+    /// Refuses a program that reports another release than the stated one. When
+    /// the release of a program is not established, the program is named on
+    /// stderr and the returned observation stands for every step: a program that
+    /// the executor cannot start may still run as a child of Cedar.
     #[implements("FR-117-AC-9")]
-    fn check_versions(&self) -> Result<(), CedarAnalysisError> {
+    fn check_versions(&self) -> Result<Option<Observation>, CedarAnalysisError> {
+        let mut unestablished = None;
         for (tool, stated, path) in [
             (Tool::Cedar, &self.tools.cedar_version, &self.tools.cedar),
             (Tool::Cvc5, &self.tools.cvc5_version, &self.tools.cvc5),
         ] {
             let run = self.run(&[], |profile| profile.version(tool))?;
-            if matches!(run.state, ProducerExecutionState::Unavailable) {
-                eprintln!("cedar-analysis: {} is unavailable at {path}", tool.name());
-                continue;
-            }
-            let completed = matches!(run.state, ProducerExecutionState::Completed { .. });
-            let reported = run
-                .process
-                .as_ref()
-                .filter(|_| completed)
-                .and_then(|process| tool.reported_version(&process.stdout.bytes));
-            if reported != Some(stated) {
-                return Err(CedarAnalysisError::ToolVersion {
-                    tool: tool.name(),
-                    stated: stated.clone(),
-                    reported: reported.unwrap_or("no version").to_owned(),
-                });
+            match tool.established_version(&run.state, run.process.as_ref()) {
+                Ok(reported) if reported == stated => {}
+                Ok(reported) => {
+                    return Err(CedarAnalysisError::ToolVersion {
+                        tool: tool.name(),
+                        stated: stated.clone(),
+                        reported: reported.to_owned(),
+                    });
+                }
+                Err(observation) => {
+                    eprintln!(
+                        "cedar-analysis: {} is unavailable: no version established for {path}",
+                        tool.name()
+                    );
+                    unestablished.get_or_insert(observation);
+                }
             }
         }
-        Ok(())
+        Ok(unestablished)
     }
 
-    /// Checks each distinct environment. An environment the schema does not
-    /// admit is refused: Cedar verifies any property of a request that cannot
-    /// occur.
+    /// Checks the tools and then each distinct environment, before anything
+    /// else runs. An environment has the observation that decides its steps, or
+    /// none when its primitives may run.
+    fn admit<'e>(
+        &self,
+        environments: impl IntoIterator<Item = &'e RequestEnvironment>,
+    ) -> Result<BTreeMap<&'e RequestEnvironment, Option<Observation>>, CedarAnalysisError> {
+        match self.check_versions()? {
+            Some(unavailable) => Ok(environments
+                .into_iter()
+                .map(|environment| (environment, Some(unavailable.clone())))
+                .collect()),
+            None => self.guard_environments(environments),
+        }
+    }
+
+    /// Checks each distinct environment. One that Cedar does not accept is
+    /// refused: Cedar verifies any property of a request that cannot occur.
     #[implements("FR-117-AC-10")]
     fn guard_environments<'e>(
         &self,
@@ -267,7 +285,10 @@ impl<'a> Runner<'a> {
             let undecided = match environment_guard(&run.state, run.process.as_ref()) {
                 Guard::Admitted => None,
                 Guard::Refused => {
-                    return Err(CedarAnalysisError::Environment(environment.clone()));
+                    return Err(CedarAnalysisError::Environment {
+                        environment: environment.clone(),
+                        diagnostic: diagnostic(run.process.as_ref()),
+                    });
                 }
                 Guard::Undecided(observation) => Some(observation),
             };
@@ -337,9 +358,7 @@ fn answer_questions(
     }
 
     let runner = Runner::new(tools, &set.schema_path, &schema)?;
-    runner.check_versions()?;
-    let environments =
-        runner.guard_environments(set.questions.iter().map(Question::request_env))?;
+    let environments = runner.admit(set.questions.iter().map(Question::request_env))?;
     let mut guarded = Vec::with_capacity(questions.len());
     for (question, policies2) in &questions {
         let environment = question.request_env();
@@ -399,8 +418,7 @@ fn compare_revisions(
     }
     let sources = read_revisions(set, &options.repository, &options.from, &options.to)?;
     let runner = Runner::new(tools, &set.source_schema_path, &sources.schema)?;
-    runner.check_versions()?;
-    let guards = runner.guard_environments(&set.environments)?;
+    let guards = runner.admit(&set.environments)?;
     let revisions = Revisions {
         from: &options.from,
         to: &options.to,

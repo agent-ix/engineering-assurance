@@ -6,8 +6,8 @@
 use engineering_assurance::{
     policy_analysis::{
         AnalysisResult, Guard, Observation, PolicyFiles, Primitive, QuestionResult, QuestionSet,
-        RequestEnvironment, RequestProfile, Tool, Tools, Verdict, classify, environment_guard,
-        question_guard,
+        RequestEnvironment, RequestProfile, Tool, Tools, Verdict, classify, diagnostic,
+        environment_guard, question_guard,
     },
     producer_execution::{
         CapturedStream, ExecutionFailure, ExecutionRefusal, ProcessEvidence,
@@ -261,6 +261,51 @@ fn a_reported_version_is_one_whole_token() {
     assert_eq!(Tool::Cedar.reported_version(cedar), Some("4.14.10"));
     assert_eq!(Tool::Cedar.reported_version(cvc5.as_bytes()), None);
     assert_eq!(Tool::Cedar.reported_version(b""), None);
+    assert_eq!(Tool::Cedar.reported_version(b"cedar-policy-cli \n"), None);
+}
+
+#[trace("FR-117-AC-9")]
+#[test]
+fn only_a_completed_run_that_names_a_release_establishes_a_version() {
+    let banner = "cedar-policy-cli 4.14.1\n";
+    let clean = process(0, banner, "");
+    let killed = ProcessEvidence {
+        terminal_status: Some(TerminalStatus::Signal(9)),
+        ..clean.clone()
+    };
+    let failed = process(1, banner, "broken");
+    let silent = process(0, "", "");
+    assert_eq!(
+        Tool::Cedar.established_version(&COMPLETED, Some(&clean)),
+        Ok("4.14.1")
+    );
+    for (state, evidence, shown) in [
+        (State::Unavailable, None, ""),
+        (State::TimedOut, Some(&clean), banner),
+        (
+            State::Failed {
+                reason: ExecutionFailure::ExitCode(1),
+            },
+            Some(&failed),
+            "broken",
+        ),
+        (COMPLETED, Some(&failed), "broken"),
+        (COMPLETED, Some(&killed), banner),
+        (COMPLETED, Some(&silent), ""),
+        (COMPLETED, None, ""),
+    ] {
+        assert_eq!(
+            Tool::Cedar.established_version(&state, evidence),
+            Err(Observation {
+                verdict: Verdict::Unavailable,
+                exit_code: None,
+                counterexample: None,
+                stdout_excerpt: String::new(),
+                stderr_excerpt: shown.to_owned(),
+            }),
+            "{state:?}"
+        );
+    }
 }
 
 #[trace("FR-115-AC-2", "FR-115-AC-3")]
@@ -468,6 +513,7 @@ fn an_excerpt_is_cut_at_a_character_boundary() {
     assert_eq!(observation.stdout_excerpt.len(), 4095);
     assert_eq!(observation.stderr_excerpt.len(), 4096);
     assert!(text.starts_with(&observation.stderr_excerpt));
+    assert_eq!(diagnostic(Some(&process(3, &text, ""))).len(), 4096);
 }
 
 fn question_set() -> Value {
@@ -504,17 +550,21 @@ fn question_set() -> Value {
 
 fn result_document() -> Value {
     let set = QuestionSet::parse(question_set().to_string().as_bytes()).expect("question set");
-    let holds = Observation {
-        verdict: Verdict::Holds,
-        exit_code: Some(0),
-        counterexample: None,
-        stdout_excerpt: HELD.to_owned(),
-        stderr_excerpt: String::new(),
-    };
+    let lines = [HELD, "✓ Policy set always denies: VERIFIED\n"];
     let questions = set
         .questions
         .iter()
-        .map(|question| QuestionResult::ordinary(&set, question, holds.clone()))
+        .zip(lines)
+        .map(|(question, line)| {
+            let holds = Observation {
+                verdict: Verdict::Holds,
+                exit_code: Some(0),
+                counterexample: None,
+                stdout_excerpt: line.to_owned(),
+                stderr_excerpt: String::new(),
+            };
+            QuestionResult::ordinary(&set, question, holds)
+        })
         .collect();
     let bytes = AnalysisResult::new(&tools(), questions)
         .encode()
@@ -609,6 +659,71 @@ fn ids_are_unique_by_value_and_steps_agree_with_their_question() {
             error.to_string().contains("inconsistent"),
             "{path}: {error}"
         );
+    }
+}
+
+#[trace("FR-115-AC-17")]
+#[test]
+fn a_step_whose_evidence_does_not_show_its_verdict_is_refused() {
+    let holds = result_document();
+    // The witness is longer than the excerpt of stdout.
+    let body = "  ClinicApp::User::\"é\",\n".repeat(400);
+    let witness =
+        format!("principal: a, action: b, resource: c\ncontext: {{}}\nentities: [\n{body}]\n");
+    let refuted =
+        format!("✗ Policy sets are disjoint: DOES NOT HOLD\n  Counterexample found:\n{witness}");
+    let observation = classify(
+        Primitive::Disjoint,
+        &COMPLETED,
+        Some(&process(0, &refuted, "")),
+    );
+    assert_eq!(observation.verdict, Verdict::DoesNotHold);
+    assert!(observation.stdout_excerpt.len() < refuted.len());
+    let mut fails = holds.clone();
+    let question = &mut fails["questions"][0];
+    question["verdict"] = json!("does_not_hold");
+    for (name, value) in serde_json::to_value(&observation)
+        .expect("observation")
+        .as_object()
+        .expect("fields")
+    {
+        question["steps"][0][name] = value.clone();
+    }
+    let read = |document: &Value| AnalysisResult::parse(document.to_string().as_bytes());
+    assert!(read(&holds).is_ok());
+    assert!(read(&fails).is_ok());
+
+    let excerpt = &observation.stdout_excerpt;
+    let other = excerpt.replace("sets are disjoint", "set always denies");
+    let always_denies = "✓ Policy set always denies: VERIFIED\n";
+    let short = "principal: a, action: b, resource: c\ncontext: {}\nentities: [\n  a,\n]\n";
+    for (document, field, value) in [
+        (&holds, "stdout_excerpt", json!("")),
+        (&holds, "stdout_excerpt", json!(always_denies)),
+        (&holds, "stdout_excerpt", json!(HELD.trim_end())),
+        (&holds, "stdout_excerpt", json!(HELD.repeat(2))),
+        (&holds, "stdout_excerpt", json!(excerpt)),
+        (&holds, "stderr_excerpt", json!("warning")),
+        (&holds, "exit_code", json!(1)),
+        (&holds, "counterexample", json!(witness)),
+        (&fails, "stdout_excerpt", json!("")),
+        (&fails, "stdout_excerpt", json!(HELD)),
+        (&fails, "stdout_excerpt", json!(other)),
+        (&fails, "stderr_excerpt", json!("warning")),
+        (&fails, "exit_code", json!(1)),
+        (&fails, "counterexample", Value::Null),
+        (&fails, "counterexample", json!("principal: a")),
+        (&fails, "counterexample", json!(short)),
+    ] {
+        let mut changed = document.clone();
+        changed["questions"][0]["steps"][0][field] = value.clone();
+        assert!(read(&changed).is_err(), "{field}: {value}");
+    }
+    for document in [&holds, &fails] {
+        let mut changed = document.clone();
+        let step = changed["questions"][0]["steps"][0].as_object_mut();
+        step.expect("step").remove("exit_code");
+        assert!(read(&changed).is_err(), "no exit code");
     }
 }
 

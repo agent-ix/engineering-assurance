@@ -8,7 +8,8 @@
 //! that name to the stdout, stderr and exit code the real program gave for the
 //! same call. Of cvc5's version banner it keeps the first line only. Each call
 //! is appended to `calls` beside the executable, and the private directory it
-//! was given to `roots`.
+//! was given to `roots`. A file `<program>-version.json` beside the executable
+//! replaces the recorded answer to `--version`.
 
 use std::{env, fs, io::Write as _, path::Path, process::ExitCode};
 
@@ -73,7 +74,12 @@ fn main() -> ExitCode {
             .expect("call log entry");
     }
 
-    let recorded: serde_json::Value = serde_json::from_str(RECORDED).expect("recorded output");
+    let mut recorded: serde_json::Value = serde_json::from_str(RECORDED).expect("recorded output");
+    let fault = executable.with_file_name(format!("{program}-version.json"));
+    if let Ok(fault) = fs::read(fault) {
+        recorded[format!("{program} --version")] =
+            serde_json::from_slice(&fault).expect("version fault");
+    }
     let Some(output) = recorded.get(&call) else {
         eprintln!("no recorded output for: {call}");
         return ExitCode::from(99);

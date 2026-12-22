@@ -239,6 +239,11 @@
     "stderr": "",
     "stdout": "  × policy set validation failed\n  ╰─▶ for policy `policy0`, unrecognized entity type `ClinicApp::Documnet`\n   ╭────\n 1 │ permit(principal is ClinicApp::User, action == ClinicApp::Action::\"view\", resource is ClinicApp::Documnet);\n   ·                                                                                       ───────────────────\n   ╰────\n  help: did you mean `ClinicApp::Document`?\n\nWarning: \n  ⚠ for policy `policy0`, unable to find an applicable action given the policy\n  │ scope constraints\n   ╭────\n 1 │ permit(principal is ClinicApp::User, action == ClinicApp::Action::\"view\", resource is ClinicApp::Documnet);\n   · ───────────────────────────────────────────────────────────────────────────────────────────────────────────\n   ╰────\n\nWarning: \n  ⚠ for policy `policy0`, policy is impossible: the policy expression\n  │ evaluates to false for all valid requests\n   ╭────\n 1 │ permit(principal is ClinicApp::User, action == ClinicApp::Action::\"view\", resource is ClinicApp::Documnet);\n   · ───────────────────────────────────────────────────────────────────────────────────────────────────────────\n   ╰────\n\n"
   },
+  "cedar validate --deny-warnings environment-mixed-script.cedar --policy-format cedar mixed-script.cedarschema --schema-format cedar": {
+    "exit": 3,
+    "stderr": "",
+    "stdout": "  ⚠ policy set validation failed\n  ╰─▶ for policy `policy0`, identifier `閲覧view` contains mixed scripts\n\n"
+  },
   "cedar validate --deny-warnings environment.cedar --policy-format cedar attributes.cedarschema --schema-format cedar": {
     "exit": 0,
     "stderr": "",

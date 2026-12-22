@@ -344,6 +344,20 @@ fn an_environment_the_schema_does_not_admit_is_refused(tools: &Tools) {
     assert!(message.contains("ClinicApp::Documnet"), "{message}");
 }
 
+/// The later policy widens access. With a cvc5 that only Cedar can run, the
+/// comparison would still give an answer.
+fn a_solver_that_only_cedar_can_run_compares_nothing(tools: Tools) {
+    let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
+    let tools = tools.with_unreadable("cvc5");
+    compare(
+        &tools,
+        repository.path(),
+        "clinician",
+        "clinician-and-billing",
+    )
+    .assert_unavailable("cvc5", 1);
+}
+
 #[trace("FR-116-AC-1", "FR-116-AC-8")]
 #[test]
 fn replayed_equivalent_policy_is_unchanged() {
@@ -392,9 +406,60 @@ fn replayed_environment_the_schema_does_not_admit_is_refused() {
     an_environment_the_schema_does_not_admit_is_refused(&Tools::replay());
 }
 
+#[trace("FR-117-AC-9")]
+#[test]
+fn a_tool_without_an_established_version_compares_nothing() {
+    a_solver_that_only_cedar_can_run_compares_nothing(Tools::replay());
+    let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
+    for (tools, name, checks) in Tools::without_established_version() {
+        let mut bundle = Bundle::new("clinician", ROLES);
+        let mut edit = environment();
+        edit["action"] = json!("ClinicApp::Action::\"edit\"");
+        bundle.questions["environments"] = json!([edit, environment()]);
+        bundle
+            .outcome(&mut command(
+                &bundle,
+                &tools,
+                repository.path(),
+                "clinician",
+                "clinician-and-billing",
+            ))
+            .assert_unavailable(name, 2);
+        assert_eq!(tools.calls(), Some(vec!["--version".to_owned(); checks]));
+    }
+}
+
+#[trace("FR-117-AC-10")]
+#[test]
+fn a_refused_second_environment_stops_the_first() {
+    let tools = Tools::replay();
+    let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
+    let mut bundle = Bundle::new("clinician", ROLES);
+    let mut mistyped = environment();
+    mistyped["resource_type"] = json!("ClinicApp::Documnet");
+    bundle.questions["environments"] = json!([environment(), mistyped]);
+    let message = bundle
+        .outcome(&mut command(
+            &bundle,
+            &tools,
+            repository.path(),
+            "clinician",
+            "clinician-and-billing",
+        ))
+        .refusal("cedar_environment_invalid");
+    assert!(message.contains("ClinicApp::Documnet"), "{message}");
+    tools.assert_calls(&["validate", "validate"]);
+}
+
 #[cfg(feature = "real-tool-tests")]
 mod real {
     use super::{Tools, trace};
+
+    #[trace("FR-117-AC-9")]
+    #[test]
+    fn a_solver_that_only_cedar_can_run_compares_nothing() {
+        super::a_solver_that_only_cedar_can_run_compares_nothing(Tools::real());
+    }
 
     #[trace("FR-116-AC-1")]
     #[test]
@@ -591,6 +656,17 @@ fn a_hostile_repository_and_environment_run_nothing_and_change_nothing() {
     let url = format!("file://{}", source.path().display());
     let clones = tempfile::tempdir().expect("clone directory");
     git(clones.path(), &["clone", "-q", &url, "full"]);
+    // Honoured, this ref would make the later policy read as the earlier one.
+    let full = clones.path().join("full");
+    let blob = |tag: &str| git(&full, &["rev-parse", &format!("{tag}:{POLICY}")]);
+    let [earlier, later] = ["clinician", "clinician-and-billing"].map(blob);
+    git(&full, &["replace", &later, &earlier]);
+    let replaced = git(&full, &["cat-file", "blob", &later]);
+    assert_eq!(
+        replaced.as_bytes(),
+        fixture("policies/clinician.cedar").trim_ascii(),
+        "plain git follows the replace ref"
+    );
     git(
         clones.path(),
         &["clone", "-q", "--filter=blob:none", &url, "partial"],
@@ -612,7 +688,6 @@ fn a_hostile_repository_and_environment_run_nothing_and_change_nothing() {
     let shown = format!("clinician:{POLICY}");
     let _ = git_command(&partial).args(["show", &shown]).output();
     assert!(ssh_ran.exists(), "the partial clone fetches its blob");
-    let full = clones.path().join("full");
     let _ = git_command(&full)
         .args(["show", "--textconv", &shown])
         .output();
@@ -653,6 +728,80 @@ fn a_hostile_repository_and_environment_run_nothing_and_change_nothing() {
     assert!(message.contains("clinician") && message.contains(POLICY));
     for marker in ran {
         assert!(!marker.exists(), "{} ran", marker.display());
+    }
+}
+
+#[trace("FR-116-AC-9")]
+#[test]
+fn git_gets_exactly_the_declared_environment() {
+    // This `git` records its environment and then runs the real one. The shell
+    // adds the names that are left out below.
+    let real = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("sh must start");
+    let real = String::from_utf8(real.stdout).expect("UTF-8 path");
+    let shim = tempfile::tempdir().expect("shim directory");
+    let program = shim.path().join("git");
+    let log = shim.path().join("environment");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n{{ /usr/bin/env; echo END; }} >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            real.trim()
+        ),
+    )
+    .expect("shim");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable bit");
+
+    let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
+    let tools = Tools::replay();
+    let bundle = Bundle::new("clinician", ROLES);
+    let inherited = std::env::var("PATH").expect("PATH");
+    let question = bundle
+        .outcome(
+            command(
+                &bundle,
+                &tools,
+                repository.path(),
+                "clinician",
+                "clinician-and-billing",
+            )
+            .env("PATH", format!("{}:{inherited}", shim.path().display()))
+            .env("GIT_TRACE", "1")
+            .env("GIT_CONFIG_NOSYSTEM", "0")
+            .env("GIT_NO_REPLACE_OBJECTS", "0"),
+        )
+        .question();
+    assert_eq!(question["change_impact"], "widened");
+
+    let log = fs::read_to_string(log).expect("environment log");
+    let runs: Vec<_> = log.split_terminator("END\n").collect();
+    // One check of the root, two revisions, and a listing and a read of the
+    // policy and the schema of each.
+    assert_eq!(runs.len(), 11, "{log}");
+    for run in runs {
+        let mut names: Vec<_> = run
+            .lines()
+            .filter(|line| {
+                !["PWD=", "OLDPWD=", "SHLVL=", "_="]
+                    .iter()
+                    .any(|name| line.starts_with(name))
+            })
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "GIT_ALLOW_PROTOCOL=",
+                "GIT_CONFIG_GLOBAL=/dev/null",
+                "GIT_CONFIG_NOSYSTEM=1",
+                "GIT_NO_LAZY_FETCH=1",
+                "GIT_NO_REPLACE_OBJECTS=1",
+                "GIT_TERMINAL_PROMPT=0",
+            ]
+        );
     }
 }
 

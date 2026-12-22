@@ -321,33 +321,23 @@ fn cedar_analysis_command() -> Command {
 }
 
 fn run_cedar_analysis(arguments: &ArgMatches) -> ExitCode {
-    let path = |name| arguments.get_one::<PathBuf>(name).cloned();
-    let text = |name| arguments.get_one::<String>(name).cloned();
-    let options = (|| {
-        Some(cedar_analysis_host::Options {
-            questions: path("questions")?,
-            result: path("result")?,
-            cedar: path("cedar")?,
-            cedar_version: text("cedar-version")?,
-            cvc5: path("cvc5")?,
-            cvc5_version: text("cvc5-version")?,
-            change_impact: if arguments.get_flag("change-impact") {
-                Some(cedar_analysis_host::ChangeImpactOptions {
-                    repository: path("repository")?,
-                    from: text("from")?,
-                    to: text("to")?,
-                })
-            } else {
-                None
-            },
-        })
-    })();
-    let Some(options) = options else {
-        return emit_error(
-            CEDAR_ANALYSIS_CAPABILITY,
-            "cedar_analysis_options_missing",
-            "cedar-analysis is missing a required option",
-        );
+    let required = "the command definition requires this option";
+    let path = |name| arguments.get_one::<PathBuf>(name).expect(required).clone();
+    let text = |name| arguments.get_one::<String>(name).expect(required).clone();
+    let options = cedar_analysis_host::Options {
+        questions: path("questions"),
+        result: path("result"),
+        cedar: path("cedar"),
+        cedar_version: text("cedar-version"),
+        cvc5: path("cvc5"),
+        cvc5_version: text("cvc5-version"),
+        change_impact: arguments.get_flag("change-impact").then(|| {
+            cedar_analysis_host::ChangeImpactOptions {
+                repository: path("repository"),
+                from: text("from"),
+                to: text("to"),
+            }
+        }),
     };
     match cedar_analysis_host::execute(&options) {
         Ok(()) => ExitCode::SUCCESS,

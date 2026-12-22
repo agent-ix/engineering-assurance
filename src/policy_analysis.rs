@@ -391,14 +391,35 @@ impl Tool {
 
     /// The release that the first line of `--version` output names.
     #[must_use]
-    #[implements("FR-117-AC-9")]
     pub fn reported_version(self, stdout: &[u8]) -> Option<&str> {
         let line = std::str::from_utf8(stdout).ok()?.lines().next()?;
         let prefix = match self {
             Self::Cedar => "cedar-policy-cli ",
             Self::Cvc5 => "This is cvc5 version ",
         };
-        line.strip_prefix(prefix)?.split(' ').next()
+        let version = line.strip_prefix(prefix)?.split(' ').next();
+        version.filter(|version| !version.is_empty())
+    }
+
+    /// The release that a completed `--version` run reported. Without one, the
+    /// error stands for the step of every question.
+    ///
+    /// # Errors
+    ///
+    /// An `unavailable` observation when the run did not complete or named no
+    /// release.
+    #[implements("FR-117-AC-9")]
+    pub fn established_version<'p, T>(
+        self,
+        state: &ProducerExecutionState<T>,
+        process: Option<&'p ProcessEvidence>,
+    ) -> Result<&'p str, Observation> {
+        completed_exit(state, process)
+            .ok()
+            .filter(|code| *code == 0)
+            .and(process)
+            .and_then(|process| self.reported_version(&process.stdout.bytes))
+            .ok_or_else(|| not_run(Verdict::Unavailable, process))
     }
 }
 
@@ -688,17 +709,26 @@ fn is_counterexample(witness: &str) -> bool {
             .is_some_and(|body| !body.trim().is_empty() && body.split('\n').all(|line| line != "]"))
 }
 
+/// The whole stdout of `primitive` when the property holds.
+fn verified(primitive: Primitive) -> String {
+    format!("✓ {}: VERIFIED\n", primitive.label())
+}
+
+/// What `primitive` prints before the witness when the property does not hold.
+fn refuted(primitive: Primitive) -> String {
+    let label = primitive.label();
+    format!("✗ {label}: DOES NOT HOLD\n  Counterexample found:\n")
+}
+
 /// Reads the exact stdout of a run that exited 0 with an empty stderr.
 fn read_verdict(primitive: Primitive, stdout: &[u8]) -> (Verdict, Option<String>) {
-    let label = primitive.label();
     let Ok(stdout) = std::str::from_utf8(stdout) else {
         return (Verdict::UnrecognizedOutput, None);
     };
-    if stdout == format!("✓ {label}: VERIFIED\n") {
+    if stdout == verified(primitive) {
         return (Verdict::Holds, None);
     }
-    let marker = format!("✗ {label}: DOES NOT HOLD\n  Counterexample found:\n");
-    match stdout.strip_prefix(&marker) {
+    match stdout.strip_prefix(&refuted(primitive)) {
         Some(witness) if is_counterexample(witness) => {
             (Verdict::DoesNotHold, Some(witness.to_owned()))
         }
@@ -762,30 +792,39 @@ pub fn classify<T>(
 pub enum Guard {
     /// The primitives that depend on it may run.
     Admitted,
-    /// The question set asks something that Cedar would verify vacuously.
+    /// Cedar would verify the question vacuously, or did not accept its
+    /// environment.
     Refused,
     /// The guard itself did not finish; this stands for the question's step.
     Undecided(Observation),
 }
 
-fn undecided(verdict: Verdict, process: Option<&ProcessEvidence>) -> Guard {
-    let diagnostic = process.map_or(&[][..], |process| {
-        if process.stderr.bytes.is_empty() {
+/// The start of what a guard printed: its stderr, or its stdout when stderr is
+/// empty, because `cedar validate` reports on stdout.
+#[must_use]
+pub fn diagnostic(process: Option<&ProcessEvidence>) -> String {
+    process.map_or_else(String::new, |process| {
+        excerpt(if process.stderr.bytes.is_empty() {
             &process.stdout.bytes
         } else {
             &process.stderr.bytes
-        }
-    });
-    Guard::Undecided(Observation {
+        })
+    })
+}
+
+/// The step of a primitive that did not run, because `process` came first.
+fn not_run(verdict: Verdict, process: Option<&ProcessEvidence>) -> Observation {
+    Observation {
         verdict,
         exit_code: None,
         counterexample: None,
         stdout_excerpt: String::new(),
-        stderr_excerpt: excerpt(diagnostic),
-    })
+        stderr_excerpt: diagnostic(process),
+    }
 }
 
-/// Reads a run of [`RequestProfile::environment_guard`].
+/// Reads a run of [`RequestProfile::environment_guard`]. Exit 3 means that Cedar
+/// reported an error or any warning; it does not say which.
 #[implements("FR-117-AC-10")]
 #[must_use]
 pub fn environment_guard<T>(
@@ -795,8 +834,8 @@ pub fn environment_guard<T>(
     match completed_exit(state, process) {
         Ok(0) => Guard::Admitted,
         Ok(3) => Guard::Refused,
-        Ok(_) => undecided(Verdict::AnalysisFailed, process),
-        Err(verdict) => undecided(verdict, process),
+        Ok(_) => Guard::Undecided(not_run(Verdict::AnalysisFailed, process)),
+        Err(verdict) => Guard::Undecided(not_run(verdict, process)),
     }
 }
 
@@ -810,7 +849,7 @@ pub fn question_guard<T>(
     match classify(Primitive::AlwaysDenies, state, process).verdict {
         Verdict::DoesNotHold => Guard::Admitted,
         Verdict::Holds => Guard::Refused,
-        verdict => undecided(verdict, process),
+        verdict => Guard::Undecided(not_run(verdict, process)),
     }
 }
 
@@ -1032,7 +1071,11 @@ impl QuestionResult {
             }
             _ => false,
         };
-        steps && self.steps.iter().all(|step| step.observation.is_coherent())
+        steps
+            && self
+                .steps
+                .iter()
+                .all(|step| step.observation.is_shown_by(step.primitive))
     }
 
     /// Whether an ordinary question has exactly its one step and its verdict.
@@ -1076,13 +1119,21 @@ fn ordinary_step(
 }
 
 impl Observation {
-    /// Whether the verdict has the evidence it needs and no other.
-    fn is_coherent(&self) -> bool {
+    /// Whether the evidence shows a `holds` or `does_not_hold` verdict of
+    /// `primitive`, and no other verdict has a counterexample.
+    #[implements("FR-115-AC-17")]
+    fn is_shown_by(&self, primitive: Primitive) -> bool {
         let clean_exit = self.exit_code == Some(0) && self.stderr_excerpt.is_empty();
-        match self.verdict {
-            Verdict::Holds => clean_exit && self.counterexample.is_none(),
-            Verdict::DoesNotHold => clean_exit && self.counterexample.is_some(),
-            _ => self.counterexample.is_none(),
+        match (self.verdict, &self.counterexample) {
+            (Verdict::Holds, None) => clean_exit && self.stdout_excerpt == verified(primitive),
+            (Verdict::DoesNotHold, Some(witness)) => {
+                let stdout = format!("{}{witness}", refuted(primitive));
+                clean_exit
+                    && is_counterexample(witness)
+                    && self.stdout_excerpt == excerpt(stdout.as_bytes())
+            }
+            (Verdict::Holds | Verdict::DoesNotHold, _) => false,
+            (_, counterexample) => counterexample.is_none(),
         }
     }
 }

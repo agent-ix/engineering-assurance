@@ -212,11 +212,53 @@ fn an_environment_the_schema_does_not_admit_is_refused(tools: &Tools) {
             .in_environment("resource_type", resource);
         let message = bundle.run(tools).refusal("cedar_environment_invalid");
         assert!(message.contains(resource), "{message}");
+        assert!(message.contains("for policy `policy0`"), "{message}");
     }
     if let Some(calls) = tools.calls() {
         let primitives = calls.iter().filter(|call| call.contains(".cedar"));
         assert_eq!(primitives.count(), 0, "{calls:?}");
     }
+}
+
+/// The schema declares the action, and Cedar warns about its name. The refusal
+/// says what Cedar said, not that the schema lacks the environment.
+fn a_warning_about_a_declared_environment_is_refused_with_its_diagnostic(tools: &Tools) {
+    let action = "ClinicApp::Action::\"閲覧view\"";
+    let bundle = Bundle::new("deny-all", "mixed-script.cedarschema")
+        .action_closed("closed")
+        .in_environment("action", action);
+    let message = bundle.run(tools).refusal("cedar_environment_invalid");
+    assert!(message.contains(action), "{message}");
+    assert!(message.contains("contains mixed scripts"), "{message}");
+    assert!(!message.contains("schema does not"), "{message}");
+    tools.assert_calls(&["validate"]);
+}
+
+/// The first question could be answered; the refused one comes second.
+fn a_refused_second_question_stops_the_first(tools: impl Fn() -> Tools) {
+    let bundle = Bundle::new("clinician", ROLES)
+        .never_permits("good", "billing-unless-clinician")
+        .never_permits("empty-question", "billing-edit");
+    let run = tools();
+    let message = bundle.run(&run).refusal("cedar_question_matches_nothing");
+    assert!(message.contains("empty-question"), "{message}");
+    run.assert_calls(&[
+        "validate",
+        "always-denies billing-unless-clinician.cedar",
+        "always-denies billing-edit.cedar",
+    ]);
+
+    let mut bundle = Bundle::new("clinician", ROLES)
+        .action_closed("good")
+        .action_closed("other");
+    let mut mistyped = environment();
+    mistyped["resource_type"] = json!("ClinicApp::Documnet");
+    bundle.questions["questions"][1]["request_env"] = mistyped.clone();
+    bundle.questions["environments"] = json!([environment(), mistyped]);
+    let run = tools();
+    let message = bundle.run(&run).refusal("cedar_environment_invalid");
+    assert!(message.contains("ClinicApp::Documnet"), "{message}");
+    run.assert_calls(&["validate", "validate"]);
 }
 
 fn a_question_policy_that_matches_no_request_is_refused(tools: &Tools) {
@@ -271,14 +313,13 @@ fn a_missing_tool_is_unavailable(tools: impl Fn() -> Tools) {
     let mut without_cvc5 = tools();
     without_cvc5.cvc5 = PathBuf::from("/opt/absent/cvc5");
     for (tools, named) in [
-        (without_cedar, "cedar is unavailable"),
-        (without_cvc5, "cvc5 is unavailable"),
+        (without_cedar, "cedar"),
+        (without_cvc5, "cvc5"),
+        (tools().with_unreadable("cvc5"), "cvc5"),
     ] {
-        let outcome = bundle.run(&tools);
-        assert!(outcome.stderr.contains(named), "{}", outcome.stderr);
-        let document = outcome.document();
-        for question in document["questions"].as_array().expect("questions") {
-            assert_eq!(question["verdict"], "unavailable", "{question}");
+        bundle.run(&tools).assert_unavailable(named, 2);
+        if let Some(calls) = tools.calls() {
+            assert_eq!(calls, ["--version"]);
         }
         fs::remove_file(bundle.result_path()).expect("remove result");
     }
@@ -336,6 +377,30 @@ fn replayed_malformed_schema_decides_every_question() {
 #[test]
 fn replayed_environment_the_schema_does_not_admit_is_refused() {
     an_environment_the_schema_does_not_admit_is_refused(&Tools::replay());
+}
+
+#[trace("FR-117-AC-10")]
+#[test]
+fn replayed_warning_about_a_declared_environment_is_refused_with_its_diagnostic() {
+    a_warning_about_a_declared_environment_is_refused_with_its_diagnostic(&Tools::replay());
+}
+
+#[trace("FR-117-AC-10", "FR-117-AC-11")]
+#[test]
+fn replayed_refused_second_question_stops_the_first() {
+    a_refused_second_question_stops_the_first(Tools::replay);
+}
+
+#[trace("FR-117-AC-9")]
+#[test]
+fn a_tool_without_an_established_version_answers_no_question() {
+    for (tools, name, checks) in Tools::without_established_version() {
+        let bundle = Bundle::new("alice", PLAIN)
+            .never_permits("bob", "bob")
+            .action_closed("closed");
+        bundle.run(&tools).assert_unavailable(name, 2);
+        assert_eq!(tools.calls(), Some(vec!["--version".to_owned(); checks]));
+    }
 }
 
 #[trace("FR-117-AC-11")]
@@ -408,6 +473,8 @@ mod real {
     #[test]
     fn an_environment_the_schema_does_not_admit_is_refused() {
         super::an_environment_the_schema_does_not_admit_is_refused(&Tools::real());
+        super::a_warning_about_a_declared_environment_is_refused_with_its_diagnostic(&Tools::real());
+        super::a_refused_second_question_stops_the_first(Tools::real);
     }
 
     #[trace("FR-117-AC-11")]

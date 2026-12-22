@@ -8,6 +8,7 @@
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -35,6 +36,8 @@ pub struct Tools {
     pub cvc5_version: String,
     /// Holds the stand-ins and their call log.
     directory: Option<TempDir>,
+    /// Holds a copy of a tool with other permissions.
+    copy: Option<TempDir>,
 }
 
 impl Tools {
@@ -52,7 +55,54 @@ impl Tools {
             cvc5: install("cvc5"),
             cvc5_version: "1.3.1".to_owned(),
             directory: Some(directory),
+            copy: None,
         }
+    }
+
+    /// Stand-ins in which the version of one tool cannot be established while
+    /// every later call would still be answered. Each comes with the name of
+    /// that tool and the number of version checks that launch.
+    pub fn without_established_version() -> Vec<(Self, &'static str, usize)> {
+        let mut cases = Vec::new();
+        for name in ["cedar", "cvc5"] {
+            let banner = if name == "cedar" {
+                "cedar-policy-cli 4.14.1\n"
+            } else {
+                "This is cvc5 version 1.3.1 [git]\n"
+            };
+            for fault in [
+                json!({"exit": 1, "stdout": banner, "stderr": "broken"}),
+                json!({"exit": 0, "stdout": "", "stderr": ""}),
+                json!({"exit": 0, "stdout": format!("notice\n{banner}"), "stderr": ""}),
+                json!({"exit": 0, "stdout": "cedar-policy-cli \n", "stderr": ""}),
+            ] {
+                let tools = Self::replay();
+                let path = tools.cedar.with_file_name(format!("{name}-version.json"));
+                fs::write(path, fault.to_string()).expect("version fault");
+                cases.push((tools, name, 2));
+            }
+            cases.push((Self::replay().with_unreadable(name), name, 1));
+        }
+        cases
+    }
+
+    /// Replaces one tool by a copy that may be executed but not opened, and
+    /// states another release for it.
+    pub fn with_unreadable(mut self, name: &str) -> Self {
+        let copy = tempfile::tempdir().expect("copy directory");
+        let (tool, version) = if name == "cedar" {
+            (&mut self.cedar, &mut self.cedar_version)
+        } else {
+            (&mut self.cvc5, &mut self.cvc5_version)
+        };
+        let path = copy.path().join(name);
+        fs::copy(&*tool, &path).expect("tool copy");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o111)).expect("mode");
+        assert!(fs::File::open(&path).is_err(), "the copy can be opened");
+        *tool = path;
+        "9.9.9".clone_into(version);
+        self.copy = Some(copy);
+        self
     }
 
     /// Replaces the Cedar stand-in by the one of the standard Cedar build.
@@ -73,6 +123,7 @@ impl Tools {
             cvc5: path("EA_TEST_CVC5"),
             cvc5_version: "1.3.1".to_owned(),
             directory: None,
+            copy: None,
         }
     }
 
@@ -122,6 +173,24 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// Asserts a result in which no question was answered, because the version
+    /// of the tool `name` was not established.
+    pub fn assert_unavailable(&self, name: &str, questions: usize) {
+        let named = format!("{name} is unavailable");
+        assert!(self.stderr.contains(&named), "{}", self.stderr);
+        let document = self.document();
+        let found = document["questions"].as_array().expect("questions");
+        assert_eq!(found.len(), questions, "{document}");
+        for question in found {
+            assert_eq!(question["verdict"], "unavailable", "{question}");
+            assert_eq!(question["steps"].as_array().map(Vec::len), Some(1));
+            let step = &question["steps"][0];
+            assert_eq!(step["verdict"], "unavailable", "{step}");
+            assert!(step.get("exit_code").is_none(), "{step}");
+            assert_eq!(step["stdout_excerpt"], "", "{step}");
+        }
+    }
+
     /// The result document of a run that exited 0.
     pub fn document(&self) -> Value {
         assert_eq!(self.code, Some(0), "{:?} {}", self.error, self.stderr);

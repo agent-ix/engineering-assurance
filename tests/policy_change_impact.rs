@@ -56,13 +56,26 @@ fn question_set() -> QuestionSet {
     QuestionSet::parse(set.to_string().as_bytes()).expect("question set")
 }
 
-fn observation(verdict: Verdict) -> Observation {
-    let decided = matches!(verdict, Holds | DoesNotHold);
+fn observation(comparison: Comparison, verdict: Verdict) -> Observation {
+    let label = match comparison {
+        Comparison::Equivalent => "Policy sets are equivalent",
+        Comparison::ToImpliesFrom | Comparison::FromImpliesTo => {
+            "Policy set 1 implies policy set 2"
+        }
+    };
+    let witness = "principal: a, action: b, resource: c\ncontext: {}\nentities: [\n  a,\n]\n";
+    let stdout = match verdict {
+        Holds => format!("✓ {label}: VERIFIED\n"),
+        DoesNotHold => {
+            format!("✗ {label}: DOES NOT HOLD\n  Counterexample found:\n{witness}")
+        }
+        _ => String::new(),
+    };
     Observation {
         verdict,
-        exit_code: decided.then_some(0),
-        counterexample: (verdict == DoesNotHold).then(|| "principal: a".to_owned()),
-        stdout_excerpt: String::new(),
+        exit_code: matches!(verdict, Holds | DoesNotHold).then_some(0),
+        counterexample: (verdict == DoesNotHold).then(|| witness.to_owned()),
+        stdout_excerpt: stdout,
         stderr_excerpt: String::new(),
     }
 }
@@ -79,7 +92,10 @@ fn document(action: &str, verdicts: &[Verdict]) -> Value {
         &environment(action),
         revisions,
         "inputs/schema.cedarschema",
-        |_| Ok::<_, Infallible>(observation(*verdicts.next().expect("one more check"))),
+        |comparison| {
+            let verdict = *verdicts.next().expect("one more check");
+            Ok::<_, Infallible>(observation(comparison, verdict))
+        },
     )
     .expect("infallible");
     assert_eq!(verdicts.next(), None, "a check did not run");

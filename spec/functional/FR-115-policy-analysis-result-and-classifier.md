@@ -48,10 +48,10 @@ document for a non-empty question set.
   `inputs`, `exit_code` when FR-019 has a completed observation, nullable verbatim
   `counterexample`, and bounded `stdout_excerpt` and `stderr_excerpt`. An
   excerpt is the first 4096 bytes of the stream, cut at a UTF-8 boundary. When
-  an FR-117 guard or a missing tool decides the verdict and the primitive does
+  an FR-117 version check or guard decides the verdict and the primitive does
   not run, the child has no `exit_code`, an empty `stdout_excerpt`, and the
-  guard's diagnostic as `stderr_excerpt`: its stderr, or its stdout when stderr
-  is empty.
+  diagnostic of that run as `stderr_excerpt`: its stderr, or its stdout when
+  stderr is empty.
   The child `id` is the stable caller step id held by the current-operation
   orchestrator beside the returned process observation. It is not an FR-019
   request or executor field and is unique within the document.
@@ -71,6 +71,14 @@ document for a non-empty question set.
   child verdicts; and every child `id` and primitive has the kind-specific
   shape from FR-117/FR-116. A contradiction is `analysis_failed`, with no
   change-impact classification, and cannot be serialized as a passing result.
+- Before serialization and when it reads a document, the runner refuses a child
+  whose own evidence does not show its verdict. A `holds` child has `exit_code`
+  0, an empty `stderr_excerpt`, no counterexample, and a `stdout_excerpt` that is
+  exactly the `VERIFIED` line of its primitive. A `does_not_hold` child has
+  `exit_code` 0, an empty `stderr_excerpt`, a counterexample with the envelope
+  given below, and a `stdout_excerpt` that is the excerpt of the failing line of
+  its primitive, the marker line and that counterexample. No other child has a
+  counterexample.
 - The closed question-level `inputs` object is a kind-specific union:
   `never_permits` has `policy_path`, `schema_path`, `policies2_path`;
   `action_closed` has `policy_path`, `schema_path`; and `change_impact` has
@@ -192,6 +200,7 @@ document for a non-empty question set.
 | FR-115-AC-14 | Real first-set and second-set template warnings, including wrapped stderr after whitespace normalization, yield `analysis_failed` even alongside `VERIFIED`; every other non-empty stderr also yields `analysis_failed`, never a passing result. | Test |
 | FR-115-AC-15 | A change-impact result copies trace ids only from the unique exact-environment `change_impact_binding`; another environment's binding or a never-permits/action-closed question with the same environment cannot supply them. No matching binding yields empty traces. | Test |
 | FR-115-AC-16 | A change-impact result carries its selected closed `trace_binding`; its tuple equals `request_env`, its sorted ids equal `traces`, and `null` requires empty `traces`. The result reader refuses a mismatched tuple or trace set without source-object access. | Test |
+| FR-115-AC-17 | The result reader refuses a `holds` step whose exit code, stderr excerpt, counterexample or stdout excerpt is not that of the `VERIFIED` line of its own primitive, and a `does_not_hold` step whose evidence is not the failing line of its own primitive followed by its counterexample. It accepts a counterexample longer than the excerpt. | Test |
 
 ## Dependencies
 
