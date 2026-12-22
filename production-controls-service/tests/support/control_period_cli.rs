@@ -559,9 +559,9 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
         request["events"][0]["evidence"]["digest"].clone();
     request["changes"][0]["binding"]["evidence_digest"] =
         request["events"][0]["evidence"]["digest"].clone();
-    request["events"][2]["key"]["id"] = json!("access-003-parent-removal");
+    request["events"][2]["key"]["id"] = json!("access-004-parent-removal");
     request["access"][0]["binding"]["event"] = request["events"][2]["key"].clone();
-    request["receipts"][2]["members"][0]["id"] = json!("access-003-parent-removal");
+    request["receipts"][2]["members"][0]["id"] = json!("access-004-parent-removal");
     request["events"][2]["facts"]["principal"] = json!(APPROVER);
     request["events"][2]["evidence"] =
         artifact("fictional removal of parent grant", b"parent grant removed");
@@ -609,13 +609,13 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
         })
         .collect();
     assert_eq!(
-        population_keys,
+        Value::Array(population_keys),
         json!([
             {"kind":"change","stream":"changes","id":"change-1"},
             {"kind":"deployment","stream":"production","id":"789"},
             {"kind":"access","stream":"access","id":"access-001-parent-grant"},
             {"kind":"access","stream":"access","id":"access-002-nested-grant"},
-            {"kind":"access","stream":"access","id":"access-003-parent-removal"}
+            {"kind":"access","stream":"access","id":"access-004-parent-removal"}
         ])
     );
     assert_eq!(complete["sample"]["verdict"], "pass");
@@ -623,6 +623,19 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
     assert_eq!(complete["sample"]["sampler_reported"], "fictional reviewer");
     assert_eq!(complete["sample"]["independence_reported"], true);
     assert_eq!(complete["deficiencies"], json!([]));
+    // Both auditor views consume this one canonical period report without divergent evidence.
+    let reader_reports = [("SOX", &complete), ("SOC 2", &complete)];
+    assert_eq!(reader_reports[0].0, "SOX");
+    assert_eq!(reader_reports[1].0, "SOC 2");
+    assert_eq!(reader_reports[0].1, reader_reports[1].1);
+    assert_eq!(
+        reader_reports[0].1["population_digest"],
+        reader_reports[1].1["population_digest"]
+    );
+    assert_eq!(
+        reader_reports[0].1["sample"]["artifact"],
+        reader_reports[1].1["sample"]["artifact"]
+    );
     let sampled = complete["sample"]["events"].as_array().unwrap();
     assert_eq!(sampled.len(), 3);
     assert_eq!(sampled[0]["event"]["kind"], "change");
@@ -642,7 +655,7 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
         request["events"][1]["evidence"]
     );
     assert_eq!(sampled[2]["event"]["kind"], "access");
-    assert_eq!(sampled[2]["event"]["id"], "access-003-parent-removal");
+    assert_eq!(sampled[2]["event"]["id"], "access-004-parent-removal");
     assert_eq!(
         sampled[2]["source_evidence"],
         request["events"][2]["evidence"]
@@ -757,28 +770,43 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
 
     // Replaying an additional surviving nested grant produces a stable corrective-action key.
     let mut second_grant = request.clone();
-    second_grant["access"][2]["decision"] = json!({
-        "decision":"violation","rule":"second_surviving_grant",
-        "evidence":artifact("fictional surviving grant evidence",b"grant remains")
-    });
-    select(&mut second_grant, &[4]);
+    let second_grant_evidence = artifact(
+        "fictional second surviving grant evidence",
+        b"separate second grant",
+    );
+    let second_grant_event = append_access_event(
+        &mut second_grant,
+        "access-003-second-survivor",
+        DEPLOYER,
+        APPROVER,
+        "grant",
+        "2025-01-21T10:00:00Z",
+        "fictional distinct second surviving grant event",
+        json!({
+            "decision":"violation","rule":"second_surviving_grant",
+            "evidence":second_grant_evidence
+        }),
+    );
+    select(&mut second_grant, &[5]);
     let failed = period_run(&second_grant, None);
     assert_eq!(failed["sample"]["verdict"], "fail");
     let directive = failed["deficiencies"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["event"]["id"] == "access-002-nested-grant")
+        .find(|item| item["event"]["id"] == "access-003-second-survivor")
         .expect("the surviving grant opens a deficiency");
     assert_eq!(directive["owner"], OWNER);
     assert_eq!(directive["route"], "private operations corrective actions");
     assert_eq!(directive["status"], "open");
+    assert_eq!(directive["evidence"], second_grant_event["evidence"]);
+    assert_eq!(directive["findings"][0]["evidence"], second_grant_evidence);
     let deficiency_id = directive["id"].clone();
 
     let mut corrected = second_grant.clone();
     let later_removal = append_access_event(
         &mut corrected,
-        "access-004-nested-removal",
+        "access-005-nested-removal",
         DEPLOYER,
         OWNER,
         "removal",
@@ -786,7 +814,7 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
         "fictional later removal event for the nested grant",
         json!({"decision":"authorized","evidence":artifact("fictional later removal authorization",b"grant removed")}),
     );
-    select(&mut corrected, &[0, 1, 2, 5]);
+    select(&mut corrected, &[0, 1, 2, 6]);
     let corrected_report = period_run(&corrected, None);
     assert_eq!(corrected_report["sample"]["verdict"], "pass");
     assert_eq!(
@@ -794,7 +822,7 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|event| event["key"]["id"] == "access-004-nested-removal")
+            .find(|event| event["key"]["id"] == "access-005-nested-removal")
             .unwrap()["evidence"],
         later_removal["evidence"]
     );

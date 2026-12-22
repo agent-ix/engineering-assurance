@@ -447,10 +447,6 @@ fn next_review_must_keep_prior_open_removal_until_completed() {
     );
 }
 
-fn external(cwd: &Path, program: &str, args: &[&str]) {
-    external_at(cwd, program, args, COMPLETED_AT);
-}
-
 fn external_at(cwd: &Path, program: &str, args: &[&str], committed_at: &str) {
     let output = Command::new(program)
         .current_dir(cwd)
