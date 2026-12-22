@@ -562,7 +562,7 @@ claim-strength = [
 # by `cargo check --lib --no-default-features --features <f>` alone; the
 # `make rust-features` matrix re-checks that) and any other capability whose
 # module it imports. Only `evidence`, `semantics` (and so `evaluation` and
-# `evaluation-reports`), `exact-numbers` and `full` turn on
+# `evaluation-reports`), `exact-numbers`, `full` and `guided-approval` turn on
 # `serde_json/arbitrary_precision`, through `exact-numbers`.
 content-rights = [
   "dep:ix-trace-rs",

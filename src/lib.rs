@@ -70,6 +70,7 @@
 //! | `campaign` | `campaign` (source-tree verification Unix only) | `measurement`, `producer-execution` | the generated campaign crate |
 //! | `exact-numbers` | none (opt-in) | | `serde_json/arbitrary_precision` |
 //! | `full` | all of the above, plus the binary and Sigstore signing adapter | every feature above | `clap`, `cap-std`, `sigstore-sign`, `tar`, `flate2`, `tempfile`, `tokio`, `zip` |
+//! | `guided-approval` | none; the binary with its foreground Signet host | `full` | `ix-signet/cli` |
 
 #![forbid(unsafe_code)]
 

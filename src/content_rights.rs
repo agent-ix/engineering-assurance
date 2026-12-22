@@ -1184,12 +1184,13 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
 
 #[implements("FR-017-AC-5", "FR-111-AC-1")]
 fn release_tool_registry_is_valid(bytes: &[u8]) -> bool {
+    use std::fmt::Write as _;
+
     // This independently reviewed digest is the minimal-feature classifier's
     // source of truth; comparing a file to its own include would accept a
     // modified registry after rebuilding the scanner from that tree.
     let expected = "2575248a362222b78d7c9e202fe56a6cfa87f2d8cce4d2033575cdd8a0d88aa9";
     let mut actual = String::with_capacity(64);
-    use std::fmt::Write as _;
     for byte in Sha256::digest(bytes) {
         let _ = write!(actual, "{byte:02x}");
     }

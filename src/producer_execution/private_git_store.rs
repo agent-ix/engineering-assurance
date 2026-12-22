@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -965,6 +966,7 @@ pub fn approval_statement_identity(
 /// # Errors
 ///
 /// Returns an error when the statement is malformed or has a malformed approval predicate.
+#[implements("FR-064-AC-21")]
 pub fn statement_matches(
     bytes: &[u8],
     repository: &str,
@@ -972,10 +974,6 @@ pub fn statement_matches(
     merged_commit: &str,
 ) -> Result<bool, StoreError> {
     match approval_statement_identity(bytes, repository)? {
-        ApprovalStatementIdentity::NotApproval | ApprovalStatementIdentity::Approval { .. } => {
-            Ok(false)
-        }
-        ApprovalStatementIdentity::MalformedPredicate => Err(StoreError),
         ApprovalStatementIdentity::Approval {
             pull_request: Some(found_pull_request),
             merged_commit: Some(found_merged_commit),
@@ -983,6 +981,11 @@ pub fn statement_matches(
         } => Ok(subject_matches
             && found_pull_request == pull_request
             && found_merged_commit == merged_commit),
+        ApprovalStatementIdentity::MalformedPredicate => Err(StoreError),
+        // An approval that names no pull request or no commit matches nothing.
+        ApprovalStatementIdentity::NotApproval | ApprovalStatementIdentity::Approval { .. } => {
+            Ok(false)
+        }
     }
 }
 
@@ -2823,6 +2826,81 @@ mod tests {
             )
             .expect("original input parses"),
             input
+        );
+    }
+
+    #[trace("FR-064-AC-21")]
+    #[test]
+    fn an_approval_statement_matches_only_its_own_repository_pull_request_and_commit() {
+        const OTHER_COMMIT: &str = "ffffffffffffffffffffffffffffffffffffffff";
+        let statement = |predicate: Value| {
+            json!({
+                "_type": STATEMENT_TYPE,
+                "subject": [{"name": REPOSITORY, "digest": {"gitCommit": MERGED_COMMIT}}],
+                "predicateType": APPROVAL_PREDICATE_TYPE,
+                "predicate": predicate
+            })
+        };
+        let matches = |statement: &Value, repository: &str, pull_request: &str, commit: &str| {
+            statement_matches(
+                statement.to_string().as_bytes(),
+                repository,
+                pull_request,
+                commit,
+            )
+        };
+        let exact = statement(json!({
+            "pull_request": PULL_REQUEST,
+            "merged_commit": MERGED_COMMIT
+        }));
+        assert_eq!(
+            matches(&exact, REPOSITORY, PULL_REQUEST, MERGED_COMMIT),
+            Ok(true)
+        );
+        for (repository, pull_request, commit) in [
+            ("acme/other", PULL_REQUEST, MERGED_COMMIT),
+            (REPOSITORY, "acme/ledger#43", MERGED_COMMIT),
+            (REPOSITORY, PULL_REQUEST, OTHER_COMMIT),
+        ] {
+            assert_eq!(
+                matches(&exact, repository, pull_request, commit),
+                Ok(false),
+                "{repository} {pull_request} {commit}"
+            );
+        }
+        // An absent or non-string identity matches no query.
+        for predicate in [
+            json!({"merged_commit": MERGED_COMMIT}),
+            json!({"pull_request": 42, "merged_commit": MERGED_COMMIT}),
+            json!({"pull_request": PULL_REQUEST}),
+            json!({"pull_request": PULL_REQUEST, "merged_commit": null}),
+            json!({}),
+        ] {
+            assert_eq!(
+                matches(
+                    &statement(predicate.clone()),
+                    REPOSITORY,
+                    PULL_REQUEST,
+                    MERGED_COMMIT
+                ),
+                Ok(false),
+                "{predicate}"
+            );
+        }
+        let mut not_approval = exact.clone();
+        not_approval["predicateType"] = json!("another-predicate");
+        assert_eq!(
+            matches(&not_approval, REPOSITORY, PULL_REQUEST, MERGED_COMMIT),
+            Ok(false)
+        );
+        assert!(
+            matches(
+                &statement(json!("not an object")),
+                REPOSITORY,
+                PULL_REQUEST,
+                MERGED_COMMIT
+            )
+            .is_err()
         );
     }
 

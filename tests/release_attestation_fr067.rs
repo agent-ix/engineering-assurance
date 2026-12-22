@@ -138,9 +138,18 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
         request["allowed_signers"],
         format!("{base_commit}:allowed_signers")
     );
-    let protected_policy = git(
-        &protected_base,
-        &["show", &format!("{base_commit}:allowed_signers")],
+    // The address resolves to the protected bytes in the repository the request
+    // names, whose own `allowed_signers` differs. `release_verify_cli` runs this
+    // step with the real verifier.
+    let requested = Path::new(
+        request["repository"]
+            .as_str()
+            .expect("requested repository"),
     );
-    assert_eq!(protected_policy.stdout, b"protected signer\n");
+    assert_eq!(requested, source);
+    let address = request["allowed_signers"].as_str().expect("trust address");
+    assert_eq!(
+        git(requested, &["show", address]).stdout,
+        b"protected signer\n"
+    );
 }

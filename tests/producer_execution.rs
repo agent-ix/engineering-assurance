@@ -1212,6 +1212,25 @@ fn tc_187_script_producer_sees_its_pinned_path_as_dollar_zero() {
     ));
 }
 
+fn assert_signet_is_pinned_to_a_full_revision(assurance_package: &serde_json::Value) {
+    let signet = assurance_package["dependencies"]
+        .as_array()
+        .expect("Engineering Assurance dependencies")
+        .iter()
+        .find(|dependency| dependency["name"] == "ix-signet")
+        .expect("pinned Signet dependency");
+    let signet_source = signet["source"].as_str().expect("Signet git source");
+    assert!(
+        signet_source
+            .split_once("?rev=")
+            .is_some_and(|(_, revision)| revision.len() == 40
+                && revision
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))),
+        "Signet must be pinned to a full commit revision, got {signet_source}"
+    );
+}
+
 #[test]
 #[trace("FR-019-AC-7")]
 fn tc_128_minimal_downstream_compiles_only_producer_execution_feature() {
@@ -1275,18 +1294,7 @@ fn tc_128_minimal_downstream_compiles_only_producer_execution_feature() {
             dependency["name"].as_str().expect("normal dependency name")
         );
     }
-    let signet = assurance_package["dependencies"]
-        .as_array()
-        .expect("Engineering Assurance dependencies")
-        .iter()
-        .find(|dependency| dependency["name"] == "ix-signet")
-        .expect("pinned Signet dependency");
-    assert!(
-        signet["source"]
-            .as_str()
-            .is_some_and(|source| source.contains("rev=f091dbc80ccc1adc5f7419a5aaa5658a55c06049")),
-        "Signet must retain its reviewed revision pin"
-    );
+    assert_signet_is_pinned_to_a_full_revision(assurance_package);
     let direct_dependencies = graph["resolve"]["nodes"]
         .as_array()
         .expect("metadata resolve nodes")

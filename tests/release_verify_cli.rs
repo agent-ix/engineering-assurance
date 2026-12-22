@@ -586,6 +586,15 @@ fn assert_not_released(result: &Value, expected: &[&str]) {
     }
 }
 
+const VERIFY_STEP: &str = "Verify the signed release tag against protected policy";
+
+fn release_attestation_workflow() -> Value {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release-attestation.yml");
+    yaml_serde::from_slice(&fs::read(path).expect("release-attestation workflow exists"))
+        .expect("workflow parses")
+}
+
 fn assert_workflow_rejects_release_verdict(result: &Value) {
     let temp = tempfile::tempdir().expect("temporary directory");
     let protected_base = temp.path().join("protected-base");
@@ -624,16 +633,13 @@ fn assert_workflow_rejects_release_verdict(result: &Value) {
     )
     .expect("write fixture release verifier result");
 
-    let workflow_path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release-attestation.yml");
-    let workflow_bytes = fs::read(workflow_path).expect("release-attestation workflow exists");
-    let workflow: Value = yaml_serde::from_slice(&workflow_bytes).expect("workflow parses");
+    let workflow = release_attestation_workflow();
     let steps = workflow["jobs"]["verify"]["steps"]
         .as_array()
         .expect("verify steps");
     let verify_index = steps
         .iter()
-        .position(|step| step["name"] == "Verify the signed release tag against protected policy")
+        .position(|step| step["name"] == VERIFY_STEP)
         .expect("release verification step");
     let upload_index = steps
         .iter()
@@ -2609,4 +2615,82 @@ fn a_bad_second_signature_keeps_a_releasable_tag_unreleased() {
     assert_not_released(&result, &["second_signature_bad"]);
     assert_eq!(result["approval"]["status"], "second_signature_bad");
     assert!(result.get("release").is_none(), "{result}");
+}
+
+/// Runs the workflow's verification step with the Cargo-built verifier on a
+/// release alice signed with key `a`. The commit of a separate protected base
+/// lists `base_key` for her. The tagged commit, its working tree and the base's
+/// uncommitted working tree list `tagged_key`.
+fn verify_step_with_real_verifier(base_key: &str, tagged_key: &str) -> Output {
+    let fixture = fixture();
+    let signers = |key: &str| {
+        let public = fs::read_to_string(fixture.public(key)).expect("public key");
+        format!("{ALICE} {public}")
+    };
+    let tagged_signers = signers(tagged_key);
+    let baseline = commit_baseline(&fixture, &[("allowed_signers", &tagged_signers)]);
+    commit_signed_release(&fixture, &Release::standard(&baseline), "v1");
+
+    let workspace = fixture.root().join("workspace");
+    let base = workspace.join("protected-base");
+    fs::create_dir_all(&base).expect("protected base");
+    fs::rename(fixture.repo(), workspace.join("source")).expect("source checkout");
+    git(&base, None, &["init", "-q", "-b", "main"]);
+    fs::write(base.join("allowed_signers"), signers(base_key)).expect("base signers");
+    git(&base, None, &["add", "allowed_signers"]);
+    git(&base, None, &["commit", "-qm", "protected policy"]);
+    fs::write(base.join("allowed_signers"), &tagged_signers).expect("base working tree");
+    assert_eq!(
+        fs::read_to_string(workspace.join("source/allowed_signers")).expect("source signers"),
+        tagged_signers
+    );
+
+    let runner_temp = fixture.root().join("runner-temp");
+    let tooling = runner_temp.join("ea-tooling");
+    fs::create_dir_all(&tooling).expect("tooling directory");
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+        tooling.join("engineering-assurance"),
+    )
+    .expect("real verifier");
+    let workflow = release_attestation_workflow();
+    let script = workflow["jobs"]["verify"]["steps"]
+        .as_array()
+        .expect("verify steps")
+        .iter()
+        .find(|step| step["name"] == VERIFY_STEP)
+        .and_then(|step| step["run"].as_str())
+        .expect("release verification script");
+    Command::new("bash")
+        .args(["-euo", "pipefail", "-c", script])
+        .current_dir(&workspace)
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("GITHUB_WORKSPACE", &workspace)
+        .env("GITHUB_OUTPUT", fixture.root().join("github-output"))
+        .env("INPUT_TAG", "v1")
+        .env("RECORD_PATH", RECORD_PATH)
+        .env("ALLOWED_SIGNERS_PATH", "allowed_signers")
+        .output()
+        .expect("release verification step starts")
+}
+
+#[test]
+#[trace("FR-067-AC-3")]
+fn the_workflow_step_judges_a_tag_by_the_signers_committed_to_the_protected_base() {
+    // Only the base lists the signing key.
+    let listed_by_base = verify_step_with_real_verifier("a", "b");
+    assert!(listed_by_base.status.success(), "{listed_by_base:?}");
+
+    // The tagged commit and both working trees list the key; the base does not.
+    let listed_by_tag = verify_step_with_real_verifier("b", "a");
+    assert_eq!(listed_by_tag.status.code(), Some(1), "{listed_by_tag:?}");
+    let rendered = format!(
+        "{}{}",
+        String::from_utf8_lossy(&listed_by_tag.stdout),
+        String::from_utf8_lossy(&listed_by_tag.stderr)
+    );
+    assert!(
+        rendered.contains("::error::release_verify_status=not_released"),
+        "the verifier reads the signers and rejects the tag: {rendered}"
+    );
 }

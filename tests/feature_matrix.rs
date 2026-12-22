@@ -21,11 +21,8 @@ use serde_json::Value;
 /// Generous ceiling for the nested cold-cache `cargo check` runs.
 const MAKE_TIMEOUT: Duration = Duration::from_mins(30);
 
-/// The capability features per `cargo metadata`: the crate's features minus
-/// `default` and the `full` umbrella. Implicit optional-dependency features
-/// appear here too, and the manifest syntax (quoting, comments, tabs) is
-/// cargo's problem, not a hand parser's.
-fn metadata_features(root: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
+/// The package's `[features]` table per `cargo metadata`.
+fn feature_table(root: &Path) -> Value {
     let out = Command::new(env!("CARGO"))
         .args(["metadata", "--no-deps", "--format-version", "1", "--locked"])
         .current_dir(root)
@@ -33,13 +30,22 @@ fn metadata_features(root: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
         .expect("cargo metadata must launch");
     assert!(out.status.success(), "cargo metadata failed");
     let meta: Value = serde_json::from_slice(&out.stdout).expect("metadata JSON");
-    let package = meta["packages"]
+    meta["packages"]
         .as_array()
         .expect("packages")
         .iter()
         .find(|p| p["name"] == "engineering-assurance")
-        .expect("engineering-assurance package");
-    let features = package["features"].as_object().expect("features table");
+        .expect("engineering-assurance package")["features"]
+        .clone()
+}
+
+/// The capability features per `cargo metadata`: the crate's features minus
+/// `default` and the `full` umbrella. Implicit optional-dependency features
+/// appear here too, and the manifest syntax (quoting, comments, tabs) is
+/// cargo's problem, not a hand parser's.
+fn metadata_features(root: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
+    let table = feature_table(root);
+    let features = table.as_object().expect("features table");
     let capability: BTreeSet<String> = features
         .keys()
         .filter(|k| !matches!(k.as_str(), "default" | "full"))
@@ -155,7 +161,10 @@ fn tc_190_an_empty_derivation_fails_and_dry_run_lists_every_feature() {
     }
 }
 
-/// Crates only `full` (the binary) may resolve.
+/// The features that build the binary and may resolve its crates. Each one but
+/// `full` itself must enable `full` (FR-014-AC-8).
+const BINARY_BUILDS: [&str; 2] = ["full", "guided-approval"];
+/// Crates only a `BINARY_BUILDS` feature may resolve.
 const BINARY_ONLY_CRATES: [&str; 4] = ["cap-std", "clap", "tar", "zip"];
 const SIGSTORE_RUNTIME_CRATES: [&str; 2] = ["flate2", "tempfile"];
 
@@ -163,8 +172,9 @@ const SIGSTORE_RUNTIME_CRATES: [&str; 2] = ["flate2", "tempfile"];
 /// running `evidence_parity` and `semantics_parity` with and without it:
 /// large integers change classification and `1e309` stops being refused.
 /// `evaluation` and `evaluation-reports` reach it through `evidence`. The
-/// `exact-numbers` feature is the switch itself, and `full` includes it.
-const EXACT_NUMBERS: [&str; 6] = [
+/// `exact-numbers` feature is the switch itself; `full` includes it, and
+/// `guided-approval` includes `full`.
+const EXACT_NUMBERS: [&str; 7] = [
     "evaluation",
     "evaluation-reports",
     "evidence",
@@ -224,7 +234,8 @@ fn shared_signature_observation_graph_excludes_product_runtime() {
 }
 
 /// For every feature (not just `source-audit`): its normal-dependency graph
-/// resolves none of the binary-only or host-runtime crates (only `full` may); and
+/// resolves none of the binary-only or host-runtime crates (only `BINARY_BUILDS`
+/// may, and each of those is `full` or enables it); and
 /// `serde_json/arbitrary_precision` is on exactly for the features that imply
 /// `exact-numbers`, so a stray `dep:zip` or a dropped `exact-numbers` fails
 /// here rather than in a consumer's build.
@@ -235,9 +246,19 @@ fn tc_196_every_feature_graph_is_minimal_and_exact_numbers_is_exact() {
     let (declared, _) = metadata_features(root);
     let mut all: BTreeSet<String> = declared;
     all.insert("full".to_owned());
+    let table = feature_table(root);
+    for host in BINARY_BUILDS.iter().filter(|host| **host != "full") {
+        assert!(
+            table[*host]
+                .as_array()
+                .is_some_and(|members| members.iter().any(|member| member == "full")),
+            "{host} no longer enables `full`, so it must meet the library graph rule: {:?}",
+            table[*host]
+        );
+    }
     for feature in &all {
         let (crates, exact) = resolved(root, feature);
-        if feature != "full" && feature != "guided-approval" {
+        if !BINARY_BUILDS.contains(&feature.as_str()) {
             for banned in BINARY_ONLY_CRATES {
                 assert!(
                     !crates.contains(banned),

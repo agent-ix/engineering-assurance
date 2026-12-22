@@ -1748,6 +1748,21 @@ fn package_and_release_publication_or_automatic_workflow_triggers_are_refused() 
         BTreeSet::from(["non_manual_trigger"])
     );
 
+    let agent_step = ".github/workflows/agent-step.yml";
+    assert!(tc112_workflow_violations(agent_step, unrelated_workflow_call).is_empty());
+    for triggers in [
+        "  push:\n",
+        "  workflow_call:\n  push:\n",
+        "  workflow_call:\n  workflow_dispatch:\n",
+        "  workflow_call:\n  schedule: [{cron: '0 0 * * *'}]\n",
+    ] {
+        assert_eq!(
+            tc112_workflow_violations(agent_step, &format!("on:\n{triggers}jobs: {{}}\n")),
+            BTreeSet::from(["non_manual_trigger"]),
+            "agent-step.yml may be started only by a caller: {triggers:?}"
+        );
+    }
+
     let package_publisher = "on:\n  workflow_dispatch:\njobs:\n  verify:\n    steps:\n      - uses: pypa/gh-action-pypi-publish@v1\n";
     assert_eq!(
         tc112_workflow_violations("fixture.yml", package_publisher),
