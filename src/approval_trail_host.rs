@@ -21,7 +21,7 @@ use engineering_assurance::approval_trail::{
     is_unprintable, names_record,
 };
 use engineering_assurance::approval_verify::{
-    RECORD_ID_TRAILER, TrailerUnreadable, UnverifiableReason, is_record_value,
+    RECORD_ID_TRAILER, TrailerUnreadable, TrustedTime, UnverifiableReason, is_record_value,
 };
 use engineering_assurance::attestation_signing::WorkflowIdentityDocument;
 use engineering_assurance::signature_grade::ApprovalKind;
@@ -30,12 +30,14 @@ use engineering_assurance::tag_receipt::{
     Candidate, FindingStatus, InvalidReason, Judged, MissingTagReason, TagFinding,
     TagReceiptPolicy, compare as compare_tags, is_receipted,
 };
+use ix_signet::timestamp::InvalidTimestampTrust;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
 use crate::approval_verify_host::{
-    Assessment, GitsignEcho, LogLookup, Trust, TrustReading, assess,
+    Assessment, GitsignEcho, LogLookup, TimestampRequest, Timestamps, Trust, TrustReading, assess,
 };
 use crate::github_trust_root_host::TrustRootError;
 use crate::producer_identity::ProducerIdentity;
@@ -74,6 +76,7 @@ struct Request {
     tag_receipts: Option<TagReceiptsRequest>,
     gitsign: Option<GitsignRequest>,
     identity_registry: Option<String>,
+    timestamp_evidence: Option<TimestampRequest>,
 }
 
 /// The policy files the tag receipts are verified and compared against, both
@@ -412,6 +415,9 @@ pub(crate) enum ApprovalTrailError {
     /// The identity registry source is invalid or its content is unusable.
     #[error("approval-trail identity registry is not a usable committed registry")]
     IdentityRegistry,
+    /// The supplied TSA trust root is unavailable or invalid.
+    #[error(transparent)]
+    TimestampTrust(InvalidTimestampTrust),
     /// The result cannot be encoded.
     #[error("approval-trail result cannot be encoded")]
     ResultEncoding,
@@ -430,6 +436,7 @@ impl ApprovalTrailError {
             Self::Repository => "approval_trail_repository_unavailable",
             Self::GitsignPrincipal => "approval_trail_gitsign_principal_refused",
             Self::IdentityRegistry => "approval_trail_identity_registry_invalid",
+            Self::TimestampTrust(_) => "approval_trail_timestamp_trust_invalid",
             Self::ResultEncoding => "approval_trail_result_encoding_failed",
             Self::TrustRoot(error) => error.code(),
         }
@@ -448,6 +455,7 @@ struct Parsed {
     allowed_signers: AllowedSignersSnapshot,
     git_version: Option<String>,
     tags: Option<TagContext>,
+    timestamps: Option<Timestamps>,
     producer: ProducerIdentity,
 }
 
@@ -459,11 +467,21 @@ fn parse(bytes: &[u8], producer: ProducerIdentity) -> Result<Parsed, ApprovalTra
         || !request.repository.is_absolute()
         || !is_record_value(&request.record_id)
         || !is_record_value(&request.record_digest)
+        || request
+            .timestamp_evidence
+            .as_ref()
+            .is_some_and(|timestamp| !timestamp.is_absolute())
     {
         return Err(ApprovalTrailError::Invalid);
     }
     let source =
         AllowedSignersSource::parse(&request.allowed_signers).ok_or(ApprovalTrailError::Invalid)?;
+    let timestamps = request
+        .timestamp_evidence
+        .as_ref()
+        .map(TimestampRequest::capture)
+        .transpose()
+        .map_err(ApprovalTrailError::TimestampTrust)?;
     let input = validate_gitsign(
         request.gitsign.as_ref(),
         request.identity_registry.as_deref(),
@@ -501,6 +519,7 @@ fn parse(bytes: &[u8], producer: ProducerIdentity) -> Result<Parsed, ApprovalTra
         allowed_signers,
         git_version,
         tags,
+        timestamps,
         producer,
     })
 }
@@ -514,6 +533,7 @@ enum Examined {
 }
 
 /// Loads the annotated tag `listed`, and verifies it only when it names the record.
+#[implements("FR-043-AC-35")]
 fn examine(parsed: &Parsed, listed: &ListedRef) -> Examined {
     let request = &parsed.request;
     let Ok(name) = std::str::from_utf8(&listed.name) else {
@@ -561,12 +581,14 @@ fn examine(parsed: &Parsed, listed: &ListedRef) -> Examined {
             log_time: Some(&log_time),
         },
     );
+    let mut assessment = assess(&checked, &request.record_id, &request.record_digest, &log);
+    assessment.attach_timestamp(&checked, parsed.timestamps.as_ref());
     Examined::Entry(Box::new(Entry {
         tag: name.to_owned(),
         object,
         producer: parsed.producer.clone(),
         claimed_at: checked.tagger_signed_at.clone(),
-        assessment: assess(&checked, &request.record_id, &request.record_digest, &log),
+        assessment,
         receipt: None,
     }))
 }
@@ -772,7 +794,8 @@ fn execute_with(
                 request.identity_registry.as_deref(),
             ),
             parsed.gitsign.as_ref(),
-        ),
+        )
+        .with_timestamps(parsed.timestamps.as_ref()),
         ordering: "claimed_at_ascending",
         complete: truncation.is_none() && unreadable.is_empty() && tags_complete,
         entries: trail,
@@ -811,6 +834,7 @@ fn cell(text: Option<&str>) -> String {
     }
 }
 
+#[implements("FR-043-AC-35")]
 fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
     let mut rows = vec![
         [
@@ -820,6 +844,9 @@ fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
             "APPROVER",
             "MEANING",
             "TAG",
+            "TRUSTED_AT",
+            "TRUSTED_AT_SOURCE",
+            "TRUSTED_AT_MISSING",
         ]
         .map(str::to_owned),
     ];
@@ -832,6 +859,22 @@ fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
                 let meaning = assessment
                     .approval()
                     .map(|approval| approval.meaning.join("; "));
+                let (trusted_at, trusted_source, trusted_missing) =
+                    match assessment.approval().map(|approval| &approval.trusted_time) {
+                        Some(TrustedTime::Known {
+                            trusted_at,
+                            trusted_at_source,
+                            ..
+                        }) => (
+                            Some(trusted_at.as_str()),
+                            Some(text_of(trusted_at_source)?),
+                            None,
+                        ),
+                        Some(TrustedTime::Missing { trusted_at_missing }) => {
+                            (None, None, Some(text_of(trusted_at_missing)?))
+                        }
+                        None => (None, None, None),
+                    };
                 rows.push([
                     cell(entry.claimed_at.as_ref().map(SignedAt::as_str)),
                     cell(Some(&status)),
@@ -839,6 +882,9 @@ fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
                     cell(assessment.approval().map(|a| a.approver.as_str())),
                     cell(meaning.as_deref()),
                     cell(Some(&entry.tag)),
+                    cell(trusted_at),
+                    cell(trusted_source.as_deref()),
+                    cell(trusted_missing.as_deref()),
                 ]);
             }
             TrailEntry::Finding(entry) => rows.push([
@@ -848,6 +894,9 @@ fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
                 cell(None),
                 cell(None),
                 cell(entry.tag.as_deref()),
+                cell(None),
+                cell(None),
+                cell(None),
             ]),
         }
     }
@@ -859,9 +908,12 @@ fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
             cell(None),
             cell(None),
             cell(Some(&item.tag)),
+            cell(None),
+            cell(None),
+            cell(None),
         ]);
     }
-    let mut widths = [0_usize; 6];
+    let mut widths = [0_usize; 9];
     for row in &rows {
         for (width, column) in widths.iter_mut().zip(row) {
             *width = (*width).max(column.chars().count());

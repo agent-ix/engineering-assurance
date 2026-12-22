@@ -737,6 +737,7 @@ full = [
   "dep:flate2",
   "dep:sigstore-sign",
   "sigstore-verify/tuf",
+  "ix-signet/timestamp",
   "dep:tar",
   "dep:tempfile",
   "dep:tokio",
@@ -744,7 +745,7 @@ full = [
 ]
 
 [dependencies]
-ix-signet = { git = "https://github.com/agent-ix/signet", rev = "c779b717f650a50857cb8c8d62cff01ef938fd52", default-features = false, optional = true }
+ix-signet = { git = "https://github.com/agent-ix/signet", rev = "1396973d2c3334eeba2e6550f37d233263a18d93", default-features = false, optional = true }
 base64 = { version = "0.22", optional = true }
 cms = { version = "0.2", optional = true }
 der = { version = "0.7", optional = true }

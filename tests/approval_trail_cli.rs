@@ -23,6 +23,8 @@ use der::{Any, Decode, Encode, asn1::SetOfVec};
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/approval_timestamp.rs"]
+mod approval_timestamp;
 #[path = "support/verifier_marker.rs"]
 mod verifier_marker;
 
@@ -241,6 +243,172 @@ fn trail_of(request: &Value) -> Value {
 
 fn trail(fixture: &Fixture) -> Value {
     trail_of(&request(fixture))
+}
+
+#[test]
+#[trace("FR-041-AC-40", "FR-041-AC-41", "FR-043-AC-27", "FR-043-AC-35")]
+fn ssh_timestamp_is_bound_to_the_approved_tag_in_verify_and_trail() {
+    let fixture = fixture();
+    for (tag, date) in [
+        ("v-one", "2026-05-01T09:00:00Z"),
+        ("v-two", "2026-05-02T09:00:00Z"),
+    ] {
+        signed_tag(&fixture, "a", tag, &good("reviewed"), date);
+    }
+    let object_id = |tag| git(&fixture.repo(), &["rev-parse", tag]).trim().to_owned();
+    let object = object_id("v-one");
+    let different_object = object_id("v-two");
+    let bytes = run_program("git", &fixture.repo(), &["cat-file", "tag", &object], None);
+    let trusted_root = fixture.root().join("trusted-root.json");
+    let root = approval_timestamp::issuer(fixture.root());
+    let root_bytes = serde_json::to_vec(&root).expect("trust bytes");
+    fs::write(&trusted_root, &root_bytes).expect("trust root");
+    let before = time::OffsetDateTime::now_utc().unix_timestamp();
+    let proof = approval_timestamp::response(fixture.root(), &bytes);
+    let after = time::OffsetDateTime::now_utc().unix_timestamp();
+    let evidence = fixture.root().join("timestamps");
+    fs::create_dir(&evidence).expect("evidence directory");
+    let proof_path = evidence.join(format!("{object}.tsr"));
+    fs::write(&proof_path, &proof).expect("exact object proof");
+    fs::write(evidence.join(format!("{different_object}.tsr")), &proof).expect("substituted proof");
+    let mut trail_request = request(&fixture);
+    trail_request["timestamp_evidence"] =
+        json!({"directory": evidence, "trusted_root":trusted_root});
+    let mut verify_request = trail_request.clone();
+    verify_request["protocol"] = json!("engineering-assurance.approval-verify-request/v1");
+    verify_request["tag"] = json!("v-one");
+    let verify = |input: &Value| {
+        let output = run_command("approval-verify", input.to_string().as_bytes(), &[]);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).expect("verify result")
+    };
+    let checked = verify(&verify_request);
+    assert_eq!(checked["status"], "approved", "{checked}");
+    assert_eq!(checked["trusted_at_source"], "rfc3161", "{checked}");
+    assert_eq!(checked["signed_at"], "2026-05-01T09:00:00Z");
+    let trusted_at = checked["trusted_at"].as_str().expect("verified time");
+    let seconds =
+        time::OffsetDateTime::parse(trusted_at, &time::format_description::well_known::Rfc3339)
+            .expect("UTC time")
+            .unix_timestamp();
+    assert!((before..=after).contains(&seconds), "{trusted_at}");
+    let root_digest = sha256_of(&root_bytes);
+    let proof_digest = sha256_of(&proof);
+    assert_eq!(
+        checked["trust"]["timestamp_trusted_root_sha256"],
+        root_digest
+    );
+    assert_eq!(checked["timestamp_response_sha256"], proof_digest);
+    let signed_seconds = time::OffsetDateTime::parse(
+        checked["signed_at"].as_str().expect("tagger date"),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .expect("signed time")
+    .unix_timestamp();
+    assert_eq!(checked["time_skew"], signed_seconds - seconds);
+
+    let trail = trail_of(&trail_request);
+    assert_eq!(trail["entries"][0]["object"], object);
+    assert_eq!(trail["entries"][0]["trusted_at"], trusted_at);
+    assert_eq!(trail["entries"][0]["trusted_at_source"], "rfc3161");
+    assert_eq!(
+        trail["entries"][0]["timestamp_response_sha256"],
+        proof_digest
+    );
+    assert_eq!(trail["entries"][1]["object"], different_object);
+    assert_eq!(trail["entries"][1]["status"], "approved");
+    assert_eq!(
+        trail["entries"][1]["trusted_at_missing"],
+        "rfc3161_unverified"
+    );
+    assert_eq!(trail["trust"]["timestamp_trusted_root_sha256"], root_digest);
+    let output = run_command(
+        "approval-trail",
+        trail_request.to_string().as_bytes(),
+        &["--format", "table"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let table = String::from_utf8(output.stdout).expect("table");
+    assert!(
+        table.contains(trusted_at) && table.contains("rfc3161_unverified"),
+        "{table}"
+    );
+
+    let renewed_proof = approval_timestamp::response(fixture.root(), &bytes);
+    assert_ne!(proof, renewed_proof, "independently issued responses");
+    fs::write(&proof_path, &renewed_proof).expect("renewed proof");
+    let renewed = verify(&verify_request);
+    assert_eq!(renewed["trusted_at_source"], "rfc3161");
+    assert_eq!(
+        renewed["timestamp_response_sha256"],
+        sha256_of(&renewed_proof)
+    );
+
+    let mut wrong_record = verify_request.clone();
+    wrong_record["record_digest"] = json!("different digest");
+    let refused = verify(&wrong_record);
+    assert_eq!(refused["status"], "wrong_record");
+    assert!(refused.get("trusted_at").is_none() && refused.get("trusted_at_missing").is_none());
+
+    let expect_missing = |reason| {
+        let result = verify(&verify_request);
+        assert_eq!(result["status"], "approved", "{result}");
+        assert_eq!(result["trusted_at_missing"], reason);
+        assert!(
+            result.get("trusted_at").is_none() && result.get("timestamp_response_sha256").is_none()
+        );
+    };
+    let marker = b"-----BEGIN SSH SIGNATURE-----";
+    let signature_offset = bytes
+        .windows(marker.len())
+        .position(|part| part == marker)
+        .expect("SSH signature marker");
+    let unsigned_proof = approval_timestamp::response(fixture.root(), &bytes[..signature_offset]);
+    let bare_token = approval_timestamp::bare_token(fixture.root(), &proof);
+    for invalid in [
+        unsigned_proof,
+        bare_token,
+        vec![0xff; (64 * 1024) + 1],
+        vec![0xff; 30],
+    ] {
+        fs::write(&proof_path, invalid).expect("bad proof");
+        expect_missing("rfc3161_unverified");
+    }
+    fs::remove_file(&proof_path).expect("remove proof");
+    expect_missing("rfc3161_missing");
+    fs::write(&proof_path, proof).expect("restore proof");
+    let mut expired = root;
+    expired["timestampAuthorities"][0]["validFor"] = json!({
+        "start":"2025-01-01T00:00:00Z", "end":"2025-12-31T23:59:59Z"
+    });
+    fs::write(&trusted_root, expired.to_string()).expect("expired authority");
+    expect_missing("rfc3161_unverified");
+
+    let expect_refusal = |request: &Value, code| {
+        let output = run_command("approval-verify", request.to_string().as_bytes(), &[]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], code, "{error}");
+    };
+    for (member, value) in [("directory", "relative"), ("additional", "unknown")] {
+        let mut invalid = verify_request.clone();
+        invalid["timestamp_evidence"][member] = json!(value);
+        expect_refusal(&invalid, "approval_verify_request_invalid");
+    }
+    fs::remove_file(&trusted_root).expect("missing root");
+    expect_refusal(&verify_request, "approval_verify_timestamp_trust_invalid");
+    let output = run_command("approval-trail", trail_request.to_string().as_bytes(), &[]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+    assert_eq!(error["code"], "approval_trail_timestamp_trust_invalid");
+    for invalid in [
+        vec![b' '; (1024 * 1024) + 1],
+        b"not a root".to_vec(),
+        b"{\"mediaType\":\"application/vnd.dev.sigstore.trustedroot+json;version=0.1\"}".to_vec(),
+    ] {
+        fs::write(&trusted_root, invalid).expect("invalid trust input");
+        expect_refusal(&verify_request, "approval_verify_timestamp_trust_invalid");
+    }
 }
 
 fn approval(fixture: &Fixture, tag: &str) -> Value {
@@ -891,8 +1059,9 @@ fn tc_367_the_table_replaces_terminal_and_bidi_characters() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let text = String::from_utf8(output.stdout).expect("utf-8");
     let row = text.lines().nth(1).expect("row");
-    assert!(row.ends_with("a?b?c?d"), "{row:?}");
-    assert!(row.contains("ok?[31mred?x"), "{row:?}");
+    let mut fields = row.split_whitespace().skip(4);
+    assert_eq!(fields.next(), Some("ok?[31mred?x"), "{row:?}");
+    assert_eq!(fields.next(), Some("a?b?c?d"), "{row:?}");
     assert!(
         !text.chars().any(|c| c != '\n'
             && (c.is_control() || ('\u{200b}'..='\u{202e}').contains(&c) || c == '\u{2067}')),
@@ -953,7 +1122,10 @@ fn tc_360_the_table_lists_the_trail_for_people() {
             "REASON",
             "APPROVER",
             "MEANING",
-            "TAG"
+            "TAG",
+            "TRUSTED_AT",
+            "TRUSTED_AT_SOURCE",
+            "TRUSTED_AT_MISSING"
         ]
     );
     assert_eq!(
@@ -964,7 +1136,10 @@ fn tc_360_the_table_lists_the_trail_for_people() {
             "-",
             ALICE,
             "approved",
-            "v-1"
+            "v-1",
+            "-",
+            "-",
+            "ssh_signature"
         ]
     );
     assert_eq!(
@@ -975,7 +1150,10 @@ fn tc_360_the_table_lists_the_trail_for_people() {
             "-",
             ALICE,
             "revoked",
-            "v-2"
+            "v-2",
+            "-",
+            "-",
+            "ssh_signature"
         ]
     );
     assert_eq!(
@@ -986,12 +1164,25 @@ fn tc_360_the_table_lists_the_trail_for_people() {
             "-",
             "-",
             "-",
-            "v-3"
+            "v-3",
+            "-",
+            "-",
+            "-"
         ]
     );
     assert_eq!(
         columns(lines[4]),
-        ["-", "unreadable", "trailer_unreadable", "-", "-", "v-nul"]
+        [
+            "-",
+            "unreadable",
+            "trailer_unreadable",
+            "-",
+            "-",
+            "v-nul",
+            "-",
+            "-",
+            "-"
+        ]
     );
     assert_eq!(
         lines[5],

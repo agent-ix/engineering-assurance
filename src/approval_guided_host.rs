@@ -383,6 +383,7 @@ fn live_verdict(
         None,
         ProducerIdentity::sample().ok_or(GuidedError::LocalIo)?,
         ApprovalKind::ChangeApproval,
+        None,
     );
     let exit = if result.confirms_device_touch(&created.object, created.receiver.principal()) {
         ExitCode::SUCCESS
