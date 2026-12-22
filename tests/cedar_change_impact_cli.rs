@@ -812,12 +812,12 @@ fn concurrent_comparisons_of_one_bundle_do_not_share_files() {
     let repository = Repository::with_policies(ROLES, &policies);
     let bundle = Bundle::new("clinician", ROLES);
     let tools = Tools::replay();
-    let runs: Vec<_> = [
+    // Building a command writes the bundle, so all are built before one starts.
+    let runs = [
         ("clinician", "clinician-and-billing", "widened"),
         ("clinician-and-billing", "billing", "narrowed"),
         ("clinician", "billing", "widened_and_narrowed"),
     ]
-    .into_iter()
     .map(|(from, to, expected)| {
         let result = bundle.directory.path().join(format!("{expected}.json"));
         let base = command(&bundle, &tools, repository.path(), from, to);
@@ -830,10 +830,12 @@ fn concurrent_comparisons_of_one_bundle_do_not_share_files() {
                 argument
             }
         }));
+        (command, result, from, to, expected)
+    })
+    .map(|(mut command, result, from, to, expected)| {
         let child = command.spawn().expect("the Cargo-built CLI must start");
         (child, result, from, to, expected)
-    })
-    .collect();
+    });
     for (mut child, result, from, to, expected) in runs {
         assert!(child.wait().expect("child status").success());
         let document: Value =
