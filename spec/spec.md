@@ -302,6 +302,9 @@ same canonical bundle and do not redefine these responsibilities.
   require a signed approval and protected review to change the signer policy.
 - [FR-110](./functional/FR-110-control-period-report.md) — export private control
   period population, sampling evidence and deficiencies.
+- [FR-111](./functional/FR-111-portable-release-provenance.md) — produce the
+  existing release attestation set across CI providers and supported build
+  platforms, with an explicit private signer boundary.
 
 ### Non-Functional Requirements
 

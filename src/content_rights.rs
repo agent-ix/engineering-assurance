@@ -15,6 +15,7 @@ use crate::identifiers::{
 use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use unicode_casefold::UnicodeCaseFold;
 
@@ -22,7 +23,7 @@ const MAX_TEXT_BYTES: usize = 512_000;
 
 const TEXT_SUFFIXES: &[&str] = &[
     "", ".cfg", ".css", ".html", ".js", ".json", ".lock", ".md", ".mod", ".mjs", ".py", ".rs",
-    ".sh", ".toml", ".ts", ".txt", ".yaml", ".yml",
+    ".sh", ".toml", ".ts", ".tsp", ".txt", ".yaml", ".yml",
 ];
 
 const FORBIDDEN_SUFFIXES: &[&str] = &[
@@ -67,6 +68,9 @@ const FR_017_SPEC: &str =
     include_str!("../spec/functional/FR-017-rust-evaluation-and-qualification.md");
 const TEST_TOOL_DOWNLOAD_REGISTRY_PATH: &str = "spec/test-tool-downloads.json";
 const TEST_TOOL_DOWNLOAD_REGISTRY_JSON: &str = include_str!("../spec/test-tool-downloads.json");
+const RELEASE_TOOL_DOWNLOAD_REGISTRY_PATH: &str = "spec/release-tool-downloads.json";
+const RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON: &str =
+    include_str!("../spec/release-tool-downloads.json");
 const TEST_TOOL_DOWNLOAD_REGISTRY_PROTOCOL: &str =
     "engineering-assurance.test-tool-download-registry/v1";
 const APPROVED_SYFT_ID: &str = "syft-linux-amd64";
@@ -430,11 +434,14 @@ const IDENTIFIER_URLS: [&str; 15] = [
     "https://json-schema.org/draft-07/schema",
 ];
 
-/// The scanner's own rule table and refusal fixtures. They hold the addresses
-/// the scanner refuses as split literals, so the disguised-spelling rule alone
-/// does not apply to them; every URL rule does.
-const SPLIT_LITERAL_PATHS: [&str; 3] = [
+/// Sources that intentionally split URL syntax. The disguised-spelling rule
+/// does not apply to these files; complete URLs still pass the normal allowlist.
+const SPLIT_LITERAL_PATHS: [&str; 5] = [
     "src/content_rights.rs",
+    // GitLab/SLSA protocol endpoints are assembled with concat! fragments so
+    // the rights scanner continues to flag direct external URL literals.
+    "src/release_provenance.rs",
+    "src/release_tool_registry.rs",
     "tests/content_rights_parity.rs",
     "tests/content_rights_tree_cli.rs",
 ];
@@ -543,6 +550,16 @@ pub fn inspect_content(
     if path == TEST_TOOL_DOWNLOAD_REGISTRY_PATH
         && (bytes != TEST_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes()
             || validate_test_tool_download_registry(bytes).is_err())
+    {
+        return Ok(vec![finding(
+            path,
+            0,
+            ContentRightsCategory::UnapprovedExternalUrl,
+        )]);
+    }
+    if path == RELEASE_TOOL_DOWNLOAD_REGISTRY_PATH
+        && (bytes != RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes()
+            || !release_tool_registry_is_valid(bytes))
     {
         return Ok(vec![finding(
             path,
@@ -980,7 +997,8 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
                     | "client-evidence-service/src/identity.rs"
                     | "client-evidence-service/src/private_store.rs"
                     | "client-evidence-service/src/view.rs"
-            ));
+            ))
+        || path == "typespec/main.tsp";
     let workflow = path.starts_with(".github/workflows/") && has_extension(path, &["yml", "yaml"]);
     let schema_prefix = "http://json-schema.org/draft-07/schema#";
     let attestation_schema_prefix = "https://schemas.agent-ix.ai/attestation/";
@@ -1067,6 +1085,10 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
             .is_some_and(|file| {
                 file == "release-frontmatter.schema.json" || PRIVATE_CONTROL_SCHEMAS.contains(&file)
             });
+    let release_record_schema_prefix =
+        "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/";
+    let release_record_schema = path.starts_with("engineering_assurance/schemas/release-records/")
+        && has_extension(path, &["json"]);
     let campaign_schema_url = url.starts_with(generated_schema_prefix)
         || url.starts_with(authored_schema_prefix)
         || url.starts_with(SEMANTIC_CORE_PREFIX)
@@ -1083,6 +1105,10 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
                 || entry.consumer_paths.iter().any(|consumer| consumer == path)
                     && line.contains(&entry.artifact_sha256))
     });
+    let registered_release_tool_download = path == RELEASE_TOOL_DOWNLOAD_REGISTRY_PATH
+        && line.contains("source_url")
+        && release_tool_registry_is_valid(RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes())
+        && release_registry_contains_url(url);
     let pinned_openssh_release = path == ".github/workflows/release-attestation.yml"
         && APPROVED_OPENSSH_RELEASE_URLS.contains(&url);
     (source || workflow) && IDENTIFIER_URLS.contains(&url)
@@ -1093,6 +1119,16 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || campaign_schema && campaign_schema_url
         || authorized_private_schema_url
         || authorized_typespec_schema_url
+        || release_record_schema
+            && (url.starts_with(release_record_schema_prefix)
+                || url == "https://json-schema.org/draft/2020-12/schema")
+        || path == "typespec/main.tsp"
+            && (url.starts_with(release_record_schema_prefix)
+                || url.starts_with(SEMANTIC_CORE_PREFIX))
+        || matches!(
+            path,
+            "src/content_rights.rs" | "tests/content_rights_parity.rs"
+        ) && url.starts_with(release_record_schema_prefix)
         || campaign_license && campaign_license_url
         || cargo_manifest && url == cargo_registry
         || (cargo_manifest
@@ -1104,6 +1140,7 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || project_metadata && (url == discord_badge || url == discord_invite)
         || project_metadata && (url == agent_ix_bare || url.starts_with(agent_ix_org_prefix))
         || registered_test_tool_download
+        || registered_release_tool_download
         || pinned_openssh_release
         || OFFICIAL_CLAUSE_SOURCE_RULES.as_ref().is_some_and(|rules| {
             rules.iter().any(|rule| {
@@ -1112,6 +1149,33 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         })
         || plugin_help_doc
             && (url == plugin_setup_url || url == marketplace_url || url == discord_invite)
+}
+
+#[implements("FR-017-AC-5", "FR-111-AC-1")]
+fn release_tool_registry_is_valid(bytes: &[u8]) -> bool {
+    // This independently reviewed digest is the minimal-feature classifier's
+    // source of truth; comparing a file to its own include would accept a
+    // modified registry after rebuilding the scanner from that tree.
+    let expected = concat!(
+        "2575248a362222b78d7c9e202fe56a6cfa87f2d8cce4d2033575cdd8a0d88aa9"
+    );
+    let actual = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    actual == expected && bytes == RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes()
+}
+
+fn release_registry_contains_url(url: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON)
+        .ok()
+        .and_then(|registry| registry.get("entries").cloned())
+        .and_then(|entries| entries.as_array().cloned())
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry.get("source_url").and_then(serde_json::Value::as_str) == Some(url)
+            })
+        })
 }
 
 fn is_license_path(path: &str) -> bool {

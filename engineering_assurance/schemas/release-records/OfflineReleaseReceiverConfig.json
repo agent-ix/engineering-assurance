@@ -1,0 +1,43 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/OfflineReleaseReceiverConfig.json",
+    "type": "object",
+    "properties": {
+        "run_policy": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ProviderRunPolicy.json"
+        },
+        "role_policy": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/RolePolicy.json"
+        },
+        "test_evidence_principal": {
+            "type": "string"
+        },
+        "base_branch": {
+            "type": "string"
+        },
+        "record_path": {
+            "type": "string"
+        },
+        "allowed_signers_path": {
+            "type": "string"
+        },
+        "identity_registry": {
+            "type": "string"
+        },
+        "signer": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/OfflineSignerConfig.json"
+        }
+    },
+    "required": [
+        "run_policy",
+        "role_policy",
+        "test_evidence_principal",
+        "base_branch",
+        "record_path",
+        "allowed_signers_path",
+        "signer"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    }
+}

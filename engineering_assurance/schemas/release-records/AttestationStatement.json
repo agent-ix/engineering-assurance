@@ -1,0 +1,38 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/AttestationStatement.json",
+    "type": "object",
+    "properties": {
+        "_type": {
+            "type": "string"
+        },
+        "subject": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ArtifactSubject.json"
+            }
+        },
+        "predicateType": {
+            "type": "string"
+        },
+        "predicate": {
+            "$ref": "#/$defs/RecordUnknown"
+        }
+    },
+    "required": [
+        "_type",
+        "subject",
+        "predicateType",
+        "predicate"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "$defs": {
+        "RecordUnknown": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {}
+        }
+    }
+}

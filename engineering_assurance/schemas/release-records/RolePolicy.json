@@ -1,0 +1,59 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/RolePolicy.json",
+    "type": "object",
+    "properties": {
+        "protocol": {
+            "type": "string"
+        },
+        "required_roles": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "individuals": {
+            "$ref": "#/$defs/RecordArrayRoleAccountRef"
+        },
+        "roles": {
+            "$ref": "#/$defs/RecordArrayString"
+        },
+        "agents": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/RoleAccountRef.json"
+            }
+        }
+    },
+    "required": [
+        "protocol",
+        "required_roles",
+        "individuals",
+        "roles"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "$defs": {
+        "RecordArrayRoleAccountRef": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "array",
+                "items": {
+                    "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/RoleAccountRef.json"
+                }
+            }
+        },
+        "RecordArrayString": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                }
+            }
+        }
+    }
+}

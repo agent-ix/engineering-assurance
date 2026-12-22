@@ -1,0 +1,34 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SlsaBuildDefinition.json",
+    "type": "object",
+    "properties": {
+        "buildType": {
+            "type": "string"
+        },
+        "externalParameters": {
+            "$ref": "#/$defs/RecordUnknown"
+        },
+        "resolvedDependencies": {
+            "type": "array",
+            "items": {
+                "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/SlsaResourceDescriptor.json"
+            }
+        }
+    },
+    "required": [
+        "buildType",
+        "externalParameters",
+        "resolvedDependencies"
+    ],
+    "unevaluatedProperties": {
+        "not": {}
+    },
+    "$defs": {
+        "RecordUnknown": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {}
+        }
+    }
+}
