@@ -585,6 +585,7 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
     // A current snapshot or a sample cannot replace the missing historical receipt.
     let mut unobserved = request.clone();
     unobserved["receipts"].as_array_mut().unwrap().remove(2);
+    select(&mut unobserved, &[2]);
     let incomplete = period_run(&unobserved, None);
     assert_eq!(incomplete["completeness"], "incomplete");
     assert_eq!(incomplete["sample"]["verdict"], "pass");
