@@ -344,6 +344,9 @@ substitute for the human workflow gates.
 
 ### Signing gestures
 
+Approval tags and release tags are signed with the signer's Git SSH key, or an approval
+tag with `gitsign`. They are not signed through Signet yet.
+
 By default `approval-tag` signs without a terminal, so any process that can reach an
 unlocked `ssh-agent`, including an AI agent in the same session, can sign as a person.
 The baseline tier (git, `ssh-keygen` including security keys, and public Sigstore) has

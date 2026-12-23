@@ -111,7 +111,7 @@ sign.
 Resolve the signed tag's full object ID. Request an RFC 3161 timestamp from
 your timestamp authority over the exact bytes printed by `git cat-file tag`
 for that object. Keep the DER timestamp response as `<tag_object_id>.tsr` in
-your evidence directory. This works for SSH tags signed through Signet too.
+your evidence directory.
 
 Add `timestamp_evidence` to either verification request. Its `directory`
 names the evidence directory and its `trusted_root` names the receiver's
