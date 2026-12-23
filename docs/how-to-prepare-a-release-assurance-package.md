@@ -141,12 +141,16 @@ The members must agree with the evidence set:
 ### Report request
 
 `prepare` runs `<rendererExecutable> dossier assurance-report --request
-<reportRequestPath>` in the package root.
+<reportRequestPath>` in the package root. If the program answers that it does not
+have this command, `prepare` runs `<rendererExecutable> assurance-report --request
+<reportRequestPath>`.
 
 #### Renderer
 
-Quoin 0.46.0 is the last Quoin release with this command, which moved to Dossier
-in Quoin 0.47.0. Install it outside the release checkout:
+Quoin 0.46.0 is the last Quoin release with `dossier assurance-report`, which moved
+to Dossier in Quoin 0.47.0. Either program can be the renderer: `prepare` goes by
+the answer of the program and not by its file name. This guide uses Quoin 0.46.0.
+Install it outside the release checkout:
 
 ```sh
 npm install --prefix "$HOME/.local/share/quoin-0.46.0" @agent-ix/quoin@0.46.0
@@ -164,7 +168,7 @@ macOS on arm64 and Windows on x64, where the file is `bin/quoin.exe`. Print the 
 sha256sum "$HOME"/.local/share/quoin-0.46.0/node_modules/@agent-ix/quoin-*/bin/quoin
 ```
 
-With a renderer that lacks the command, `prepare` stops with
+With a renderer that has neither command, `prepare` stops with
 `assurance_package_renderer_command_missing`. The message gives the
 install command above and the two request members to set.
 

@@ -14,7 +14,7 @@ use std::{
 
 use crate::{
     package_tree_host::inspect_package_tree,
-    quoin_release::{MissingCommand, QuoinCommand},
+    quoin_release::{MissingCommand, QuoinCommand, reports_missing},
     release_input_host::ArtifactSubject,
 };
 use engineering_assurance::{
@@ -1831,7 +1831,11 @@ fn verify_one_producer_statement(
     Ok(flags)
 }
 
-#[implements("FR-099-AC-2", "FR-099-AC-25")]
+/// Renders the report with the command that the program has. Quoin has `dossier
+/// assurance-report` up to 0.46.0; Dossier has it as `assurance-report`. A
+/// program that reports the first as not found has done nothing yet, so the
+/// second call is the only one that renders.
+#[implements("FR-099-AC-2", "FR-099-AC-25", "FR-099-AC-27")]
 fn run_report_renderer(
     executable: &Path,
     request: &Path,
@@ -1839,36 +1843,38 @@ fn run_report_renderer(
 ) -> Result<(), AssurancePackageError> {
     let removed_names = renderer_environment_names_to_remove(std::env::vars_os());
     let removed_environment: Vec<_> = removed_names.iter().map(OsStr::new).collect();
-    let arguments = [
-        OsStr::new("dossier"),
-        OsStr::new("assurance-report"),
-        OsStr::new("--request"),
-        request.as_os_str(),
-    ];
-    let output = crate::process_host::run_configured(
-        executable.as_os_str(),
-        &arguments,
-        Some(package_root),
-        &[],
-        &removed_environment,
-        crate::process_host::ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes: PROCESS_OUTPUT_BYTES,
-        },
-    )
-    .map_err(|_| AssurancePackageError::Renderer)?;
+    let run = |command: &[&str]| {
+        let mut arguments: Vec<_> = command.iter().map(OsStr::new).collect();
+        arguments.extend([OsStr::new("--request"), request.as_os_str()]);
+        crate::process_host::run_configured(
+            executable.as_os_str(),
+            &arguments,
+            Some(package_root),
+            &[],
+            &removed_environment,
+            crate::process_host::ProcessLimits {
+                timeout: PROCESS_TIMEOUT,
+                max_output_bytes: PROCESS_OUTPUT_BYTES,
+            },
+        )
+        .map_err(|_| AssurancePackageError::Renderer)
+    };
+    let mut output = run(&["dossier", "assurance-report"])?;
+    if let Some(missing) = MissingCommand::from_output(
+        executable.display().to_string(),
+        QuoinCommand::AssuranceReport,
+        &output,
+    ) {
+        let of_dossier = ["assurance-report"];
+        output = run(&of_dossier)?;
+        if reports_missing(&output, &of_dossier) {
+            return Err(AssurancePackageError::RendererCommandMissing(missing));
+        }
+    }
     if output.status.success() && output.stdout.len() <= PROCESS_OUTPUT_BYTES {
         Ok(())
     } else {
-        Err(MissingCommand::from_output(
-            executable.display().to_string(),
-            QuoinCommand::AssuranceReport,
-            &output,
-        )
-        .map_or(
-            AssurancePackageError::Renderer,
-            AssurancePackageError::RendererCommandMissing,
-        ))
+        Err(AssurancePackageError::Renderer)
     }
 }
 

@@ -64,6 +64,16 @@ pub(crate) struct MissingCommand {
     command: QuoinCommand,
 }
 
+/// Whether `output` is the report of a program that it does not have the command
+/// of these `words`.
+#[implements("FR-094-AC-11", "FR-099-AC-25", "FR-099-AC-27")]
+pub(crate) fn reports_missing(output: &CompletedProcess, words: &[&str]) -> bool {
+    // Quoin joins the words of a command with colons in this report.
+    let report = format!("command {} not found", words.join(":"));
+    output.status.code() == Some(COMMAND_NOT_FOUND)
+        && String::from_utf8_lossy(&output.stderr).contains(&report)
+}
+
 impl MissingCommand {
     /// The refusal when `output` is Quoin's report that it does not have
     /// `command`, and none for any other outcome.
@@ -73,11 +83,8 @@ impl MissingCommand {
         command: QuoinCommand,
         output: &CompletedProcess,
     ) -> Option<Self> {
-        // Quoin joins the words of a command with colons in this report.
-        let report = format!("command {} not found", command.words().replace(' ', ":"));
-        (output.status.code() == Some(COMMAND_NOT_FOUND)
-            && String::from_utf8_lossy(&output.stderr).contains(&report))
-        .then(|| Self {
+        let words: Vec<_> = command.words().split(' ').collect();
+        reports_missing(output, &words).then(|| Self {
             program: program.into(),
             command,
         })
