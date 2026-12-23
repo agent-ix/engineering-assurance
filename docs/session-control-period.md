@@ -1,8 +1,9 @@
 # Session: judge a control period
 
 For a control owner or an auditor who did not build the product. You make the
-population and the sample of one dated, fictional period yourself, change it in
-four ways, and say whether you could work with what you see.
+population of one dated, fictional period yourself, take your own sample from it,
+look at five changed versions of the period, and say whether you could work with
+what you see.
 
 You need this page only. Nobody should explain a result to you during the
 session: a result that needs explaining is a finding. Write it down.
@@ -127,6 +128,52 @@ Expected: the same line twice. The value: to be filled from the slot run.
 
 ## 2. The sample
 
+First your own. Choose one or more of the five events from step 1. Put their ids
+into `PICK`, your name or role into `SAMPLER`, and into `INDEPENDENT` whether you
+are independent of the people in this period: `true`, `false`, or `null` if you do
+not want to say.
+
+```sh
+PICK='["change-1", "access-002-nested-grant"]'
+SAMPLER="session participant"
+INDEPENDENT=null
+report 00-population.json | jq -cj --arg sampler "$SAMPLER" \
+  --argjson pick "$PICK" --argjson independent "$INDEPENDENT" \
+  '{protocol: "engineering-assurance.control-period-selection/v1",
+    definition_digest, population_digest, sampler: $sampler,
+    independence_reported: $independent,
+    events: [.population[].key | select(.id | IN($pick[]))]}' \
+  > "$SESSION/my-selection.json"
+DIGEST="sha256:$(sha256sum < "$SESSION/my-selection.json" | cut -d ' ' -f 1)"
+jq --rawfile bytes "$SESSION/my-selection.json" --arg digest "$DIGEST" \
+  '.selection = {artifact: {reference: "my selection", digest: $digest},
+    bytes: $bytes}' "$SESSION/00-population.json" > "$SESSION/07-my-sample.json"
+report 07-my-sample.json | jq '{completeness, verdict: .sample.verdict,
+  sampler: .sample.sampler_reported, independent: .sample.independence_reported,
+  events: [.sample.events[].event.id]}'
+```
+
+Expected, whichever events you chose: `completeness` is `complete`, `verdict` is
+`pass`, and `events` has exactly your choice. The test
+`a_person_can_take_an_own_sample_from_the_session_population` checks this for each
+event and for the two above.
+
+- Is one of your events missing in the answer? Then its id was not written as in
+  step 1.
+- Would you have liked to choose in another way, for example at random or all
+  events of one kind?
+
+Now look at a sample that was made before the session. All later steps use it. This
+is the selection, and the population it was taken from:
+
+```sh
+jq '.selection.bytes | fromjson' "$SESSION/01-complete.json"
+```
+
+Expected: `sampler` is `fictional reviewer`, `events` has the three events that the
+next command prints, and `population_digest` is the digest that you made in step 1.
+Compare the two. The command refuses a selection with another digest.
+
 ```sh
 report 01-complete.json | jq '{completeness, verdict: .sample.verdict,
   sampler: .sample.sampler_reported, independent: .sample.independence_reported,
@@ -154,6 +201,7 @@ The sampler and their independence are what the person stated. The product does
 not check either.
 
 - Which population was this sample taken from, and how do you know?
+- Is the link between your own sample and the population clear to you?
 
 ## 3. From the release to the deployment
 
@@ -281,6 +329,7 @@ id is different in every session, because the key is.
 ## Stop when
 
 - you cannot make the population of step 1 again from the dated files;
+- you cannot take a sample of your own from it in step 2;
 - a period reads `complete` although a part of it is missing;
 - you cannot tell what the sample was taken from;
 - a command gives something other than this page says. Copy the command and its
@@ -306,7 +355,7 @@ For each point, write "enough", "not enough" or "not clear", and your reason:
 | Point | Judgement | Reason |
 | --- | --- | --- |
 | The population: complete, and can be made again (steps 1 and 4) | | |
-| The sample and what it was taken from (step 2) | | |
+| Your own sample, and what a sample was taken from (step 2) | | |
 | Release, change and deployment belong together (step 3) | | |
 | Removal of access (steps 5 and 6) | | |
 | The signed access review (step 8) | | |

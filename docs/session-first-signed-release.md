@@ -20,8 +20,9 @@ You need:
 - a repository that your team owns and may release, with a test that passes;
 - a new tag name for it. Work in a full clone that you can throw away;
 - a person who owns the release decision. That can be you;
-- Rust, Node.js, Git and an OpenSSH that the guide accepts;
-- a second computer, or a second account on the same one, for step 7.
+- Rust, Node.js, `jq`, Git and an OpenSSH that the guide accepts;
+- a second computer, or a second account on the same one, for step 7. It needs
+  Rust, `jq`, Git and OpenSSH too.
 
 Do not put names, findings or files of your repository into this public
 repository.
@@ -57,7 +58,7 @@ Write down the start time.
 | Step | In the guide | You should see |
 | --- | --- | --- |
 | 1. Install | [Before you begin](first-signed-release.md#before-you-begin), and the README it links | Each command ends without an error; the versions match the table |
-| 2. Take stock | [Inventory before writing](first-signed-release.md#1-inventory-before-writing) | `targetRepo` is your repository, `installedModuleVersion` is the module version of the table. In the recorded run the skill then answered `no-applicable-work`, which is a good answer |
+| 2. Take stock | [Inventory before writing](first-signed-release.md#1-inventory-before-writing) | `targetRepo` is your repository, `installedModuleVersion` is `0.9.0`: the module of release 0.20.0 still calls itself that. From the next release on, it is the release in the table. In the recorded run the skill then answered `no-applicable-work`, which is a good answer |
 | 3. One requirement for code that exists | [Add requirements for existing behavior](first-signed-release.md#2-add-requirements-for-existing-behavior) | `quire validate` accepts the file; `quire matrix` shows your criterion as `tagged` |
 | 4. Signer, test result, evidence | [Establish CI evidence](first-signed-release.md#3-establish-ci-evidence) | `quoin evidence record --json` names your criterion under `bound` and nothing under `unmatched`. After `inspect-mocks`, the audit has `"findings": []` |
 | 5. History, clause report, snapshot | The rest of the same section | The snapshot file exists. Its `coverage` shows your criterion with `static_status` `tagged` and `evidence_status` `bound` |
@@ -80,8 +81,10 @@ These two refusals are part of the recorded run, and the way out of each:
 ## 7. Verify on the second computer or account
 
 The second place needs Engineering Assurance from the table, Git, OpenSSH and
-`jq`. It must not have your signing key. Give it the repository with the tag:
-push the tag and clone, or carry it over as a file:
+`jq`. The `cargo install` command of the [README](../README.md#install) installs
+Engineering Assurance and needs Rust. The second place must not have your signing
+key. Give it the repository with the tag: push the tag and clone, or carry it over
+as a file:
 
 ```sh
 git bundle create "$HOME/release-state/release.bundle" --all

@@ -1066,6 +1066,86 @@ fn period_session_files_give_the_results_of_the_session_page() {
     assert!(refused.is_err(), "a folder with files is refused");
 }
 
+/// Puts the selection of a person into a copy of the population file, as step 2
+/// of the session page does: the member order is not the canonical one.
+fn own_sample(population: &Value, report: &Value, ids: &[&str]) -> Value {
+    let events: Vec<_> = report["population"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["key"].clone())
+        .filter(|key| ids.contains(&key["id"].as_str().unwrap()))
+        .collect();
+    let bytes = format!(
+        "{{\"protocol\":\"engineering-assurance.control-period-selection/v1\",\
+         \"definition_digest\":{},\"population_digest\":{},\"sampler\":\"session participant\",\
+         \"independence_reported\":null,\"events\":{}}}",
+        report["definition_digest"],
+        report["population_digest"],
+        Value::Array(events)
+    );
+    let mut request = population.clone();
+    request["selection"] =
+        json!({"artifact": artifact("my selection", bytes.as_bytes()), "bytes": bytes});
+    request
+}
+
+#[test]
+#[trace("FR-110-AC-10")]
+fn a_person_can_take_an_own_sample_from_the_session_population() {
+    let temporary = tempfile::tempdir().unwrap();
+    write_session(temporary.path());
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&fs::read(temporary.path().join(name)).unwrap()).unwrap()
+    };
+    let population = read("00-population.json");
+    let report = period_run(&population, None);
+    let ids: Vec<_> = report["population"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["key"]["id"].as_str().unwrap())
+        .collect();
+    let mut choices: Vec<Vec<&str>> = ids.iter().map(|id| vec![*id]).collect();
+    choices.push(vec!["change-1", "access-002-nested-grant"]);
+    choices.push(ids);
+    for choice in choices {
+        let sampled = period_run(&own_sample(&population, &report, &choice), None);
+        assert_eq!(sampled["completeness"], "complete", "{choice:?}");
+        assert_eq!(sampled["sample"]["verdict"], "pass", "{choice:?}");
+        assert_eq!(sampled["sample"]["independence_reported"], Value::Null);
+        assert_eq!(sampled["population_digest"], report["population_digest"]);
+        let events: Vec<_> = sampled["sample"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["event"]["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(events, choice);
+    }
+
+    // The prepared sample was taken from the same population.
+    let prepared = read("01-complete.json");
+    let selection: Value =
+        serde_json::from_str(prepared["selection"]["bytes"].as_str().unwrap()).unwrap();
+    assert_eq!(selection["population_digest"], report["population_digest"]);
+
+    // The same choice does not carry over to a period with another population.
+    let second = read("03-second-grant.json");
+    period_run(
+        &own_sample(&second, &report, &["change-1"]),
+        Some("controls_period_sample_mismatch"),
+    );
+    for part in [
+        "engineering-assurance.control-period-selection/v1",
+        "definition_digest, population_digest",
+        ".selection.bytes | fromjson",
+        "PICK='[\"change-1\", \"access-002-nested-grant\"]'",
+    ] {
+        assert!(SESSION_PAGE.contains(part), "the page lacks {part}");
+    }
+}
+
 fn repin_period_deployment(request: &mut Value) {
     let deployment_request = request["deployments"][0]["request"].clone();
     request["deployments"][0]["artifact"] = artifact(
