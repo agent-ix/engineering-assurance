@@ -351,6 +351,60 @@ which it checked the signer in `signer_current_until`, and that step must refuse
 after it. A gitsign tag cannot be used with these members. For a tag that is not
 `released`, the command writes each reason and its meaning to standard error.
 
+## Say which words approve a release
+
+`release` signs the tag with the meaning `approved for release`. A person who
+signs a tag by hand can write another meaning, also `rejected`. Such a tag is
+correctly signed, so plain `release-verify` still reports `released` and shows
+the meaning without judging it. Read the meaning there.
+
+The two routes that issue something do judge it. They compare the whole text,
+with capital letters and spaces, with a list that you keep:
+
+- **Release attestation workflow.** It reads
+  `.engineering-assurance/release-meanings.json` from the default branch, never
+  from the tagged commit. Without this file only `approved for release` is
+  accepted. If your tags use your own wording, add the file before your next
+  release:
+
+  ```json
+  {
+    "protocol": "engineering-assurance.release-meanings/v1",
+    "release_tag": ["approved for release", "Freigabe erteilt"]
+  }
+  ```
+
+  The file replaces the default, so name every meaning that approves. If the
+  file is there but empty, malformed or without a meaning, the workflow stops
+  with `release_verify_approving_meanings_invalid`.
+- **`gitlab-release-sign`.** The receiver configuration must hold
+  `approving_meanings`, with one list for the tag and one for each role. There
+  is no default:
+
+  ```json
+  "approving_meanings": {
+    "release_tag": ["approved for release"],
+    "roles": { "reviewer": ["approved"] }
+  }
+  ```
+
+  Without the entry the command refuses with
+  `gitlab_release_sign_approving_meanings_missing`.
+
+With another meaning the workflow fails with `meaning_not_approving`, and
+`gitlab-release-sign` refuses with `gitlab_release_sign_meaning_not_approving`.
+Both name the meaning and the entry. If the words do approve a release for you,
+add them to the list. If they do not, the release is not approved.
+
+A provenance statement of `gitlab-release-sign` holds in `byproducts` who
+approved, in which role, with which meaning and at which claimed time, and how
+many passed tests the test evidence names. If the evidence names none, the entry
+says so: look at the test job before you rely on that set.
+
+To judge meanings in your own pipeline, set `approving_meanings` in the
+`release-verify` request, to a list or to the address of a committed file, such
+as `"main:.engineering-assurance/release-meanings.json"`.
+
 ## Verify from another platform
 
 Use a full checkout and the native Engineering Assurance CLI with Git and
