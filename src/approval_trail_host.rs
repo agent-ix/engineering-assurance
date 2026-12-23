@@ -27,8 +27,8 @@ use engineering_assurance::attestation_signing::WorkflowIdentityDocument;
 use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{SignedAt, trailer_values};
 use engineering_assurance::tag_receipt::{
-    Candidate, FindingStatus, InvalidReason, Judged, MissingTagReason, TagFinding,
-    TagReceiptPolicy, compare as compare_tags, is_receipted,
+    Candidate, FindingStatus, InvalidReason, Judged, MissingTagReason, ReceiptPolicyError,
+    TagFinding, TagReceiptPolicy, compare as compare_tags, is_receipted,
 };
 use ix_signet::timestamp::InvalidTimestampTrust;
 use ix_trace_rs::implements;
@@ -112,12 +112,13 @@ fn read_policy_file(path: &Path) -> Result<Vec<u8>, ApprovalTrailError> {
     Ok(bytes)
 }
 
+#[implements("FR-043-AC-38")]
 fn load_tag_context(request: &TagReceiptsRequest) -> Result<TagContext, ApprovalTrailError> {
     if !request.workflow_identities.is_absolute() || !request.receipt_policy.is_absolute() {
         return Err(ApprovalTrailError::Invalid);
     }
     let policy = TagReceiptPolicy::from_receipt_policy(&read_policy_file(&request.receipt_policy)?)
-        .map_err(|_| ApprovalTrailError::Invalid)?;
+        .map_err(ApprovalTrailError::ReceiptPolicy)?;
     let identities = policy
         .as_ref()
         .map(|_| {
@@ -401,6 +402,9 @@ pub(crate) enum ApprovalTrailError {
     /// The request is JSON that is not an exact approval-trail request.
     #[error("approval-trail request is not an exact approval-trail request")]
     Invalid,
+    /// The receipt policy breaks its closed schema.
+    #[error(transparent)]
+    ReceiptPolicy(ReceiptPolicyError),
     /// The allowed-signers file is not a readable regular UTF-8 file of at most 1 MiB.
     #[error(
         "approval-trail allowed-signers file is not a readable UTF-8 regular file of at most 1 MiB"
@@ -442,7 +446,7 @@ impl ApprovalTrailError {
     pub(crate) const fn code(&self) -> &'static str {
         match self {
             Self::Unreadable => "approval_trail_request_unreadable",
-            Self::Invalid => "approval_trail_request_invalid",
+            Self::Invalid | Self::ReceiptPolicy(_) => "approval_trail_request_invalid",
             Self::AllowedSigners => "approval_trail_allowed_signers_invalid",
             Self::TemporaryFolder => "approval_trail_temporary_folder_unwritable",
             Self::Repository | Self::DamagedRefs { .. } => "approval_trail_repository_unavailable",
@@ -860,7 +864,7 @@ fn cell(text: Option<&str>) -> String {
     }
 }
 
-#[implements("FR-043-AC-35")]
+#[implements("FR-043-AC-35", "FR-043-AC-39")]
 #[allow(clippy::too_many_lines, reason = "one table, written top to bottom")]
 fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
     let mut rows = vec![
@@ -958,6 +962,11 @@ fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
         }
         out.push('\n');
     }
+    let _ = writeln!(
+        out,
+        "tag receipts checked {}",
+        yes_no(result.tag_receipts.checked),
+    );
     let _ = write!(
         out,
         "considered {}, unreadable {}, truncated {}, complete {}",

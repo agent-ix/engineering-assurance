@@ -41,6 +41,7 @@ use engineering_assurance::{
             LogRejected, Ports, PublicLogClient, RetainedApprovalStatement, SinkLayer,
         },
     },
+    tag_receipt::{ReceiptGate, ReceiptPolicy, ReceiptPolicyError, TagReceiptPolicy},
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -139,24 +140,31 @@ struct MissingRequest {
     merged_pull_requests: BTreeMap<String, String>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReceiptPolicy {
-    protocol: String,
+/// The receipt policy as the change receipt commands need it: whole.
+struct ChangeReceiptPolicy {
     gates: Vec<ReceiptGate>,
     adopted_at: String,
     grace_minutes: u16,
-    /// The optional `tag_receipts` member (FR-081), validated by the tag
-    /// receipt policy reader.
-    #[serde(default)]
-    tag_receipts: Option<Value>,
+    tag_receipts: Option<TagReceiptPolicy>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReceiptGate {
-    name: String,
-    argv: Vec<String>,
+impl ChangeReceiptPolicy {
+    /// Reads the policy; `Ok(None)` when it lacks a member of a change receipt.
+    #[implements("FR-075-AC-10")]
+    fn parse(bytes: &[u8]) -> Result<Option<Self>, ReceiptPolicyError> {
+        let policy = ReceiptPolicy::parse(bytes)?;
+        let (Some(gates), Some(adopted_at), Some(grace_minutes)) =
+            (policy.gates, policy.adopted_at, policy.grace_minutes)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            gates,
+            adopted_at,
+            grace_minutes,
+            tag_receipts: policy.tag_receipts,
+        }))
+    }
 }
 
 /// A commit finding as the command prints it: FR-077's members and `kind`.
@@ -574,11 +582,10 @@ fn load_protected_record_policy(
         ".engineering-assurance/receipt-policy.json",
     )
     .map_err(|()| ReceiptHostError::RecordRequest)?;
-    let receipt_policy: ReceiptPolicy = serde_json::from_slice(&receipt_policy_bytes)
-        .map_err(|_| ReceiptHostError::RecordRequest)?;
-    if !valid_receipt_policy(&receipt_policy) {
-        return Err(ReceiptHostError::RecordRequest);
-    }
+    let receipt_policy = ChangeReceiptPolicy::parse(&receipt_policy_bytes)
+        .ok()
+        .flatten()
+        .ok_or(ReceiptHostError::RecordRequest)?;
     let expected_gate_names = receipt_policy
         .gates
         .into_iter()
@@ -816,30 +823,6 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, ReceiptHostError> 
     std::fs::read(path).map_err(|_| ReceiptHostError::RecordRequest)
 }
 
-fn valid_receipt_policy(policy: &ReceiptPolicy) -> bool {
-    policy.protocol == "engineering-assurance.receipt-policy/v1"
-        && policy.grace_minutes <= 1440
-        && !policy.gates.is_empty()
-        && policy.gates.len() <= 256
-        && policy.gates.iter().all(|gate| {
-            !gate.name.is_empty()
-                && gate.name.len() <= 256
-                && !gate.argv.is_empty()
-                && gate.argv.len() <= 256
-                && gate
-                    .argv
-                    .iter()
-                    .all(|argument| !argument.is_empty() && argument.len() <= 16_384)
-        })
-        && policy
-            .gates
-            .iter()
-            .map(|gate| gate.name.as_str())
-            .collect::<BTreeSet<_>>()
-            .len()
-            == policy.gates.len()
-}
-
 fn valid_pull_request(value: &str, repository: &str) -> bool {
     let Some((actual_repository, number)) = value.split_once('#') else {
         return false;
@@ -934,10 +917,10 @@ fn separate_receipt_findings(
 }
 
 struct MissingHistoryContext {
-    policy: ReceiptPolicy,
+    policy: ChangeReceiptPolicy,
     /// The protected base commit the policy documents were read at.
     base_commit: String,
-    tag_policy: Option<engineering_assurance::tag_receipt::TagReceiptPolicy>,
+    tag_policy: Option<TagReceiptPolicy>,
     commits: Vec<String>,
     pushed_at: BTreeMap<String, u64>,
     in_progress: BTreeSet<String>,
@@ -1076,11 +1059,14 @@ fn load_missing_history_context(
         ".engineering-assurance/receipt-policy.json",
     )
     .map_err(|()| ReceiptHostError::Git)?;
-    let policy: ReceiptPolicy =
-        serde_json::from_slice(&policy_bytes).map_err(|_| ReceiptHostError::MissingRequest)?;
-    if !valid_receipt_policy(&policy) {
-        return Err(ReceiptHostError::MissingRequest);
-    }
+    let mut policy = ChangeReceiptPolicy::parse(&policy_bytes)
+        .map_err(|error| match error {
+            ReceiptPolicyError::TagReceipts => {
+                ReceiptHostError::Tag(TagReceiptHostError::PolicyInvalid(error))
+            }
+            _ => ReceiptHostError::MissingRequest,
+        })?
+        .ok_or(ReceiptHostError::MissingRequest)?;
     let history_bytes = git_output(
         &request.repository,
         &[
@@ -1111,12 +1097,7 @@ fn load_missing_history_context(
     .unwrap_or_default();
     let in_progress = receipt_runs_in_progress(&request.github_repository, &request.base_branch)
         .unwrap_or_default();
-    let tag_policy = policy
-        .tag_receipts
-        .as_ref()
-        .map(engineering_assurance::tag_receipt::TagReceiptPolicy::parse)
-        .transpose()
-        .map_err(|_| ReceiptHostError::Tag(TagReceiptHostError::PolicyInvalid))?;
+    let tag_policy = policy.tag_receipts.take();
     Ok(MissingHistoryContext {
         policy,
         base_commit: base_commit.to_owned(),

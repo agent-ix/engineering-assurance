@@ -3287,13 +3287,17 @@ fn meanings_file(meanings: &[&str]) -> String {
 }
 
 /// Meanings files that say nothing usable, with what is wrong with each.
-fn unusable_meanings_files() -> [(&'static str, String); 8] {
+fn unusable_meanings_files() -> [(&'static str, String); 9] {
     let protocol = "engineering-assurance.release-meanings/v1";
     let approved = "approved for release";
     [
         ("empty file", String::new()),
         ("not JSON", "approved for release\n".to_owned()),
         ("a bare list", json!([approved]).to_string()),
+        (
+            "the values without their names",
+            json!([protocol, [approved]]).to_string(),
+        ),
         (
             "unknown member",
             json!({"protocol": protocol, "release_tag": [approved], "release_tags": []})

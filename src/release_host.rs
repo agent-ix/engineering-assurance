@@ -256,6 +256,10 @@ fn approving_meanings(request: &Request) -> Result<Option<ApprovingMeanings>, Re
     let Some(content) = content else {
         return Ok(Some(ApprovingMeanings::without_a_file()));
     };
+    // Serde also reads a struct from a list of its values.
+    if !content.trim_start().starts_with('{') {
+        return Err(unusable());
+    }
     serde_json::from_str::<ReleaseMeaningsFile>(&content)
         .map(|file| Some(file.release_tag))
         .map_err(|_| unusable())

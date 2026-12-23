@@ -35,8 +35,9 @@ use engineering_assurance::{
     signature_verify::trailer_values,
     tag_receipt::{
         Candidate, FindingStatus, InvalidReason, Judged, MissingTagReason, NoteUpdate,
-        RecordTrailers, SignerSet, TAG_RECEIPT_NOTES_REF, TagFinding, TagReceiptError,
-        TagReceiptPolicy, TagReceiptStatement, add_entry, compare, note_lines, verify_line,
+        ReceiptPolicyError, RecordTrailers, SignerSet, TAG_RECEIPT_NOTES_REF, TagFinding,
+        TagReceiptError, TagReceiptPolicy, TagReceiptStatement, add_entry, compare, note_lines,
+        verify_line,
     },
 };
 use ix_trace_rs::implements;
@@ -77,9 +78,9 @@ pub(crate) enum TagReceiptHostError {
     /// The request is not an exact request of its command.
     #[error("tag receipt request is invalid")]
     Invalid,
-    /// The `tag_receipts` policy member breaks its closed schema.
-    #[error("the tag_receipts member of the receipt policy is invalid")]
-    PolicyInvalid,
+    /// The receipt policy or its `tag_receipts` member breaks its closed schema.
+    #[error(transparent)]
+    PolicyInvalid(ReceiptPolicyError),
     /// The tag name is not valid UTF-8.
     #[error("the tag name is not valid UTF-8")]
     RefNameInvalid,
@@ -123,7 +124,7 @@ impl TagReceiptHostError {
         match self {
             Self::Unreadable => "tag_receipt_request_unreadable",
             Self::Invalid => "tag_receipt_request_invalid",
-            Self::PolicyInvalid => "tag_receipt_policy_invalid",
+            Self::PolicyInvalid(_) => "tag_receipt_policy_invalid",
             Self::RefNameInvalid => "tag_receipt_ref_name_invalid",
             Self::InputMismatch => "tag_receipt_input_mismatch",
             Self::SigningUnavailable => "tag_receipt_signing_unavailable",
@@ -203,7 +204,7 @@ impl Protected {
         let policy = policy
             .map(TagReceiptPolicy::from_receipt_policy)
             .transpose()
-            .map_err(|_| TagReceiptHostError::PolicyInvalid)?
+            .map_err(TagReceiptHostError::PolicyInvalid)?
             .flatten();
         Ok(Self {
             policy,

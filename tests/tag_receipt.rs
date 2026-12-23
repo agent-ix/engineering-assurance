@@ -342,7 +342,11 @@ fn a_receipt_policy_that_breaks_its_closed_schema_is_not_one_without_the_member(
             format!(r#"{{{protocol},"grace_minutes":1441}}"#),
             "grace_minutes",
         ),
-        ("[]".to_owned(), "receipt policy"),
+        ("[]".to_owned(), "JSON object"),
+        (
+            r#"["engineering-assurance.receipt-policy/v1"]"#.to_owned(),
+            "JSON object",
+        ),
     ] {
         let error = read(document.clone()).expect_err(&document).to_string();
         assert!(error.contains(named), "{document}: {error}");

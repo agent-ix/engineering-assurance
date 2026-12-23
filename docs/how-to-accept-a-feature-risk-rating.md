@@ -110,6 +110,10 @@ The key must be valid at `signed_at`, so an accepted rating stays accepted after
 the key has expired. That date is the claim of the signer: an SSH signature holds
 no trusted time, so the result does not prove when the rating was signed.
 
+The reason `unreadable` names a file that can hold a rating but was not read: a
+symbolic link, a file larger than 1 MiB, text that is not UTF-8, or frontmatter
+that repeats a member. Replace it with a regular, readable file.
+
 The commit is also graded under the verifier policy's rule for `risk_rating`. A
 key that falls short gives the grade, such as `weak_algorithm`, as the reason; see
 [how strong a signature must be](how-to-verify-a-signature.md#set-how-strong-a-signature-must-be).
