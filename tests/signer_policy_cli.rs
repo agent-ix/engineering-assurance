@@ -238,8 +238,7 @@ impl Repository {
     }
 }
 
-/// A signer change waiting for the approval of the key `first`, whose entry in
-/// the protected list carries `options`.
+/// A signer change waiting for the approval of the key `first`.
 struct Proposal {
     repo: Repository,
     base: String,
@@ -249,12 +248,17 @@ struct Proposal {
 
 impl Proposal {
     fn new(options: &str) -> Self {
+        Self::listing("first", options)
+    }
+
+    /// The protected list holds one entry: `key` with `options`.
+    fn listing(key: &str, options: &str) -> Self {
         let repo = Repository::new();
-        repo.signers_with(&[("first", options)]);
+        repo.signers_with(&[(key, options)]);
         let base = repo.commit("limit the first signer");
         repo.git(&["update-ref", BASE, &base]);
         repo.git(&["switch", "-q", "-C", "proposal", &base]);
-        repo.signers_with(&[("first", options), ("second", "")]);
+        repo.signers_with(&[(key, options), ("second", "")]);
         let head = repo.commit("add the second signer");
         let preview = repo.preview(&base, &head, &head);
         Self {
@@ -267,6 +271,11 @@ impl Proposal {
 
     /// The gate's answer to an approval by `first` whose tag claims `date`.
     fn approved_at(&self, date: Option<&str>) -> Output {
+        self.approved_with("first", date)
+    }
+
+    /// As [`Self::approved_at`], signed with the key or certificate file `signer`.
+    fn approved_with(&self, signer: &str, date: Option<&str>) -> Output {
         self.repo.tag_at(
             date,
             &self.base,
@@ -274,7 +283,7 @@ impl Proposal {
             &self.head,
             &format!("signer-policy:{}:{}", self.base, self.head),
             &self.repo.digest(&self.head, false),
-            Some("first"),
+            Some(signer),
         );
         self.repo
             .gate(&self.head, &self.preview, Some((&self.head, "security")))
@@ -626,4 +635,32 @@ fn an_approval_by_a_key_that_is_valid_now_is_accepted_when_its_tag_is_days_old()
             );
         }
     }
+}
+
+#[test]
+#[trace("FR-109-AC-10", "FR-109-AC-11")]
+fn an_approval_needs_a_certificate_that_is_valid_now() {
+    if !git_judges_at_tagger_date() {
+        return;
+    }
+    // `third` is the certificate authority that certifies the key `first`.
+    let proposal = Proposal::listing("third", "cert-authority");
+    let certified = |validity: &str| {
+        let output = Command::new("ssh-keygen")
+            .args(["-q", "-I", "first", "-n", "third@example.invalid", "-V"])
+            .arg(validity)
+            .arg("-s")
+            .arg(proposal.repo.key("third"))
+            .arg(proposal.repo.key("first").with_extension("pub"))
+            .output()
+            .expect("ssh-keygen launches");
+        assert!(output.status.success(), "{output:?}");
+        proposal.approved_with("first-cert.pub", Some("2019-06-01T12:00:00Z"))
+    };
+    assert_refused(
+        &certified("20190101:20200101"),
+        "review_gate_signer_policy_signer_not_current",
+    );
+    assert_eq!(proposal.evidence_status(), "approved");
+    assert_eq!(status(&certified("20190101:20900101")), "satisfied");
 }
