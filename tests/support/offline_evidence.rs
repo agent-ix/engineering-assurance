@@ -425,6 +425,7 @@ impl Evidence {
     /// The approval statement of `commit` and the receipt note that covers it.
     fn receipt_note(&self, commit: &str) -> (Vec<u8>, Vec<u8>) {
         let (approval, bundles) = self.receipt_group(
+            commit,
             "2026-01-01T00:00:00Z",
             self.receipt_status == "passed",
             true,
