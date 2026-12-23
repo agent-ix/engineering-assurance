@@ -336,6 +336,80 @@ pub struct Approval {
     pub trusted_time: TrustedTime,
 }
 
+/// The lines a text report states below an approval by a signed tag, as
+/// label and value, in the order FR-114 gives. A meaning is shown as written
+/// and nothing here judges it. A caller writes each value through
+/// [`one_line`].
+#[implements("FR-114-AC-19", "FR-047-AC-27")]
+#[must_use]
+pub fn report_lines(approval: &Approval) -> Vec<(&'static str, String)> {
+    let claimed = match &approval.signing_time {
+        SigningTime::Known {
+            signed_at,
+            signed_at_source: SignedAtSource::TaggerDate,
+        } => format!("{} (tagger date, the signer's claim)", signed_at.as_str()),
+        SigningTime::Missing {
+            signed_at_missing: SignedAtMissing::TaggerDateUnreadable,
+        } => "none (tagger_date_unreadable)".to_owned(),
+    };
+    let trusted = match &approval.trusted_time {
+        TrustedTime::Known {
+            trusted_at,
+            trusted_at_source,
+            ..
+        } => {
+            let source = match trusted_at_source {
+                TrustedAtSource::TransparencyLog => "transparency_log",
+                TrustedAtSource::Rfc3161 => "rfc3161",
+            };
+            format!("{trusted_at} ({source})")
+        }
+        TrustedTime::Missing { trusted_at_missing } => {
+            let why = match trusted_at_missing {
+                TrustedAtMissing::SshSignature => "ssh_signature",
+                TrustedAtMissing::Rfc3161Missing => "rfc3161_missing",
+                TrustedAtMissing::Rfc3161Unverified => "rfc3161_unverified",
+                TrustedAtMissing::NoLogEntry => "no_log_entry",
+                TrustedAtMissing::LogEntryUnverified => "log_entry_unverified",
+            };
+            format!("none ({why}); the claimed time is not attested")
+        }
+    };
+    let meanings = approval.meaning.iter();
+    [
+        ("approval source", "signed tag".to_owned()),
+        ("approver", approval.approver.clone()),
+    ]
+    .into_iter()
+    .chain(meanings.map(|meaning| ("meaning", meaning.clone())))
+    .chain([("claimed time", claimed), ("trusted time", trusted)])
+    .collect()
+}
+
+/// A value on one line of the report: a control character, a line or paragraph
+/// separator, a mark that changes the text direction and a backslash are
+/// written as escapes.
+#[implements("FR-114-AC-16", "FR-047-AC-27")]
+#[must_use]
+pub fn one_line(value: &str) -> String {
+    let mut line = String::with_capacity(value.len());
+    for character in value.chars() {
+        let hidden = character.is_control()
+            || matches!(
+                character,
+                '\u{61c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            );
+        if hidden {
+            line.extend(character.escape_unicode());
+        } else if character == '\\' {
+            line.push_str("\\\\");
+        } else {
+            line.push(character);
+        }
+    }
+    line
+}
+
 /// What the status decision yields.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Decision {

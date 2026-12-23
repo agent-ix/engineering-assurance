@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::approval_verify::one_line;
 use crate::assurance_package::request::{SignerPolicy, VerifyPayload};
 use crate::attestation_signing::SourceWorkflowPolicy;
 use crate::generated_schema::{generated_schemas, violation};
@@ -498,6 +499,10 @@ pub struct CheckResult {
     /// What was checked, for the report.
     #[serde(skip)]
     pub facts: Vec<Fact>,
+    /// What the verdict rests on, for the report: who approved, what they
+    /// wrote and when. Written only below a domain result.
+    #[serde(skip)]
+    pub basis: Vec<Fact>,
 }
 
 /// What a route reported.
@@ -572,7 +577,12 @@ impl CheckResult {
         write!(report, "{} [{}] ", one_line(&self.id), self.route.as_str())?;
         match &self.outcome {
             Outcome::Refused { code } => writeln!(report, "refused: {code}")?,
-            Outcome::Domain { result } => self.write_domain(result, report)?,
+            Outcome::Domain { result } => {
+                self.write_domain(result, report)?;
+                for Fact { label, value } in &self.basis {
+                    writeln!(report, "  {label}: {}", one_line(value))?;
+                }
+            }
         }
         for Fact { label, value } in &self.facts {
             writeln!(report, "  {label}: {}", one_line(value))?;
@@ -606,29 +616,6 @@ impl CheckResult {
         }
         Ok(())
     }
-}
-
-/// A value on one line of the report: a control character, a line or paragraph
-/// separator, a mark that changes the text direction and a backslash are
-/// written as escapes.
-#[implements("FR-114-AC-16")]
-fn one_line(value: &str) -> String {
-    let mut line = String::with_capacity(value.len());
-    for character in value.chars() {
-        let hidden = character.is_control()
-            || matches!(
-                character,
-                '\u{61c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-            );
-        if hidden {
-            line.extend(character.escape_unicode());
-        } else if character == '\\' {
-            line.push_str("\\\\");
-        } else {
-            line.push(character);
-        }
-    }
-    line
 }
 
 fn text<'a>(value: &'a Value, member: &str) -> Option<&'a str> {

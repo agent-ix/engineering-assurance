@@ -7,7 +7,8 @@
 use std::path::Path;
 
 use engineering_assurance::approval_gate::parse_policy;
-use engineering_assurance::approval_statement::ApprovalStatementLookup;
+use engineering_assurance::approval_statement::{self, ApprovalStatementLookup};
+use engineering_assurance::approval_verify::{self, Approval};
 use engineering_assurance::attestation_signing::{
     SigstoreBundleVerifier, SourceWorkflowPolicy, WorkflowIdentityPolicy, git_object_sha256,
 };
@@ -76,7 +77,8 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<ResultDocument, ContractError> {
         .map(|check| {
             let files = file_facts(&check);
             let mut facts = check.facts();
-            let outcome = match evaluate(&check, host_seconds, &mut facts) {
+            let mut basis = Vec::new();
+            let outcome = match evaluate(&check, host_seconds, &mut facts, &mut basis) {
                 Ok(result) => Outcome::Domain { result },
                 Err(code) => Outcome::Refused { code },
             };
@@ -86,6 +88,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<ResultDocument, ContractError> {
                 outcome,
                 id: check.id,
                 facts,
+                basis,
             }
         })
         .collect();
@@ -125,8 +128,23 @@ fn file_facts(check: &Check) -> Vec<Fact> {
         .collect()
 }
 
-/// Reaches the result of one check, and adds what it read to `facts`.
-fn evaluate(check: &Check, host_seconds: u64, facts: &mut Vec<Fact>) -> Result<Value, Refusal> {
+/// The report lines of an approval by a signed tag.
+#[implements("FR-114-AC-19")]
+pub(crate) fn tag_approval(approval: Option<&Approval>) -> impl Iterator<Item = Fact> {
+    approval
+        .into_iter()
+        .flat_map(approval_verify::report_lines)
+        .map(|(label, value)| Fact::new(label, value))
+}
+
+/// Reaches the result of one check, adds what it read to `facts` and what the
+/// result rests on to `basis`.
+fn evaluate(
+    check: &Check,
+    host_seconds: u64,
+    facts: &mut Vec<Fact>,
+    basis: &mut Vec<Fact>,
+) -> Result<Value, Refusal> {
     let artifact = Path::new(&check.artifact);
     if !artifact.is_absolute() {
         return Err("artifact_path_invalid");
@@ -134,16 +152,18 @@ fn evaluate(check: &Check, host_seconds: u64, facts: &mut Vec<Fact>) -> Result<V
     match &check.input {
         RouteInput::ApprovalTag(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            encode(&approval_tag(&repository, trust, host_seconds, facts)?)
+            let assessment = approval_tag(&repository, trust, host_seconds, facts)?;
+            basis.extend(tag_approval(assessment.approval()));
+            encode(&assessment)
         }
-        RouteInput::SignedResponse(trust) => offline_signet_host::verify(artifact, trust),
+        RouteInput::SignedResponse(trust) => offline_signet_host::verify(artifact, trust, basis),
         RouteInput::Receipt(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            encode(&receipt(&repository, trust)?)
+            encode(&receipt(&repository, trust, basis)?)
         }
         RouteInput::ReleaseAttestation(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            offline_release_host::verify(&repository, trust, host_seconds, facts)
+            offline_release_host::verify(&repository, trust, host_seconds, facts, basis)
         }
         RouteInput::SignedPackage(trust) => {
             if !trust.trusted_root_path.is_absolute() {
@@ -422,12 +442,13 @@ fn approval_tag(
 pub(crate) fn receipt(
     repository: &LocalRepository,
     trust: &ReceiptTrust,
+    basis: &mut Vec<Fact>,
 ) -> Result<ReceiptVerifyResult, Refusal> {
     let commit = repository
         .commit(&trust.commit)
         .map_err(LocalGitError::code)?;
     let (status, reason) = match receipt_groups(repository, &commit) {
-        Ok(groups) => match receipt_status(&groups, &commit, trust)? {
+        Ok(groups) => match receipt_status(&groups, &commit, trust, basis)? {
             ReceiptStatus::Unverifiable => (
                 ReceiptStatus::Unverifiable,
                 Some(UnverifiableReason::StatementsNotRetained),
@@ -458,6 +479,7 @@ fn receipt_status(
     groups: &[ReceiptBundleSet],
     commit: &Commit,
     trust: &ReceiptTrust,
+    basis: &mut Vec<Fact>,
 ) -> Result<ReceiptStatus, Refusal> {
     let subject = ExpectedReceiptSubject {
         repository: trust.repository.clone(),
@@ -483,6 +505,11 @@ fn receipt_status(
             })
         })
         .collect::<Result<Vec<_>, Refusal>>()?;
+    // A verified receipt has verified every one of these statements.
+    let stated = statements
+        .iter()
+        .map(|statement| approval_statement::report_lines(&statement.statement_bytes))
+        .collect::<Vec<_>>();
     let result = verify_receipt_groups(
         groups,
         &ReceiptVerificationContext {
@@ -496,6 +523,19 @@ fn receipt_status(
             verifier: &bundle_verifier(&trust.trusted_root_path)?,
         },
     );
+    if matches!(
+        result,
+        Ok(ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed)
+    ) {
+        for lines in stated {
+            let lines = lines.ok_or("approval_statement_unavailable")?;
+            basis.extend(
+                lines
+                    .into_iter()
+                    .map(|(label, value)| Fact::new(label, value)),
+            );
+        }
+    }
     Ok(match result {
         Ok(status) => status,
         Err(ReceiptVerificationError::BundleInvalid) => ReceiptStatus::SignatureInvalid,

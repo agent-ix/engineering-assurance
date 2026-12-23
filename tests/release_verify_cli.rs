@@ -1090,7 +1090,9 @@ fn a_release_report_names_the_approver_the_meaning_and_the_times() {
     assert_eq!(verdict["status"], "released", "{verdict}");
     let text = fs::read_to_string(report).expect("plain-text report");
     let approver = verdict["approval"]["approver"].as_str().expect("approver");
-    let claimed = verdict["approval"]["signed_at"].as_str().expect("claimed time");
+    let claimed = verdict["approval"]["signed_at"]
+        .as_str()
+        .expect("claimed time");
     let lines = format!(
         "\nApproval source: signed tag\n\
          Approver: {approver}\n\

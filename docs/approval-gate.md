@@ -194,9 +194,12 @@ payloads.
 
 The notes refs, `refs/notes/assurance-receipts` and
 `refs/notes/assurance-tag-receipts`, are neither branches nor tags, and no ruleset
-can target them; for them detection is what exists. A deleted or rewritten
-change-receipt note shows as `no_note`, and a deleted tag note leaves its tag
-unreceipted (`tag_no_receipt`). A tag deleted at the same time as its receipt is
+can target them; for them detection is what exists. `receipt-missing` lists the
+commit of a deleted change-receipt note as `no_note`. It lists the commit of a
+rewritten note as `status_unknown` when the text no longer reads as a receipt,
+and as `invalid_receipt` when it reads as one that does not verify. A note
+replaced with another receipt that verifies for that commit is not detected. A
+deleted tag note leaves its tag unreceipted (`tag_no_receipt`). A tag deleted at the same time as its receipt is
 not detectable by the tool: that is a residual risk that a person accepts or
 addresses with platform controls, in general terms by restricting who holds write
 access. The identity that writes receipts needs only to create and fast-forward

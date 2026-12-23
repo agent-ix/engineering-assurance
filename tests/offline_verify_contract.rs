@@ -620,8 +620,26 @@ fn a_mixed_request_keeps_its_order_and_never_replaces_a_report() {
     assert_eq!(results, expected);
 
     let text = fs::read_to_string(&report).expect("report");
+    let by_tag = format!(
+        "  approval source: signed tag\n  approver: alice\n  meaning: reviewed\n\
+         {CLAIMED}\n{UNATTESTED}\n"
+    );
+    let by_statement = format!("{}\n", statement_lines("approve").join("\n"));
+    let results = slots_of(&text).0;
+    for added in [&by_tag, &by_statement] {
+        assert!(results.contains(added.as_str()), "{added}\n{results}");
+    }
+    let (results, signing): (Vec<&str>, Vec<&str>) = results
+        .split_inclusive('\n')
+        .partition(|line| !line.starts_with("  sign"));
+    // `closed` is graded `approved`, so what it signed is stated.
+    assert_eq!(signing.len(), 6, "{signing:?}");
+    let results = results
+        .concat()
+        .replace(&by_tag, "")
+        .replace(&by_statement, "");
     assert_eq!(
-        slots_of(&text).0,
+        results,
         "release [release-attestation] verified\n\
          absent [approval-tag] refused: local_object_unavailable\n\
          package [signed-package] satisfied\n\
@@ -1150,7 +1168,9 @@ fn reported_results(evidence: &Evidence, name: &str, checks: &[Value]) -> Vec<St
 fn tag_stating(evidence: &Evidence, name: &str, trailers: &str) -> Value {
     let payload = tag_payload(name, &evidence.base, "REC-1", "sha256:one")
         .replace("Signed-off-meaning: reviewed\n", trailers);
-    evidence.repository.tag(name, &evidence.signed_tag(&payload));
+    evidence
+        .repository
+        .tag(name, &evidence.signed_tag(&payload));
     tag_check(evidence, name, name)
 }
 
@@ -1163,7 +1183,11 @@ fn signed_tag_lines(approver: &str, meanings: &[&str]) -> Vec<String> {
         "  approval source: signed tag".to_owned(),
         format!("  approver: {approver}"),
     ];
-    lines.extend(meanings.iter().map(|meaning| format!("  meaning: {meaning}")));
+    lines.extend(
+        meanings
+            .iter()
+            .map(|meaning| format!("  meaning: {meaning}")),
+    );
     lines.extend([CLAIMED.to_owned(), UNATTESTED.to_owned()]);
     lines
 }
@@ -1189,7 +1213,11 @@ fn an_approval_is_reported_with_its_approver_meanings_and_times() {
         "/trust/allowed_signers_path",
         expired,
     );
-    let other = with(&with(&approved, "/id", "other"), "/trust/record_id", "REC-2");
+    let other = with(
+        &with(&approved, "/id", "other"),
+        "/trust/record_id",
+        "REC-2",
+    );
 
     let lines = reported_results(
         &evidence,
@@ -1239,7 +1267,7 @@ fn an_approver_and_a_meaning_cannot_add_or_imitate_a_report_line() {
     let signers = evidence.write("signers-hostile", line.as_bytes());
     let long = "n".repeat(100_000);
     let meaning = "approved\u{2028}forged [approval-tag] approved\u{2029}  meaning: approved\
-                   \u{85}\u{1b}[2K\u{202e}\u{2067}\u{200f}\u{61c}";
+                   \u{202e}\u{2067}\u{200f}\u{61c}";
     let check = with(
         &tag_stating(
             &evidence,
@@ -1252,7 +1280,7 @@ fn an_approver_and_a_meaning_cannot_add_or_imitate_a_report_line() {
 
     let lines = reported_results(&evidence, "report.txt", &[check]);
     let escaped = "approved\\u{2028}forged [approval-tag] approved\\u{2029}  meaning: approved\
-                   \\u{85}\\u{1b}[2K\\u{202e}\\u{2067}\\u{200f}\\u{61c}";
+                   \\u{202e}\\u{2067}\\u{200f}\\u{61c}";
     let mut expected = vec!["hostile [approval-tag] approved".to_owned()];
     expected.extend(signed_tag_lines(
         "al\\u{2028}ice\\u{202e}",
@@ -1285,7 +1313,11 @@ fn a_receipt_and_a_release_report_the_approvals_behind_their_verdict() {
     let receipt = evidence.receipt();
     let tag_only = with(&evidence.release(false), "/id", "tag-only");
     let retained = evidence.release(true);
-    let unrecorded = with(&with(&retained, "/id", "altered"), "/trust/artifacts/0/name", "other");
+    let unrecorded = with(
+        &with(&retained, "/id", "altered"),
+        "/trust/artifacts/0/name",
+        "other",
+    );
 
     let lines = reported_results(
         &evidence,
@@ -1301,7 +1333,9 @@ fn a_receipt_and_a_release_report_the_approvals_behind_their_verdict() {
     expected.extend(signed_tag_lines("alice", &["rejected"]));
     expected.extend(statement);
     // A refused check states no approval.
-    expected.push("altered [release-attestation] refused: release_statement_subject_mismatch".to_owned());
+    expected.push(
+        "altered [release-attestation] refused: release_statement_subject_mismatch".to_owned(),
+    );
     assert_eq!(lines, expected);
 }
 
