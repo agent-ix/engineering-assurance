@@ -213,7 +213,7 @@ fn check(
 fn needs(executable: &Path) -> Result<Needs, Failure> {
     let text = run(Command::new("readelf")
         .env("LC_ALL", "C")
-        .args(["--wide", "--version-info"])
+        .args(["--wide", "--dynamic", "--version-info"])
         .arg(executable))?;
     Ok(Needs::read(&text))
 }

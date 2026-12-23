@@ -37,7 +37,8 @@ jobs:
           mkdir -p "$runners" "$CLEAN/home" "$CLEAN/tmp"
           cp target/release/engineering-assurance "$CLEAN/"
           tar -xzf "$CLEAN/asset/engineering-assurance-selftest-runner-v$version-$TARGET.tar.gz" -C "$runners"
-          rm -rf "${GITHUB_WORKSPACE:?}"/*
+          # Everything, .git included: a glob would leave the source there.
+          find "${GITHUB_WORKSPACE:?}" -mindepth 1 -delete
       - name: Run the self-test with no network interface
         run: |
           CLEAN="$RUNNER_TEMP/clean"

@@ -701,13 +701,25 @@ fn a_run_without_a_cache_or_temporary_folder_is_refused() {
     }
 }
 
-/// What `readelf --version-info` prints for a file with these needs.
+/// What `readelf --dynamic --version-info` prints for a file with these needs.
+/// A library without versions has a `NEEDED` entry and no version entry.
 fn version_needs(libraries: &[(&str, &[&str])]) -> Needs {
-    let mut text = String::from(
-        "Version symbols section '.gnu.version' contains 2 entries:\n  000:   0 (*local*)   2 (GLIBC_9.9)\n\n\
+    let mut text = String::from("Dynamic section at offset 0x1000 contains 3 entries:\n");
+    for (library, _) in libraries {
+        writeln!(
+            text,
+            " 0x0000000000000001 (NEEDED)             Shared library: [{library}]"
+        )
+        .expect("text");
+    }
+    text.push_str(
+        "\nVersion symbols section '.gnu.version' contains 2 entries:\n  000:   0 (*local*)   2 (GLIBC_9.9)\n\n\
          Version needs section '.gnu.version_r' contains 1 entry:\n",
     );
-    for (library, versions) in libraries {
+    for (library, versions) in libraries
+        .iter()
+        .filter(|(_, versions)| !versions.is_empty())
+    {
         writeln!(
             text,
             "  000000: Version: 1  File: {library}  Cnt: {}",
@@ -739,6 +751,10 @@ fn a_runner_that_needs_a_newer_system_than_the_program_is_refused() {
         assert_eq!(accepted.beyond(&program), Vec::<String>::new());
     }
     for (refused, named) in [
+        (
+            version_needs(&[("libfictional.so.1", &[])]),
+            ["libfictional.so.1", "the program"],
+        ),
         (
             version_needs(&[("libc.so.6", &["GLIBC_2.34", "GLIBC_2.43"])]),
             ["GLIBC_2.43", "GLIBC_2.39"],

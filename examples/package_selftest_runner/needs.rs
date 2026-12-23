@@ -13,24 +13,29 @@ pub struct Needs {
 }
 
 impl Needs {
-    /// Reads the output of `readelf --version-info`.
+    /// Reads the output of `readelf --dynamic --version-info`. The libraries are
+    /// the `NEEDED` entries: the version section leaves out a library that
+    /// gives no symbol versions.
     pub fn read(text: &str) -> Self {
         let mut needs = Self::default();
-        for line in text
-            .lines()
-            .skip_while(|line| !line.starts_with("Version needs section"))
-        {
-            let after = |label: &str| {
-                line.split_once(label)
-                    .and_then(|(_, rest)| rest.split_whitespace().next())
-                    .map(str::to_owned)
-            };
+        let mut in_version_needs = false;
+        for line in text.lines() {
+            in_version_needs |= line.starts_with("Version needs section");
+            let library = line
+                .split_once("(NEEDED)")
+                .and_then(|(_, rest)| rest.split_once('['))
+                .and_then(|(_, rest)| rest.split_once(']'))
+                .map(|(name, _)| name);
             // The loader itself is part of every dynamically linked program.
-            if let Some(library) = after("File: ").filter(|name| !name.starts_with("ld-linux")) {
-                needs.libraries.insert(library);
+            if let Some(library) = library.filter(|name| !name.starts_with("ld-linux")) {
+                needs.libraries.insert(library.to_owned());
             }
-            if let Some(version) = after("Name: ") {
-                needs.versions.insert(version);
+            if in_version_needs
+                && let Some(version) = line
+                    .split_once("Name: ")
+                    .and_then(|(_, rest)| rest.split_whitespace().next())
+            {
+                needs.versions.insert(version.to_owned());
             }
         }
         needs

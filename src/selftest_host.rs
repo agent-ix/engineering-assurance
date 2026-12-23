@@ -263,8 +263,12 @@ enum Destination {
 impl Destination {
     fn choose(out: Option<&PathBuf>) -> Result<Self, SelftestError> {
         if let Some(path) = out {
+            // `file_name` reads `results/` as the file `results`.
+            let text = path.as_os_str().as_encoded_bytes();
+            let folder = text.ends_with(b"/") || text.ends_with(b"/.") || path.is_dir();
             return path
                 .file_name()
+                .filter(|_| !folder)
                 .and_then(OsStr::to_str)
                 .map(|name| Self::File(path.clone(), name.to_owned()))
                 .ok_or(SelftestError::DestinationMissing);
