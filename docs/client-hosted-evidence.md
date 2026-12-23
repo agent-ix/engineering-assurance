@@ -10,6 +10,8 @@ The independently deployable Rust package lives in `client-evidence-service/`. B
 cargo install --locked --path client-evidence-service
 ```
 
+The `engineering-assurance-client-evidence` program is not part of a release, and no checksum is published for a copy you build yourself. Record the commit you built from with the evidence the program produces.
+
 Select a destination in the customer deployment's protected store configuration, `client-store.json`. For example:
 
 ```json
