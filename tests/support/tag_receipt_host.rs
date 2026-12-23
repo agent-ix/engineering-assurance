@@ -1296,7 +1296,7 @@ fn a_damaged_notes_ref_takes_no_tag_receipt() {
             .expect_err("earlier receipts may be lost");
         assert_eq!(error.code(), "tag_receipt_git_failed", "{damage:?}");
         assert_eq!(std::fs::read_to_string(&file).expect("ref file"), damage);
-        assert!(remote_note(&remote, &commit).is_empty());
+        assert_eq!(remote_note(&remote, &commit), Vec::<String>::new());
     }
     std::fs::remove_file(&file).expect("remove");
     execute_note(&note_request(&clone, &commit, &bundle)).expect("an absent ref is empty");

@@ -727,6 +727,50 @@ fn tag_section(
     })
 }
 
+/// The trail entries with what the tag receipts add, and whether the receipts
+/// leave the trail complete.
+fn trail_section(
+    parsed: &Parsed,
+    entries: Vec<Entry>,
+    verifiers: &dyn VerifierSource,
+) -> Result<(Vec<TrailEntry>, TagReceiptsResult, bool), ApprovalTrailError> {
+    Ok(match &parsed.tags {
+        None => (
+            entries
+                .into_iter()
+                .map(|entry| TrailEntry::Tag(Box::new(entry)))
+                .collect(),
+            TagReceiptsResult {
+                checked: false,
+                considered: 0,
+            },
+            false,
+        ),
+        Some(context) if context.policy.is_none() => (
+            entries
+                .into_iter()
+                .map(|entry| TrailEntry::Tag(Box::new(entry)))
+                .collect(),
+            TagReceiptsResult {
+                checked: false,
+                considered: 0,
+            },
+            true,
+        ),
+        Some(context) => {
+            let section = tag_section(parsed, context, entries, verifiers, &parsed.producer)?;
+            (
+                section.entries,
+                TagReceiptsResult {
+                    checked: true,
+                    considered: section.considered,
+                },
+                section.complete,
+            )
+        }
+    })
+}
+
 /// As [`execute_within`], with the verifiers of the tag receipts supplied.
 #[implements("FR-043-AC-36", "FR-043-CON-3")]
 fn execute_with(
@@ -772,41 +816,7 @@ fn execute_with(
             .iter()
             .map(|name| Unreadable::new(name, UnreadableReason::Ref(TagRefBroken::TagRefBroken))),
     );
-    let (mut trail, tag_receipts, tags_complete) = match &parsed.tags {
-        None => (
-            entries
-                .into_iter()
-                .map(|entry| TrailEntry::Tag(Box::new(entry)))
-                .collect(),
-            TagReceiptsResult {
-                checked: false,
-                considered: 0,
-            },
-            false,
-        ),
-        Some(context) if context.policy.is_none() => (
-            entries
-                .into_iter()
-                .map(|entry| TrailEntry::Tag(Box::new(entry)))
-                .collect(),
-            TagReceiptsResult {
-                checked: false,
-                considered: 0,
-            },
-            true,
-        ),
-        Some(context) => {
-            let section = tag_section(&parsed, context, entries, verifiers, &parsed.producer)?;
-            (
-                section.entries,
-                TagReceiptsResult {
-                    checked: true,
-                    considered: section.considered,
-                },
-                section.complete,
-            )
-        }
-    };
+    let (mut trail, tag_receipts, tags_complete) = trail_section(&parsed, entries, verifiers)?;
     trail.sort_by(|left, right| compare(&left.key(), &right.key()));
     let result = ResultLine {
         protocol: RESULT_PROTOCOL,

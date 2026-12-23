@@ -474,13 +474,20 @@ fn the_tooling_is_checked_before_the_agent_is_installed() {
     }
 
     let steps = steps("agent-step");
-    let position = |name: &str| steps.iter().position(|step| step["name"] == name);
-    assert!(position(INSTALL_STEP).expect("tooling") < position("Install Claude Code"));
+    let position = |name: &str| {
+        steps
+            .iter()
+            .position(|step| step["name"] == name)
+            .expect("the step exists")
+    };
+    assert!(position(INSTALL_STEP) < position("Install Claude Code"));
 }
 
 fn names(steps: &[Value]) -> Vec<&str> {
-    let name = |step: &Value| step["name"].as_str().expect("a named step");
-    steps.iter().map(name).collect()
+    steps
+        .iter()
+        .map(|step| step["name"].as_str().expect("a named step"))
+        .collect()
 }
 
 #[test]

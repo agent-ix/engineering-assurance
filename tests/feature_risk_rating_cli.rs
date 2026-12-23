@@ -154,6 +154,9 @@ fn commit_rating(fixture: &Fixture, include_meaning: bool) {
     git(&fixture.repo(), &args);
 }
 
+/// A file name below the rating folder and what creates it.
+type Creation<'a> = (&'a str, &'a dyn Fn(&Path));
+
 fn acceptance(fixture: &Fixture) -> (Output, Value) {
     let request = json!({
         "protocol": "engineering-assurance.rating-acceptance-request/v1",
@@ -854,7 +857,7 @@ fn a_file_that_can_be_a_rating_but_cannot_be_read_is_named_as_not_accepted() {
     assert_eq!(result["results"].as_array().map(Vec::len), Some(1));
 
     let padded = format!("{RATING}{}", " ".repeat(1024 * 1024));
-    let unreadable: [(&str, &dyn Fn(&Path)); 7] = [
+    let unreadable: [Creation; 7] = [
         ("linked.md", &|path| {
             symlink(outside.join("FRR-002.md"), path).expect("file link");
         }),
