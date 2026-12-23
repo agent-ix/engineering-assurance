@@ -5,11 +5,11 @@
 //! (FR-067).
 
 use engineering_assurance::identifiers::GITHUB_ORIGIN;
-use std::{ffi::OsStr, path::PathBuf};
+use std::{cell::RefCell, ffi::OsStr, path::PathBuf};
 
 use engineering_assurance::{
     approval_gate::{GateErrorCode, GateResult, GateStatus, RolePolicy, parse_policy},
-    approval_statement::{ApprovalStatementStatus, verify_approval_statements},
+    approval_statement::{ApprovalStatementStatus, report_lines, verify_approval_statements},
     attestation_signing::{
         BundleVerifier, SigstoreSigner, TransparencyRequirement, WorkflowIdentityDocument,
         WorkflowRole,
@@ -20,7 +20,10 @@ use engineering_assurance::{
     },
     record_sink::{
         config::{SinkConfig, SinkKind, SinkSelection, Visibility, resolve_sink_for_repository},
-        sink::ApprovalStatementLookup,
+        sink::{
+            ApprovalStatementLookup, ApprovalStatementReadError, ApprovalStatementReader,
+            RetainedApprovalStatement,
+        },
     },
 };
 use ix_trace_rs::implements;
@@ -29,12 +32,13 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::github_trust_root_host::{TrustRootError, VerifierFor};
-use crate::receipt_host;
+use crate::{receipt_host, release_host};
 
 pub(crate) const REQUEST_PROTOCOL: &str = "engineering-assurance.release-roles-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-roles-result/v1";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_POLICY_BYTES: usize = 1024 * 1024;
+const MEANINGS_PATH: &str = ".engineering-assurance/release-meanings.json";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +59,16 @@ struct ResultLine {
     pull_request: Option<String>,
     commit: String,
     missing_roles: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    approvals: Vec<RoleApproval>,
+}
+
+/// What one retained approval statement says.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct RoleApproval {
+    pub(crate) role: String,
+    pub(crate) approver: String,
+    pub(crate) meaning: String,
 }
 
 #[derive(Debug, Error)]
@@ -75,6 +89,22 @@ pub(crate) enum ReleaseRolesError {
     RolesUnsatisfied(String),
     #[error("the release role policy names an unstaffed role: {0}")]
     RoleUnstaffed(String),
+    #[error(
+        "the approval of the role {role} by {approver} states {meaning:?}, which `{MEANINGS_PATH}` of the protected base does not list for this role; if these words approve, add them exactly as written under roles, and if they do not, the release is not approved"
+    )]
+    MeaningNotApproving {
+        role: String,
+        approver: String,
+        meaning: String,
+    },
+    #[error(
+        "`{MEANINGS_PATH}` of the protected base names role meanings and has no list for the required role {0}"
+    )]
+    MeaningsMissing(String),
+    #[error(
+        "cannot use `{MEANINGS_PATH}` of the protected base; it must be a regular file, a JSON object with the members protocol (`engineering-assurance.release-meanings/v1`), release_tag, a list of at least one meaning, and optionally roles, a list of at least one meaning for each role"
+    )]
+    MeaningsInvalid,
     #[error("release role result cannot be encoded")]
     Encoding,
     #[error(transparent)]
@@ -92,6 +122,9 @@ impl ReleaseRolesError {
             Self::StatementsUnverifiable => "release_roles_statements_unverifiable",
             Self::RolesUnsatisfied(_) => "release_roles_unsatisfied",
             Self::RoleUnstaffed(_) => "approval_role_unstaffed",
+            Self::MeaningNotApproving { .. } => "release_roles_meaning_not_approving",
+            Self::MeaningsMissing(_) => "release_roles_approving_meanings_missing",
+            Self::MeaningsInvalid => "release_roles_approving_meanings_invalid",
             Self::Encoding => "release_roles_result_encoding_failed",
             Self::TrustRoot(error) => error.code(),
         }
@@ -106,26 +139,31 @@ pub(crate) struct RoleSources<'a> {
     pub(crate) verifier_for: &'a VerifierFor<'a>,
 }
 
+/// The role statements that satisfied the policy of the protected base.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Satisfied {
+    pub(crate) pull_request: String,
+    /// What each retained statement says, by role and approver.
+    pub(crate) approvals: Vec<RoleApproval>,
+    base_commit: String,
+    required_roles: Vec<String>,
+}
+
 /// What the role step found for a release.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum RoleOutcome {
-    /// Retained statements satisfied the roles; the merged pull request.
-    Satisfied(String),
+    /// Retained statements satisfied the roles.
+    Satisfied(Satisfied),
     /// The repository retains no approval statements (sink `none`); the signed
     /// release tag is the only approval.
     NotRetained,
 }
 
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
-    if bytes.len() > MAX_REQUEST_BYTES {
-        return Err(ReleaseRolesError::Request);
-    }
-    let request: Request = serde_json::from_slice(bytes).map_err(|_| ReleaseRolesError::Request)?;
-    validate_request(&request)?;
     let resolver =
         HttpsGitDestinationResolver::new(GITHUB_ORIGIN).map_err(|_| ReleaseRolesError::Policy)?;
-    let outcome = evaluate(
-        &request,
+    execute_with(
+        bytes,
         &RoleSources {
             gh: OsStr::new("gh"),
             resolver: &resolver,
@@ -134,7 +172,23 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
                     .map(|verifier| Box::new(verifier) as Box<dyn BundleVerifier>)
             },
         },
-    )?;
+    )
+}
+
+/// `release-roles` over the given sources.
+pub(crate) fn execute_with(
+    bytes: &[u8],
+    sources: &RoleSources<'_>,
+) -> Result<Vec<u8>, ReleaseRolesError> {
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(ReleaseRolesError::Request);
+    }
+    let request: Request = serde_json::from_slice(bytes).map_err(|_| ReleaseRolesError::Request)?;
+    validate_request(&request)?;
+    let outcome = evaluate(&request, sources)?;
+    if let RoleOutcome::Satisfied(satisfied) = &outcome {
+        judge_meanings(&request, satisfied)?;
+    }
     encode_result(outcome, request.commit)
 }
 
@@ -186,8 +240,12 @@ pub(crate) fn evaluate(
         merged_commit: &request.commit,
         merged_commit_sha256: &merged_commit_sha256,
     };
+    let retained = Retained {
+        store: &store,
+        statements: RefCell::default(),
+    };
     let statements = verify_approval_statements(
-        &store,
+        &retained,
         destination,
         lookup,
         &protected.statement_signer,
@@ -200,7 +258,88 @@ pub(crate) fn evaluate(
     if let Some(error) = role_failure(&statements.role_verdict) {
         return Err(error);
     }
-    Ok(RoleOutcome::Satisfied(pull_request))
+    Ok(RoleOutcome::Satisfied(Satisfied {
+        pull_request,
+        approvals: role_approvals(&retained.statements.into_inner())?,
+        base_commit: base.commit,
+        required_roles: protected.role_policy.required_roles,
+    }))
+}
+
+/// The private store, keeping the bytes of the statements it returns.
+struct Retained<'a> {
+    store: &'a dyn ApprovalStatementReader,
+    statements: RefCell<Vec<Vec<u8>>>,
+}
+
+impl ApprovalStatementReader for Retained<'_> {
+    fn lookup_approval_statements(
+        &self,
+        destination: &str,
+        lookup: ApprovalStatementLookup<'_>,
+    ) -> Result<Vec<RetainedApprovalStatement>, ApprovalStatementReadError> {
+        let found = self.store.lookup_approval_statements(destination, lookup)?;
+        *self.statements.borrow_mut() = found
+            .iter()
+            .map(|statement| statement.statement_bytes.clone())
+            .collect();
+        Ok(found)
+    }
+}
+
+/// What the statements say. Call it only for statements that all verified.
+#[implements("FR-067-AC-21")]
+fn role_approvals(statements: &[Vec<u8>]) -> Result<Vec<RoleApproval>, ReleaseRolesError> {
+    let mut approvals = statements
+        .iter()
+        .map(|bytes| {
+            let lines = report_lines(bytes)?;
+            let line = |label: &str| {
+                lines
+                    .iter()
+                    .find(|(name, _)| *name == label)
+                    .map(|(_, value)| value.clone())
+            };
+            Some(RoleApproval {
+                role: line("role")?,
+                approver: line("approver")?,
+                meaning: line("meaning")?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(ReleaseRolesError::StatementsUnverifiable)?;
+    approvals.sort();
+    Ok(approvals)
+}
+
+/// Refuses an approval of a required role whose meaning the protected base does
+/// not list, when its meanings file names role meanings. Only the command that
+/// issues on the result judges.
+#[implements("FR-067-AC-20", "FR-067-AC-21")]
+fn judge_meanings(request: &Request, satisfied: &Satisfied) -> Result<(), ReleaseRolesError> {
+    let address = format!("{}:{MEANINGS_PATH}", satisfied.base_commit);
+    let file = release_host::committed_meanings_file(&request.repository, &address)
+        .map_err(|()| ReleaseRolesError::MeaningsInvalid)?;
+    let Some(roles) = file.and_then(|file| file.roles) else {
+        return Ok(());
+    };
+    for role in &satisfied.required_roles {
+        let listed = roles
+            .get(role)
+            .ok_or_else(|| ReleaseRolesError::MeaningsMissing(role.clone()))?;
+        if let Some(refused) = satisfied
+            .approvals
+            .iter()
+            .find(|approval| approval.role == *role && !listed.approve(&[&approval.meaning]))
+        {
+            return Err(ReleaseRolesError::MeaningNotApproving {
+                role: role.clone(),
+                approver: refused.approver.clone(),
+                meaning: refused.meaning.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 struct ProtectedPolicy {
@@ -403,9 +542,9 @@ fn validate_request(request: &Request) -> Result<(), ReleaseRolesError> {
 }
 
 fn encode_result(outcome: RoleOutcome, commit: String) -> Result<Vec<u8>, ReleaseRolesError> {
-    let (status, pull_request) = match outcome {
-        RoleOutcome::Satisfied(pull_request) => ("satisfied", Some(pull_request)),
-        RoleOutcome::NotRetained => ("not_retained", None),
+    let (status, pull_request, approvals) = match outcome {
+        RoleOutcome::Satisfied(found) => ("satisfied", Some(found.pull_request), found.approvals),
+        RoleOutcome::NotRetained => ("not_retained", None, Vec::new()),
     };
     let mut bytes = serde_json::to_vec(&ResultLine {
         protocol: RESULT_PROTOCOL,
@@ -413,6 +552,7 @@ fn encode_result(outcome: RoleOutcome, commit: String) -> Result<Vec<u8>, Releas
         pull_request,
         commit,
         missing_roles: Vec::new(),
+        approvals,
     })
     .map_err(|_| ReleaseRolesError::Encoding)?;
     bytes.push(b'\n');

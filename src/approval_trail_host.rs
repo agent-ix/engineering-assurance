@@ -17,8 +17,8 @@ use std::{
 };
 
 use engineering_assurance::approval_trail::{
-    MAX_TAGS_CONSIDERED, OrderKey, TagNameNotUtf8, UnreadableReason, compare, escape_name, hex,
-    is_unprintable, names_record,
+    MAX_TAGS_CONSIDERED, OrderKey, TagNameNotUtf8, TagRefBroken, UnreadableReason, compare,
+    escape_name, hex, is_unprintable, names_record,
 };
 use engineering_assurance::approval_verify::{
     RECORD_ID_TRAILER, TrailerUnreadable, TrustedTime, UnverifiableReason, is_record_value,
@@ -27,8 +27,8 @@ use engineering_assurance::attestation_signing::WorkflowIdentityDocument;
 use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{SignedAt, trailer_values};
 use engineering_assurance::tag_receipt::{
-    Candidate, FindingStatus, InvalidReason, Judged, MissingTagReason, TagFinding,
-    TagReceiptPolicy, compare as compare_tags, is_receipted,
+    Candidate, FindingStatus, InvalidReason, Judged, MissingTagReason, ReceiptPolicyError,
+    TagFinding, TagReceiptPolicy, compare as compare_tags, is_receipted,
 };
 use ix_signet::timestamp::InvalidTimestampTrust;
 use ix_trace_rs::implements;
@@ -112,12 +112,13 @@ fn read_policy_file(path: &Path) -> Result<Vec<u8>, ApprovalTrailError> {
     Ok(bytes)
 }
 
+#[implements("FR-043-AC-38")]
 fn load_tag_context(request: &TagReceiptsRequest) -> Result<TagContext, ApprovalTrailError> {
     if !request.workflow_identities.is_absolute() || !request.receipt_policy.is_absolute() {
         return Err(ApprovalTrailError::Invalid);
     }
     let policy = TagReceiptPolicy::from_receipt_policy(&read_policy_file(&request.receipt_policy)?)
-        .map_err(|_| ApprovalTrailError::Invalid)?;
+        .map_err(ApprovalTrailError::ReceiptPolicy)?;
     let identities = policy
         .as_ref()
         .map(|_| {
@@ -401,6 +402,9 @@ pub(crate) enum ApprovalTrailError {
     /// The request is JSON that is not an exact approval-trail request.
     #[error("approval-trail request is not an exact approval-trail request")]
     Invalid,
+    /// The receipt policy breaks its closed schema.
+    #[error(transparent)]
+    ReceiptPolicy(ReceiptPolicyError),
     /// The allowed-signers file is not a readable regular UTF-8 file of at most 1 MiB.
     #[error(
         "approval-trail allowed-signers file is not a readable UTF-8 regular file of at most 1 MiB"
@@ -412,6 +416,14 @@ pub(crate) enum ApprovalTrailError {
     /// The repository cannot be listed.
     #[error("approval-trail repository is not a git repository whose tags can be listed")]
     Repository,
+    /// Git skips a damaged ref that the trail cannot name as an entry.
+    #[error(
+        "approval-trail cannot read the damaged ref {refs}; restore it, for example with `git fetch`, and run the command again"
+    )]
+    DamagedRefs {
+        /// The full ref names.
+        refs: String,
+    },
     /// The `gitsign` member names a person, which only the identity registry may do.
     #[error("approval-trail gitsign member must not carry a principal")]
     GitsignPrincipal,
@@ -434,10 +446,10 @@ impl ApprovalTrailError {
     pub(crate) const fn code(&self) -> &'static str {
         match self {
             Self::Unreadable => "approval_trail_request_unreadable",
-            Self::Invalid => "approval_trail_request_invalid",
+            Self::Invalid | Self::ReceiptPolicy(_) => "approval_trail_request_invalid",
             Self::AllowedSigners => "approval_trail_allowed_signers_invalid",
             Self::TemporaryFolder => "approval_trail_temporary_folder_unwritable",
-            Self::Repository => "approval_trail_repository_unavailable",
+            Self::Repository | Self::DamagedRefs { .. } => "approval_trail_repository_unavailable",
             Self::GitsignPrincipal => "approval_trail_gitsign_principal_refused",
             Self::IdentityRegistry => "approval_trail_identity_registry_invalid",
             Self::TimestampTrust(_) => "approval_trail_timestamp_trust_invalid",
@@ -649,9 +661,13 @@ fn tag_section(
     })?;
     let candidates = read_candidates(&request.repository, &trust).map_err(|error| match error {
         TagReceiptHostError::TrustRoot(error) => ApprovalTrailError::TrustRoot(error),
+        TagReceiptHostError::DamagedRefs { refs } => ApprovalTrailError::DamagedRefs { refs },
         _ => ApprovalTrailError::Repository,
     })?;
-    let tags = current_tags(&request.repository).map_err(|_| ApprovalTrailError::Repository)?;
+    // The trail names every ref git skipped here as unreadable already.
+    let tags = current_tags(&request.repository)
+        .map_err(|_| ApprovalTrailError::Repository)?
+        .objects;
     let digests = live_object_digests(&request.repository, &candidates, &tags)
         .map_err(|_| ApprovalTrailError::Repository)?;
     let belonging: Vec<Candidate> = candidates
@@ -711,44 +727,14 @@ fn tag_section(
     })
 }
 
-/// As [`execute_within`], with the verifiers of the tag receipts supplied.
-fn execute_with(
-    bytes: &[u8],
-    format: Format,
-    total_time: Duration,
+/// The trail entries with what the tag receipts add, and whether the receipts
+/// leave the trail complete.
+fn trail_section(
+    parsed: &Parsed,
+    entries: Vec<Entry>,
     verifiers: &dyn VerifierSource,
-) -> Result<Vec<u8>, ApprovalTrailError> {
-    let producer = ProducerIdentity::sample().ok_or(ApprovalTrailError::ResultEncoding)?;
-    let parsed = parse(bytes, producer)?;
-    let request = &parsed.request;
-    let listing = list_tags(
-        &request.repository,
-        &parsed.allowed_signers.path,
-        MAX_TAGS_CONSIDERED,
-    )
-    .ok_or(ApprovalTrailError::Repository)?;
-
-    let deadline = Instant::now() + total_time;
-    let mut truncation = listing.truncated.then_some(Truncation::TagLimit);
-    let mut considered = listing.refs.len();
-    let mut unreadable = Vec::new();
-    let mut entries = Vec::new();
-    for (index, listed) in listing.refs.iter().enumerate() {
-        if !listed.annotated {
-            continue;
-        }
-        if Instant::now() >= deadline {
-            truncation = Some(Truncation::TimeLimit);
-            considered = index;
-            break;
-        }
-        match examine(&parsed, listed) {
-            Examined::Other => {}
-            Examined::Entry(entry) => entries.push(*entry),
-            Examined::Unreadable(item) => unreadable.push(item),
-        }
-    }
-    let (mut trail, tag_receipts, tags_complete) = match &parsed.tags {
+) -> Result<(Vec<TrailEntry>, TagReceiptsResult, bool), ApprovalTrailError> {
+    Ok(match &parsed.tags {
         None => (
             entries
                 .into_iter()
@@ -772,7 +758,7 @@ fn execute_with(
             true,
         ),
         Some(context) => {
-            let section = tag_section(&parsed, context, entries, verifiers, &parsed.producer)?;
+            let section = tag_section(parsed, context, entries, verifiers, &parsed.producer)?;
             (
                 section.entries,
                 TagReceiptsResult {
@@ -782,7 +768,55 @@ fn execute_with(
                 section.complete,
             )
         }
-    };
+    })
+}
+
+/// As [`execute_within`], with the verifiers of the tag receipts supplied.
+#[implements("FR-043-AC-36", "FR-043-CON-3")]
+fn execute_with(
+    bytes: &[u8],
+    format: Format,
+    total_time: Duration,
+    verifiers: &dyn VerifierSource,
+) -> Result<Vec<u8>, ApprovalTrailError> {
+    let producer = ProducerIdentity::sample().ok_or(ApprovalTrailError::ResultEncoding)?;
+    let parsed = parse(bytes, producer)?;
+    let request = &parsed.request;
+    let listing = list_tags(
+        &request.repository,
+        &parsed.allowed_signers.path,
+        MAX_TAGS_CONSIDERED,
+    )
+    .ok_or(ApprovalTrailError::Repository)?;
+
+    let deadline = Instant::now() + total_time;
+    let mut truncation = listing.truncated.then_some(Truncation::TagLimit);
+    let mut considered = listing.refs.len();
+    let mut unreadable: Vec<Unreadable> = Vec::new();
+    let mut entries = Vec::new();
+    for (index, listed) in listing.refs.iter().enumerate() {
+        if !listed.annotated {
+            continue;
+        }
+        if Instant::now() >= deadline {
+            truncation = Some(Truncation::TimeLimit);
+            considered = index;
+            break;
+        }
+        match examine(&parsed, listed) {
+            Examined::Other => {}
+            Examined::Entry(entry) => entries.push(*entry),
+            Examined::Unreadable(item) => unreadable.push(item),
+        }
+    }
+    considered += listing.skipped.len();
+    unreadable.extend(
+        listing
+            .skipped
+            .iter()
+            .map(|name| Unreadable::new(name, UnreadableReason::Ref(TagRefBroken::TagRefBroken))),
+    );
+    let (mut trail, tag_receipts, tags_complete) = trail_section(&parsed, entries, verifiers)?;
     trail.sort_by(|left, right| compare(&left.key(), &right.key()));
     let result = ResultLine {
         protocol: RESULT_PROTOCOL,
@@ -840,7 +874,7 @@ fn cell(text: Option<&str>) -> String {
     }
 }
 
-#[implements("FR-043-AC-35")]
+#[implements("FR-043-AC-35", "FR-043-AC-39")]
 #[allow(clippy::too_many_lines, reason = "one table, written top to bottom")]
 fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
     let mut rows = vec![
@@ -938,6 +972,11 @@ fn table(result: &ResultLine<'_>) -> Result<String, ApprovalTrailError> {
         }
         out.push('\n');
     }
+    let _ = writeln!(
+        out,
+        "tag receipts checked {}",
+        yes_no(result.tag_receipts.checked),
+    );
     let _ = write!(
         out,
         "considered {}, unreadable {}, truncated {}, complete {}",

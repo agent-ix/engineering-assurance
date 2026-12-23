@@ -45,7 +45,8 @@ use engineering_assurance::{
         PackageMemberKind, Sha256Digest, VERIFICATION_RECEIPT_PROTOCOL, VerificationAttempt,
         VerificationCheck, VerificationCheckCode, VerificationOutcome, VerificationReceipt,
         canonical_evidence_set_digest, decode_evidence_set, decode_package_manifest,
-        decode_verification_receipt, validate_verification_attempt, validate_verification_receipt,
+        decode_verification_receipt, missing_required_evidence, validate_verification_attempt,
+        validate_verification_receipt,
     },
 };
 use ix_trace_rs::implements;
@@ -133,6 +134,9 @@ pub(crate) enum AssurancePackageError {
     Request,
     #[error("assurance-package package is invalid or unavailable")]
     Package,
+    /// Names of the required population without an evidence item.
+    #[error("the evidence set requires evidence that it does not hold: {0}")]
+    RequiredEvidenceMissing(String),
     #[error("assurance-package expected identity or digest does not match")]
     ExpectedIdentity,
     #[error("assurance-package trust root or signer policy is invalid")]
@@ -152,6 +156,7 @@ impl AssurancePackageError {
         match self {
             Self::Request => "assurance_package_request_invalid",
             Self::Package => "assurance_package_invalid",
+            Self::RequiredEvidenceMissing(_) => "assurance_package_required_evidence_missing",
             Self::ExpectedIdentity => "assurance_package_expected_identity_mismatch",
             Self::TrustPolicy => "assurance_package_trust_policy_invalid",
             Self::Signing => "assurance_package_signing_unavailable",
@@ -1165,7 +1170,7 @@ fn write_package_archive(
     Ok(())
 }
 
-#[implements("FR-099-AC-2", "FR-099-AC-3")]
+#[implements("FR-099-AC-2", "FR-099-AC-3", "FR-099-AC-27")]
 fn prepare_package(
     root: &Path,
     request: &PreparePayload,
@@ -1185,6 +1190,12 @@ fn prepare_package(
         decode_evidence_set(&evidence_bytes).map_err(|_| AssurancePackageError::Package)?;
     let evidence_digest =
         canonical_evidence_set_digest(&evidence_set).map_err(|_| AssurancePackageError::Package)?;
+    let missing = missing_required_evidence(&evidence_set);
+    if !missing.is_empty() {
+        return Err(AssurancePackageError::RequiredEvidenceMissing(quoted(
+            &missing,
+        )));
+    }
 
     let checkout = canonical_directory(&request.release_checkout)?;
     let renderer = canonical_regular_file(&request.renderer_executable)?;
@@ -2351,7 +2362,16 @@ struct ReportCheck {
     fact_paths: Vec<String>,
 }
 
-#[implements("FR-099-AC-3", "FR-099-AC-6")]
+/// Names as a list of quoted, escaped texts.
+fn quoted(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|name| format!("{name:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[implements("FR-099-AC-3", "FR-099-AC-6", "FR-099-AC-28")]
 fn verify_report(
     root: &Path,
     manifest: &PackageManifest,
@@ -2408,16 +2428,22 @@ fn verify_report(
         &bytes,
         &evidence_set.evidence_set_id,
     )?;
-    let complete = value
+    let missing = missing_required_evidence(evidence_set);
+    let declared_complete = value
         .get("populationCompleteness")
         .and_then(|population| population.get("state"))
         .and_then(Value::as_str)
         == Some("complete");
-    let fact_state = report_fact_state(&value)?;
+    let (fact_state, fact_message) = report_facts(&value)?;
     Ok(ReportCheck {
-        complete,
-        message: if complete {
-            "The report protocol, schema, evidence-set identity, and subject identities agree."
+        complete: declared_complete && missing.is_empty(),
+        message: if !missing.is_empty() {
+            format!(
+                "The evidence set requires evidence that it does not hold: {}.",
+                quoted(&missing)
+            )
+        } else if declared_complete {
+            "The report protocol, schema, evidence-set identity, and subject identities agree, and the evidence set holds each required evidence."
                 .to_owned()
         } else {
             "The report is internally consistent but records an incomplete evidence population."
@@ -2425,34 +2451,28 @@ fn verify_report(
         },
         paths: vec![report.path.clone()],
         fact_state,
-        fact_message: match fact_state {
-            CheckState::Failed => {
-                "The authenticated report records one or more failed or errored test outcomes."
-                    .to_owned()
-            }
-            CheckState::Incomplete => {
-                "The authenticated report records skipped test outcomes.".to_owned()
-            }
-            _ => "The authenticated report records no failed or skipped test outcomes.".to_owned(),
-        },
+        fact_message: fact_message.to_owned(),
         fact_paths: vec![report.path.clone()],
     })
 }
 
-#[implements("FR-099-AC-6")]
-fn report_fact_state(report: &Value) -> Result<CheckState, AssurancePackageError> {
+/// The state of the test outcomes in a report, with the reason for a reader.
+#[implements("FR-099-AC-6", "FR-099-AC-28")]
+fn report_facts(report: &Value) -> Result<(CheckState, &'static str), AssurancePackageError> {
     let activities = report
         .get("testActivities")
         .and_then(Value::as_array)
         .ok_or(AssurancePackageError::Package)?;
     let mut failed = false;
     let mut skipped = false;
+    let mut without_result = activities.is_empty();
     for activity in activities {
         let entries = activity
             .get("record")
             .and_then(|record| record.get("entries"))
             .and_then(Value::as_array)
             .ok_or(AssurancePackageError::Package)?;
+        without_result |= entries.is_empty();
         for entry in entries {
             match entry.get("outcome").and_then(Value::as_str) {
                 Some("fail" | "error") => failed = true,
@@ -2463,11 +2483,25 @@ fn report_fact_state(report: &Value) -> Result<CheckState, AssurancePackageError
         }
     }
     Ok(if failed {
-        CheckState::Failed
+        (
+            CheckState::Failed,
+            "The authenticated report records one or more failed or errored test outcomes.",
+        )
+    } else if without_result {
+        (
+            CheckState::Incomplete,
+            "The authenticated report has no test activity, or a test activity with no test result.",
+        )
     } else if skipped {
-        CheckState::Incomplete
+        (
+            CheckState::Incomplete,
+            "The authenticated report records skipped test outcomes.",
+        )
     } else {
-        CheckState::Satisfied
+        (
+            CheckState::Satisfied,
+            "The authenticated report records test results and no failed or skipped one.",
+        )
     })
 }
 
@@ -4016,26 +4050,38 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-099-AC-6")]
+    #[trace("FR-099-AC-6", "FR-099-AC-28")]
     fn report_fact_checks_preserve_negative_and_incomplete_results() {
         let failed = json!({
             "testActivities": [{"record": {"entries": [{"outcome": "fail"}]}}]
         });
         assert_eq!(
-            report_fact_state(&failed).expect("valid negative report"),
+            report_facts(&failed).expect("valid negative report").0,
             CheckState::Failed
         );
         let skipped = json!({
             "testActivities": [{"record": {"entries": [{"outcome": "skip"}]}}]
         });
         assert_eq!(
-            report_fact_state(&skipped).expect("valid incomplete report"),
+            report_facts(&skipped).expect("valid incomplete report").0,
             CheckState::Incomplete
         );
         let malformed = json!({
             "testActivities": [{"record": {"entries": [{"outcome": "unknown"}]}}]
         });
-        assert!(report_fact_state(&malformed).is_err());
+        assert!(report_facts(&malformed).is_err());
+        let failed_and_empty = json!({
+            "testActivities": [
+                {"record": {"entries": [{"outcome": "fail"}]}},
+                {"record": {"entries": []}}
+            ]
+        });
+        assert_eq!(
+            report_facts(&failed_and_empty)
+                .expect("valid negative report")
+                .0,
+            CheckState::Failed
+        );
     }
 
     #[test]

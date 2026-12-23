@@ -101,7 +101,10 @@ Each rating under `spec/validation/` has one entry in `results`:
 {"protocol":"engineering-assurance.rating-acceptance-result/v1","results":[{"id":"FRR-001","path":"spec/validation/FRR-001.md","commit":"<commit id>","status":"accepted","reason":null,"signed_at":"2026-06-01T12:00:00Z","signed_at_source":"committer_date","trusted_at_missing":"ssh_signature"}]}
 ```
 
-The command exits 0 when every rating is `accepted`, and 1 otherwise. A rating
+The command exits 0 when there is at least one rating and every rating is
+`accepted`, and 1 otherwise. When it finds no rating, `results` is empty, and a
+message on standard error names the folder it looked in: check that `repository`
+in the request is the right one. A rating
 is accepted only when its status is `accepted` and the commit that last changed
 it is signed by `rated_by` with the trailer. Editing the file later needs a new
 signed commit; until then the reason is `not_committed`.
@@ -109,6 +112,11 @@ signed commit; until then the reason is `not_committed`.
 The key must be valid at `signed_at`, so an accepted rating stays accepted after
 the key has expired. That date is the claim of the signer: an SSH signature holds
 no trusted time, so the result does not prove when the rating was signed.
+
+The reason `unreadable` names a file that can hold a rating but was not read: a
+symbolic link, a file larger than 1 MiB, text that is not UTF-8, or frontmatter
+that repeats a member, has no closing `---` line or stands after a byte order
+mark. Replace it with a regular, readable file.
 
 The commit is also graded under the verifier policy's rule for `risk_rating`. A
 key that falls short gives the grade, such as `weak_algorithm`, as the reason; see

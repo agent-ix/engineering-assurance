@@ -74,8 +74,16 @@ pub enum TagNameNotUtf8 {
     TagNameNotUtf8,
 }
 
-/// Why an annotated tag that could name the record is not in the trail: the
-/// FR-041 reason a message or tag cannot be read, or a name that is not UTF-8.
+/// The single value of the reason `tag_ref_broken`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagRefBroken {
+    /// Git skips the ref, so neither its object nor its kind is known.
+    TagRefBroken,
+}
+
+/// Why a tag that could name the record is not in the trail: the FR-041 reason a
+/// message or tag cannot be read, a name that is not UTF-8, or a damaged ref.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum UnreadableReason {
@@ -83,6 +91,8 @@ pub enum UnreadableReason {
     Unverifiable(UnverifiableReason),
     /// The ref name is not UTF-8.
     Name(TagNameNotUtf8),
+    /// The ref is damaged.
+    Ref(TagRefBroken),
 }
 
 impl UnreadableReason {

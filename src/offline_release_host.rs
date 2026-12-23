@@ -298,6 +298,7 @@ fn facts(
         sbom_valid,
         // An offline check authorizes nothing now.
         signer_authority: None,
+        meaning_approves: None,
     })
 }
 

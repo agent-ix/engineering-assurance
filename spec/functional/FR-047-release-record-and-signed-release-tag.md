@@ -91,7 +91,16 @@ signature.
   and `false` mean the same. The optional integer `current_signer_for_seconds`,
   from 1 to 86400 and only beside `require_current_signer` `true`, asks whether
   the signer is still valid that long after `generated_at`. A caller sets it
-  when another step issues later on the result. Unknown members are rejected.
+  when another step issues later on the result. The optional `approving_meanings` names the
+  meanings that approve a release for this caller: either a non-empty list of
+  non-blank strings, or the `<rev>:<path>` address of a committed file, as for
+  `allowed_signers`, that holds the list. Without the member no meaning is
+  judged. A `null` is refused. Unknown members are rejected.
+- The file that `approving_meanings` addresses is one JSON object with exactly
+  the members `protocol` (`engineering-assurance.release-meanings/v1`) and
+  `release_tag`, a list as above. If the commit has no entry at the path, then
+  the list is exactly `approved for release`, the meaning that `release`
+  ([FR-094](./FR-094-release-command.md)) writes.
 - One Release document with a closed frontmatter schema: `id`, `title`,
   `type: Release`, `name`, `baseline_commit` (a string, the full commit
   hash of the baseline commit), `snapshot_path` (the repository-relative path of the release evidence
@@ -132,6 +141,7 @@ signature.
   `signer_not_current`, `signer_expires_soon`, `signer_check_incomplete` and
   `gitsign_signer_not_accepted` (these four only when the request asks for a
   current signer),
+  `meaning_not_approving` (only when the request holds `approving_meanings`),
   and the FR-103 failure codes (`change_report_missing`,
   `change_report_previous_invalid`, `change_report_mismatch`).
 - Every result with a verdict carries `ea_version`, `ea_source_revision`,
@@ -281,11 +291,23 @@ signature.
   the date the tag claims, so that a release signed before a key expired stays
   verifiable. The result is then not a current authorization of the signer
   (FR-037).
+- When the request holds `approving_meanings` and the FR-041 status is
+  `approved`, the command SHALL compare each `Signed-off-meaning` of the tag
+  with the list as exact text and SHALL report `meaning_not_approving` when one
+  of them is not in the list.
+- When the request holds `approving_meanings`, the result SHALL carry the list
+  that was used as `approving_meanings`, whatever the status is.
+- If the revision of the address does not resolve, git cannot read the commit
+  or the file, a folder of the path is not a directory, or the entry is not a
+  regular file of at most 1 MiB with the content above, then the command SHALL
+  refuse with `release_verify_approving_meanings_invalid` and a message that
+  names the file and its form. None of these counts as an absent file.
 - The command SHALL derive the person only from the FR-041 `approver`.
 - The command SHALL NOT derive a person from the record, the tagger, the
   author or an email.
 - The command SHALL leave the `Signed-off-meaning` rule to FR-041.
-- The command SHALL NOT decide what a meaning permits.
+- The command SHALL NOT decide by itself what a meaning permits. The caller's
+  list decides, and without one the command only shows the meaning.
 - The command SHALL NOT record, compute or accept a digest, hash or manifest of
   the baseline.
 - The command SHALL report `trust` for every verdict from the single trust-input
@@ -335,6 +357,8 @@ signature.
 | FR-047-AC-25 | A signed release with a declared SBOM and matching committed bytes yields `released` with the full release commit ID and the same SBOM reference, media type and digest. This holds for a valid zero-component SBOM and for correctly bound malformed bytes. A release with no declaration yields `released` without `sbom_artifact`. | Test |
 | FR-047-AC-26 | A tag that is `released` when requested by the name inside the tag, as a bare name and as `refs/tags/<name>`, yields `not_released` with the one reason `unverifiable` and with `approval.reason` `tag_name_mismatch` when requested by another ref name in either form. | Test |
 | FR-047-AC-27 | With `require_current_signer` `true`, a correctly signed release tag with an earlier date is `not_released` with the one reason `signer_not_current` when its signer's entry has expired since, or when the certificate of a signer whose authority is listed has. It is `released` when the entry is valid now or has no dates. With the member `false` or absent, the same tag by the expired signer is `released`. A value that is not a boolean is refused with `release_verify_request_invalid`. | Test |
+| FR-047-AC-28 | With `approving_meanings` as a list, a correctly signed release tag whose meaning is not in it, also one that differs only in case or in a space, and a tag with one listed and one other meaning are `not_released` with the one reason `meaning_not_approving`; the result shows the meaning and the list. A tag with a listed meaning is `released`. Without the member the same tags are `released` and the result shows their meaning. An empty list, a blank entry, `null` and another type are refused with `release_verify_request_invalid`. | Test |
+| FR-047-AC-29 | With `approving_meanings` as the address of a committed file, a tag with an own meaning is `released` when the file lists it. When the commit has no such file, only `approved for release` is accepted. An unknown revision, a symbolic link, a directory, a folder of the path that is a link, a file that is not JSON, an unknown or missing member, another protocol, an empty list and an unreadable blob are each refused with `release_verify_approving_meanings_invalid` and a message that names the file, also for a tag with the meaning `approved for release`. | Test |
 | FR-047-AC-30 | A release tag with a second signature, both dated 2019, whose second key expired in 2020 is `released` without `require_current_signer`. With the member `true` it is `not_released` with the one reason `signer_not_current`, and `released` when the entry of the second key is valid now. | Test |
 | FR-047-AC-31 | With `require_current_signer` `true`, a run whose `ssh-keygen` cannot complete the check at the time of the run yields the one reason `signer_check_incomplete`, and a gitsign tag yields `gitsign_signer_not_accepted`. The same `ssh-keygen` without the fault yields `released`. | Test |
 | FR-047-AC-32 | A tag with the current date by a key that expired yesterday is `not_released` with `untrusted_signer`, and standard error names the reason, the list and the validity dates. A `released` result writes nothing to standard error. | Test |

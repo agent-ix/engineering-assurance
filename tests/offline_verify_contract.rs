@@ -31,7 +31,7 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 use offline_evidence::{
-    Evidence, OTHER_IDENTITY, OTHER_ISSUER, TAG, damaged, tag_check, unclean_tests,
+    Evidence, OTHER_IDENTITY, OTHER_ISSUER, PackageContent, TAG, damaged, tag_check, unclean_tests,
 };
 use offline_fixture::{Instance, sha256, tag_payload};
 use offline_ssh_key::TestKey;
@@ -841,6 +841,101 @@ fn a_package_is_satisfied_only_with_its_members_signer_and_root() {
     let root = Path::new(satisfied["artifact"].as_str().expect("package path"));
     fs::write(root.join("software/project.tar.gz"), b"altered bytes").expect("altered member");
     assert_status(&satisfied, 1, "refused: assurance_package_invalid");
+}
+
+/// Runs `assurance-package verify` on a sealed package; its exit status and the
+/// check `id` of the receipt.
+fn package_check(evidence: &Evidence, content: &PackageContent, id: &str) -> (i32, Value) {
+    let package = evidence.package_with(content);
+    let request = json!({
+        "protocol": "engineering-assurance.assurance-package-verify-request/v2",
+        "version": 2,
+        "operation": "verify",
+        "package_root": package["artifact"],
+        "verify": package["trust"]
+    });
+    let name = format!("{}-verify.json", content.folder);
+    let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["assurance-package", "verify", "--request"])
+        .arg(evidence.write(&name, request.to_string().as_bytes()))
+        .output()
+        .expect("the command runs");
+    let line: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+    let checks = line["receipt"]["checks"].as_array().expect("checks");
+    for signature in ["producer_attestations", "package_signature"] {
+        assert!(
+            checks
+                .iter()
+                .any(|check| check["checkId"] == signature && check["state"] == "satisfied"),
+            "{line}"
+        );
+    }
+    let check = checks.iter().find(|check| check["checkId"] == id);
+    (
+        output.status.code().expect("an exit status"),
+        check.expect("the check").clone(),
+    )
+}
+
+#[test]
+#[trace("FR-099-AC-28", "FR-096-AC-6", "FR-096-AC-8")]
+fn a_signed_package_without_its_required_evidence_or_test_results_is_incomplete() {
+    let evidence = Evidence::new();
+    let content = PackageContent::complete;
+
+    for id in ["report_consistency", "factual_outcomes"] {
+        let folder = if id == "factual_outcomes" {
+            "good-facts"
+        } else {
+            "good-report"
+        };
+        let (status, check) = package_check(&evidence, &content(folder), id);
+        assert_eq!(
+            (status, &check["state"]),
+            (0, &json!("satisfied")),
+            "{check}"
+        );
+    }
+
+    let missing = PackageContent {
+        required: json!(["provenance", "sbom", "penetration-test"]),
+        ..content("missing-evidence")
+    };
+    let (status, check) = package_check(&evidence, &missing, "report_consistency");
+    assert_eq!(status, 1, "{check}");
+    assert_eq!(check["state"], "incomplete");
+    assert_eq!(check["code"], "evidence_incomplete");
+    let message = check["message"].as_str().expect("message");
+    assert!(message.contains("\"sbom\""), "{message}");
+    assert!(message.contains("\"penetration-test\""), "{message}");
+    assert!(!message.contains("\"provenance\""), "{message}");
+
+    let declared = PackageContent {
+        population: "incomplete",
+        ..content("declared-incomplete")
+    };
+    let (status, check) = package_check(&evidence, &declared, "report_consistency");
+    assert_eq!((status, &check["code"]), (1, &json!("evidence_incomplete")));
+
+    let passed = json!({ "record": { "entries": [{ "outcome": "pass" }] } });
+    let nothing = json!({ "record": { "entries": [] } });
+    for (folder, activities) in [
+        ("no-activity", json!([])),
+        ("no-entry", json!([nothing])),
+        ("one-without-entry", json!([passed, nothing])),
+    ] {
+        let package = PackageContent {
+            activities,
+            ..content(folder)
+        };
+        let (status, check) = package_check(&evidence, &package, "factual_outcomes");
+        assert_eq!(status, 1, "{folder}: {check}");
+        assert_eq!(check["state"], "incomplete", "{folder}");
+        assert_eq!(check["code"], "facts_failed", "{folder}");
+        let message = check["message"].as_str().expect("message");
+        assert!(message.contains("no test result"), "{folder}: {message}");
+    }
 }
 
 #[test]

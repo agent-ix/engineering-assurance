@@ -16,11 +16,13 @@ use std::path::{Path, PathBuf};
 
 use engineering_assurance::approval_verify::{Approval, SigningTime, TrustedTime};
 use engineering_assurance::release::{
-    Changes, Check, Facts, MAX_SBOM_BYTES, Reason, SBOM_MEDIA_TYPE, SbomArtifact, frontmatter,
-    is_repository_path, reasons,
+    ApprovingMeanings, Changes, Check, Facts, MAX_SBOM_BYTES, Reason, ReleaseMeaningsFile,
+    SBOM_MEDIA_TYPE, SbomArtifact, frontmatter, is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
-use engineering_assurance::signature_verify::{SignerAuthority, is_plain_revision};
+use engineering_assurance::signature_verify::{
+    SignerAuthority, TrustSourceAddress, is_plain_revision,
+};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,8 +35,8 @@ use crate::process_host::CompletedProcess;
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
     AllowedSignersSource, CaptureFailure, GitsignRequest, LoadedGitsign, RegistryFailure,
-    capture_allowed_signers, git_version, load_gitsign, regular_file_object, run_git,
-    validate_gitsign,
+    capture_allowed_signers, committed_optional_file, git_version, load_gitsign,
+    regular_file_object, run_git, validate_gitsign,
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
@@ -215,6 +217,69 @@ struct Request {
     require_current_signer: bool,
     /// How long the signer must stay valid, for a caller whose later steps issue.
     current_signer_for_seconds: Option<u32>,
+    /// Set by a caller that lets only some meanings approve.
+    #[serde(default, deserialize_with = "present")]
+    approving_meanings: Option<MeaningsSource>,
+}
+
+/// Where the approving meanings come from.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MeaningsSource {
+    Listed(ApprovingMeanings),
+    /// The `<rev>:<path>` address of a committed file.
+    Committed(String),
+}
+
+/// A member that is there has a value; a `null` is not an absent member.
+fn present<'de, D>(deserializer: D) -> Result<Option<MeaningsSource>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    MeaningsSource::deserialize(deserializer).map(Some)
+}
+
+/// The meanings the request lets approve; `None` when it names none. Only a
+/// commit that was read and has no such file gives the default list.
+#[implements("FR-047-AC-29")]
+fn approving_meanings(request: &Request) -> Result<Option<ApprovingMeanings>, ReleaseVerifyError> {
+    let address = match &request.approving_meanings {
+        None => return Ok(None),
+        Some(MeaningsSource::Listed(listed)) => return Ok(Some(listed.clone())),
+        Some(MeaningsSource::Committed(address)) => address,
+    };
+    if TrustSourceAddress::parse(address).is_none() {
+        return Err(ReleaseVerifyError::Invalid);
+    }
+    let file = committed_meanings_file(&request.repository, address).map_err(|()| {
+        ReleaseVerifyError::ApprovingMeanings {
+            address: address.clone(),
+        }
+    })?;
+    Ok(Some(
+        file.map_or_else(ApprovingMeanings::without_a_file, |file| file.release_tag),
+    ))
+}
+
+/// The meanings file at the `<rev>:<path>` address; `None` when the commit was
+/// read and has no such file.
+#[implements("FR-047-AC-29", "FR-067-AC-20")]
+pub(crate) fn committed_meanings_file(
+    repository: &Path,
+    address: &str,
+) -> Result<Option<ReleaseMeaningsFile>, ()> {
+    let source = TrustSourceAddress::parse(address).ok_or(())?;
+    let content = committed_optional_file(repository, &source).map_err(|_| ())?;
+    let Some(content) = content else {
+        return Ok(None);
+    };
+    // Serde also reads a struct from a list of its values.
+    if !content.trim_start().starts_with('{') {
+        return Err(());
+    }
+    serde_json::from_str::<ReleaseMeaningsFile>(&content)
+        .map(Some)
+        .map_err(|_| ())
 }
 
 /// The longest time a caller may ask a signer to stay valid: one day.
@@ -246,6 +311,14 @@ pub(crate) enum ReleaseVerifyError {
     /// The identity registry source is invalid or its content is unusable.
     #[error("release-verify identity registry is not a usable committed registry")]
     IdentityRegistry,
+    /// The committed list of approving meanings cannot be read or used.
+    #[error(
+        "release-verify cannot use `{address}`, the file that names the meanings that approve a release; it must be a regular file in a readable commit, a JSON object with exactly the members protocol (`engineering-assurance.release-meanings/v1`) and release_tag, a list of at least one meaning, and optionally roles, a list for each role"
+    )]
+    ApprovingMeanings {
+        /// The address the request gives.
+        address: String,
+    },
     /// The repository is a shallow clone.
     #[error("release-verify repository is shallow")]
     Shallow,
@@ -265,6 +338,7 @@ impl ReleaseVerifyError {
             Self::GitFailed => "release_verify_git_failed",
             Self::GitsignPrincipal => "release_verify_gitsign_principal_refused",
             Self::IdentityRegistry => "release_verify_identity_registry_invalid",
+            Self::ApprovingMeanings { .. } => "release_verify_approving_meanings_invalid",
             Self::Shallow => "release_verify_repository_shallow",
             Self::ResultEncoding => "release_verify_result_encoding_failed",
         }
@@ -324,6 +398,9 @@ struct ResultLine<'a> {
     /// The later time at which the signer is valid too, when the caller asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     signer_current_until: Option<String>,
+    /// The meanings the caller let approve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approving_meanings: Option<&'a ApprovingMeanings>,
 }
 
 impl<'a> ResultLine<'a> {
@@ -347,6 +424,7 @@ impl<'a> ResultLine<'a> {
             decision: None,
             accepted_anomalies: None,
             signer_current_until: None,
+            approving_meanings: None,
         }
     }
 
@@ -406,6 +484,9 @@ fn explanation(reason: &str) -> Option<&'static str> {
         "gitsign_signer_not_accepted" => {
             "the release tag is signed with gitsign, whose signer has no entry in the signer list. Sign the release tag again with a listed SSH key that is valid now."
         }
+        "meaning_not_approving" => {
+            "the release tag states a meaning that is not in the list of approving meanings. If these words approve a release, add them to the list exactly as written."
+        }
         _ => return None,
     })
 }
@@ -459,6 +540,11 @@ pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), Rel
             ReleaseVerifyError::GitsignPrincipal,
         )
     })?;
+    if let Some(MeaningsSource::Committed(address)) = &request.approving_meanings
+        && TrustSourceAddress::parse(address).is_none()
+    {
+        return Err(ReleaseVerifyError::Invalid);
+    }
     let allowed_signers =
         capture_allowed_signers(&request.repository, &source).map_err(|failure| match failure {
             CaptureFailure::Invalid => ReleaseVerifyError::AllowedSigners,
@@ -481,7 +567,14 @@ pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), Rel
     if is_shallow(&request.repository).map_err(|_| ReleaseVerifyError::GitFailed)? {
         return Err(ReleaseVerifyError::Shallow);
     }
-    let (mut line, report) = match verify(&request, reading, gitsign.as_ref(), producer) {
+    let approving = approving_meanings(&request)?;
+    let (mut line, report) = match verify(
+        &request,
+        reading,
+        gitsign.as_ref(),
+        approving.as_ref(),
+        producer,
+    ) {
         Ok(line) => line,
         Err(VerifyError::Git) => return Err(ReleaseVerifyError::GitFailed),
         Err(VerifyError::Encoding) => return Err(ReleaseVerifyError::ResultEncoding),
@@ -713,7 +806,8 @@ fn signer_authority(
     "FR-047-AC-25",
     "FR-047-AC-22",
     "FR-047-AC-24",
-    "FR-047-AC-27"
+    "FR-047-AC-27",
+    "FR-047-AC-28"
 )]
 #[allow(
     clippy::too_many_lines,
@@ -723,6 +817,7 @@ fn verify(
     request: &Request,
     reading: TrustReading<'_>,
     gitsign: Option<&LoadedGitsign>,
+    approving: Option<&ApprovingMeanings>,
     producer: ProducerIdentity,
 ) -> Result<(Vec<u8>, String), VerifyError> {
     let echo = GitsignEcho::new(
@@ -737,12 +832,9 @@ fn verify(
         .unwrap_or(&request.tag);
     let early = |check| {
         let reasons = vec![Reason::Check(check)];
-        encode_with_report(&ResultLine::not_released(
-            tag,
-            trust,
-            reasons,
-            producer.clone(),
-        ))
+        let mut result = ResultLine::not_released(tag, trust, reasons, producer.clone());
+        result.approving_meanings = approving;
+        encode_with_report(&result)
     };
     let Some(tag_object) = object_id(repository, &request.tag)? else {
         return early(Check::RecordUnreadable);
@@ -836,6 +928,10 @@ fn verify(
         tag_object_matches: approval.refers_to_object(&tag_object),
         sbom_valid,
         signer_authority,
+        meaning_approves: approved
+            .as_ref()
+            .zip(approving)
+            .map(|(approved, approving)| approving.approve(&approved.meaning)),
     };
     let failed = reasons(&facts);
     let released = failed.is_empty();
@@ -853,5 +949,6 @@ fn verify(
     }
     result.approval = Some(approval);
     result.signer_current_until = signer_current_until;
+    result.approving_meanings = approving;
     encode_with_report(&result)
 }

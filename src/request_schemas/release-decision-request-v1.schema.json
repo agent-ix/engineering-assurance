@@ -27,7 +27,8 @@
     "snapshot_file": { "type": ["string", "null"] },
     "choice": { "enum": ["release", "reject", null] },
     "accepted_anomalies": { "type": ["array", "null"], "items": { "type": "string" } },
-    "meaning": { "type": ["string", "null"] }
+    "meaning": { "type": ["string", "null"] },
+    "presentation_sha256": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" }
   },
   "required": ["protocol", "operation", "state_dir", "skill_root", "ix_flow_executable", "run_id", "decision_owner", "repository", "name", "baseline_commit", "snapshot_path"],
   "allOf": [
@@ -35,7 +36,7 @@
       "if": { "properties": { "operation": { "const": "present" } }, "required": ["operation"] },
       "then": {
         "required": ["release_id", "record_path", "anomalies"],
-        "properties": { "release_id": { "type": "string" }, "record_path": { "type": "string" }, "anomalies": { "type": "string" }, "choice": { "type": "null" }, "accepted_anomalies": { "type": "null" }, "meaning": { "type": "null" } }
+        "properties": { "release_id": { "type": "string" }, "record_path": { "type": "string" }, "anomalies": { "type": "string" }, "choice": { "type": "null" }, "accepted_anomalies": { "type": "null" }, "meaning": { "type": "null" }, "presentation_sha256": { "type": "null" } }
       }
     },
     {
@@ -53,6 +54,10 @@
           "snapshot_file": { "type": "null" }
         },
         "allOf": [
+          {
+            "if": { "properties": { "presentation_sha256": { "type": "string" } }, "required": ["presentation_sha256"] },
+            "then": { "required": ["choice"], "properties": { "choice": { "type": "string" } } }
+          },
           {
             "if": { "properties": { "choice": { "const": "release" } }, "required": ["choice"] },
             "then": { "required": ["meaning"], "properties": { "meaning": { "type": "string" } } },

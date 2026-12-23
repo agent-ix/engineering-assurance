@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const releaseRecordNames = [
+  "ApprovingMeaningList",
   "ArtifactSubject",
   "AttestationStatement",
   "OfflineReleaseEnvelope",
@@ -23,6 +24,7 @@ const releaseRecordNames = [
   "OfflineSignerConfig",
   "ProviderRunAssertion",
   "ProviderRunPolicy",
+  "ReleaseApprovingMeanings",
   "ReleaseAttemptLedger",
   "RoleAccountRef",
   "RoleEvidenceRecord",

@@ -740,7 +740,7 @@ fn tc_348_invalid_requests_are_machine_errors_and_never_start_git() {
     fs::create_dir(&shim).expect("shim dir");
     fs::write(
         shim.join("git"),
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
@@ -788,6 +788,9 @@ fn tc_348_invalid_requests_are_machine_errors_and_never_start_git() {
     let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
     assert_eq!(error["code"], "approval_tag_request_unreadable");
     assert!(!marker.exists(), "a refused request must not start git");
+    let valid = tag_request(&fixture, "approve-17", "reviewed").to_string();
+    run(&fixture, "approval-tag", valid.as_bytes(), &shim);
+    assert!(marker.exists(), "a valid request must start git");
 }
 
 #[test]
@@ -801,7 +804,7 @@ fn tc_349_a_relative_path_entry_in_the_repository_is_never_run() {
     for name in ["git", "sign-standin"] {
         fs::write(
             relative.join(name),
-            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+            format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
         )
         .expect("shim");
         fs::set_permissions(relative.join(name), fs::Permissions::from_mode(0o755)).expect("mode");
@@ -1004,7 +1007,7 @@ fn a_gesture_outside_the_three_values_is_refused_without_starting_git() {
     fs::create_dir(&shim).expect("shim dir");
     fs::write(
         shim.join("git"),
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
@@ -1026,6 +1029,9 @@ fn a_gesture_outside_the_three_values_is_refused_without_starting_git() {
         assert_eq!(error["code"], "approval_tag_request_invalid", "{bad}");
     }
     assert!(!marker.exists(), "a refused request must not start git");
+    let valid = tag_request(&fixture, "approve-17", "reviewed").to_string();
+    run(&fixture, "approval-tag", valid.as_bytes(), &shim);
+    assert!(marker.exists(), "a valid request must start git");
 }
 
 #[test]

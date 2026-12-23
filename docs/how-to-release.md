@@ -99,6 +99,12 @@ it the command runs the `quoin` on `PATH`.
 `--evidence-status` and `--soup-report` take the matching Quoin files; without
 them the decision shows "not provided".
 
+If the command refuses, you can run it again for the same tag and commit. It
+reads every report again and names on stderr what changed since the last try.
+Once you have accepted the release, for example when only the signing failed,
+other reports are refused with `release_decision_changed`: give the same ones,
+or release from a new commit or with another tag.
+
 `--key-type` goes to `ssh-keygen` unchanged, so `release-setup --key-type
 ed25519 --key <path>` makes a software key for a machine without a security key.
 
@@ -164,20 +170,34 @@ The steps below do the same work with the individual commands.
      "snapshot_file": "$PWD/build/release-snapshot.json"
    }
    EOF
-   engineering-assurance release-decision --request - < build/present.json
+   engineering-assurance release-decision --request - \
+     < build/present.json > build/present.out
+   jq . build/present.out
    ```
 
    The result has `"kind": "presentation"` and the run waits in
    `decision_ready`. `anomalies` is required. `evidence_status`, `soup_report`
    and the risk inputs are optional.
 
+   If a file changes before the decision, run the command again with the same
+   run id. It shows the files as they are now and lists under `replaced` which
+   inputs changed. After a decision, other content is refused: decide in a new
+   run with another `run_id`.
+
+   A run that a version before 0.21.0 left open must be presented again before
+   the choice. `release-decision` refuses the choice until then with
+   `release_presentation_outdated`; `feature-risk-rating` does not refuse it, so
+   run its `present` again yourself.
+
 4. Record the decision owner's choice. Name every anomaly the report lists and
-   every unreadable path in `accepted_anomalies`:
+   every unreadable path in `accepted_anomalies`. `presentation_sha256` says
+   which presentation the choice was made on, and an earlier one is refused:
 
    ```sh
-   jq 'del(.release_id, .record_path, .anomalies, .snapshot_file)
+   jq --arg shown "$(jq -r .presentation_sha256 build/present.out)" \
+     'del(.release_id, .record_path, .anomalies, .snapshot_file)
        + {operation: "decide", choice: "release", meaning: "approved for release",
-          accepted_anomalies: []}' \
+          accepted_anomalies: [], presentation_sha256: $shown}' \
      build/present.json > build/decide.json
    engineering-assurance release-decision --request - \
      < build/decide.json > build/decide.out
@@ -231,6 +251,9 @@ date the tag claims. For a `cert-authority` entry, the signer's certificate must
 be valid then too: run them while the certificate is valid, also when you run
 them again. The workflow needs one more hour of validity, because it signs after
 the check. A tag with a second signature needs both keys valid at that time.
+
+Call the workflow at a version after v0.20.0: in v0.17.5 to v0.20.0 its job
+`windows-sbom` fails, so these versions attest nothing.
 
 If a check fails, nothing is issued. The workflow log and the message of
 `gitlab-release-sign` give the reason and what it means:
@@ -325,6 +348,16 @@ runs. A signing job that starts after that hour refuses with
 from the list or revoke while the workflow runs is not noticed in that attempt:
 cancel the run.
 
+### The other keys of a GitLab release
+
+`gitlab-release-sign` checks three more keys at the time of its run: those of the
+role approvals, of the test evidence and of the release signer. If one of them is
+outside its validity dates, the command refuses with
+`gitlab_release_sign_key_not_current`, and the message names the signature and its
+principal. For an approval, list a key of the same person that is valid now, and
+have that person approve again. For the test job or the release signer, list a key
+for it that is valid now, and run the job again.
+
 ### Check a release that already exists
 
 `release-verify` does not ask for a current signer unless the request holds
@@ -335,6 +368,85 @@ own pipeline issues something on the result. If a later step issues, also set
 which it checked the signer in `signer_current_until`, and that step must refuse
 after it. A gitsign tag cannot be used with these members. For a tag that is not
 `released`, the command writes each reason and its meaning to standard error.
+
+## Say which words approve a release
+
+`release` signs the tag with the meaning `approved for release`. A person who
+signs a tag by hand can write another meaning, also `rejected`. Such a tag is
+correctly signed, so plain `release-verify` still reports `released` and shows
+the meaning without judging it. Read the meaning there.
+
+The two routes that issue something do judge it. They compare the whole text,
+with capital letters and spaces, with a list that you keep:
+
+- **Release attestation workflow.** It reads
+  `.engineering-assurance/release-meanings.json` from the default branch, never
+  from the tagged commit. Without this file only `approved for release` is
+  accepted. If your tags use your own wording, add the file before your next
+  release:
+
+  ```json
+  {
+    "protocol": "engineering-assurance.release-meanings/v1",
+    "release_tag": ["approved for release", "Freigabe erteilt"]
+  }
+  ```
+
+  The file replaces the default, so name every meaning that approves. If the
+  file is there but empty, malformed or without a meaning, the workflow stops
+  with `release_verify_approving_meanings_invalid`.
+- **`gitlab-release-sign`.** The receiver configuration must hold
+  `approving_meanings`, with one list for the tag and one for each role. There
+  is no default:
+
+  ```json
+  "approving_meanings": {
+    "release_tag": ["approved for release"],
+    "roles": { "reviewer": ["approved"] }
+  }
+  ```
+
+  Without the entry the command refuses with
+  `gitlab_release_sign_approving_meanings_missing`. An older version refuses the
+  entry, so update the program and the configuration together.
+
+The workflow's `release-meanings.json` can also name, for each role, the meanings of
+an approval that approve:
+
+```json
+{
+  "protocol": "engineering-assurance.release-meanings/v1",
+  "release_tag": ["approved for release"],
+  "roles": { "reviewer": ["approved"] }
+}
+```
+
+With `roles`, `release-roles` judges each retained approval of a required role.
+It refuses with `release_roles_meaning_not_approving` and names the role, the
+approver and the meaning, also when another person approved the same role. Every
+required role needs a list. Without `roles` the meaning of a role approval is not
+judged: a review in state approved that states `Signed-off-meaning: rejected`
+satisfies its role. `release-roles` shows the role, approver and meaning of each
+approval in `approvals`; read them.
+
+`attestation-verify` judges no meaning. It answers `verified` for a release whose
+tag or approvals say otherwise, and states them in `approval` and
+`role_approvals`. For releases attested before this version, run
+`attestation-verify` again and read both.
+
+With another meaning the workflow fails with `meaning_not_approving`, and
+`gitlab-release-sign` refuses with `gitlab_release_sign_meaning_not_approving`.
+Both name the meaning and the entry. If the words do approve a release for you,
+add them to the list. If they do not, the release is not approved.
+
+A provenance statement of `gitlab-release-sign` holds in `byproducts` who
+approved, in which role, with which meaning and at which claimed time, and how
+many passed tests the test evidence names. If the evidence names none, the entry
+says so: look at the test job before you rely on that set.
+
+To judge meanings in your own pipeline, set `approving_meanings` in the
+`release-verify` request, to a list or to the address of a committed file, such
+as `"main:.engineering-assurance/release-meanings.json"`.
 
 ## Verify from another platform
 
