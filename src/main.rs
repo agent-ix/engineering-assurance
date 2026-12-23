@@ -39,9 +39,7 @@ mod offline_release_host;
 mod offline_signet_host;
 mod offline_ssh;
 #[cfg(test)]
-#[allow(dead_code)]
-#[path = "../tests/support/offline_ssh_key.rs"]
-mod offline_ssh_key;
+use offline_ssh::ssh_key_fixture as offline_ssh_key;
 mod offline_verify_host;
 mod onboard_report;
 mod onboarding_host;

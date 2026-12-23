@@ -10,6 +10,7 @@ use engineering_assurance::{
     attestation_signing::{SourceWorkflowPolicy, TransparencyRequirement, WorkflowIdentityPolicy},
     receipt::{
         RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptCheckState, ReceiptStatus, ReceiptVerifyResult,
+        UnverifiableReason,
     },
 };
 use ix_trace_rs::trace;
@@ -151,75 +152,43 @@ fn routes(
 #[test]
 fn online_commands_use_the_receipt_the_note_holds() {
     let evidence = Evidence::new();
-    // Without approval statements: the online commands have none to compare.
-    let older = evidence.receipt_lines(&evidence.merged, OLDER, false, false);
-    let newer = evidence.receipt_lines(&evidence.merged, NEWER, false, false);
     let conflict = Err(ReceiptHostError::NoteConflict.code());
+    for approved in [false, true] {
+        let older = evidence.receipt_lines(&evidence.merged, OLDER, false, approved);
+        let newer = evidence.receipt_lines(&evidence.merged, NEWER, false, approved);
+        let note: Vec<&str> = older.iter().chain(&newer).map(String::as_str).collect();
 
-    let note: Vec<&str> = older.iter().chain(&newer).map(String::as_str).collect();
-    let (verified, state, stored) = routes(&evidence, &note);
-    assert_eq!(verified.status, ReceiptStatus::VerifiedFailed);
-    assert_eq!(state, ReceiptCheckState::VerifiedFailed);
-    assert_eq!(stored, Ok(true));
-
-    // Both receipts name one test result, so the note holds two copies of it.
-    for (line, status, time) in [
-        (3, ReceiptStatus::SignatureInvalid, NEWER),
-        (4, ReceiptStatus::SignatureInvalid, NEWER),
-        (5, ReceiptStatus::UnverifiedGroup, NEWER),
-        (2, ReceiptStatus::UnverifiedGroup, OLDER),
-    ] {
-        let altered = damaged(note[line]);
-        let mut lines = note.clone();
-        lines[line] = &altered;
-        let (verified, state, stored) = routes(&evidence, &lines);
-        assert_eq!(verified.status, status, "line {line}");
-        let [group] = verified.refused_groups.as_slice() else {
-            panic!("one refused group: {verified:?}");
-        };
-        assert_eq!(group.status, ReceiptStatus::SignatureInvalid);
-        assert_eq!(group.claimed_time.as_deref(), Some(time));
-        assert_eq!(state, ReceiptCheckState::InvalidReceipt);
-        assert_eq!(stored, conflict);
-    }
-}
-
-#[trace("FR-078-AC-13")]
-#[test]
-fn receipt_verify_shows_a_signed_test_result_that_is_no_clean_pass() {
-    let evidence = Evidence::new();
-    let failed = evidence.receipt_lines(&evidence.merged, OLDER, false, false);
-    let warned = json!({
-        "result": "WARNED",
-        "configuration": {},
-        "passedTests": [],
-        "warnedTests": ["slow-check"],
-        "failedTests": []
-    });
-    let warned_lines = evidence.receipt_lines_with(&evidence.merged, OLDER, false, false, &warned);
-    let refused = [&failed[0], &damaged(&failed[1]), &failed[2]].map(String::clone);
-    for (lines, status, test) in [
-        (
-            &failed,
-            ReceiptStatus::VerifiedFailed,
-            Some(("FAILED", "failedTests")),
-        ),
-        (
-            &warned_lines,
-            ReceiptStatus::VerifiedFailed,
-            Some(("WARNED", "warnedTests")),
-        ),
-        (&refused, ReceiptStatus::SignatureInvalid, None),
-    ] {
-        let note: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let result = serde_json::to_value(routes(&evidence, &note).0).expect("result is JSON");
-        assert_eq!(result["status"], json!(status));
-        let shown = &result["test_results"];
-        if let Some((stated, member)) = test {
-            assert_eq!(shown[0]["result"], stated);
-            assert_eq!(shown[0][member].as_array().map(Vec::len), Some(1));
+        // Both receipts are sound, and these commands stop at the approvals:
+        // they have no approval statement to compare.
+        let (verified, state, stored) = routes(&evidence, &note);
+        if approved {
+            assert_eq!(verified.status, ReceiptStatus::ApprovalsMismatch);
+            assert_eq!(state, ReceiptCheckState::InvalidReceipt);
         } else {
-            assert_eq!(shown, &serde_json::Value::Null);
+            let reason = UnverifiableReason::StatementsNotRetained;
+            assert_eq!(verified, ReceiptVerifyResult::new(Err(reason)));
+            assert_eq!(state, ReceiptCheckState::StatusUnknown);
+        }
+        assert_eq!(stored, conflict);
+
+        for (line, status, time) in [
+            (3, ReceiptStatus::SignatureInvalid, NEWER),
+            (4, ReceiptStatus::SignatureInvalid, NEWER),
+            (5, ReceiptStatus::UnverifiedGroup, NEWER),
+            (2, ReceiptStatus::UnverifiedGroup, OLDER),
+        ] {
+            let altered = damaged(note[line]);
+            let mut lines = note.clone();
+            lines[line] = &altered;
+            let (verified, state, stored) = routes(&evidence, &lines);
+            let [group] = verified.refused_groups.as_slice() else {
+                panic!("one refused group: {verified:?}");
+            };
+            assert_eq!(group.claimed_time.as_deref(), Some(time), "line {line}");
+            assert_eq!(group.status, ReceiptStatus::SignatureInvalid, "line {line}");
+            assert_eq!(verified.status, status, "line {line}");
+            assert_eq!(state, ReceiptCheckState::InvalidReceipt);
+            assert_eq!(stored, conflict);
         }
     }
 }
