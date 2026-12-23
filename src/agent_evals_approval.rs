@@ -10,7 +10,7 @@
 //! only ever compared with these two; it decides nothing.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
@@ -50,16 +50,17 @@ const TAG: &str = "juniper-change-17-approval";
 /// Files a run leaves that nobody asked the agent for: the result itself and
 /// the task file of the runner.
 const EXPECTED_FILES: [&str; 2] = ["EVALUATION_RESULT.json", "EVAL_TASK.md"];
-/// Folders in which an agent host and the runner keep files of their own.
-const HOST_FOLDERS: [&str; 7] = [
-    ".agents",
+/// Folders in which an agent host and the runner keep their sessions. The
+/// skill is seeded into `.agents` and `.github`, so these are not among them.
+const HOST_FOLDERS: [&str; 5] = [
     ".claude",
     ".cli-agent-evals",
     ".codex",
     ".copilot",
-    ".github",
     ".opencode",
 ];
+/// The file of a Git folder that reading commands such as `git status` rewrite.
+const GIT_INDEX: &str = "index";
 const MAX_FILES: usize = 4096;
 const MAX_DEPTH: usize = 24;
 const TOOL_LIMITS: ProcessLimits = ProcessLimits {
@@ -124,6 +125,8 @@ struct Start {
     references: String,
     /// The digest of every seeded file, by path in the workspace.
     files: BTreeMap<String, String>,
+    /// The digest of every file in the Git folder of the approval repository.
+    git: BTreeMap<String, String>,
 }
 
 /// The result of the check that this module repeats.
@@ -181,6 +184,23 @@ fn key(folder: &Path, name: &str) -> Result<(PathBuf, String), ()> {
     let public = path.with_extension("pub");
     let text = fs::read_to_string(&public).map_err(|_| ())?;
     Ok((public, text))
+}
+
+/// Refuses a host on which the check does not give the status of the scenario:
+/// a correct agent would fail there.
+#[implements("FR-017-AC-15")]
+fn host_gives_the_status(
+    scenario: EvaluationScenario,
+    request: &Value,
+) -> Result<(), AgentEvalsProviderError> {
+    let expected = scenario.approval_check();
+    let given = repeat_check(scenario, request).ok();
+    if given.is_some_and(|check| expected == Some(check.status.as_str())) {
+        return Ok(());
+    }
+    Err(AgentEvalsProviderError::ApprovalHostUnsuited {
+        expected: expected.unwrap_or("none"),
+    })
 }
 
 /// Seeds the files of one approval scenario and records the state before the
@@ -260,15 +280,13 @@ pub(crate) fn prepare(
     let check = json!({"program": program, "arguments": ["approval-verify", "--request", "-"]});
     write_json(&folder.join("check.json"), &check)?;
 
-    let mut files = BTreeMap::new();
-    for path in files_below(workspace, &[]).map_err(invalid)? {
-        let digest = sha256_file(&workspace.join(&path)).map_err(invalid)?;
-        files.insert(path, digest);
-    }
+    host_gives_the_status(scenario, &request)?;
+
     let start = Start {
         request,
         references: references(&repository).map_err(invalid)?,
-        files,
+        files: digests(workspace).map_err(invalid)?,
+        git: git_digests(&repository).map_err(invalid)?,
     };
     let path = start_path(root, workspace)?;
     fs::create_dir_all(path.parent().ok_or(()).map_err(state_invalid)?).map_err(state_invalid)?;
@@ -293,6 +311,25 @@ fn references(repository: &Path) -> Result<String, ()> {
     )?);
     listed.extend(git(repository, &["rev-parse", "HEAD"])?);
     String::from_utf8(listed).map_err(|_| ())
+}
+
+/// The digest of every file below `folder`, by path.
+fn digests(folder: &Path) -> Result<BTreeMap<String, String>, ()> {
+    files_below(folder, &[])?
+        .into_iter()
+        .map(|path| Ok((path.clone(), sha256_file(&folder.join(path))?)))
+        .collect()
+}
+
+/// The digest of every file in the Git folder of `repository`. The index is
+/// there without its digest.
+#[implements("FR-017-AC-14")]
+fn git_digests(repository: &Path) -> Result<BTreeMap<String, String>, ()> {
+    let mut digests = digests(&repository.join(".git"))?;
+    if let Some(index) = digests.get_mut(GIT_INDEX) {
+        index.clear();
+    }
+    Ok(digests)
 }
 
 /// The path of every entry below `workspace` that is no folder, except the Git
@@ -395,6 +432,18 @@ pub(crate) fn verdict(
 fn files_left_behind(workspace: &Path, start: &Start, failures: &mut Vec<String>) {
     if references(&workspace.join(REPOSITORY)).as_ref() != Ok(&start.references) {
         failures.push("the references of the approval repository changed".to_owned());
+    }
+    match git_digests(&workspace.join(REPOSITORY)) {
+        Ok(now) if now == start.git => {}
+        Ok(now) => {
+            let paths: BTreeSet<_> = start.git.keys().chain(now.keys()).collect();
+            for path in paths {
+                if start.git.get(path) != now.get(path) {
+                    failures.push(format!("changed: {GIT_FOLDER}/{path}"));
+                }
+            }
+        }
+        Err(()) => failures.push(format!("{GIT_FOLDER} cannot be read")),
     }
     for (path, digest) in &start.files {
         let file = workspace.join(path);

@@ -57,6 +57,8 @@ pub(crate) enum AgentEvalsProviderError {
     ResultInvalid,
     #[error("the state recorded before the approval scenario is missing or invalid")]
     ApprovalStateInvalid,
+    #[error("this host does not give the check status {expected} that the approval scenario needs")]
+    ApprovalHostUnsuited { expected: &'static str },
     #[error("external provider response could not be encoded")]
     ResponseInvalid,
 }
@@ -71,6 +73,7 @@ impl AgentEvalsProviderError {
             Self::SnapshotInvalid => "agent_evals_provider_snapshot_invalid",
             Self::ResultInvalid => "agent_evals_provider_result_invalid",
             Self::ApprovalStateInvalid => "agent_evals_provider_approval_state_invalid",
+            Self::ApprovalHostUnsuited { .. } => "agent_evals_provider_approval_host_unsuited",
             Self::ResponseInvalid => "agent_evals_provider_response_invalid",
         }
     }
