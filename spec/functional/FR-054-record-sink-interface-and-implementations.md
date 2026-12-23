@@ -37,8 +37,11 @@ including the valid values `.` and `..`, and reversible without ambiguity. For a
 linked public form separately as UTF-8 RFC 8785 canonical JSON at the sibling path `public.json`. After the selected
 sink returns `published` or `refused`, the sink layer writes a signed outcome statement and its exact Sigstore bundle
 at `outcome.json`. The statement is UTF-8 RFC 8785 canonical JSON with exactly the members `protocol`
-(`engineering-assurance.private-store-outcome/v1`), `record_id` (the record's lowercase UUID), `sink`
-(`public_log` or `private_store`) and `outcome` (`published` or `refused`). The bundle is produced by the delegated
+(`engineering-assurance.private-store-outcome/v2`), `record_id` (the record's lowercase UUID), `sink`
+(`public_log` or `private_store`), `outcome` (`published` or `refused`) and `forms`. The `forms` object has exactly
+`private_sha256` and `public_sha256`, the lowercase SHA-256 of the exact bytes of `private.json` and `public.json`;
+`public_sha256` is null when the record directory holds no public form. A statement with protocol
+`engineering-assurance.private-store-outcome/v1` has no `forms`; it is only read, as described below. The bundle is produced by the delegated
 Sigstore signer under the `record_publisher` workflow identity from the protected-base-branch policy; the approval
 reader verifies it with the delegated Sigstore verifier and the same identity policy. Outcome signing and verification
 make no public-log call and publish no bundle. These files contain the existing FR-056 forms and this minimal outcome
@@ -109,8 +112,8 @@ publishing role of [FR-065](./FR-065-workflow-roles-and-relation-to-signed-relea
 - The Git private store SHALL create the sibling `public.json` only when the selected sink is `private_store`.
 - The Git private store SHALL create a sibling `outcome.json` containing the final selected sink and `published` or
   `refused` result for each retained record, as the canonical outcome statement and exact Sigstore signature bundle.
-- The outcome statement SHALL use `engineering-assurance.private-store-outcome/v1` with exactly `protocol`, `record_id`,
-  `sink` and `outcome` members. The enclosing `outcome.json` SHALL use the closed schema
+- The outcome statement SHALL use `engineering-assurance.private-store-outcome/v2` with exactly `protocol`, `record_id`,
+  `sink`, `outcome` and `forms` members. The enclosing `outcome.json` SHALL use the closed schema
   `engineering-assurance.private-store-signed-outcome/v1` with exactly `protocol`, `statement` and `signature_bundle`;
   `statement` is the exact canonical statement encoded as UTF-8 text and `signature_bundle` is the exact bundle string.
 - The Git private store SHALL write `outcome.json` after the selected sink returns its final result, and the approval
@@ -118,6 +121,24 @@ publishing role of [FR-065](./FR-065-workflow-roles-and-relation-to-signed-relea
   against the protected-base-branch workflow-identity policy.
 - Signing or verifying the outcome SHALL NOT call a public transparency log or expose the statement or bundle outside
   the private destination.
+- The Git private store SHALL compare the digests in `forms`, or the signed absence of a public form, with the retained
+  files before returning evidence or classifying replay.
+- The Git private store SHALL verify the signature of every retained public form it reads against the same
+  `record_publisher` identity as the outcome, and SHALL refuse a public form and a private form that do not belong
+  together: a public form of kind `approval` and an approval statement in the private form require each other, and
+  `hashes.statement` equals the SHA-256 of the canonical statement (FR-056-AC-7). A `hashes.private_form`, when present,
+  equals the SHA-256 of the canonical private form. The store SHALL also apply this rule before it prepares a record.
+- The Git private store SHALL sign an outcome only for the private form that the same publisher instance prepared.
+- The Git private store SHALL accept a v1 outcome statement, which has no `forms`, as proof of the publication result
+  only. It SHALL refuse a v1 statement that has `forms` and a v2 statement that has none, and SHALL sign no v1 statement.
+- When a v1 record has no public form, nothing signed names its approval statement. The approval lookup SHALL fail when
+  such a record is `published` and holds a statement of the query, because the result can belong to another statement.
+  It SHALL return a `refused` one as refused.
+- When the approval lookup reads a v1 record that has no public form and no statement of the query, it SHALL name the
+  record on standard error as not provable, because a removed or replaced statement leaves no trace in it.
+- When the approval lookup refuses a record, it SHALL name the record on standard error, without any retained content.
+- When preparation finds a public form or an outcome without a private form, the Git private store SHALL fail with
+  `private_store_outcome_incomplete` and write nothing.
 - When the same final sink and outcome are written again for a record ID, the Git private store SHALL treat the marker
   write as successful without changing the file.
 - When a different final sink or outcome is written for a record ID with a valid marker, the Git private store SHALL
@@ -130,6 +151,8 @@ publishing role of [FR-065](./FR-065-workflow-roles-and-relation-to-signed-relea
   with `private_store_write_failed` and preserve the existing files.
 - When `outcome.json` is missing, malformed, has an invalid signature, or has an untrusted signer for a retained record, the approval reader SHALL fail the lookup as
   unreadable instead of treating the record as published or refused.
+- When a record directory holds `public.json` or `outcome.json` but no `private.json`, the approval reader SHALL fail the
+  lookup as unreadable instead of leaving the record out: the private form is written first, so it was lost.
 - When a file with the same record ID already contains identical bytes, the Git private store SHALL treat the write as
   successful without changing the stored file.
 - When a file with the same record ID contains different bytes, the Git private store SHALL return
@@ -175,6 +198,10 @@ publishing role of [FR-065](./FR-065-workflow-roles-and-relation-to-signed-relea
 | FR-054-AC-16 | A prior private form without a valid signed terminal outcome, private bytes conflicting with the proposed form, or a public-form file inconsistent with the verified stored sink/outcome fails closed before the selected sink is invoked. A fresh record ID is required for a new publish attempt. | Test |
 | FR-054-AC-17 | An outcome marker with a changed outcome field or signature bundle, or a valid signature from an identity other than the configured `record_publisher`, makes the private-store lookup fail with `input_unreadable`; no public-log call is made to sign or verify the marker. | Test |
 | FR-054-AC-18 | When two same-ID preparations race, at most one returns `NewRecord`; the other observes the winner and returns its valid terminal outcome or fails closed if the marker is incomplete, and the selected sink is invoked at most once. | Test |
+| FR-054-AC-19 | After the `private.json` of a completed record is deleted while its `outcome.json` remains, the approval lookup fails instead of returning the remaining approvals or an empty list, and a new preparation of the record writes nothing and permits no sink call. | Test |
+| FR-054-AC-20 | The signed v2 outcome names the digests of the retained forms. After the `private.json` of a record is replaced by one without its statement or by one with the genuine statement of another record, or its `public.json` is replaced, removed or added, the approval lookup fails and a replay does not return the stored result. | Test |
+| FR-054-AC-21 | A v1 record with a signed public form that names its statement is returned by the lookup and replayed; the same record with another or no statement fails the lookup. A `published` v1 approval without a public form fails the lookup, and a `refused` one is returned as refused. A v1 statement with `forms` and a v2 statement without `forms` are refused. | Test |
+| FR-054-AC-22 | The Git private store refuses to prepare a private and a public form that do not belong together, to store a public form whose signature does not verify, and to sign an outcome when the retained private form differs from the form it prepared. | Test |
 
 ## Dependencies
 
