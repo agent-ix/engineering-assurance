@@ -21,8 +21,25 @@ const WINDOWS_URL: &str = concat!(
     "https:",
     "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_windows_amd64.zip"
 );
+const MACOS_ARM64_URL: &str = concat!(
+    "https:",
+    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_darwin_arm64.tar.gz"
+);
+const MACOS_X86_64_URL: &str = concat!(
+    "https:",
+    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_darwin_amd64.tar.gz"
+);
 const LINUX_SHA256: &str = "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c";
 const WINDOWS_SHA256: &str = "3a01fe865076bb548352195b77e88fa4649277861ea458efe165c3a810b6dcc7";
+
+const MACOS_ARM64_SHA256: &str = "e0a74a5d2688d1254b4e17b71f068a83215e3625f846265bf6614c7ba06f3a96";
+const MACOS_X86_64_SHA256: &str =
+    "2355758c1142982a67b309604c5d75effdbe638a57c771979ea8fd1a16656abc";
+/// The repository file that uses the Linux and Windows entries.
+const WORKFLOW_CONSUMER: &str = ".github/workflows/release-attestation.yml";
+/// The repository file that uses the macOS entries: no workflow runs on a Mac,
+/// so only the installer does.
+const INSTALLER_CONSUMER: &str = "src/release_tool_host.rs";
 
 /// A validated release-tool registry entry.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -92,7 +109,7 @@ pub enum ReleaseToolError {
 pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolError> {
     let registry: Registry =
         serde_json::from_slice(bytes).map_err(|_| ReleaseToolError::InvalidRegistry)?;
-    if registry.protocol != REGISTRY_PROTOCOL || registry.entries.len() != 2 {
+    if registry.protocol != REGISTRY_PROTOCOL || registry.entries.len() != 4 {
         return Err(ReleaseToolError::InvalidRegistry);
     }
     let mut tuples = std::collections::BTreeSet::new();
@@ -104,23 +121,40 @@ pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolErr
             return Err(ReleaseToolError::InvalidRegistry);
         }
     }
-    let linux = expected_entry(
-        "syft-linux-x86_64",
-        "linux",
-        "syft_1.57.1_linux_amd64.tar.gz",
-        LINUX_URL,
-        LINUX_SHA256,
-        "syft",
-    );
-    let windows = expected_entry(
-        "syft-windows-x86_64",
-        "windows",
-        "syft_1.57.1_windows_amd64.zip",
-        WINDOWS_URL,
-        WINDOWS_SHA256,
-        "syft.exe",
-    );
-    if !registry.entries.contains(&linux) || !registry.entries.contains(&windows) {
+    let expected = [
+        expected_entry(
+            ("linux", "x86_64"),
+            "syft_1.57.1_linux_amd64.tar.gz",
+            LINUX_URL,
+            LINUX_SHA256,
+            WORKFLOW_CONSUMER,
+        ),
+        expected_entry(
+            ("windows", "x86_64"),
+            "syft_1.57.1_windows_amd64.zip",
+            WINDOWS_URL,
+            WINDOWS_SHA256,
+            WORKFLOW_CONSUMER,
+        ),
+        expected_entry(
+            ("macos", "aarch64"),
+            "syft_1.57.1_darwin_arm64.tar.gz",
+            MACOS_ARM64_URL,
+            MACOS_ARM64_SHA256,
+            INSTALLER_CONSUMER,
+        ),
+        expected_entry(
+            ("macos", "x86_64"),
+            "syft_1.57.1_darwin_amd64.tar.gz",
+            MACOS_X86_64_URL,
+            MACOS_X86_64_SHA256,
+            INSTALLER_CONSUMER,
+        ),
+    ];
+    if !expected
+        .iter()
+        .all(|entry| registry.entries.contains(entry))
+    {
         return Err(ReleaseToolError::InvalidRegistry);
     }
     Ok(())
@@ -131,7 +165,7 @@ pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolErr
 /// # Errors
 ///
 /// Returns an error if the registry is invalid or the runner tuple is unsupported.
-#[implements("FR-111-AC-1", "FR-111-AC-2")]
+#[implements("FR-111-AC-1", "FR-111-AC-2", "FR-119-AC-2")]
 pub fn resolve_release_tool(
     os: &str,
     architecture: &str,
@@ -147,17 +181,17 @@ pub fn resolve_release_tool(
 }
 
 fn expected_entry(
-    id: &str,
-    os: &str,
+    (os, architecture): (&str, &str),
     asset_name: &str,
     source_url: &str,
     artifact_sha256: &str,
-    archive_member: &str,
+    consumer_path: &str,
 ) -> ReleaseToolEntry {
+    let archive_member = if os == "windows" { "syft.exe" } else { "syft" };
     ReleaseToolEntry {
-        id: id.to_owned(),
+        id: format!("syft-{os}-{architecture}"),
         os: os.to_owned(),
-        architecture: "x86_64".to_owned(),
+        architecture: architecture.to_owned(),
         source_repository: "anchore/syft".to_owned(),
         version: "1.57.1".to_owned(),
         release_tag: "v1.57.1".to_owned(),
@@ -167,7 +201,7 @@ fn expected_entry(
         archive_member: archive_member.to_owned(),
         license: "Apache-2.0".to_owned(),
         rights_owner: "Anchore".to_owned(),
-        consumer_path: ".github/workflows/release-attestation.yml".to_owned(),
+        consumer_path: consumer_path.to_owned(),
     }
 }
 

@@ -1189,7 +1189,7 @@ fn release_tool_registry_is_valid(bytes: &[u8]) -> bool {
     // This independently reviewed digest is the minimal-feature classifier's
     // source of truth; comparing a file to its own include would accept a
     // modified registry after rebuilding the scanner from that tree.
-    let expected = "2575248a362222b78d7c9e202fe56a6cfa87f2d8cce4d2033575cdd8a0d88aa9";
+    let expected = "390406d8fea852fe0aca4dbb0500fa218cae1027a3f61b7b5d2d5c292c2ade1a";
     let mut actual = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
         let _ = write!(actual, "{byte:02x}");
