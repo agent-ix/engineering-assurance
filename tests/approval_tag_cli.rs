@@ -2119,7 +2119,7 @@ fn a_gitsign_style_tag_takes_its_second_principal_from_the_second_key() {
 
 #[test]
 #[trace("FR-037-AC-27", "FR-098-AC-8")]
-fn an_unusable_temporary_folder_stops_a_second_signature_as_a_local_failure() {
+fn an_unusable_temporary_folder_stops_a_second_signature_with_its_own_code() {
     let fixture = companion_fixture("ed25519");
     let request = second_request(&fixture, "approve-17", "c");
     for folder in temporary_folder::unusable(fixture.root()) {
@@ -2133,7 +2133,7 @@ fn an_unusable_temporary_folder_stops_a_second_signature_as_a_local_failure() {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", fixture.global());
         let output = temporary_folder::run(&mut command, request.to_string().as_bytes(), &folder);
-        temporary_folder::assert_machine_error(&output, "approval_tag_local_io_failed");
+        temporary_folder::assert_machine_error(&output, "approval_tag_temporary_folder_unwritable");
         assert_eq!(tags(&fixture), "", "a refusal must not write a tag");
     }
 }

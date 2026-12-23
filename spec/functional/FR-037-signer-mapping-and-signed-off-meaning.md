@@ -157,8 +157,10 @@ answer (`git_failed`).
   `proof_checkpoint_verify_temporary_folder_unwritable`,
   `rating_acceptance_temporary_folder_unwritable` or
   `review_gate_signer_policy_temporary_folder_unwritable`, each a machine error at
-  exit 2, `temporary_folder_unwritable` for a refused `offline-verify` check, and
-  `approval_tag_local_io_failed` for the companion signer list of `approval-tag`.
+  exit 2, or `temporary_folder_unwritable` for a refused `offline-verify` check. For
+  the companion signer list of FR-098 it is
+  `approval_tag_temporary_folder_unwritable` for `approval-tag` and
+  `release_temporary_folder_unwritable` for `release`.
 
 ## Behavior
 

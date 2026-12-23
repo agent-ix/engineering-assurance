@@ -100,7 +100,7 @@ decides whether a verified tag approves a record.
   `approval_tag_record_unresolved`, `approval_tag_repository_unavailable`,
   `approval_tag_tag_invalid`, `approval_tag_tag_exists`,
   `approval_tag_revision_unresolved`, `approval_tag_signing_unconfigured`,
-  `approval_tag_create_failed`, `approval_tag_local_io_failed`, `approval_tag_git_unavailable`,
+  `approval_tag_create_failed`, `approval_tag_local_io_failed`, `approval_tag_temporary_folder_unwritable` (FR-037), `approval_tag_git_unavailable`,
   `approval_tag_git_failed`, `approval_tag_second_signature_failed` (FR-098) and `approval_tag_result_encoding_failed`.
 - Guided signing also uses `approval_tag_guided_terminal_required`,
   `approval_tag_guided_request_invalid`, `approval_tag_guided_home_required`,
@@ -176,8 +176,8 @@ publication rules.
 - The command SHALL report a failure to prepare its message file as
   `approval_tag_local_io_failed`.
 - The command SHALL report a failure to store the private copy of the companion
-  signer list (FR-098) in the temporary folder as `approval_tag_local_io_failed`
-  (FR-037), and write no tag.
+  signer list (FR-098) in the temporary folder as
+  `approval_tag_temporary_folder_unwritable` (FR-037), and write no tag.
 - The command SHALL run only `git rev-parse`, `git check-ref-format`,
   `git config --get`, `git var`, `git tag`, `git cat-file tag` and
   `git update-ref -d` of the ref it wrote, and SHALL NOT run `git push`,

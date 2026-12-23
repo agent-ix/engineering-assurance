@@ -105,6 +105,8 @@ pub(crate) enum ReleaseError {
     TagMessageInvalid,
     #[error("release second signature failed: {0}; no tag of this run was left")]
     SecondSignature(SecondFailure),
+    #[error("release cannot write its temporary folder")]
+    TemporaryFolder,
     #[error("--second-signature-key is not an absolute path")]
     SecondKeyNotAbsolute,
     #[error(transparent)]
@@ -144,6 +146,7 @@ impl ReleaseError {
             Self::SecondSignature(_) | Self::SecondKeyNotAbsolute => {
                 "release_second_signature_failed"
             }
+            Self::TemporaryFolder => "release_temporary_folder_unwritable",
             Self::Tag(error) => error.code(),
             Self::NotVerified(_) => "release_not_verified",
             Self::PushFailed => "release_push_failed",
@@ -315,9 +318,11 @@ fn push_tag(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
     }
 }
 
+#[implements("FR-037-AC-27", "FR-098-AC-8")]
 fn second_failed(error: ApprovalTagError) -> ReleaseError {
     match error {
         ApprovalTagError::SecondSignatureFailed(why) => ReleaseError::SecondSignature(why),
+        ApprovalTagError::TemporaryFolder => ReleaseError::TemporaryFolder,
         other => ReleaseError::Tag(other),
     }
 }

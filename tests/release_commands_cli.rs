@@ -24,6 +24,8 @@ use sha2::{Digest, Sha256};
 mod quoin_releases;
 #[path = "support/second_signature.rs"]
 mod second;
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
 
 const OWNER: &str = "owner@example.test";
 const NAME: &str = "Service";
@@ -1379,6 +1381,28 @@ fn release_adds_a_second_signature_or_leaves_no_tag() {
         .expect("signed");
     let last = message.lines().last().expect("message");
     assert!(last.starts_with("Second-Signature: "), "{last}");
+}
+
+#[trace("FR-037-AC-27", "FR-098-AC-8")]
+#[test]
+fn release_names_the_temporary_folder_when_it_cannot_hold_the_signer_list() {
+    let fixture = fixture(true);
+    let companion = setup_companion(&fixture, "companion", "ed25519");
+    let repo = fixture.repo();
+    let scratch = tempfile::tempdir().expect("scratch");
+    for folder in temporary_folder::unusable(scratch.path()) {
+        let mut command = release_invocation(
+            &fixture,
+            &repo,
+            &["--no-push", "--second-signature-key", &companion],
+        );
+        temporary_folder::set(&mut command, &folder);
+        let output = command.output().expect("release starts");
+        refused(&output, "release_temporary_folder_unwritable");
+        let message = json(&output)["message"].to_string();
+        assert!(message.contains("temporary folder"), "{message}");
+        assert_eq!(local_tags(&repo), "");
+    }
 }
 
 /// The `ssh-keygen` on `PATH` must implement the composite key type.

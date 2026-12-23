@@ -195,6 +195,10 @@ pub(crate) enum ApprovalTagError {
     /// verify. The message holds no key path and no child output.
     #[error("approval-tag second signature failed: {0}; no tag of this run was left")]
     SecondSignatureFailed(SecondFailure),
+    /// The temporary folder cannot hold the private copy of the companion
+    /// signer list.
+    #[error("approval-tag cannot write its temporary folder")]
+    TemporaryFolder,
     /// The message file could not be prepared locally.
     #[error("approval-tag could not prepare its message file")]
     LocalIo,
@@ -223,6 +227,7 @@ impl ApprovalTagError {
             Self::SigningUnconfigured(_) => "approval_tag_signing_unconfigured",
             Self::CreateFailed => "approval_tag_create_failed",
             Self::SecondSignatureFailed(_) => "approval_tag_second_signature_failed",
+            Self::TemporaryFolder => "approval_tag_temporary_folder_unwritable",
             Self::LocalIo => "approval_tag_local_io_failed",
             Self::GitUnavailable => "approval_tag_git_unavailable",
             Self::GitFailed => "approval_tag_git_failed",
@@ -415,7 +420,7 @@ impl SecondSigner {
     ) -> Result<Self, ApprovalTagError> {
         let signers =
             capture_allowed_signers(repository, source).map_err(|failure| match failure {
-                CaptureFailure::TemporaryFolder => ApprovalTagError::LocalIo,
+                CaptureFailure::TemporaryFolder => ApprovalTagError::TemporaryFolder,
                 CaptureFailure::Invalid | CaptureFailure::Git(_) => {
                     ApprovalTagError::SecondSignatureFailed(SecondFailure::SignersUnread)
                 }
