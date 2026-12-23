@@ -132,6 +132,36 @@ protected branch. The live release workflow checks the current protected
 policy. Reproducing an earlier verifier verdict requires the original
 committed policy revision.
 
+### Replace a key before it expires
+
+An allowed-signers entry can carry `valid-after` and `valid-before` dates. The
+gate accepts an approval only by a signer whose entry is valid when the gate
+runs. The date in the tag does not change that.
+
+Before the `valid-before` date of a key, open a signer change that adds the new
+key. The old key can approve it. Merge the change while the old key is still
+valid, because each run of the gate checks the dates again. Keep the old entry
+with its `valid-before` date, so that releases signed with it still verify.
+
+If the job log says that the approving key is outside its validity dates now
+(`review_gate_signer_policy_signer_not_current`), a new tag by the same key does
+not help:
+
+1. Have another signer whose entry is valid now make the approval tag. Replace
+   the earlier tag, which has the same name. If your tag rules forbid that, push
+   a new commit to the proposal and tag the new head.
+2. If no listed key is valid now, no signer can approve a change. Unset
+   `EA_MANAGED_SIGNERS_ENABLED`, commit a list with a valid key through the
+   protected review process that you used for the initial list, and set the
+   variable again. Keep a record of who decided this and why.
+
+A release or approval that was signed before the key expired still verifies with
+`release-verify` and `approval-verify`. They check the key at the date in the
+tag, and report that no independent source confirms this date. Their result does
+not say that the signer may approve something today. To stop a key at once, for
+example after a loss, remove its entry; a `valid-before` date is not enough,
+because it does not stop a tag that claims an earlier date from verifying.
+
 ### Qualify the protected branch
 
 For FR-109-AC-8, use an adopter test branch with the same required workflow and
