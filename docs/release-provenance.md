@@ -123,6 +123,31 @@ The last command prints `CycloneDX`. Pass the file to
 --sbom-path release/sbom-v1.0.0.cdx.json`. The signed release record then holds
 its digest.
 
+## Checking a signed GitLab release
+
+Keep the output of `gitlab-release-sign` and publish it with the release files.
+A consumer needs that file, the release files in one directory, the
+`run_policy` object of your receiver configuration, your allowed-signers file,
+the signer principal (`provider:<project id>:<pipeline id>:<job id>`) and the
+source commit. None of them is the job token or the private key. Get the policy,
+the signers, the principal and the commit from a source you trust, not from the
+signed set itself.
+
+```bash
+engineering-assurance gitlab-release-verify --request "$(jq -n \
+  --slurpfile policy run-policy.json \
+  --arg principal "$PRINCIPAL" --arg commit "$COMMIT" \
+  '{protocol:"engineering-assurance.gitlab-release-verify-request/v1",
+    set_path:"release-set.json", run_policy:$policy[0],
+    allowed_signers_path:"allowed-signers", principal:$principal,
+    commit_sha:$commit, artifact_root:"release"}')"
+```
+
+It prints a result with `"status":"verified"`. A changed, added or removed file,
+a changed statement, or another signer, policy or commit is refused with
+`gitlab_release_set_refused`. The check needs `ssh-keygen`. The command is in
+the Engineering Assurance release after 0.20.0.
+
 ## SLSA build levels
 
 The levels below are those of the Build track of SLSA specification version 1.2,
@@ -169,11 +194,11 @@ build jobs with a keyless identity, but neither level was assessed.
 | --- | --- | --- |
 | Choose a build platform that can reach the level | Yours | You choose the runners. Admission does not check which runner ran a job. |
 | Build in a consistent way | Yours | The signer receives built files. |
-| Distribute provenance to consumers | Not met | The command writes the signed set for you to publish, and no command checks a published set. |
+| Distribute provenance to consumers | Not shown | The command returns the signed set, you publish it, and a consumer checks it with `gitlab-release-verify`. No run on a GitLab runner has been observed. |
 | Provenance exists and says how the files were made | Not met | The statement names the pipeline configuration, pipeline and job, and its build type says that it describes admission and attestation, not compilation ([FR-111](../spec/functional/FR-111-portable-release-provenance.md)). |
 
-Missing for Build L1: provenance that describes the build, and a command with
-which a consumer checks the signed set. Build L2 and L3 were not assessed.
+Missing for Build L1: provenance that describes the build. Build L2 and L3 were
+not assessed.
 
 ### Your own machine
 

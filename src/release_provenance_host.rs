@@ -593,9 +593,9 @@ fn checked_test_predicate(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct OfflineReleaseExpectations {
     /// Exact release source commit admitted by receiver policy.
-    commit_sha: String,
+    pub(crate) commit_sha: String,
     /// Exact artifact names and SHA-256 digests computed at the receiver.
-    artifact_subjects: Vec<attestation_signing::SubjectV1>,
+    pub(crate) artifact_subjects: Vec<attestation_signing::SubjectV1>,
 }
 
 /// Compute receiver-owned expected subjects directly from regular artifact files.
@@ -2478,9 +2478,8 @@ mod tests {
             "commit_sha": CONFIG_SHA,
             "artifact_root": root,
         });
-        let check = |request: &serde_json::Value| {
-            gitlab_release_verify(request.to_string().as_bytes())
-        };
+        let check =
+            |request: &serde_json::Value| gitlab_release_verify(request.to_string().as_bytes());
         let refused = |request: &serde_json::Value| {
             assert!(
                 matches!(check(request), Err(ReleaseInputError::ReleaseSet)),
@@ -2496,7 +2495,10 @@ mod tests {
         fs::write(&empty_signers, "").unwrap();
         for (field, value) in [
             ("principal", json!("provider:42:1:1")),
-            ("commit_sha", json!("fedcba9876543210fedcba9876543210fedcba98")),
+            (
+                "commit_sha",
+                json!("fedcba9876543210fedcba9876543210fedcba98"),
+            ),
             ("allowed_signers_path", json!(empty_signers)),
         ] {
             let mut other = request.clone();

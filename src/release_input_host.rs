@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! The two inputs the release workflow checks before it uses them: the subject
-//! list of the downloaded artifacts (FR-066) and the signed checksum file of
-//! the SBOM tool.
+//! What a release run or a consumer checks before it uses it: the subject list
+//! of the downloaded artifacts (FR-066), the signed checksum file of the SBOM
+//! tool, and the signed set of a GitLab release (FR-111).
 
 use std::{
     fs,
@@ -13,18 +13,21 @@ use std::{
 use engineering_assurance::{
     attestation_signing::{BundleVerifier, TransparencyRequirement, WorkflowIdentityPolicy},
     identifiers::GITHUB_ACTIONS_ISSUER,
+    release_provenance::{ProviderRunPolicy, SignedReleaseAttempt},
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
 
-use crate::receipt_host;
+use crate::{receipt_host, release_provenance_host};
 
 const SUBJECTS_REQUEST_PROTOCOL: &str = "engineering-assurance.artifact-subjects-request/v1";
 const SUBJECTS_RESULT_PROTOCOL: &str = "engineering-assurance.artifact-subjects-result/v1";
 const SIGNATURE_REQUEST_PROTOCOL: &str = "engineering-assurance.blob-signature-verify-request/v1";
 const SIGNATURE_RESULT_PROTOCOL: &str = "engineering-assurance.blob-signature-verify-result/v1";
+const RELEASE_SET_REQUEST_PROTOCOL: &str = "engineering-assurance.gitlab-release-verify-request/v1";
+const RELEASE_SET_RESULT_PROTOCOL: &str = "engineering-assurance.gitlab-release-verify-result/v1";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_SIGNED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -36,6 +39,10 @@ pub(crate) enum ReleaseInputError {
     Subjects,
     #[error("the file does not verify under the named workflow identity")]
     Signature,
+    #[error(
+        "the signed release set does not verify for the named policy, signer, commit and files"
+    )]
+    ReleaseSet,
 }
 
 impl ReleaseInputError {
@@ -44,6 +51,7 @@ impl ReleaseInputError {
             Self::Request => "release_input_request_invalid",
             Self::Subjects => "release_artifact_subject_invalid",
             Self::Signature => "blob_signature_invalid",
+            Self::ReleaseSet => "gitlab_release_set_refused",
         }
     }
 }
@@ -151,7 +159,54 @@ pub(crate) fn blob_signature_with(
     verifier
         .verify(&payload, &bundle, &signer)
         .map_err(|_| ReleaseInputError::Signature)?;
-    line(&json!({"protocol": SIGNATURE_RESULT_PROTOCOL, "status": "verified"}))
+    verified(SIGNATURE_RESULT_PROTOCOL)
+}
+
+/// The result line of a command that verified a signature.
+fn verified(protocol: &str) -> Result<Vec<u8>, ReleaseInputError> {
+    line(&json!({"protocol": protocol, "status": "verified"}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleaseSetRequest {
+    protocol: String,
+    set_path: PathBuf,
+    run_policy: ProviderRunPolicy,
+    allowed_signers_path: PathBuf,
+    principal: String,
+    commit_sha: String,
+    artifact_root: PathBuf,
+}
+
+/// Verify the signed set that `gitlab-release-sign` returned against the files
+/// of the release, without the job token, the signing key or the replay ledger.
+#[implements("FR-111-AC-16")]
+pub(crate) fn gitlab_release_verify(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputError> {
+    let request: ReleaseSetRequest = parse(bytes)?;
+    if request.protocol != RELEASE_SET_REQUEST_PROTOCOL {
+        return Err(ReleaseInputError::Request);
+    }
+    let refused = |_| ReleaseInputError::ReleaseSet;
+    let set = read_bounded(&request.set_path).map_err(|_| ReleaseInputError::ReleaseSet)?;
+    let signed: SignedReleaseAttempt =
+        serde_json::from_slice(&set).map_err(|_| ReleaseInputError::ReleaseSet)?;
+    let expected = release_provenance_host::OfflineReleaseExpectations {
+        commit_sha: request.commit_sha,
+        artifact_subjects: release_provenance_host::release_artifact_subjects(
+            &request.artifact_root,
+        )
+        .map_err(refused)?,
+    };
+    release_provenance_host::verify_offline_release_attempt(
+        &signed,
+        &request.run_policy,
+        &request.allowed_signers_path,
+        &request.principal,
+        &expected,
+    )
+    .map_err(refused)?;
+    verified(RELEASE_SET_RESULT_PROTOCOL)
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, ReleaseInputError> {

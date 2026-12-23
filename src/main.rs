@@ -121,6 +121,7 @@ const RELEASE_TOOL_RESOLVE_CAPABILITY: &str = "release-tool-resolve";
 const RELEASE_TOOL_INSTALL_CAPABILITY: &str = "release-tool-install";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
 const ARTIFACT_SUBJECTS_CAPABILITY: &str = "artifact-subjects";
+const GITLAB_RELEASE_VERIFY_CAPABILITY: &str = "gitlab-release-verify";
 const BLOB_SIGNATURE_VERIFY_CAPABILITY: &str = "blob-signature-verify";
 const RECEIPT_NOTE_CAPABILITY: &str = "receipt-note";
 const RECEIPT_MISSING_CAPABILITY: &str = "receipt-missing";
@@ -622,7 +623,7 @@ fn rating_acceptance_command() -> Command {
 }
 
 /// The release commands, the release verification commands and the observation verifier.
-fn release_commands() -> [Command; 11] {
+fn release_commands() -> [Command; 12] {
     [
         release_setup_command(),
         release_cut_command(),
@@ -640,6 +641,10 @@ fn release_commands() -> [Command; 11] {
         request_command(
             BLOB_SIGNATURE_VERIFY_CAPABILITY,
             "Verify a file a GitHub Actions workflow signed",
+        ),
+        request_command(
+            GITLAB_RELEASE_VERIFY_CAPABILITY,
+            "Verify a signed GitLab release set against the release files",
         ),
     ]
 }
@@ -1047,6 +1052,15 @@ fn main() -> ExitCode {
             "blob_signature_request_unreadable",
             |bytes| {
                 release_input_host::blob_signature(bytes)
+                    .map_err(|error| (error.code(), error.to_string()))
+            },
+        ),
+        Some((GITLAB_RELEASE_VERIFY_CAPABILITY, arguments)) => run_request_line(
+            arguments,
+            GITLAB_RELEASE_VERIFY_CAPABILITY,
+            "gitlab_release_verify_request_unreadable",
+            |bytes| {
+                release_input_host::gitlab_release_verify(bytes)
                     .map_err(|error| (error.code(), error.to_string()))
             },
         ),
