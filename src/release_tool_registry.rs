@@ -177,8 +177,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-111-AC-1")]
-    fn registry_is_closed_exact_and_covers_only_linux_and_windows_x86_64() {
+    #[trace("FR-111-AC-1", "FR-119-AC-2")]
+    fn registry_is_closed_exact_and_covers_only_the_reviewed_platforms() {
         assert!(validate_release_tool_registry(REGISTRY_JSON.as_bytes()).is_ok());
         assert_eq!(
             resolve_release_tool("linux", "x86_64").unwrap().id,
@@ -188,8 +188,25 @@ mod tests {
             resolve_release_tool("windows", "x86_64").unwrap().id,
             "syft-windows-x86_64"
         );
+        for (architecture, asset, digest) in [
+            (
+                "aarch64",
+                "syft_1.57.1_darwin_arm64.tar.gz",
+                "e0a74a5d2688d1254b4e17b71f068a83215e3625f846265bf6614c7ba06f3a96",
+            ),
+            (
+                "x86_64",
+                "syft_1.57.1_darwin_amd64.tar.gz",
+                "2355758c1142982a67b309604c5d75effdbe638a57c771979ea8fd1a16656abc",
+            ),
+        ] {
+            let entry = resolve_release_tool("macos", architecture).unwrap();
+            assert_eq!(entry.asset_name, asset);
+            assert_eq!(entry.artifact_sha256, digest);
+            assert_eq!(entry.archive_member, "syft");
+        }
         assert!(matches!(
-            resolve_release_tool("darwin", "arm64"),
+            resolve_release_tool("linux", "aarch64"),
             Err(ReleaseToolError::UnsupportedTuple)
         ));
         for (old, changed) in [

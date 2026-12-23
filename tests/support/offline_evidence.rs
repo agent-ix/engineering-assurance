@@ -413,9 +413,16 @@ impl Evidence {
     /// The release attestation set. With `retained`, the approvals of the
     /// release commit are in its receipt rather than in the signed tag alone.
     pub fn release(&self, retained: bool) -> Value {
+        self.release_of(retained, &[("project.tar.gz", ARTIFACT)])
+    }
+
+    /// Like [`Self::release`], over the named release artifacts.
+    pub fn release_of(&self, retained: bool, artifacts: &[(&str, &[u8])]) -> Value {
         let tag = self.release_tag("v1.0.0", &self.release, &self.record_digest());
-        let subject =
-            json!([{ "name": "project.tar.gz", "digest": { "sha256": sha256(ARTIFACT) } }]);
+        let subject: Value = artifacts
+            .iter()
+            .map(|(name, bytes)| json!({ "name": name, "digest": { "sha256": sha256(bytes) } }))
+            .collect();
         let provenance = statement(&subject, PROVENANCE_PREDICATE, &json!({}));
         let sbom = statement(&subject, CYCLONEDX_PREDICATE, &json!({}));
         let test_result = statement(&subject, TEST_RESULT_PREDICATE, &passed_tests());
@@ -492,10 +499,10 @@ impl Evidence {
                     "source_ref_prefix": "refs/tags/v"
                 },
                 "sink_config_path": self.write_json(&format!("sink-{retained}"), &sink),
-                "artifacts": [{
-                    "name": "project.tar.gz",
-                    "path": self.write("project.tar.gz", ARTIFACT)
-                }],
+                "artifacts": artifacts
+                    .iter()
+                    .map(|(name, bytes)| json!({ "name": name, "path": self.write(name, bytes) }))
+                    .collect::<Vec<_>>(),
                 "statements": {
                     "provenance": files("provenance", &provenance),
                     "sbom": files("sbom", &sbom),
