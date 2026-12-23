@@ -139,6 +139,8 @@ signature.
   of the run (`allowed_signers`, `allowed_signers_sha256`, `allowed_signers_commit`
   for a `<rev>:<path>` source, `ea_version`, `git_version`, and the gitsign members when
   supplied), so the trust identity is kept even when `approval` is absent.
+- When the tag of a report is `approved`, the report also states the approval as the
+  report lines of [FR-114](./FR-114-portable-offline-verifier.md) order it.
 - When `--report <path>` is supplied, the command writes one UTF-8 plain-text
   report built from the same typed verdict as the JSON line. It contains the
   tag, status, every failure reason, the exact `generated_at` value, and a
@@ -289,6 +291,7 @@ signature.
 | FR-047-AC-24 | An approved tag object different from the object that resolved the release commit yields `not_released` with `release_tag_object_changed`, even if both signed tags carry the same release record digest. | Test |
 | FR-047-AC-25 | A signed release with a declared SBOM and matching committed bytes yields `released` with the full release commit ID and the same SBOM reference, media type and digest. This holds for a valid zero-component SBOM and for correctly bound malformed bytes. A release with no declaration yields `released` without `sbom_artifact`. | Test |
 | FR-047-AC-26 | A tag that is `released` when requested by the name inside the tag, as a bare name and as `refs/tags/<name>`, yields `not_released` with the one reason `unverifiable` and with `approval.reason` `tag_name_mismatch` when requested by another ref name in either form. | Test |
+| FR-047-AC-27 | When the tag of a `release-verify` verdict is `approved`, the `--report` text also states that the approval is a signed tag, the approver, every meaning as written and in order, the claimed time with its source, and the trusted time with its source or that the claimed time is not attested. Every value of these lines is written on one line, with control characters and text-direction marks as escapes. | Test |
 
 ## Consumer contract
 

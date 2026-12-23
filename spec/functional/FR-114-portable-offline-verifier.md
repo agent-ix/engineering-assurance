@@ -60,6 +60,8 @@ own contracts.
   or package values, that the route has; and the path of each file the `trust` inputs name
   with the SHA-256 it had when the check started. It says once that each file digest was
   taken just before its check began. A file that cannot be read is listed as `unavailable`.
+  Below a slot's status and reasons the report states what its route's verdict rests on, as
+  [Report lines](#report-lines) defines.
 - Exit status 0 when every check completed with the positive status of its route; 1 when
   any check is negative, incomplete or refused; 2 when the request is rejected or the
   report cannot be written.
@@ -71,6 +73,32 @@ own contracts.
 | `receipt` | `verified` |
 | `release-attestation` | `verified` |
 | `signed-package` | `current` is `satisfied` |
+
+## Report lines
+
+A status alone does not say who approved, what they wrote or when. The report states it
+below the status. It shows a meaning as written and gives it no semantics
+([FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md)): a person reads
+it.
+
+For each approval a check established, the report states, in this order:
+
+- where the approval is: a signed tag, or an approval statement;
+- the approver, and for a statement also the approver's name and role;
+- every meaning, one line each, in the order written;
+- the claimed time with its source, or that there is none and why;
+- the trusted time with its source, or that there is none and that the claimed time is
+  not attested.
+
+| Route | What the report states below the status |
+| --- | --- |
+| `approval-tag` | the approval of the tag, when the status is `approved` |
+| `receipt` | the approval of each approval statement, when the status is `verified` or `verified_failed` |
+| `release-attestation` | the approval of the release tag, when that tag is `approved`, and, when the approvals are retained and the status is `verified`, the approval of each statement of the receipt |
+| `signed-response` | when the grade is `approved`: that the response states no signing time, that its window is judged at the evaluation time of the request, and each member of the signed purpose with the issue and expiry times the request inside the response states |
+| `signed-package` | nothing: a package signature is not a human approval ([FR-099](./FR-099-assurance-package-operations.md)) |
+
+A refused check states no approval.
 
 ## Behavior
 
@@ -152,6 +180,8 @@ own contracts.
 | FR-114-AC-16 | The report states the tool version, the time and, for each check, what the outputs define, with the digests of the supplied files. A line break or control character in a request or artifact value adds no line to the report. | Test |
 | FR-114-AC-17 | An SSH-signed tag is `approved` only when `approval-verify` with Git and OpenSSH also approves it: valid, changed, for another record, by an expired key, for another namespace, and with a message that can be read in two ways. | Test |
 | FR-114-AC-18 | With a temporary folder that does not exist, is not a folder or cannot be written, an `approval-tag` and a `release-attestation` check are each refused `temporary_folder_unwritable` with exit status 1, the other routes keep their results, a damaged allowed-signers file is `allowed_signers_invalid`, and the same checks with a usable temporary folder are positive. | Test |
+| FR-114-AC-19 | For an `approved` approval tag the report states the approver, every meaning as written and in order, whatever the meaning says, the claimed time with its source, and the trusted time with its source or that the claimed time is not attested. An approver or meaning with line separators, control characters or text-direction marks, or a very long one, stays on its own line with those characters written as escapes. | Test |
+| FR-114-AC-20 | A `verified` receipt and a `verified` release report the approvals behind the verdict, a release its tag's approval and, when approvals are retained, its statements' approvals; a signed response graded `approved` reports what was signed and that it states no signing time; a refused check reports no approval. | Test |
 
 ## Dependencies
 
