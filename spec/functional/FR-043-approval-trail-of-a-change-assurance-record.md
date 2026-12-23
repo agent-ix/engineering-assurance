@@ -156,7 +156,7 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
   `TRUSTED_AT_SOURCE`, `TRUSTED_AT_MISSING` (`-` for an absent value; multiple
   meanings joined by `; `; every control character and every Unicode format or
   line-separator character, such as the bidirectional controls U+202A to U+202E and
-  U+2066 to U+2069, replaced by `?`), and a final line
+  U+2066 to U+2069, replaced by `?`), a line `tag receipts checked yes|no`, and a final line
   `considered N, unreadable N, truncated yes|no, complete yes|no`. The table is for
   people and is not a machine contract.
 - A request that yields no result writes the `engineering-assurance.error/v1` machine
@@ -236,6 +236,7 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
 - With receipt checking enabled, the command SHALL read an absent notes ref as an empty receipt set with `checked` true.
 - The command SHALL report a finding that an `accepted_tags` entry matches with the status `accepted`, `finding` naming the replaced status, `accepted_by` and `accepted_reason`.
 - The command SHALL NOT count a finding that an `accepted_tags` entry matches against `complete`.
+- If the receipt policy breaks its closed schema (FR-075), then the command SHALL refuse with `approval_trail_request_invalid` and name the fault. Only a valid policy that leaves `tag_receipts` out switches receipt checking off.
 - The command SHALL NOT decide whether an absent or changed tag was legitimate.
 - The command SHALL NOT write to the repository, create a log, or record a digest of
   the trail.
@@ -299,6 +300,8 @@ throwaway keys generated in the test.
 | FR-043-AC-35 | A trail for approved SSH tags with valid and substituted RFC 3161 evidence includes the matching verified time and `rfc3161` source, or `rfc3161_unverified`, in both JSON and the human table. Its `trust.timestamp_trusted_root_sha256` equals the digest of the root captured once for the run. Each entry retains its immutable object ID for retrieving the detached response. | Test |
 | FR-043-AC-36 | A record has an approving tag and a later revoking tag. When the ref file of the second is empty or holds text that is no object id, the trail lists it in `unreadable` by name with `tag_ref_broken`, counts it in `considered`, and `complete` is false; the table shows the same. The control with both refs intact lists both. | Test |
 | FR-043-AC-37 | With receipt checking enabled and the notes ref damaged, the command refuses with `approval_trail_repository_unavailable` and names the ref. With the notes ref absent it answers as before. | Test |
+| FR-043-AC-38 | A receipt policy with `tag_reciepts`, with `tag-receipts` and no protocol, and with another protocol are each refused with `approval_trail_request_invalid`; the message names the unknown member or the protocol. The same policy spelled right gives a trail that is not complete. A workflow identity file with a misspelled member is refused too. | Test |
+| FR-043-AC-39 | The table says `tag receipts checked no` for a request without `tag_receipts` and for a policy that leaves the member out, and `tag receipts checked yes` when receipts were read. | Test |
 
 ## Dependencies
 

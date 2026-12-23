@@ -161,6 +161,7 @@ change receipt of FR-074, and the release attestation (FR-066, FR-067), which th
 | FR-081-AC-9 | A receipt with a changed byte yields `signature_invalid`; one with an extra predicate member yields `predicate_invalid`; one whose `tag_object` differs from the subject digest, or that sits on a commit other than its `commit`, yields `wrong_subject`. | Test |
 | FR-081-AC-10 | A public repository fixture whose tag trailer references a private ticket team fails the run with `tag_receipt_leak_check_refused` and writes no note; plugin manifest versions are checked against the triggering tag in a job with `contents: read` and no signing identity, while the signing job checks out no tag-controlled source and runs no repository file or agent step. | Test |
 | FR-081-AC-11 | With the signer unavailable, a private-repository fixture fails with `tag_receipt_signing_unavailable`, writes no receipt and makes no public-log call; each note line is one Sigstore bundle as in FR-076, and no FR-074 `receipt_*` code is produced for a tag receipt. | Test |
+| FR-081-AC-12 | A receipt policy with a misspelled `tag_receipts` member, with another protocol or without one fails the tag receipt run with `tag_receipt_policy_invalid` and a message that names the fault. It is not read as a policy without tag receipts. | Test |
 
 ## Dependencies
 
