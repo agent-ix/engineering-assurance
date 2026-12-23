@@ -167,8 +167,10 @@ pub struct RecordPublisherIdentity {
     pub reference: String,
 }
 
-/// Receives a git run of the store that did not end as expected: what it wrote
-/// and how it ended, or why it could not be run to its end.
+/// Receives a git run of the store that did not end as expected: how it ended
+/// and what it wrote on standard error, or why it could not be run to its end.
+/// The standard output is always empty: it holds private records and their
+/// paths.
 pub type GitFailureReport = dyn Fn(Result<&Output, &str>);
 
 /// Git private store with delegated signing and verification.
@@ -245,9 +247,14 @@ impl<'a> GitPrivateStore<'a> {
         self
     }
 
+    #[implements("FR-120-AC-5")]
     fn failed(&self, output: &Output) -> StoreError {
         if let Some(report) = self.report {
-            report(Ok(output));
+            report(Ok(&Output {
+                status: output.status,
+                stdout: Vec::new(),
+                stderr: output.stderr.clone(),
+            }));
         }
         StoreError
     }
@@ -2039,6 +2046,38 @@ mod tests {
             said.borrow().contains("stand-in-missing-remote"),
             "{said:?}"
         );
+    }
+
+    #[test]
+    #[trace("FR-120-AC-5")]
+    fn an_oversize_record_read_does_not_hand_the_record_to_the_host() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("temporary directory");
+        // Stands for git: `show` ends with status 0 and more than a record holds.
+        let stand_in = temp.path().join("git");
+        fs::write(
+            &stand_in,
+            format!(
+                "#!/bin/sh\nif [ \"$3\" = show ]; then\n  echo stand-in-record-content\n  head -c {MAX_FILE_BYTES} /dev/zero\nfi\n"
+            ),
+        )
+        .expect("stand-in git");
+        fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755))
+            .expect("executable stand-in");
+        let resolver = LocalResolver(String::new());
+        let signatures = FixtureSignatures::default();
+        let handed = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let heard = handed.clone();
+        let report = move |outcome: Result<&Output, &str>| {
+            let output = outcome.expect("the stand-in ran");
+            heard
+                .borrow_mut()
+                .push((output.status.code(), output.stdout.len()));
+        };
+        let store = store(&resolver, &signatures, &stand_in).report_failures_to(&report);
+        assert!(store.read_file(temp.path(), "record/private.json").is_err());
+        assert_eq!(*handed.borrow(), [(Some(0), 0)]);
     }
 
     fn private_write_worker_if_requested() -> bool {
