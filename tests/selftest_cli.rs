@@ -23,10 +23,13 @@ use serde_json::{Value, json};
 
 #[path = "../build_selftest.rs"]
 mod build_selftest;
+#[path = "../examples/package_selftest_runner/needs.rs"]
+mod needs;
 #[path = "support/temporary_folder.rs"]
 mod temporary_folder;
 
 use build_selftest::{ListedTest, listed_tests};
+use needs::Needs;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_engineering-assurance");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -673,5 +676,64 @@ fn a_run_without_a_cache_or_temporary_folder_is_refused() {
             machine.assert_refused(&mut command, "selftest_temporary_folder_unwritable");
         let named = folder.display().to_string();
         assert!(message.contains(&named), "{message}");
+    }
+}
+
+/// What `readelf --version-info` prints for a file with these needs.
+fn version_needs(libraries: &[(&str, &[&str])]) -> Needs {
+    let mut text = String::from(
+        "Version symbols section '.gnu.version' contains 2 entries:\n  000:   0 (*local*)   2 (GLIBC_9.9)\n\n\
+         Version needs section '.gnu.version_r' contains 1 entry:\n",
+    );
+    for (library, versions) in libraries {
+        writeln!(
+            text,
+            "  000000: Version: 1  File: {library}  Cnt: {}",
+            versions.len()
+        )
+        .expect("text");
+        for version in *versions {
+            writeln!(text, "  0x0010:   Name: {version}  Flags: none  Version: 5").expect("text");
+        }
+    }
+    Needs::read(&text)
+}
+
+#[test]
+#[trace("FR-118-AC-21")]
+fn a_runner_that_needs_a_newer_system_than_the_program_is_refused() {
+    let program = version_needs(&[
+        ("libc.so.6", &["GLIBC_2.2.5", "GLIBC_2.39"]),
+        ("libgcc_s.so.1", &["GCC_3.0", "GCC_4.2.0"]),
+    ]);
+    for accepted in [
+        version_needs(&[]),
+        version_needs(&[("libc.so.6", &["GLIBC_2.34", "GLIBC_2.39"])]),
+        version_needs(&[("libc.so.6", &["GLIBC_2.9"]), ("libgcc_s.so.1", &["GCC_3.3"])]),
+    ] {
+        assert_eq!(accepted.beyond(&program), Vec::<String>::new());
+    }
+    for (refused, named) in [
+        (
+            version_needs(&[("libc.so.6", &["GLIBC_2.34", "GLIBC_2.43"])]),
+            ["GLIBC_2.43", "GLIBC_2.39"],
+        ),
+        (
+            version_needs(&[("libgcc_s.so.1", &["GCC_4.3.0"])]),
+            ["GCC_4.3.0", "GCC_4.2.0"],
+        ),
+        (
+            version_needs(&[("libz.so.1", &["ZLIB_1.2"])]),
+            ["libz.so.1", "the program"],
+        ),
+        (
+            version_needs(&[("libc.so.6", &["GLIBC_ABI_DT_RELR"])]),
+            ["GLIBC_ABI_DT_RELR", "the program"],
+        ),
+    ] {
+        let found = refused.beyond(&program).join("\n");
+        for name in named {
+            assert!(found.contains(name), "{name}: {found}");
+        }
     }
 }
