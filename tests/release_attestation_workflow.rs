@@ -2057,6 +2057,10 @@ fn no_powershell_step_assigns_a_variable_that_powershell_keeps() {
         [
             (
                 "native-release-check.yml",
+                "Build the production controls program"
+            ),
+            (
+                "native-release-check.yml",
                 "Build the release binary and test it with an empty PATH"
             ),
             (
