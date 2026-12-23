@@ -21,7 +21,7 @@ use engineering_assurance::{
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::{process_host::ProcessLimits, receipt_host, verifier_tools::run_tool};
@@ -51,7 +51,7 @@ pub(crate) enum ReleaseInputError {
     SubjectsDiffer,
     #[error("the SBOM of the release record is absent or not the recorded bytes")]
     RecordSbom,
-    #[error("the SBOM of the release record is not a CycloneDX JSON document")]
+    #[error("the SBOM is not a CycloneDX JSON document")]
     Sbom,
     #[error("the generated SBOM cannot be read")]
     GeneratedSbom,
@@ -168,9 +168,22 @@ pub(crate) fn blob_signature_with(
 
 /// Whether `bytes` are a `CycloneDX` JSON document of a specification version the
 /// product reads (1.3 to 1.7), as the media type of a release SBOM declares.
-#[implements("FR-094-AC-15", "FR-067-AC-22")]
+#[implements("FR-094-AC-15", "FR-067-AC-22", "FR-067-AC-23", "FR-111-AC-4")]
 pub(crate) fn is_cyclonedx_document(bytes: &[u8]) -> bool {
-    Bom::parse_from_json(bytes).is_ok()
+    let Ok(mut document) = serde_json::from_slice::<Value>(bytes) else {
+        return false;
+    };
+    // The schema makes the document's own `version` optional from 1.5, with the
+    // value 1 when absent; the parser requires it.
+    if let Some(members) = document.as_object_mut()
+        && matches!(
+            members.get("specVersion").and_then(Value::as_str),
+            Some("1.5" | "1.6" | "1.7")
+        )
+    {
+        members.entry("version").or_insert_with(|| json!(1));
+    }
+    Bom::parse_json_value(document).is_ok()
 }
 
 #[derive(Deserialize)]
@@ -262,6 +275,9 @@ pub(crate) fn attest_inputs(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputError> 
     let (source, sbom) = if request.record_sbom_digest.is_empty() {
         let sbom = read_bounded(&request.generated_sbom_path)
             .map_err(|_| ReleaseInputError::GeneratedSbom)?;
+        if !is_cyclonedx_document(&sbom) {
+            return Err(ReleaseInputError::Sbom);
+        }
         ("generated", sbom)
     } else {
         let sbom =
@@ -336,7 +352,6 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use ix_trace_rs::trace;
-    use serde_json::Value;
 
     use super::*;
 
@@ -349,6 +364,18 @@ mod tests {
         });
         artifact_subjects(request.to_string().as_bytes())?;
         Ok(serde_json::from_slice(&fs::read(output).expect("subject list")).expect("JSON"))
+    }
+
+    #[trace("FR-067-AC-22", "FR-094-AC-15")]
+    #[test]
+    fn a_document_without_the_optional_version_member_is_cyclonedx() {
+        for spec_version in ["1.5", "1.6", "1.7"] {
+            let document = json!({"bomFormat": "CycloneDX", "specVersion": spec_version});
+            assert!(
+                is_cyclonedx_document(document.to_string().as_bytes()),
+                "{spec_version}"
+            );
+        }
     }
 
     #[trace("FR-066-AC-9")]

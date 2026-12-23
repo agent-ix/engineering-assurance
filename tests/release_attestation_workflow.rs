@@ -2201,7 +2201,7 @@ fn run_attest_check(
         r#"[{"name":"tool.bin","digest":{"sha256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"}}]"#,
     )
     .expect("subject list");
-    fs::write(inputs.join("sbom.cdx.json"), "generated").expect("generated SBOM");
+    fs::write(inputs.join("sbom.cdx.json"), GENERATED_SBOM).expect("generated SBOM");
     fs::write(inputs.join("release-record-sbom.cdx.json"), "a").expect("recorded SBOM");
     change(&workspace);
     // Only these commands exist, so a step that runs anything else fails.
@@ -2230,6 +2230,9 @@ fn run_attest_check(
     (output, signed)
 }
 
+#[cfg(unix)]
+const GENERATED_SBOM: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.7","version":1}"#;
+
 /// The digest of the one byte `a`, the recorded SBOM of the check's fixture.
 #[cfg(unix)]
 const RECORDED_DIGEST: &str =
@@ -2239,7 +2242,7 @@ const RECORDED_DIGEST: &str =
 #[trace("FR-067-AC-23")]
 #[test]
 fn the_signing_job_signs_the_recorded_sbom_when_the_record_binds_one() {
-    for (digest, expected) in [("", "generated"), (RECORDED_DIGEST, "a")] {
+    for (digest, expected) in [("", GENERATED_SBOM), (RECORDED_DIGEST, "a")] {
         let (output, signed) = run_attest_check(digest, |_| {});
         assert!(output.status.success(), "{output:?}");
         assert_eq!(signed.as_deref(), Some(expected.as_bytes()));
@@ -2263,6 +2266,27 @@ fn the_signing_job_signs_the_recorded_sbom_when_the_record_binds_one() {
             String::from_utf8_lossy(&output.stdout)
                 .contains("::error::release_record_sbom_invalid: "),
             "{output:?}"
+        );
+        assert_eq!(signed, None);
+    }
+    for generated in [
+        "",
+        "{}",
+        "[]",
+        "not json",
+        r#"{"bomFormat":"SPDX","specVersion":"1.6","version":1}"#,
+    ] {
+        let (output, signed) = run_attest_check("", |workspace| {
+            fs::write(
+                workspace.join("attestation-inputs/sbom.cdx.json"),
+                generated,
+            )
+            .expect("change");
+        });
+        assert_eq!(output.status.code(), Some(1), "{generated:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("::error::release_sbom_invalid: "),
+            "{generated:?}: {output:?}"
         );
         assert_eq!(signed, None);
     }
