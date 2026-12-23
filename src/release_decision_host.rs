@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::presentation_host::{self, Replaced};
 use crate::release_host::{commit_of, path_exists_at};
 use crate::workflow_host::{self, BoundRun, WorkflowHostError};
 
@@ -100,6 +101,19 @@ pub(crate) enum ReleaseDecisionError {
     PresentationTooLarge { observed: usize },
     #[error("the run already holds a different release decision: {detail}")]
     DecisionChanged { detail: &'static str },
+    #[error(
+        "the owner made the choice in this run on other content of: {}; give the same content, or \
+         decide in a new run (another run_id; for `release` another tag or a new commit)",
+        inputs.join(", ")
+    )]
+    InputsChanged { inputs: Vec<&'static str> },
+    #[error(
+        "the choice is not on the presentation shown last; run `present` again, read it and give \
+         its presentation_sha256 with the choice"
+    )]
+    PresentationOutdated,
+    #[error("the presentation cannot be written as canonical JSON")]
+    PresentationDigest,
 }
 
 impl ReleaseDecisionError {
@@ -119,7 +133,9 @@ impl ReleaseDecisionError {
             Self::RecordPathPresentAtBaseline { .. } => "record_path_present_at_baseline",
 
             Self::PresentationTooLarge { .. } => "release_presentation_too_large",
-            Self::DecisionChanged { .. } => "release_decision_changed",
+            Self::DecisionChanged { .. } | Self::InputsChanged { .. } => "release_decision_changed",
+            Self::PresentationOutdated => "release_presentation_outdated",
+            Self::PresentationDigest => "release_presentation_digest_failed",
         }
     }
 }
@@ -169,6 +185,16 @@ struct Request {
     choice: Option<Choice>,
     accepted_anomalies: Option<Vec<String>>,
     meaning: Option<String>,
+    presentation_sha256: Option<String>,
+}
+
+/// Whose release id a run keeps when it is presented again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReleaseId {
+    /// The request's: the caller chose it.
+    OfTheRequest,
+    /// The one the run holds, if any: the caller made it from the clock.
+    OfTheRun,
 }
 
 /// What identifies one release run, so a reused run id with any other value is
@@ -187,6 +213,9 @@ struct Boundary<'a> {
 enum Output {
     Presentation {
         presentation: Value,
+        presentation_sha256: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        replaced: Option<Replaced>,
         snapshot: WorkflowSnapshot,
     },
     Waiting {
@@ -216,7 +245,10 @@ struct ResultLine {
     output: Output,
 }
 
-pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseDecisionError> {
+pub(crate) fn execute(
+    bytes: &[u8],
+    release_id: ReleaseId,
+) -> Result<Vec<u8>, ReleaseDecisionError> {
     let request: Request =
         serde_json::from_slice(bytes).map_err(|error| ReleaseDecisionError::Request {
             detail: error.to_string(),
@@ -227,7 +259,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseDecisionError> {
     // refuses without making one.
     let run = workflow_host::bind_run(&host_request, request.operation == Operation::Present)?;
     let output = match request.operation {
-        Operation::Present => present(&request, run)?,
+        Operation::Present => present(&request, run, release_id)?,
         Operation::Decide => decide(&request, run)?,
     };
     let mut line = serde_json::to_vec(&ResultLine {
@@ -281,12 +313,13 @@ fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
         request.choice.is_some(),
         request.accepted_anomalies.is_some(),
         request.meaning.is_some(),
+        request.presentation_sha256.is_some(),
     ];
     match request.operation {
         Operation::Present => {
             if decide_only.contains(&true) {
                 return Err(invalid(
-                    "present takes no choice, accepted_anomalies or meaning",
+                    "present takes no choice, accepted_anomalies, meaning or presentation_sha256",
                 ));
             }
             if request.anomalies.is_none() {
@@ -346,6 +379,9 @@ fn validate(request: &Request) -> Result<(), ReleaseDecisionError> {
                     "accepted_anomalies and meaning are valid only with the release choice",
                 ));
             }
+            if request.choice.is_none() && request.presentation_sha256.is_some() {
+                return Err(invalid("presentation_sha256 is valid only with a choice"));
+            }
             if request.choice == Some(Choice::Release) && request.meaning.is_none() {
                 return Err(invalid("the release choice requires the owner's meaning"));
             }
@@ -381,27 +417,69 @@ fn host_request(request: &Request) -> WorkflowHostRequest {
     }
 }
 
-fn present(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisionError> {
-    if run.items("release_presentation")?.is_empty() {
-        let presentation = gather(request)?;
-        if run.items("release_request")?.is_empty() {
-            run.record_answers(
-                "release",
-                &json!({
-                    "release_id": request.release_id,
-                    "name": request.name,
-                    "baseline_commit": request.baseline_commit,
-                    "snapshot_path": request.snapshot_path,
-                    "record_path": request.record_path,
-                    "owner": request.decision_owner,
-                }),
-            )?;
-        }
-        if run.phase()? == "capture" {
-            run.advance("evidence_ready")?;
-        }
-        run.add_item("release_presentation", &presentation)?;
+#[implements("FR-048-AC-23", "FR-048-AC-26")]
+fn present(
+    request: &Request,
+    mut run: BoundRun,
+    release_id: ReleaseId,
+) -> Result<Output, ReleaseDecisionError> {
+    let held = run.items("release_request")?.first().cloned();
+    let mut identity = json!({
+        "release_id": request.release_id,
+        "name": request.name,
+        "baseline_commit": request.baseline_commit,
+        "snapshot_path": request.snapshot_path,
+        "record_path": request.record_path,
+        "owner": request.decision_owner,
+    });
+    if let (ReleaseId::OfTheRun, Some(held)) = (release_id, &held) {
+        identity["release_id"] = held["release_id"].clone();
     }
+    let mut shown = gather(request)?;
+    shown["release_id"] = identity["release_id"].clone();
+    shown["record_path"] = identity["record_path"].clone();
+
+    let retained = run.items("release_presentation")?.first().cloned();
+    let inputs = retained.as_ref().map_or_else(Vec::new, |retained| {
+        changed_inputs(retained, held.as_ref(), &shown)
+    });
+    if !inputs.is_empty() && choice_made(&run)? {
+        return Err(ReleaseDecisionError::InputsChanged { inputs });
+    }
+    if retained.is_none() || !inputs.is_empty() {
+        // The outcome goes first and the presentation last: a run that stops in
+        // between shows its old presentation, and the next `present` replaces it.
+        withdraw_outcome(&mut run)?;
+        if held.is_none_or(|held| {
+            ["release_id", "record_path"]
+                .iter()
+                .any(|member| held[member] != identity[member])
+        }) {
+            run.record_answers("release", &identity)?;
+        }
+    }
+    let replaced = match retained {
+        None => {
+            if run.phase()? == "capture" {
+                run.advance("evidence_ready")?;
+            }
+            run.add_item("release_presentation", &shown)?;
+            None
+        }
+        Some(_) if inputs.is_empty() => None,
+        Some(retained) => {
+            let digest = presentation_digest(&retained)?;
+            run.update_item(
+                "release_presentation",
+                "presentation",
+                &presentation_host::replacement(&retained, &shown, &digest),
+            )?;
+            Some(Replaced {
+                inputs,
+                presentation_sha256: digest,
+            })
+        }
+    };
     if run.phase()? == "evidence_ready" {
         run.advance("decision_ready")?;
     }
@@ -411,9 +489,84 @@ fn present(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisi
         .cloned()
         .ok_or(ReleaseDecisionError::PresentationMissing)?;
     Ok(Output::Presentation {
+        presentation_sha256: presentation_digest(&presentation)?,
         presentation,
+        replaced,
         snapshot: run.snapshot()?,
     })
+}
+
+fn presentation_digest(presentation: &Value) -> Result<String, ReleaseDecisionError> {
+    presentation_host::digest(presentation).ok_or(ReleaseDecisionError::PresentationDigest)
+}
+
+/// The request members whose content in `shown` differs from what the run
+/// retains. A run made before the presentation held `release_id` and
+/// `record_path` has them in its `held` request.
+#[implements("FR-048-AC-23")]
+fn changed_inputs(retained: &Value, held: Option<&Value>, shown: &Value) -> Vec<&'static str> {
+    [
+        ("baseline_commit", "/baseline_commit"),
+        ("release_id", "/release_id"),
+        ("record_path", "/record_path"),
+        ("evidence_status", "/evidence_status"),
+        ("soup_report", "/soup/report"),
+        ("anomalies", "/anomalies"),
+        ("risk_summary", "/risk/summary"),
+        ("overall_evaluation", "/risk/overall_evaluation"),
+        ("risk_review", "/risk/review"),
+        ("snapshot_file", "/snapshot/file"),
+    ]
+    .into_iter()
+    .filter(|(name, path)| {
+        let before = retained
+            .pointer(path)
+            .or_else(|| held.and_then(|held| held.get(*name)))
+            .unwrap_or(&Value::Null);
+        let now = shown.pointer(path).unwrap_or(&Value::Null);
+        !presentation_host::same_input(before, now)
+    })
+    .map(|(name, _)| name)
+    .collect()
+}
+
+/// Whether the owner's choice is acknowledged, or the run has left the gate.
+#[implements("FR-048-AC-26")]
+fn choice_made(run: &BoundRun) -> Result<bool, ReleaseDecisionError> {
+    Ok(!matches!(
+        run.phase()?,
+        "capture" | "evidence_ready" | "decision_ready"
+    ) || run.terminal_acknowledged("released")?
+        || run.terminal_acknowledged("rejected")?)
+}
+
+/// Empties an outcome that was stored and not acknowledged. The gate into
+/// `released` needs its members to be filled, so it stays closed until a new
+/// choice.
+#[implements("FR-048-AC-26")]
+fn withdraw_outcome(run: &mut BoundRun) -> Result<(), ReleaseDecisionError> {
+    if run
+        .items("release_outcome")?
+        .first()
+        .is_some_and(|outcome| !is_withdrawn(outcome))
+    {
+        run.update_item(
+            "release_outcome",
+            "outcome",
+            &json!({
+                "meaning": "",
+                "accepted_anomalies": [],
+                "document": "",
+                "record_path": "",
+                "tag_message": "",
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+fn is_withdrawn(outcome: &Value) -> bool {
+    text_at(outcome, &["document"]).is_empty()
 }
 
 #[implements("FR-048-AC-21")]
@@ -637,6 +790,7 @@ fn evidence_criteria(file: &str, document: &Value) -> Result<Vec<Value>, Release
     Ok(criteria)
 }
 
+#[implements("FR-048-AC-25")]
 fn decide(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisionError> {
     let Some(choice) = request.choice else {
         return Ok(Output::Waiting {
@@ -648,6 +802,9 @@ fn decide(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisio
         .first()
         .cloned()
         .ok_or(ReleaseDecisionError::PresentationMissing)?;
+    if !presentation_host::is_choice_on(&presentation, request.presentation_sha256.as_deref()) {
+        return Err(ReleaseDecisionError::PresentationOutdated);
+    }
     match choice {
         Choice::Reject => Ok(Output::Decision {
             decision: decision_event(run.decide(DecisionChoice::Reject)?)?,
@@ -678,7 +835,9 @@ fn release_outcome(
             wanted.push(id);
         }
     }
-    let stored = run.items("release_outcome")?.first().cloned();
+    let held = run.items("release_outcome")?.first().cloned();
+    let has_item = held.is_some();
+    let stored = held.filter(|outcome| !is_withdrawn(outcome));
     // Once the owner's gate is acknowledged, or the run has left the gate, the
     // outcome is fixed: a repeat can read it and nothing can write it.
     let fixed = run.phase()? != "decision_ready" || run.terminal_acknowledged("released")?;
@@ -721,7 +880,7 @@ fn release_outcome(
         "record_path": release.record_path,
         "tag_message": release.tag_message,
     });
-    if stored.is_some() {
+    if has_item {
         run.update_item("release_outcome", "outcome", &item)?;
     } else {
         run.add_item("release_outcome", &item)?;
@@ -752,8 +911,13 @@ fn prepare_release(
         .items("release_request")?
         .first()
         .ok_or(ReleaseDecisionError::PresentationMissing)?;
-    let release_id = text_at(stored, &["release_id"]);
-    let record_path = text_at(stored, &["record_path"]);
+    // A run made before the presentation held these two has them in its request.
+    let member = |name: &str| match text_at(presentation, &[name]) {
+        "" => text_at(stored, &[name]),
+        shown => shown,
+    };
+    let release_id = member("release_id");
+    let record_path = member("record_path");
     let repository = Path::new(&request.repository);
     let git_failed = |_| ReleaseDecisionError::GitFailed;
     if path_exists_at(repository, commit, &request.snapshot_path).map_err(git_failed)? {

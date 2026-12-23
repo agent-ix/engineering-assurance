@@ -49,6 +49,7 @@ mod package_audit_host;
 mod package_host;
 mod package_install;
 mod package_tree_host;
+mod presentation_host;
 mod process_host;
 mod producer_execute_host;
 mod producer_identity;
@@ -2275,7 +2276,8 @@ fn run_release_decision(arguments: &ArgMatches) -> ExitCode {
         RELEASE_DECISION_CAPABILITY,
         "release_decision_request_invalid",
         |bytes| {
-            release_decision_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+            release_decision_host::execute(bytes, release_decision_host::ReleaseId::OfTheRequest)
+                .map_err(|error| (error.code(), error.to_string()))
         },
     )
 }

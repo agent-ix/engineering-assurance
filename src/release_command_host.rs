@@ -26,6 +26,7 @@ use thiserror::Error;
 use crate::approval_tag_host::{ApprovalTagError, Git, SecondFailure, SecondSigner, SigningRun};
 use crate::process_host::{self, ProcessLimits};
 use crate::quoin_release::{MissingCommand, QuoinCommand};
+use crate::release_decision_host::ReleaseId;
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::signature_verify_host::AllowedSignersSource;
 use crate::{release_decision_host, release_host};
@@ -624,7 +625,7 @@ struct Run<'a> {
 }
 
 /// `present`, then `decide` with the choice `release`.
-#[implements("FR-094-AC-9")]
+#[implements("FR-094-AC-9", "FR-094-AC-13")]
 fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
     let Run {
         options,
@@ -683,6 +684,15 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         "soup_report": options.soup_report.as_deref().map(absolute),
     }));
     let presentation = run_decision(&present)?;
+    if let Some(inputs) = presentation["replaced"]["inputs"].as_array() {
+        let names: Vec<&str> = inputs.iter().filter_map(Value::as_str).collect();
+        writeln!(
+            std::io::stderr().lock(),
+            "This run replaces what an earlier try for this tag and commit showed: {}",
+            names.join(", ")
+        )
+        .map_err(|_| ReleaseError::Io)?;
+    }
     if let Some(artifact) = sbom_artifact {
         if presentation["presentation"].get("sbom_artifact") != Some(&json!(artifact)) {
             return Err(ReleaseError::DecisionIncomplete);
@@ -701,6 +711,7 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         "choice": "release",
         "meaning": MEANING,
         "accepted_anomalies": options.accept_anomalies,
+        "presentation_sha256": presentation["presentation_sha256"],
     }));
     let output = run_decision(&decide)?;
     let release = &output["release"];
@@ -720,12 +731,11 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 fn run_decision(request: &Value) -> Result<Value, ReleaseError> {
-    let bytes =
-        release_decision_host::execute(request.to_string().as_bytes()).map_err(|error| {
-            ReleaseError::Decision {
-                code: error.code(),
-                message: error.to_string(),
-            }
+    // The id of this command comes from the clock, so a run keeps its first.
+    let bytes = release_decision_host::execute(request.to_string().as_bytes(), ReleaseId::OfTheRun)
+        .map_err(|error| ReleaseError::Decision {
+            code: error.code(),
+            message: error.to_string(),
         })?;
     serde_json::from_slice(&bytes).map_err(|_| ReleaseError::DecisionIncomplete)
 }
