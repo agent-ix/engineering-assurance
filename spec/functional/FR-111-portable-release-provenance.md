@@ -98,6 +98,14 @@ complete result is atomically persisted. The generated statements retain the
 predicate contracts defined by FR-066 through FR-070. Signet SHALL NOT be used
 for machine provenance or CI attestations.
 
+## Checking a signed set
+
+The `gitlab-release-verify` request SHALL name the signed set, the receiver's
+run policy, the allowed-signers file, the signer principal, the source commit
+and the directory of release files. The command SHALL compute the subjects from
+that directory and apply the same envelope, signature, run and content checks
+that the signing transaction applies before it returns a set.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -110,6 +118,7 @@ for machine provenance or CI attestations.
 | FR-111-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
 | FR-111-AC-7 | GitHub and GitLab fixture release sets preserve identical predicate types and artifact subject digests and verify under explicitly selected trust roots; private signing does not contact a public signing service. | Test |
 | FR-111-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |
+| FR-111-AC-16 | `gitlab-release-verify` reads a signed set from `gitlab-release-sign` without a token, private key or replay ledger. It reports `verified` for a set signed by the named principal under the receiver's run policy, for the named source commit and the files under the named directory, and refuses the set with `gitlab_release_set_refused` when a file was changed, added or removed, an envelope was changed, or the policy, principal, allowed signers or commit differ. | Test |
 
 ## Dependencies
 
@@ -117,5 +126,7 @@ for machine provenance or CI attestations.
 
 ## Change history
 
+- 2026-12-22: EA-308 adds `gitlab-release-verify` (AC-16). AC-9 to AC-15 are
+  held for the approval-block change of PLAT-2617.
 - 2026-12-21: Added for EA-295 to define provider-independent release inputs,
   private signing, and platform-specific pinned Syft downloads.

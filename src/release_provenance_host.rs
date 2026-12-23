@@ -2431,4 +2431,98 @@ mod tests {
             .is_none()
         );
     }
+
+    #[test]
+    #[trace("FR-111-AC-16")]
+    fn a_signed_set_is_checked_against_the_files_policy_signer_and_commit() {
+        use crate::release_input_host::{ReleaseInputError, gitlab_release_verify};
+
+        let fixture = Fixture::new();
+        let (signer, ssh_dir) = ssh_signer();
+        let policy = fixture.policy();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_secs();
+        let artifacts = tempfile::tempdir().expect("artifact directory");
+        let root = artifacts.path().canonicalize().expect("artifact root");
+        let binary = root.join("tool-macos");
+        fs::write(&binary, b"release bytes").unwrap();
+        let subjects = release_artifact_subjects(&root).expect("subjects");
+        let mut statements = release_statements();
+        for statement in &mut statements {
+            statement.subject.clone_from(&subjects);
+        }
+        let expected = OfflineReleaseExpectations {
+            commit_sha: CONFIG_SHA.to_owned(),
+            artifact_subjects: subjects,
+        };
+        let signed = sign_offline_release_attempt(
+            &fixture.token(&token_claims(now)),
+            &policy,
+            CONFIG_SHA,
+            &signer,
+            &expected,
+            &summary_facts(),
+            statements,
+        )
+        .expect("signed set");
+        let set_path = ssh_dir.path().join("release-set.json");
+        fs::write(&set_path, serde_json::to_vec(&signed).unwrap()).unwrap();
+        let request = json!({
+            "protocol": "engineering-assurance.gitlab-release-verify-request/v1",
+            "set_path": set_path,
+            "run_policy": policy,
+            "allowed_signers_path": signer.allowed_signers_path,
+            "principal": signer.principal,
+            "commit_sha": CONFIG_SHA,
+            "artifact_root": root,
+        });
+        let check = |request: &serde_json::Value| {
+            gitlab_release_verify(request.to_string().as_bytes())
+        };
+        let refused = |request: &serde_json::Value| {
+            assert!(
+                matches!(check(request), Err(ReleaseInputError::ReleaseSet)),
+                "{request}"
+            );
+        };
+
+        let line = check(&request).expect("the signed set verifies");
+        let result: serde_json::Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(result["status"], "verified");
+
+        let empty_signers = ssh_dir.path().join("empty-allowed-signers");
+        fs::write(&empty_signers, "").unwrap();
+        for (field, value) in [
+            ("principal", json!("provider:42:1:1")),
+            ("commit_sha", json!("fedcba9876543210fedcba9876543210fedcba98")),
+            ("allowed_signers_path", json!(empty_signers)),
+        ] {
+            let mut other = request.clone();
+            other[field] = value;
+            refused(&other);
+        }
+        let mut other_project = request.clone();
+        other_project["run_policy"]["project_id"] = json!("43");
+        refused(&other_project);
+
+        let mut altered = serde_json::to_value(&signed).unwrap();
+        altered["envelopes"][0]["statement"]["predicate"] = json!({"altered": true});
+        let altered_path = ssh_dir.path().join("altered-set.json");
+        fs::write(&altered_path, altered.to_string()).unwrap();
+        let mut other = request.clone();
+        other["set_path"] = json!(altered_path);
+        refused(&other);
+
+        fs::write(&binary, b"release byteZ").unwrap();
+        refused(&request);
+        fs::write(&binary, b"release bytes").unwrap();
+        fs::write(root.join("added"), b"x").unwrap();
+        refused(&request);
+        fs::remove_file(root.join("added")).unwrap();
+        check(&request).expect("the restored files verify");
+        fs::remove_file(&binary).unwrap();
+        refused(&request);
+    }
 }
