@@ -1285,6 +1285,8 @@ fn audit_signature_adapter_delegation() {
         BTreeSet::from([
             "commit_verdict".to_owned(),
             "tag_verdict".to_owned(),
+            // Answers that a gitsign signer has no entry; it calls no gitsign.
+            "authority_at".to_owned(),
             // Chooses where a written tag's second principal comes from; it
             // calls no gitsign, as the call list above shows.
             "written_second_verifies".to_owned(),

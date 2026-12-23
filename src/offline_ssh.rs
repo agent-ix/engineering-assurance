@@ -325,7 +325,7 @@ fn signer_time(value: &str) -> Option<i64> {
     clippy::indexing_slicing,
     reason = "a fixture shared with the integration tests"
 )]
-mod ssh_key_fixture;
+pub(crate) mod ssh_key_fixture;
 
 #[cfg(test)]
 #[allow(

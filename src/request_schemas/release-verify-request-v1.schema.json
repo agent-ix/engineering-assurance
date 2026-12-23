@@ -10,6 +10,8 @@
     "tag": { "type": "string" },
     "record_path": { "type": "string" },
     "allowed_signers": { "type": "string" },
+    "require_current_signer": { "type": "boolean" },
+    "current_signer_for_seconds": { "type": ["integer", "null"], "minimum": 1, "maximum": 86400 },
     "gitsign": {
       "type": ["object", "null"],
       "additionalProperties": false,
@@ -23,6 +25,10 @@
     "identity_registry": { "type": ["string", "null"] }
   },
   "allOf": [
+    {
+      "if": { "properties": { "current_signer_for_seconds": { "type": "integer" } }, "required": ["current_signer_for_seconds"] },
+      "then": { "properties": { "require_current_signer": { "const": true } }, "required": ["require_current_signer"] }
+    },
     {
       "if": { "properties": { "gitsign": { "type": "object" } }, "required": ["gitsign"] },
       "then": { "properties": { "identity_registry": { "type": "string" } }, "required": ["identity_registry"] }

@@ -340,7 +340,7 @@ pub struct Approval {
 /// label and value, in the order FR-114 gives. A meaning is shown as written
 /// and nothing here judges it. A caller writes each value through
 /// [`one_line`].
-#[implements("FR-114-AC-19", "FR-047-AC-27")]
+#[implements("FR-114-AC-19", "FR-047-AC-34")]
 #[must_use]
 pub fn report_lines(approval: &Approval) -> Vec<(&'static str, String)> {
     let claimed = match &approval.signing_time {
@@ -388,7 +388,7 @@ pub fn report_lines(approval: &Approval) -> Vec<(&'static str, String)> {
 
 /// A value on one line of the report: a character that is hidden or reorders
 /// text, and a backslash, are written as escapes.
-#[implements("FR-114-AC-16", "FR-047-AC-27")]
+#[implements("FR-114-AC-16", "FR-047-AC-34")]
 #[must_use]
 pub fn one_line(value: &str) -> String {
     let mut line = String::with_capacity(value.len());

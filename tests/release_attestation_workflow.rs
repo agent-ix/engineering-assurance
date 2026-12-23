@@ -303,6 +303,7 @@ fn signing_jobs_run_no_agent_or_repository_code() {
     assert_eq!(
         run_steps,
         [
+            ATTEMPT_STEP,
             "Download trusted Engineering Assurance tooling",
             "Attest release verification summary"
         ]
@@ -1159,7 +1160,7 @@ fn assert_attest_job(workflow: &Value) {
         })
     );
     let attest_steps = attest["steps"].as_array().expect("attest steps");
-    assert_eq!(attest_steps.len(), 8);
+    assert_eq!(attest_steps.len(), 9);
     for step in attest_steps {
         let Some(reference) = step["uses"].as_str() else {
             continue;
@@ -1183,7 +1184,7 @@ fn assert_attest_job(workflow: &Value) {
             .is_some_and(|run| run.contains("release-summary --request"))
     }));
     assert_eq!(
-        attest_steps[1]["with"]["name"],
+        attest_steps[2]["with"]["name"],
         "${{ needs.verify.outputs.attestation_inputs_artifact }}"
     );
 }
@@ -1559,6 +1560,64 @@ fn step_script(workflow: &Value, job: &str, name: &str) -> String {
         .to_owned()
 }
 
+const ATTEMPT_STEP: &str = "Require a verification from this run attempt";
+
+#[trace("FR-067-AC-18", "FR-067-AC-19")]
+#[test]
+fn signing_jobs_refuse_a_verification_from_another_run_attempt_or_too_long_ago() {
+    let workflow = reusable_workflow();
+    let jobs = &workflow["jobs"];
+    assert_eq!(
+        jobs["verify"]["outputs"]["run_attempt"],
+        "${{ steps.release-verify.outputs.run_attempt }}"
+    );
+    assert_eq!(
+        jobs["verify"]["outputs"]["signer_current_until"],
+        "${{ steps.release-verify.outputs.signer_current_until }}"
+    );
+    let in_seconds =
+        |seconds: i64| (time::OffsetDateTime::now_utc().unix_timestamp() + seconds).to_string();
+    for job in ["attest", "package"] {
+        let first = &jobs[job]["steps"][0];
+        assert_eq!(first["name"], ATTEMPT_STEP, "{job}");
+        assert!(first.get("if").is_none(), "{job}");
+        assert_eq!(
+            first["env"],
+            serde_json::json!({
+                "VERIFIED_ATTEMPT": "${{ needs.verify.outputs.run_attempt }}",
+                "SIGNER_CURRENT_UNTIL": "${{ needs.verify.outputs.signer_current_until }}",
+            }),
+            "{job}"
+        );
+        for (verified, attempt, until, accepted) in [
+            ("1", "1", in_seconds(600), true),
+            ("2", "2", in_seconds(600), true),
+            ("1", "2", in_seconds(600), false),
+            ("", "1", in_seconds(600), false),
+            ("1", "1", in_seconds(-1), false),
+            ("1", "1", String::new(), false),
+            ("1", "1", "null".to_owned(), false),
+        ] {
+            let output = Command::new("bash")
+                .args([
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    first["run"].as_str().expect("script"),
+                ])
+                .env("VERIFIED_ATTEMPT", verified)
+                .env("SIGNER_CURRENT_UNTIL", &until)
+                .env("GITHUB_RUN_ATTEMPT", attempt)
+                .output()
+                .expect("bash starts");
+            let rendered = String::from_utf8_lossy(&output.stdout);
+            let context = format!("{job}, {verified:?} in {attempt} until {until:?}: {rendered}");
+            assert_eq!(output.status.success(), accepted, "{context}");
+            assert_eq!(rendered.contains("Re-run all jobs"), !accepted, "{context}");
+        }
+    }
+}
+
 #[trace("FR-111-AC-3")]
 #[test]
 fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
@@ -1875,7 +1934,7 @@ fn release_verify_step_passes_the_committed_source_of_the_protected_base() {
     let captured = root.path().join("request.json");
     fs::write(
         tooling.join("engineering-assurance"),
-        "#!/bin/bash\nprintf '%s' \"$3\" > \"$REQUEST_CAPTURE\"\nprintf '%s\\n' '{\"status\":\"released\"}'\n",
+        "#!/bin/bash\nprintf '%s' \"$3\" > \"$REQUEST_CAPTURE\"\nprintf '%s\\n' '{\"status\":\"released\",\"signer_current_until\":\"2030-01-02T03:04:05Z\"}'\n",
     )
     .expect("stand-in");
     fs::set_permissions(
@@ -1890,6 +1949,7 @@ fn release_verify_step_passes_the_committed_source_of_the_protected_base() {
         .env("RUNNER_TEMP", &runner_temp)
         .env("GITHUB_WORKSPACE", &workspace)
         .env("GITHUB_OUTPUT", root.path().join("output"))
+        .env("GITHUB_RUN_ATTEMPT", "3")
         .env("INPUT_TAG", "v1.2.3")
         .env("RECORD_PATH", "records/release.md")
         .env("ALLOWED_SIGNERS_PATH", "allowed_signers")
@@ -1897,6 +1957,10 @@ fn release_verify_step_passes_the_committed_source_of_the_protected_base() {
         .output()
         .expect("run the production workflow step");
     assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(root.path().join("output")).expect("step outputs"),
+        "status=released\nrun_attempt=3\nsigner_current_until=1893553445\n"
+    );
     let request: Value =
         serde_json::from_slice(&fs::read(captured).expect("request")).expect("request JSON");
     let allowed = format!("{base_commit}:allowed_signers");

@@ -196,6 +196,20 @@ pub(crate) fn encode(result: &impl Serialize) -> Result<Value, Refusal> {
     serde_json::to_value(result).map_err(|_| "result_encoding_failed")
 }
 
+/// The date the tag claims, in Unix seconds, or `host_time` when its tagger line
+/// holds no readable one.
+fn claimed_time(split: &SplitTag<'_>, host_time: i64) -> i64 {
+    tagger_signed_at(split.payload)
+        .and_then(|signed| {
+            time::OffsetDateTime::parse(
+                signed.as_str(),
+                &time::format_description::well_known::Rfc3339,
+            )
+            .ok()
+        })
+        .map_or(host_time, time::OffsetDateTime::unix_timestamp)
+}
+
 /// Who may sign a tag: the captured allowed signers and, for a gitsign tag, the
 /// expected identity with its registry and trusted root.
 pub(crate) struct TagSigners {
@@ -296,7 +310,10 @@ impl TagSigners {
             TagTarget::Annotated { id, object, .. } => {
                 let split = split_tag_object(&object);
                 let host_time = i64::try_from(host_seconds).unwrap_or(i64::MAX);
-                let reading = self.reading(&object, split.as_ref(), host_time)?;
+                let signed_time = split
+                    .as_ref()
+                    .map_or(host_time, |split| claimed_time(split, host_time));
+                let reading = self.reading(&object, split.as_ref(), signed_time)?;
                 let trailers = tag_trailers(&object);
                 let revoked = Cell::new(false);
                 let checked = self.allowed.finish_tag(
@@ -308,7 +325,7 @@ impl TagSigners {
                     LoadedTag::new(id, object, trailers),
                     reading,
                     |payload, value, principal| {
-                        self.second_signature(payload, value, principal, host_time, &revoked)
+                        self.second_signature(payload, value, principal, signed_time, &revoked)
                     },
                 );
                 if revoked.get() {
@@ -325,7 +342,7 @@ impl TagSigners {
         &self,
         object: &[u8],
         split: Option<&SplitTag<'_>>,
-        host_time: i64,
+        signed_time: i64,
     ) -> Result<Result<TagReading, Reason>, Refusal> {
         let unnamed = |verdict| TagReading {
             verdict,
@@ -365,15 +382,6 @@ impl TagSigners {
         if self.is_revoked(&signature.blob) {
             return Err(SIGNING_KEY_REVOKED);
         }
-        let signed_time = tagger_signed_at(split.payload)
-            .and_then(|signed| {
-                time::OffsetDateTime::parse(
-                    signed.as_str(),
-                    &time::format_description::well_known::Rfc3339,
-                )
-                .ok()
-            })
-            .map_or(host_time, time::OffsetDateTime::unix_timestamp);
         let principal = signature
             .principal(&self.allowed_text, GIT_NAMESPACE, signed_time, None)
             .map_err(|UnsupportedEntry| "allowed_signers_entry_unsupported")?;
@@ -435,12 +443,13 @@ impl TagSigners {
     }
 
     /// Checks a second signature of `principal` as FR-098 defines it.
+    #[implements("FR-098-AC-17")]
     fn second_signature(
         &self,
         payload: &[u8],
         value: &str,
         principal: &str,
-        host_time: i64,
+        signed_time: i64,
         revoked: &Cell<bool>,
     ) -> SecondEvidence {
         let armored = armor(value);
@@ -459,7 +468,7 @@ impl TagSigners {
         match signature.principal(
             &self.allowed_text,
             SECOND_SIGNATURE_NAMESPACE,
-            host_time,
+            signed_time,
             Some(principal),
         ) {
             Ok(Some(_)) => SecondEvidence::Verified(SshRecord {

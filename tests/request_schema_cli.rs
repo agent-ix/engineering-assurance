@@ -82,7 +82,9 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
                 "certificate_identity": "builder@example.test",
                 "certificate_oidc_issuer": "fictional-issuer"
             },
-            "identity_registry": "HEAD:.engineering-assurance/identities.json"
+            "identity_registry": "HEAD:.engineering-assurance/identities.json",
+            "require_current_signer": true,
+            "current_signer_for_seconds": 3600
         }),
         json!({
             "protocol": "engineering-assurance.approval-tag-request/v1",
@@ -103,29 +105,7 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
         assert!(validator.is_valid(&sample), "{command}: {sample}");
 
         if command == "release-verify" {
-            let mut missing_identity_registry = sample.clone();
-            missing_identity_registry
-                .as_object_mut()
-                .expect("request is an object")
-                .remove("identity_registry");
-            assert!(
-                !validator.is_valid(&missing_identity_registry),
-                "release-verify accepted gitsign without identity_registry"
-            );
-
-            let mut missing_gitsign = sample.clone();
-            missing_gitsign
-                .as_object_mut()
-                .expect("request is an object")
-                .remove("gitsign");
-            assert!(
-                !validator.is_valid(&missing_gitsign),
-                "release-verify accepted identity_registry without gitsign"
-            );
-            assert!(
-                validator.is_valid(&sample),
-                "release-verify rejected the paired gitsign and identity_registry"
-            );
+            assert_release_verify_schema(&sample, &validator);
         }
 
         if command == "release-decision" {
@@ -151,6 +131,46 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
         if command == "release-decision" {
             assert_release_decision_schema(&protocol, &validator);
         }
+    }
+}
+
+fn assert_release_verify_schema(sample: &Value, validator: &jsonschema::Validator) {
+    let mut missing_identity_registry = sample.clone();
+    missing_identity_registry
+        .as_object_mut()
+        .expect("request is an object")
+        .remove("identity_registry");
+    assert!(
+        !validator.is_valid(&missing_identity_registry),
+        "release-verify accepted gitsign without identity_registry"
+    );
+
+    let mut missing_gitsign = sample.clone();
+    missing_gitsign
+        .as_object_mut()
+        .expect("request is an object")
+        .remove("gitsign");
+    assert!(
+        !validator.is_valid(&missing_gitsign),
+        "release-verify accepted identity_registry without gitsign"
+    );
+    assert!(
+        validator.is_valid(sample),
+        "release-verify rejected the paired gitsign and identity_registry"
+    );
+
+    let mut worded = sample.clone();
+    worded["require_current_signer"] = json!("yes");
+    assert!(
+        !validator.is_valid(&worded),
+        "release-verify accepted a require_current_signer that is no boolean"
+    );
+
+    for (question, seconds) in [(true, 0), (true, 86401), (false, 3600)] {
+        let mut later = sample.clone();
+        later["require_current_signer"] = json!(question);
+        later["current_signer_for_seconds"] = json!(seconds);
+        assert!(!validator.is_valid(&later), "{question}, {seconds}");
     }
 }
 

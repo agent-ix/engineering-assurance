@@ -42,6 +42,13 @@ The verification summary names the tag in its resource and the release commit as
 - When the release attestation workflow runs `release-verify`, it SHALL use a verified OpenSSH release at version 10.4 or later, so tags with a supported composite second signature can be verified.
 - The release attestation workflow SHALL read the allowed-signers file from the protected base branch.
 - The release attestation workflow and `attestation-verify` SHALL give `release-verify` the committed trust source `<base_commit>:<allowed_signers_path>`, never a copy of the file, so that the enrollment and the verifier policy beside it are captured under FR-095 and FR-097.
+- The release attestation workflow SHALL set `require_current_signer` to `true` in its `release-verify` request, because an attestation authorizes a new action. The signer's entry then decides at the time of the run, whatever date the tag claims.
+- The workflow SHALL also set `current_signer_for_seconds` to 3600 and pass the resulting `signer_current_until` to the signing jobs, because they sign later than the check runs. A key or certificate that ends within that hour is refused.
+- When `release-verify` does not report `released`, the workflow SHALL show each reason with the explanation that `release-verify` writes for it (FR-047).
+- Each job that signs, `attest` and `package`, SHALL refuse before any other step unless the verification step ran in the same run attempt, and SHALL tell the reader to re-run all jobs. A re-run of a single job or of the failed jobs keeps the outputs of the earlier `verify` job, whose signer may have expired or been removed from the list since.
+- The same first step SHALL refuse when the clock is past `signer_current_until`, or when the verification step named no such time, and SHALL tell the reader to re-run all jobs. It compares values that the `verify` job wrote, so the signing jobs ([NFR-011](../non-functional/NFR-011-signing-jobs-run-no-agent.md)) need no checkout, policy or second verification.
+- What stays open: a key that is removed from the list or revoked after the `verify` job is not detected within the same attempt, and the clock is read once, at the start of each signing job.
+- `attestation-verify` SHALL NOT set `require_current_signer`, because it issues nothing and an attested release stays verifiable after the key of its signer expires.
 - The release attestation workflow SHALL write nothing when `release-verify` reports a status other than `released`.
 - The release attestation workflow SHALL select the statements whose `merged_commit` equals the commit the tag peels to.
 - The release attestation workflow SHALL report `not_retained` and write no failure for a repository whose resolved sink is `none`, without reading the pull request or the private store.
@@ -71,6 +78,10 @@ The verification summary names the tag in its resource and the release commit as
 | FR-067-AC-10 | Static inspection shows no code path of the release module reads an approval statement and that the role step is in the attestation workflow code (FR-065-AC-5). | Inspection |
 | FR-067-AC-12 | A verifier policy committed beside the allowed-signers file at the protected base commit decides the `release-verify` result that `attestation-verify` and the workflow act on; a policy there that is a symlink or a directory is an error and never counts as absent. | Test |
 | FR-067-AC-13 | When running `release-verify`, the release workflow verifies its OpenSSH tool release and uses version 10.4 or later. | Test |
+| FR-067-AC-14 | The verification step of the workflow, run with the real `release-verify`, fails for a correctly signed tag with an earlier date whose signer's entry on the protected base has expired since, and names `signer_not_current` and what to do. It succeeds when that entry is valid now. The request of `attestation-verify` does not carry `require_current_signer`. | Test |
+| FR-067-AC-17 | The verification step fails for a tag with the current date by a key that has expired, and its log names `untrusted_signer`, the list and the validity dates. | Test |
+| FR-067-AC-18 | The first step of `attest` and of `package` fails when the verification step ran in another run attempt, or wrote no attempt, and says to re-run all jobs. It succeeds when the attempt is the same. | Test |
+| FR-067-AC-19 | The verification step fails for a tag whose signer's entry ends in 30 minutes, and its log names `signer_expires_soon`. When the entry ends in two hours it succeeds and writes an instant one hour after the check. The first step of `attest` and of `package` fails when the clock is past that instant or when it is missing, and says to re-run all jobs. It succeeds before that instant. | Test |
 
 ## Dependencies
 

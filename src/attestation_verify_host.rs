@@ -848,15 +848,19 @@ mod tests {
         );
     }
 
-    #[trace("FR-067-AC-12", "FR-067-AC-3")]
+    #[trace("FR-067-AC-12", "FR-067-AC-14", "FR-067-AC-3")]
     #[test]
     fn release_verify_is_given_the_committed_source_of_the_base_commit() {
         let request: Request = serde_json::from_value(request_json()).expect("request");
         let commit = "a".repeat(40);
+        let request = release_request(&request, &commit);
         assert_eq!(
-            release_request(&request, &commit)["allowed_signers"],
+            request["allowed_signers"],
             format!("{commit}:.engineering-assurance/allowed_signers")
         );
+        // It issues nothing, so an attested release stays verifiable after the
+        // key of its signer has expired.
+        assert!(request.get("require_current_signer").is_none(), "{request}");
     }
 
     #[trace("FR-055-AC-6", "FR-068-AC-1")]

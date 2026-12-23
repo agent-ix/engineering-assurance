@@ -750,3 +750,29 @@ fn tc_518_each_record_carries_the_change_requests_committed_at_the_baseline() {
         repo.change(&[], &[&record("c", 1)], None);
     }
 }
+
+#[test]
+#[trace("FR-052-AC-1")]
+fn a_git_setting_that_shows_signatures_does_not_change_the_commit_of_a_record() {
+    let repo = Repo::new();
+    let key = tempfile::tempdir().expect("key directory");
+    let key = key.path().join("key");
+    let output = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .output()
+        .expect("ssh-keygen launches");
+    assert!(output.status.success(), "{output:?}");
+    for (name, value) in [
+        ("gpg.format", "ssh"),
+        ("gpg.ssh.allowedSignersFile", "/dev/null"),
+        ("user.signingkey", key.to_str().expect("utf-8")),
+        ("commit.gpgsign", "true"),
+        ("log.showSignature", "true"),
+    ] {
+        repo.git(&["config", name, value]);
+    }
+    let commit = repo.commit(&[(&record("CAR-1", 1), "{}")]);
+    let result = listed(&request(&repo, &commit, None));
+    assert_eq!(triples(&result), [triple("CAR-1", 1, &commit)]);
+}
