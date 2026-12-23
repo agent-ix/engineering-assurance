@@ -706,6 +706,52 @@ fn a_receipt_result_shows_a_signed_test_result_that_is_no_clean_pass() {
 }
 
 #[test]
+#[trace("FR-114-AC-22")]
+fn a_release_over_a_receipt_with_warnings_shows_them() {
+    let evidence = Evidence::new();
+    let check = evidence.release(true);
+    let commit = &evidence.release;
+    let warned = json!({
+        "result": "WARNED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": ["slow-check"],
+        "failedTests": []
+    });
+    let result = |name: &str| {
+        let path = evidence.root.join(name);
+        let output = run(&request(std::slice::from_ref(&check)), Some(&path));
+        let line: Value = serde_json::from_slice(&output.stdout).expect("result is JSON");
+        let tests = line["checks"][0]["outcome"]["result"].get("test_results");
+        let (results, _) = slots_of(&fs::read_to_string(path).expect("report"));
+        (output.status.code(), tests.cloned(), results)
+    };
+    assert_eq!(
+        result("clean-report"),
+        (
+            Some(0),
+            None,
+            "release [release-attestation] verified\n".to_owned()
+        )
+    );
+
+    let lines = evidence.receipt_lines_with(commit, NEWER, true, true, &warned);
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    evidence.note_receipts(commit, &lines);
+    assert_eq!(
+        result("warned-report"),
+        (
+            Some(0),
+            Some(json!([warned])),
+            "release [release-attestation] verified\n\
+             \x20 receipt test result: WARNED\n\
+             \x20 receipt warned test: slow-check\n"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
 #[trace("FR-114-AC-7")]
 fn retained_approvals_need_a_verified_receipt_for_the_released_commit() {
     let evidence = Evidence::new();

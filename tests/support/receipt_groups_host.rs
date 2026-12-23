@@ -10,7 +10,7 @@ use engineering_assurance::{
     attestation_signing::{SourceWorkflowPolicy, TransparencyRequirement, WorkflowIdentityPolicy},
     receipt::{
         RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptCheckState, ReceiptStatus, ReceiptVerifyResult,
-        UnverifiableReason,
+        RefusedGroup, UnverifiableReason,
     },
 };
 use ix_trace_rs::trace;
@@ -24,6 +24,8 @@ use crate::{
     github_trust_root_host::verifier_from,
     offline_evidence::{Evidence, damaged},
     offline_fixture::ISSUER,
+    offline_git::LocalRepository,
+    offline_verify_host,
 };
 
 const PROJECT: &str = "fictional/project";
@@ -189,6 +191,77 @@ fn online_commands_use_the_receipt_the_note_holds() {
             assert_eq!(verified.status, status, "line {line}");
             assert_eq!(state, ReceiptCheckState::InvalidReceipt);
             assert_eq!(stored, conflict);
+        }
+    }
+}
+
+/// The status and refused groups that `offline-verify`, which has the approval
+/// statement, and `receipt-verify`, which has none, give the note `lines`. Both
+/// refuse it in the same way, and `receipt-missing` calls the receipt invalid.
+#[track_caller]
+fn refused_by_both(evidence: &Evidence, lines: &[&str]) -> (ReceiptStatus, Vec<RefusedGroup>) {
+    let trust = serde_json::from_value(evidence.receipt()["trust"].clone()).expect("trust");
+    let (online, state, stored) = routes(evidence, lines);
+    let Ok(repository) = LocalRepository::open(&evidence.repository.path) else {
+        panic!("the repository opens");
+    };
+    let Ok(offline) = offline_verify_host::receipt(&repository, &trust) else {
+        panic!("the trust inputs are readable");
+    };
+    assert_eq!(online, offline);
+    assert_eq!(state, ReceiptCheckState::InvalidReceipt);
+    assert_eq!(stored, Err(ReceiptHostError::NoteConflict.code()));
+    (online.status, online.refused_groups)
+}
+
+#[trace("FR-078-AC-10", "FR-078-AC-12")]
+#[test]
+fn online_commands_refuse_one_of_two_receipts_of_one_time() {
+    let evidence = Evidence::new();
+    for approved in [false, true] {
+        let passed = evidence.receipt_lines(&evidence.merged, NEWER, true, approved);
+        let failed = evidence.receipt_lines(&evidence.merged, NEWER, false, approved);
+        for line in [0, 1] {
+            let altered = damaged(&failed[line]);
+            let mut failed: Vec<&str> = failed.iter().map(String::as_str).collect();
+            failed[line] = &altered;
+            let passed: Vec<&str> = passed.iter().map(String::as_str).collect();
+            for note in [
+                [passed.clone(), failed.clone()].concat(),
+                [failed, passed].concat(),
+            ] {
+                let (status, refused) = refused_by_both(&evidence, &note);
+                assert_eq!(status, ReceiptStatus::SignatureInvalid);
+                assert_eq!(refused.len(), 1, "{refused:?}");
+            }
+        }
+    }
+}
+
+#[trace("FR-078-AC-10", "FR-078-AC-12")]
+#[test]
+fn online_commands_count_a_damaged_copy_of_a_statement_in_any_order() {
+    let evidence = Evidence::new();
+    for approved in [false, true] {
+        // Both receipts name the same change record and test result.
+        let older = evidence.receipt_lines(&evidence.merged, OLDER, true, approved);
+        let newer = evidence.receipt_lines(&evidence.merged, NEWER, true, approved);
+        for line in [0, 1] {
+            let altered = damaged(&older[line]);
+            let mut older: Vec<&str> = older.iter().map(String::as_str).collect();
+            older[line] = &altered;
+            let newer: Vec<&str> = newer.iter().map(String::as_str).collect();
+            for note in [
+                [older.clone(), newer.clone()].concat(),
+                [newer, older].concat(),
+            ] {
+                let (status, refused) = refused_by_both(&evidence, &note);
+                assert_eq!(status, ReceiptStatus::SignatureInvalid);
+                let [group] = refused.as_slice() else {
+                    panic!("one refused group: {refused:?}");
+                };
+                assert_eq!(group.claimed_time.as_deref(), Some(NEWER));
+            }
         }
     }
 }

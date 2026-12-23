@@ -1830,6 +1830,14 @@ mod tests {
             verdict_of(&[&passed, &failed], &[], &[]).status,
             ReceiptStatus::VerifiedFailed
         );
+        // One of the two does not verify: it alone is named.
+        let altered = ReceiptBundleSet {
+            change_record: damaged(&failed.change_record),
+            ..failed
+        };
+        let verdict = verdict_of(&[&passed, &altered], &[&altered.change_record], &[]);
+        assert_eq!(verdict.status, ReceiptStatus::SignatureInvalid);
+        assert_eq!(verdict.refused_groups.len(), 1);
 
         // Both groups name the same change record and test result.
         let older = receipt_at(Status::Passed, OLDER);
