@@ -309,14 +309,19 @@ fn validate_artifact(
         },
     );
     let (valid, diagnostics) = match output {
-        Ok(output) => (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stderr)
+        Ok(output) => {
+            let diagnostics: Vec<String> = String::from_utf8_lossy(&output.stderr)
                 .lines()
                 .filter(|line| !line.trim().is_empty())
                 .map(str::to_owned)
-                .collect(),
-        ),
+                .collect();
+            // The diagnostics hold standard error only; without one the reader
+            // would see no reason.
+            if !output.status.success() && diagnostics.is_empty() {
+                process_host::report_failure("quire validate", Ok(&output));
+            }
+            (output.status.success(), diagnostics)
+        }
         Err(error) => {
             process_host::report_failure("quire validate", Err(&error));
             (false, vec!["quire-unavailable".to_owned()])
@@ -455,6 +460,28 @@ mod child_reason_tests {
 
     use super::*;
     use crate::process_host::take_reports;
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_quire_that_fails_without_standard_error_shows_why() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("directory");
+        let quire = directory.path().join("quire");
+        fs::write(&quire, "#!/bin/sh\necho stand-in-stdout-reason\nexit 3\n").expect("stand-in");
+        fs::set_permissions(&quire, fs::Permissions::from_mode(0o755)).expect("executable");
+        take_reports();
+        let validation = validate_artifact(
+            directory.path(),
+            &directory.path().join("plan.md"),
+            "plan.md",
+            directory.path(),
+            quire.as_os_str(),
+            ArtifactType::MeasurementPlan,
+        );
+        assert!(!validation.valid);
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-stdout-reason"), "{reports}");
+    }
 
     #[trace("FR-120-AC-4")]
     #[test]

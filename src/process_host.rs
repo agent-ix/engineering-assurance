@@ -8,7 +8,10 @@
 
 use std::{ffi::OsStr, io::Write as _, path::Path};
 
-use engineering_assurance::content_rights::split_protected_tokens;
+use engineering_assurance::{
+    content_rights::split_protected_tokens,
+    producer_execution::{ProcessEvidence, TerminalStatus},
+};
 use ix_trace_rs::implements;
 use unicode_casefold::UnicodeCaseFold as _;
 
@@ -100,12 +103,15 @@ pub(crate) fn broken_repository(directory: &Path) {
 /// argument or environment variable of the run is part of it.
 #[implements("FR-094-AC-15", "FR-120-AC-1", "FR-120-AC-2")]
 pub(crate) fn failure_reason(outcome: Result<&CompletedProcess, &ProcessError>) -> String {
-    let secrets = SECRET_VARIABLES
+    reason_without(outcome, &secrets())
+}
+
+fn secrets() -> Vec<String> {
+    SECRET_VARIABLES
         .iter()
         .filter_map(std::env::var_os)
         .flat_map(|value| split_protected_tokens(&value.to_string_lossy()))
-        .collect::<Vec<_>>();
-    reason_without(outcome, &secrets)
+        .collect()
 }
 
 fn reason_without(outcome: Result<&CompletedProcess, &ProcessError>, secrets: &[String]) -> String {
@@ -114,18 +120,44 @@ fn reason_without(outcome: Result<&CompletedProcess, &ProcessError>, secrets: &[
             "could not be run to its end: {}",
             one_line(&error.to_string(), secrets)
         ),
-        Ok(completed) => {
-            let status = completed.status;
-            let said = [&completed.stderr, &completed.stdout]
-                .into_iter()
-                .map(|stream| one_line(&String::from_utf8_lossy(stream), secrets))
-                .find(|text| !text.is_empty());
-            match said {
-                Some(said) => format!("ended with {status} and said: {said}"),
-                None => format!("ended with {status} and wrote nothing"),
-            }
-        }
+        Ok(completed) => ended(
+            &completed.status.to_string(),
+            &completed.stderr,
+            &completed.stdout,
+            secrets,
+        ),
     }
+}
+
+fn ended(status: &str, stderr: &[u8], stdout: &[u8], secrets: &[String]) -> String {
+    let said = [stderr, stdout]
+        .into_iter()
+        .map(|stream| one_line(&String::from_utf8_lossy(stream), secrets))
+        .find(|text| !text.is_empty());
+    match said {
+        Some(said) => format!("ended with {status} and said: {said}"),
+        None => format!("ended with {status} and wrote nothing"),
+    }
+}
+
+/// [`failure_reason`] for a run of the producer executor, which keeps its own
+/// record of the process.
+#[implements("FR-120-AC-1", "FR-120-AC-2", "FR-120-AC-4")]
+pub(crate) fn evidence_reason(process: Option<&ProcessEvidence>) -> String {
+    let Some(process) = process else {
+        return "was not observed to run".to_owned();
+    };
+    let status = match process.terminal_status {
+        Some(TerminalStatus::ExitCode(code)) => format!("exit status: {code}"),
+        Some(TerminalStatus::Signal(signal)) => format!("signal: {signal}"),
+        None => "no observed status".to_owned(),
+    };
+    ended(
+        &status,
+        &process.stderr.bytes,
+        &process.stdout.bytes,
+        &secrets(),
+    )
 }
 
 /// The text with secrets masked, as one line that keeps its first and last
@@ -221,6 +253,28 @@ pub(crate) fn report_failure(program: &str, outcome: Result<&CompletedProcess, &
     let _ = writeln!(std::io::stderr(), "engineering-assurance: {line}");
     #[cfg(test)]
     REPORTS.with(|reports| reports.borrow_mut().push(line));
+}
+
+/// Explains a failed git run of the private record store, which the library
+/// starts itself.
+#[implements("FR-120-AC-1", "FR-120-AC-3")]
+pub(crate) fn report_store_git(outcome: Result<&std::process::Output, &str>) {
+    match outcome {
+        Ok(output) => report_failure(
+            "git",
+            Ok(&CompletedProcess {
+                status: output.status,
+                stdout: output.stdout.clone(),
+                stderr: output.stderr.clone(),
+            }),
+        ),
+        Err(detail) => report_failure(
+            "git",
+            Err(&ProcessError::Observation {
+                detail: detail.to_owned(),
+            }),
+        ),
+    }
 }
 
 /// Passes `outcome` on, after reporting it when the program could not be run or

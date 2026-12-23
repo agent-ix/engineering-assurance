@@ -167,6 +167,10 @@ pub struct RecordPublisherIdentity {
     pub reference: String,
 }
 
+/// Receives a git run of the store that did not end as expected: what it wrote
+/// and how it ended, or why it could not be run to its end.
+pub type GitFailureReport = dyn Fn(Result<&Output, &str>);
+
 /// Git private store with delegated signing and verification.
 pub struct GitPrivateStore<'a> {
     resolver: &'a dyn GitDestinationResolver,
@@ -175,6 +179,7 @@ pub struct GitPrivateStore<'a> {
     publisher_policy: WorkflowIdentityPolicy,
     publishing_repository: String,
     git_executable: PathBuf,
+    report: Option<&'a GitFailureReport>,
     /// Digest of each private form this instance prepared, by record
     /// identifier. An outcome is signed for these bytes only.
     prepared: RefCell<BTreeMap<String, String>>,
@@ -227,8 +232,28 @@ impl<'a> GitPrivateStore<'a> {
             publisher_policy,
             publishing_repository: publishing_repository.to_owned(),
             git_executable: git_executable.into(),
+            report: None,
             prepared: RefCell::default(),
         })
+    }
+
+    /// Hands every failed git run of this store to `report`, so that the host
+    /// can say why it failed.
+    #[must_use]
+    pub fn report_failures_to(mut self, report: &'a GitFailureReport) -> Self {
+        self.report = Some(report);
+        self
+    }
+
+    fn failed(&self, output: &Output) -> StoreError {
+        if let Some(report) = self.report {
+            report(Ok(output));
+        }
+        StoreError
+    }
+
+    fn succeeded(&self, output: &Output) -> Result<(), StoreError> {
+        require_success(output).map_err(|_| self.failed(output))
     }
 
     fn checked_remote(&self, destination: &str) -> Result<String, StoreError> {
@@ -268,9 +293,9 @@ impl<'a> GitPrivateStore<'a> {
         let temp = OwnedTempDirectory::create()?;
         let repository = temp.path().join("store");
         let initialized = self.git(None, &["init", "--quiet", path_arg(&repository)?])?;
-        require_success(&initialized)?;
+        self.succeeded(&initialized)?;
         let origin = self.git(Some(&repository), &["remote", "add", "origin", &remote])?;
-        require_success(&origin)?;
+        self.succeeded(&origin)?;
         self.checkout_store_ref(&repository)?;
         operation(&repository)
     }
@@ -291,7 +316,7 @@ impl<'a> GitPrivateStore<'a> {
                         &format!("{PRIVATE_RECORDS_REF}:refs/remotes/origin/{BRANCH}"),
                     ],
                 )?;
-                require_success(&fetched)?;
+                self.succeeded(&fetched)?;
                 let checkout = self.git(
                     Some(repository),
                     &[
@@ -303,13 +328,13 @@ impl<'a> GitPrivateStore<'a> {
                         &format!("origin/{BRANCH}"),
                     ],
                 )?;
-                require_success(&checkout)
+                self.succeeded(&checkout)
             }
             Some(2) => {
                 let checkout = self.git(Some(repository), &["checkout", "--orphan", BRANCH])?;
-                require_success(&checkout)
+                self.succeeded(&checkout)
             }
-            _ => Err(StoreError),
+            _ => Err(self.failed(&listed)),
         }
     }
 
@@ -318,7 +343,12 @@ impl<'a> GitPrivateStore<'a> {
         if let Some(repository) = repository {
             command.arg("-C").arg(repository);
         }
-        run_bounded_git(command.args(args).env("GIT_TERMINAL_PROMPT", "0"))
+        run_bounded_git(command.args(args).env("GIT_TERMINAL_PROMPT", "0")).map_err(|reason| {
+            if let Some(report) = self.report {
+                report(Err(&reason));
+            }
+            StoreError
+        })
     }
 
     fn read_file(&self, repository: &Path, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
@@ -329,18 +359,18 @@ impl<'a> GitPrivateStore<'a> {
         match reference.status.code() {
             Some(0) => {}
             Some(128) => return Ok(None),
-            _ => return Err(StoreError),
+            _ => return Err(self.failed(&reference)),
         }
         let listed = self.git(
             Some(repository),
             &["ls-tree", "--name-only", BRANCH, "--", path],
         )?;
-        require_success(&listed)?;
+        self.succeeded(&listed)?;
         let shown = self.git(Some(repository), &["show", &format!("{BRANCH}:{path}")])?;
         match shown.status.code() {
             Some(0) if shown.stdout.len() <= MAX_FILE_BYTES => Ok(Some(shown.stdout)),
             Some(128 | 1) => Ok(None),
-            _ => Err(StoreError),
+            _ => Err(self.failed(&shown)),
         }
     }
 
@@ -355,7 +385,7 @@ impl<'a> GitPrivateStore<'a> {
             .map_err(|_| StoreError)?;
         file.write_all(bytes).map_err(|_| StoreError)?;
         let added = self.git(Some(repository), &["add", "--", path])?;
-        require_success(&added)?;
+        self.succeeded(&added)?;
         let committed = self.git(
             Some(repository),
             &[
@@ -369,7 +399,7 @@ impl<'a> GitPrivateStore<'a> {
                 "Retain private assurance record",
             ],
         )?;
-        require_success(&committed)
+        self.succeeded(&committed)
     }
 
     fn push(&self, repository: &Path) -> Result<(), StoreError> {
@@ -377,7 +407,7 @@ impl<'a> GitPrivateStore<'a> {
             Some(repository),
             &["push", "origin", &format!("HEAD:{PRIVATE_RECORDS_REF}")],
         )?;
-        require_success(&pushed)
+        self.succeeded(&pushed)
     }
 
     fn commit_new_file(
@@ -935,7 +965,7 @@ impl ApprovalStatementReader for GitPrivateStore<'_> {
                 Some(repository),
                 &["ls-tree", "-r", "--name-only", BRANCH, "--", &prefix],
             )?;
-            require_success(&listed)?;
+            self.succeeded(&listed)?;
             let output = String::from_utf8(listed.stdout).map_err(|_| StoreError)?;
             if output.len() > MAX_GIT_OUTPUT {
                 return Err(StoreError);
@@ -1221,30 +1251,39 @@ fn require_success(output: &Output) -> Result<(), StoreError> {
     }
 }
 
-fn run_bounded_git(command: &mut Command) -> Result<Output, StoreError> {
+fn run_bounded_git(command: &mut Command) -> Result<Output, String> {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| StoreError)?;
-    let mut stdout = child.stdout.take().ok_or(StoreError)?;
-    let mut stderr = child.stderr.take().ok_or(StoreError)?;
+        .map_err(|error| error.to_string())?;
+    let unobserved = || "its output could not be read".to_owned();
+    let mut stdout = child.stdout.take().ok_or_else(unobserved)?;
+    let mut stderr = child.stderr.take().ok_or_else(unobserved)?;
     let stdout_reader = thread::spawn(move || read_capped(&mut stdout));
     let stderr_reader = thread::spawn(move || read_capped(&mut stderr));
     let deadline = Instant::now() + GIT_COMMAND_TIMEOUT;
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(|_| StoreError)? {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
             break status;
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(StoreError);
+            return Err("it did not end within the time limit".to_owned());
         }
         thread::sleep(Duration::from_millis(10));
     };
-    let stdout = stdout_reader.join().map_err(|_| StoreError)??;
-    let stderr = stderr_reader.join().map_err(|_| StoreError)??;
+    let stdout = stdout_reader
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(unobserved)?;
+    let stderr = stderr_reader
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(unobserved)?;
     Ok(Output {
         status,
         stdout,
@@ -1969,6 +2008,37 @@ mod tests {
             .env("EA_PRIVATE_STORE_COUNTER", counter)
             .spawn()
             .expect("test worker starts")
+    }
+
+    #[test]
+    #[trace("FR-120-AC-3")]
+    fn a_failed_git_run_of_the_store_is_handed_to_the_host() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let git_executable = fixture_git();
+        let resolver = LocalResolver(format!(
+            "file://{}",
+            temp.path().join("stand-in-missing-remote").display()
+        ));
+        let signatures = FixtureSignatures::default();
+        let said = std::rc::Rc::new(RefCell::new(String::new()));
+        let heard = said.clone();
+        let report = move |outcome: Result<&Output, &str>| {
+            let output = outcome.expect("git ran");
+            heard
+                .borrow_mut()
+                .push_str(&String::from_utf8_lossy(&output.stderr));
+        };
+        let store = store(&resolver, &signatures, &git_executable).report_failures_to(&report);
+        let record = approval_record(&signatures, REPOSITORY);
+        assert!(
+            store
+                .write_private("agent-ix/private-records", record.private())
+                .is_err()
+        );
+        assert!(
+            said.borrow().contains("stand-in-missing-remote"),
+            "{said:?}"
+        );
     }
 
     fn private_write_worker_if_requested() -> bool {

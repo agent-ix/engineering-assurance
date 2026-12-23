@@ -1241,7 +1241,13 @@ fn audit_signature_adapter_delegation() {
             .iter()
             .map(String::as_str)
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from(["run_configured", "run_configured_stdin"]),
+        BTreeSet::from([
+            // Explain a failed run (FR-120); neither starts a program.
+            "report_failure",
+            "run_configured",
+            "run_configured_stdin",
+            "watched",
+        ]),
         "all adapter child processes must cross the bounded process host"
     );
     assert_eq!(

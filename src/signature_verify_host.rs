@@ -1738,9 +1738,12 @@ impl Git<'_> {
     /// Whether the configuration `gitsign` will see sets any `gitsign.*` key,
     /// asked as gitsign asks it, `git config --get-regexp .*` with no setting
     /// added, in `gitsign`'s own environment, and read as gitsign reads it.
+    #[implements("FR-120-AC-3")]
     fn repository_sets_gitsign_key(&self) -> Result<bool, Reason> {
         let arguments = ["config", "--get-regexp", ".*"].map(OsStr::new);
-        let output = run_tool("git", &arguments, self.repository, limits())
+        // Status 1 is git's answer that nothing matches.
+        let outcome = run_tool("git", &arguments, self.repository, limits());
+        let output = process_host::watched("git", &[0, 1], outcome)
             .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
         match output.status.code() {
             Some(0) => Ok(config_sets_gitsign_key(&output.stdout)),
@@ -1789,7 +1792,14 @@ impl Git<'_> {
             target,
         ]
         .map(OsStr::new);
-        observed(&run_tool(GITSIGN_PROGRAM, &arguments, repository, limits()))
+        // The exact probe is the verification, so its failure is explained; the
+        // wider probes after it read status 1 as an answer.
+        let expected: &[i32] = match probe {
+            Probe::Exact => &[0],
+            _ => &[0, 1],
+        };
+        let outcome = run_tool(GITSIGN_PROGRAM, &arguments, repository, limits());
+        observed(&process_host::watched(GITSIGN_PROGRAM, expected, outcome))
     }
 
     /// Makes an ordinary, non-bare repository whose sole tag ref,
@@ -3137,5 +3147,29 @@ pub(crate) mod enrollment_tests {
             without(release, &["kind", "rule"]),
             without(approval, &["kind", "rule"])
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod gitsign_config_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_config_run_of_the_gitsign_path_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        broken_repository(directory.path());
+        take_reports();
+        let git = Git {
+            repository: directory.path(),
+            allowed_signers: PathBuf::from(NULL_DEVICE),
+            keygen: None,
+        };
+        assert!(git.repository_sets_gitsign_key().is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
     }
 }

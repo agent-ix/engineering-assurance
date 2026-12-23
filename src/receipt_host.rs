@@ -338,7 +338,8 @@ pub(crate) fn execute_record(bytes: &[u8]) -> Result<Vec<u8>, ReceiptHostError> 
         &request.github_repository,
         "git",
     )
-    .map_err(|_| ReceiptHostError::RecordRequest)?;
+    .map_err(|_| ReceiptHostError::RecordRequest)?
+    .report_failures_to(&crate::process_host::report_store_git);
     let evidence = load_record_evidence(&request, &protected, &store, &verifier)?;
     publish_record_evidence(
         &request, &record_id, &protected, &signer, &verifier, &store, evidence,

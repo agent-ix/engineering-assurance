@@ -30,6 +30,7 @@ use thiserror::Error;
 use crate::{
     attestation_verify_host::read_bounded,
     cedar_change_impact_host::read_revisions,
+    process_host,
     producer_execute_host::{self, ExitObservation, ProducerExecuteError},
 };
 
@@ -236,8 +237,9 @@ impl<'a> Runner<'a> {
                 }
                 Err(observation) => {
                     eprintln!(
-                        "cedar-analysis: {} is unavailable: no version established for {path}",
-                        tool.name()
+                        "cedar-analysis: {} is unavailable: no version established for {path}: it {}",
+                        tool.name(),
+                        process_host::evidence_reason(run.process.as_ref())
                     );
                     unestablished.get_or_insert(observation);
                 }
