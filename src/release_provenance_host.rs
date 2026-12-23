@@ -2887,7 +2887,7 @@ mod tests {
             commit_sha: CONFIG_SHA.to_owned(),
             artifact_subjects: subjects,
         };
-        let signed = sign_offline_release_attempt(
+        let release_set = sign_offline_release_attempt(
             &fixture.token(&token_claims(now)),
             &policy,
             CONFIG_SHA,
@@ -2898,7 +2898,7 @@ mod tests {
         )
         .expect("signed set");
         let set_path = ssh_dir.path().join("release-set.json");
-        fs::write(&set_path, serde_json::to_vec(&signed).unwrap()).unwrap();
+        fs::write(&set_path, serde_json::to_vec(&release_set).unwrap()).unwrap();
         let request = json!({
             "protocol": "engineering-assurance.gitlab-release-verify-request/v1",
             "set_path": set_path,
@@ -2939,7 +2939,7 @@ mod tests {
         other_project["run_policy"]["project_id"] = json!("43");
         refused(&other_project);
 
-        let mut altered = serde_json::to_value(&signed).unwrap();
+        let mut altered = serde_json::to_value(&release_set).unwrap();
         altered["envelopes"][0]["statement"]["predicate"] = json!({"altered": true});
         let altered_path = ssh_dir.path().join("altered-set.json");
         fs::write(&altered_path, altered.to_string()).unwrap();

@@ -38,7 +38,6 @@ const MAX_TAG_BYTES: usize = 100;
 /// The most bytes of the anomaly report kept, as the decision workflow's input limit.
 const MAX_ANOMALY_REPORT_BYTES: usize = release_decision_host::MAX_PRESENTATION_BYTES;
 const ANOMALY_REPORT_TIMEOUT: Duration = Duration::from_secs(300);
-/// The characters kept from each end of a longer reason a tool gave.
 
 pub(crate) struct Options {
     pub(crate) tag: String,
