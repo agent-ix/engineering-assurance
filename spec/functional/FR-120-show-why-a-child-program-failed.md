@@ -39,6 +39,9 @@ command can act on it.
   ref does not exist, SHALL NOT write a line.
 - The companion-key signing run of FR-098 SHALL NOT write a line, because what
   `ssh-keygen` says in it names the key file.
+- A line about a git run of the private record store SHALL NOT hold what git
+  wrote on standard output, because that is the content and the paths of private
+  records.
 
 ## Acceptance Criteria
 
@@ -48,6 +51,7 @@ command can act on it.
 | FR-120-AC-2 | A protected token and the user information of a URL do not appear in the text, also where the cut would divide them. | Test |
 | FR-120-AC-3 | A failed git or ssh-keygen run of the release, release verification, release setup, approval tag, approval publication, release attestation, receipt, content-rights and feature-rating commands, of a gitsign verification, of the approval publication's ref transaction, of the private record store and of the policy change-impact git reads shows the program's reason, including a rejected push and an unreadable `origin`. | Test |
 | FR-120-AC-4 | A failed Quire, Quoin, ix-flow, package tool, evaluation runner or gh run of the evidence, onboarding, workflow, assurance-package, package-audit, agent-evaluation and receipt commands, and a Cedar or cvc5 run that establishes no version, shows the program's reason. | Test |
+| FR-120-AC-5 | A failed git run of the private record store does not show what git wrote on standard output, also when a `git show` of a record ends with status 0 and more output than a record may hold. | Test |
 
 ## Dependencies
 
