@@ -113,7 +113,7 @@ for machine provenance or CI attestations.
 | FR-111-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
 | FR-111-AC-7 | GitHub and GitLab fixture release sets preserve identical predicate types and artifact subject digests and verify under explicitly selected trust roots; private signing does not contact a public signing service. | Test |
 | FR-111-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |
-| FR-111-AC-9 | A signed evidence record by a principal whose `valid-before` passed an hour ago is refused, and one whose `valid-before` is an hour ahead is accepted, with the zone of the process set to UTC, west and east of it, with and without the suffix `Z`. | Test |
+| FR-111-AC-9 | A signed evidence record by a principal whose `valid-before` passed an hour ago is refused, and one whose `valid-before` is an hour ahead is accepted, with the zone of the process set to UTC, west and east of it, with and without the suffix `Z`. `gitlab-release-sign` signs no statement when the key of the approver or of the test job expired three hours ago, and signs all four when it expires in three hours, in each of these zones. | Test |
 
 ## Dependencies
 
