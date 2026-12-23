@@ -363,7 +363,10 @@ fn the_zone_of_the_host_does_not_let_an_expired_key_support_a_release() {
                     let envelopes = result["envelopes"].as_array().map(Vec::len);
                     assert_eq!(envelopes, Some(4), "{context}");
                 } else {
-                    assert_eq!(result["code"], "gitlab_release_sign_refused", "{context}");
+                    assert_eq!(
+                        result["code"], "gitlab_release_sign_key_not_current",
+                        "{context}"
+                    );
                 }
             }
         }
@@ -471,6 +474,48 @@ fn assert_refused(output: &Output, code: &str, parts: &[&str]) {
     for part in parts {
         assert!(message.contains(part), "{part}: {message}");
     }
+}
+
+#[test]
+#[trace("FR-111-AC-14")]
+fn a_key_that_is_not_valid_now_is_named_with_the_way_out() {
+    let release = Release::new();
+    let (past, ahead) = (hours_from_now(-3), hours_from_now(3));
+    for (limited, advice) in [
+        (APPROVER, "approve again with a key that is valid now"),
+        (TEST_JOB, "run the job again"),
+        (SIGNER, "run the job again"),
+    ] {
+        for limit in [
+            format!("valid-before=\"{past}\""),
+            format!("valid-after=\"{ahead}\""),
+        ] {
+            release.list_signers(limited, &limit);
+            assert_refused(
+                &release.sign_release(&format!("{limited} {limit}"), "UTC0"),
+                "gitlab_release_sign_key_not_current",
+                &[limited, advice],
+            );
+        }
+        release.list_signers(limited, &format!("valid-before=\"{ahead}\""));
+        signed(&release.sign_release(&format!("{limited} current"), "UTC0"));
+    }
+
+    // The entry of the approver has expired, and it lists another key.
+    release.list_signers(APPROVER, &format!("valid-before=\"{past}\""));
+    let list = fs::read_to_string(release.path("allowed_signers")).expect("signer list");
+    let key = |name: &str| {
+        let public = fs::read_to_string(release.path(&format!("{name}.pub"))).expect("key");
+        public.trim_end().to_owned()
+    };
+    let other = list.replace(&key(APPROVER), &key(TEST_JOB));
+    assert_ne!(other, list);
+    fs::write(release.path("allowed_signers"), other).expect("signer list");
+    assert_refused(
+        &release.sign_release("another key", "UTC0"),
+        "gitlab_release_sign_refused",
+        &[],
+    );
 }
 
 #[test]
