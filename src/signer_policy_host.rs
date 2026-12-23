@@ -49,8 +49,14 @@ pub(crate) enum PolicyError {
     OldBase,
     #[error("the merged policy differs from the reviewed policy")]
     MergeMismatch,
-    #[error("the current signer policy has no valid approval of the proposed policy change")]
+    #[error(
+        "the current signer policy has no valid approval of the proposed policy change by a listed key within its validity dates"
+    )]
     Approval,
+    #[error(
+        "the key that approved the signer policy change is outside its validity dates now; a signer whose key is valid now must approve"
+    )]
+    SignerNotCurrent,
 }
 
 impl PolicyError {
@@ -63,6 +69,7 @@ impl PolicyError {
             Self::OldBase => "review_gate_signer_policy_base_changed",
             Self::MergeMismatch => "review_gate_signer_policy_merge_mismatch",
             Self::Approval => "review_gate_signer_policy_approval_required",
+            Self::SignerNotCurrent => "review_gate_signer_policy_signer_not_current",
         }
     }
 }
@@ -142,7 +149,16 @@ impl<'a> ManagedPolicy<'a> {
         Ok(())
     }
 
-    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-5", "FR-037-AC-27")]
+    /// The approval must verify at the date its tag claims, and its signer's
+    /// entry must also be valid at the clock sample of this run.
+    #[implements(
+        "FR-109-AC-1",
+        "FR-109-AC-2",
+        "FR-109-AC-5",
+        "FR-109-AC-10",
+        "FR-109-AC-11",
+        "FR-037-AC-27"
+    )]
     fn verify_approval(&self, proposed: &PolicyFiles) -> Result<(), PolicyError> {
         let snapshot = |commit| {
             let address = format!("{commit}:{ALLOWED_SIGNERS_PATH}");
@@ -178,12 +194,20 @@ impl<'a> ManagedPolicy<'a> {
                 == Some(self.head.as_bytes())
                 && lines.next() == Some(b"type commit".as_slice())
         });
-        if directly_targets_head
-            && assess(&checked, &record_id, &digest, &log).status() == ApprovalStatus::Approved
-        {
+        let assessment = assess(&checked, &record_id, &digest, &log);
+        if !directly_targets_head || assessment.status() != ApprovalStatus::Approved {
+            return Err(PolicyError::Approval);
+        }
+        let signer_is_current = assessment
+            .approval()
+            .zip(checked.tag_object.as_deref())
+            .is_some_and(|(approval, object)| {
+                trust.authorizes_at(object, &approval.approver, producer.generated_seconds())
+            });
+        if signer_is_current {
             Ok(())
         } else {
-            Err(PolicyError::Approval)
+            Err(PolicyError::SignerNotCurrent)
         }
     }
 }

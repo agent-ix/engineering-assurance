@@ -811,6 +811,26 @@ impl AllowedSignersSnapshot {
         })
     }
 
+    /// Whether the SSH signature of the tag `object` verifies for `principal`
+    /// with the entries judged at `unix_seconds`, not at the date the tag
+    /// claims. A check that cannot be completed is not an authorization.
+    #[implements("FR-109-AC-10", "FR-109-AC-11")]
+    pub(crate) fn authorizes_at(&self, object: &[u8], principal: &str, unix_seconds: u64) -> bool {
+        let verified = || {
+            let split = split_tag_object(object).filter(|s| s.format == SignatureFormat::Ssh)?;
+            let seconds = i64::try_from(unix_seconds).ok()?;
+            let instant = time::OffsetDateTime::from_unix_timestamp(seconds).ok()?;
+            verify_for_principal(
+                &self.path,
+                self.keygen.as_deref(),
+                &split,
+                principal,
+                Some(&ssh_keygen_time(instant)?),
+            )
+        };
+        verified().is_some_and(|output| output.status.success())
+    }
+
     /// `sha256:` and 64 lowercase hexadecimal digits of the bytes the run used.
     pub(crate) fn sha256(&self) -> &str {
         &self.sha256
@@ -1798,51 +1818,15 @@ impl Git<'_> {
         principal: &str,
         tagger_time: Option<&SignedAt>,
     ) -> (SshVerificationObservation, Option<SshRecord>) {
+        let verify_time = tagger_time.and_then(ssh_keygen_verify_time);
         let run = || -> Option<(SshVerificationObservation, Option<SshRecord>)> {
-            let directory = tempfile::tempdir().ok()?;
-            let signature_path = directory.path().join("signature");
-            let payload_path = directory.path().join("payload");
-            std::fs::write(&signature_path, split.signature).ok()?;
-            std::fs::write(&payload_path, split.payload).ok()?;
-            let stdin = File::open(&payload_path).ok()?;
-            let verify_time = tagger_time.and_then(ssh_keygen_verify_time);
-            let mut owned_arguments = vec![
-                OsString::from("-Y"),
-                OsString::from("verify"),
-                OsString::from("-vv"),
-            ];
-            if let Some(verify_time) = &verify_time {
-                owned_arguments.extend([
-                    OsString::from("-O"),
-                    OsString::from(format!("verify-time={}", verify_time.to_string_lossy())),
-                ]);
-            }
-            owned_arguments.extend([
-                OsString::from("-f"),
-                self.allowed_signers.as_os_str().to_owned(),
-                OsString::from("-I"),
-                OsString::from(principal),
-                OsString::from("-n"),
-                OsString::from("git"),
-                OsString::from("-s"),
-                signature_path.as_os_str().to_owned(),
-            ]);
-            let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
-            let (executable, path) = ssh_program(self.keygen).ok()?;
-            let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
-            if verify_time.is_some() {
-                environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
-            }
-            let output = process_host::run_configured_stdin(
-                executable.as_os_str(),
-                &arguments,
-                Some(directory.path()),
-                &environment,
-                &[],
-                stdin,
-                limits(),
-            )
-            .ok()?;
+            let output = verify_for_principal(
+                &self.allowed_signers,
+                self.keygen,
+                split,
+                principal,
+                verify_time.as_deref(),
+            )?;
             output.status.success().then(|| {
                 let observation = SshVerificationObservation::from_successful_output(
                     &output.stdout,
@@ -2245,10 +2229,70 @@ fn ssh_keygen_verify_time(signed_at: &SignedAt) -> Option<OsString> {
         &time::format_description::well_known::Rfc3339,
     )
     .ok()?;
+    ssh_keygen_time(timestamp)
+}
+
+/// An instant as `ssh-keygen` reads it when its time zone is UTC.
+fn ssh_keygen_time(utc: time::OffsetDateTime) -> Option<OsString> {
     let format =
         time::format_description::parse_borrowed::<3>("[year][month][day][hour][minute][second]")
             .ok()?;
-    Some(OsString::from(timestamp.format(&format).ok()?))
+    Some(OsString::from(utc.format(&format).ok()?))
+}
+
+/// `ssh-keygen -Y verify` of a tag signature for `principal` against the
+/// trusted entries, judged at `verify_time` or else at the clock of the run.
+/// `None` when the run could not be prepared or completed.
+fn verify_for_principal(
+    allowed_signers: &Path,
+    keygen: Option<&Path>,
+    split: &SplitTag<'_>,
+    principal: &str,
+    verify_time: Option<&OsStr>,
+) -> Option<CompletedProcess> {
+    let directory = tempfile::tempdir().ok()?;
+    let signature_path = directory.path().join("signature");
+    let payload_path = directory.path().join("payload");
+    std::fs::write(&signature_path, split.signature).ok()?;
+    std::fs::write(&payload_path, split.payload).ok()?;
+    let stdin = File::open(&payload_path).ok()?;
+    let mut owned_arguments = vec![
+        OsString::from("-Y"),
+        OsString::from("verify"),
+        OsString::from("-vv"),
+    ];
+    if let Some(verify_time) = verify_time {
+        owned_arguments.extend([
+            OsString::from("-O"),
+            OsString::from(format!("verify-time={}", verify_time.to_string_lossy())),
+        ]);
+    }
+    owned_arguments.extend([
+        OsString::from("-f"),
+        allowed_signers.as_os_str().to_owned(),
+        OsString::from("-I"),
+        OsString::from(principal),
+        OsString::from("-n"),
+        OsString::from("git"),
+        OsString::from("-s"),
+        signature_path.as_os_str().to_owned(),
+    ]);
+    let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
+    let (executable, path) = ssh_program(keygen).ok()?;
+    let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
+    if verify_time.is_some() {
+        environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
+    }
+    process_host::run_configured_stdin(
+        executable.as_os_str(),
+        &arguments,
+        Some(directory.path()),
+        &environment,
+        &[],
+        stdin,
+        limits(),
+    )
+    .ok()
 }
 
 /// The object id of the one regular-file entry (mode 100644 or 100755) that
@@ -2369,6 +2413,47 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+    use crate::offline_ssh::ssh_key_fixture::TestKey;
+
+    #[test]
+    #[trace("FR-109-AC-10", "FR-109-AC-11")]
+    fn a_signer_is_authorized_by_the_given_time_and_not_by_the_tagger_date() {
+        // 2025-02-03T03:34:20Z, inside the window below.
+        const TAGGED: u64 = 1_738_553_660;
+        const WINDOW: &str = "valid-after=\"20250203033419Z\",valid-before=\"20250203033421Z\" ";
+        let key = TestKey::ed25519(1);
+        let payload = format!(
+            "object {}\ntype commit\ntag t\ntagger A <a@example.invalid> {TAGGED} +0000\n\nmessage\n",
+            "a".repeat(40)
+        );
+        let object = [
+            payload.as_bytes(),
+            key.sign("git", payload.as_bytes()).as_bytes(),
+        ]
+        .concat();
+        let snapshot = |options: &str| {
+            let line = format!("alice {options}{}\n", key.public_line());
+            snapshot_allowed_signers(line.as_bytes(), None, None, None, None).expect("snapshot")
+        };
+        let limited = snapshot(WINDOW);
+        for (seconds, authorized) in [
+            (TAGGED - 2, false),
+            (TAGGED - 1, true),
+            (TAGGED, true),
+            (TAGGED + 1, true),
+            (TAGGED + 2, false),
+            (u64::MAX, false),
+        ] {
+            assert_eq!(
+                limited.authorizes_at(&object, "alice", seconds),
+                authorized,
+                "{seconds}"
+            );
+        }
+        assert!(!limited.authorizes_at(&object, "bob", TAGGED));
+        assert!(!limited.authorizes_at(payload.as_bytes(), "alice", TAGGED));
+        assert!(snapshot("").authorizes_at(&object, "alice", TAGGED * 2));
+    }
 
     #[test]
     #[trace("FR-040-AC-23")]
