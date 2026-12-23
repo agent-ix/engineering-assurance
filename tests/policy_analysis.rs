@@ -7,8 +7,9 @@ use engineering_assurance::{
     policy_analysis::{
         AnalysisResult, Guard, Observation, PolicyFiles, Primitive, QuestionResult, QuestionSet,
         RequestEnvironment, RequestProfile, Tool, Tools, Verdict, classify, diagnostic,
-        environment_guard, question_guard,
+        environment_guard, question_guard, translated_schema,
     },
+    policy_change_impact::{MAX_ENVIRONMENTS, SchemaEnvironmentsError, schema_environments},
     producer_execution::{
         CapturedStream, ExecutionFailure, ExecutionRefusal, ProcessEvidence,
         ProducerExecutionRequest, ProducerExecutionState, TerminalStatus,
@@ -217,6 +218,115 @@ fn each_symbolic_request_has_the_exact_fixed_profile() {
                 }
             })
         );
+    }
+}
+
+#[trace("FR-117-AC-1")]
+#[test]
+fn the_schema_translation_has_its_exact_profile() {
+    let tools = tools();
+    let profile = RequestProfile {
+        tools: &tools,
+        capability_root: "/private/capability",
+    };
+    let request = assert_published_schema(&profile.schema_translation("inputs/schema.cedarschema"));
+    assert_eq!(
+        arguments(&request),
+        "translate-schema --direction cedar-to-json-with-resolved-types --schema <schema>"
+    );
+    assert_eq!(
+        request["inputs"],
+        json!([{"role": "schema", "path": "inputs/schema.cedarschema"}])
+    );
+    assert_eq!(request["response"]["exitCodes"]["codes"], json!([0, 1]));
+}
+
+#[trace("FR-116-AC-14")]
+#[test]
+fn a_schema_allows_the_combinations_of_each_action() {
+    let action = |principals: Value, resources: Value| json!({"appliesTo": {"principalTypes": principals, "resourceTypes": resources}});
+    let schema = json!({
+        "": {
+            "entityTypes": {"Guest": {}},
+            "actions": {"open": action(json!(["Guest"]), json!(["Clinic::Chart"]))}
+        },
+        "Clinic": {
+            "entityTypes": {"User": {}, "Staff": {}, "Chart": {}},
+            "actions": {
+                "view": action(json!(["User", "Clinic::Staff", "Guest"]), json!(["Chart"])),
+                r#"say "a\b""#: action(json!(["User"]), json!(["Chart"])),
+                "group": {},
+                "nobody": action(json!([]), json!(["Chart"]))
+            }
+        }
+    });
+    let environments = schema_environments(schema.to_string().as_bytes()).expect("environments");
+    let seen: Vec<_> = environments
+        .iter()
+        .map(|environment| {
+            (
+                environment.principal_type.as_str(),
+                environment.action.as_str(),
+                environment.resource_type.as_str(),
+            )
+        })
+        .collect();
+    let view = "Clinic::Action::\"view\"";
+    assert_eq!(
+        seen,
+        [
+            ("Clinic::Staff", view, "Clinic::Chart"),
+            (
+                "Clinic::User",
+                r#"Clinic::Action::"say \"a\\b\"""#,
+                "Clinic::Chart"
+            ),
+            ("Clinic::User", view, "Clinic::Chart"),
+            ("Guest", "Action::\"open\"", "Clinic::Chart"),
+            ("Guest", view, "Clinic::Chart"),
+        ]
+    );
+}
+
+#[trace("FR-116-AC-14")]
+#[test]
+fn a_schema_with_too_many_environments_is_refused() {
+    let schema = |principals: usize| {
+        let types: Vec<_> = (0..principals).map(|number| format!("T{number}")).collect();
+        json!({"": {"entityTypes": {}, "actions": {
+            "view": {"appliesTo": {"principalTypes": types, "resourceTypes": ["Chart"]}}
+        }}})
+        .to_string()
+    };
+    let most = schema_environments(schema(MAX_ENVIRONMENTS).as_bytes()).expect("the most");
+    assert_eq!(most.len(), MAX_ENVIRONMENTS);
+    assert!(matches!(
+        schema_environments(schema(MAX_ENVIRONMENTS + 1).as_bytes()),
+        Err(SchemaEnvironmentsError::TooMany)
+    ));
+    assert!(matches!(
+        schema_environments(b"namespace Clinic {}"),
+        Err(SchemaEnvironmentsError::Unreadable(_))
+    ));
+}
+
+#[trace("FR-116-AC-15")]
+#[test]
+fn a_translation_that_did_not_complete_keeps_its_category() {
+    let printed = process(0, "{}", "a warning");
+    assert_eq!(
+        translated_schema(&COMPLETED, Some(&printed)),
+        Ok(&b"{}"[..])
+    );
+    let failed = process(1, "", "type is not defined");
+    for (state, verdict) in [
+        (COMPLETED, Verdict::AnalysisFailed),
+        (State::TimedOut, Verdict::TimedOut),
+        (State::Unavailable, Verdict::Unavailable),
+    ] {
+        let observation = translated_schema(&state, Some(&failed)).expect_err("no schema");
+        assert_eq!(observation.verdict, verdict);
+        assert_eq!(observation.stderr_excerpt, "type is not defined");
     }
 }
 

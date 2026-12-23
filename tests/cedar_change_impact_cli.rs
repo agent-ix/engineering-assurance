@@ -23,7 +23,11 @@ use tempfile::TempDir;
 
 const POLICY: &str = "authz/app.cedar";
 const SCHEMA: &str = "authz/schema.cedarschema";
+const JSON_SCHEMA: &str = "authz/schema.cedarschema.json";
 const ROLES: &str = "roles.cedarschema";
+/// What the stand-in calls the translation of the `roles` schema.
+const TRANSLATION: &str =
+    "cedar translate-schema --direction cedar-to-json-with-resolved-types roles.cedarschema";
 
 /// Git with no configuration of the host.
 fn git_command(directory: &Path) -> Command {
@@ -75,8 +79,13 @@ impl Repository {
         let directory = tempfile::tempdir().expect("repository directory");
         git(directory.path(), &["init", "-q", "-b", "main"]);
         fs::create_dir(directory.path().join("authz")).expect("authz");
+        let path = if schema.ends_with("json") {
+            JSON_SCHEMA
+        } else {
+            SCHEMA
+        };
         fs::write(
-            directory.path().join(SCHEMA),
+            directory.path().join(path),
             fixture(&format!("schemas/{schema}")),
         )
         .expect("schema");
@@ -122,6 +131,13 @@ fn command(bundle: &Bundle, tools: &Tools, repository: &Path, from: &str, to: &s
 fn compare(tools: &Tools, repository: &Path, from: &str, to: &str) -> Outcome {
     let bundle = Bundle::new("clinician", ROLES);
     bundle.outcome(&mut command(&bundle, tools, repository, from, to))
+}
+
+/// The environment of the `roles` schema that [`compare`] does not list.
+fn edit_environment() -> Value {
+    let mut edit = environment();
+    edit["action"] = json!("ClinicApp::Action::\"edit\"");
+    edit
 }
 
 const ID: &str = "change-impact:ClinicApp%3A%3AUser:ClinicApp%3A%3AAction%3A%3A%22view%22:\
@@ -179,7 +195,7 @@ fn assert_witness_role(step: &Value, role: &str, other: &str) {
 fn an_equivalent_policy_is_unchanged(tools: &Tools) {
     let repository = Repository::with_policies(ROLES, &["clinician", "clinician-restated"]);
     let outcome = compare(tools, repository.path(), "clinician", "clinician-restated");
-    let question = outcome.question();
+    let question = outcome.listed_question();
     assert_eq!(question["id"], ID);
     assert_eq!(question["kind"], "change_impact");
     assert_eq!(question["request_env"], environment());
@@ -202,6 +218,9 @@ fn an_equivalent_policy_is_unchanged(tools: &Tools) {
     assert_steps(&question, &[("equivalent", "holds")]);
     tools.assert_calls(&[
         "validate",
+        "translate-schema",
+        "validate",
+        "equivalent clinician.cedar clinician-restated.cedar",
         "equivalent clinician.cedar clinician-restated.cedar",
     ]);
     // The document names the caller's revisions, never the commits.
@@ -221,11 +240,16 @@ fn each_mapped_environment_is_classified(tools: &Tools) {
         ("clinician-and-billing", "widened"),
     ] {
         let mut bundle = Bundle::new("clinician", ROLES);
-        let mut edit = environment();
-        edit["action"] = json!("ClinicApp::Action::\"edit\"");
+        let edit = edit_environment();
         bundle.questions["environments"] = json!([edit, environment()]);
         let mut command = command(&bundle, tools, repository.path(), "clinician", to);
-        let document = bundle.outcome(&mut command).document();
+        let outcome = bundle.outcome(&mut command);
+        assert!(
+            !outcome.stderr.contains("does not list"),
+            "{}",
+            outcome.stderr
+        );
+        let document = outcome.document();
         let questions = document["questions"].as_array().expect("questions");
         let seen: Vec<_> = questions
             .iter()
@@ -247,7 +271,7 @@ fn a_new_grant_is_widened(tools: &Tools) {
         "clinician",
         "clinician-and-billing",
     );
-    let question = outcome.question();
+    let question = outcome.listed_question();
     assert_eq!(question["verdict"], "does_not_hold");
     assert_eq!(question["change_impact"], "widened");
     assert_steps(
@@ -261,16 +285,67 @@ fn a_new_grant_is_widened(tools: &Tools) {
     assert_witness_role(&question["steps"][1], "billing", "clinician");
     tools.assert_calls(&[
         "validate",
+        "translate-schema",
+        "validate",
         "equivalent clinician.cedar clinician-and-billing.cedar",
         "implies clinician-and-billing.cedar clinician.cedar",
         "implies clinician.cedar clinician-and-billing.cedar",
+        "equivalent clinician.cedar clinician-and-billing.cedar",
     ]);
+}
+
+/// The question set lists the action that nobody gains, and the later policy
+/// widens the other one.
+fn a_widening_in_an_unlisted_environment_is_reported(tools: &Tools) {
+    let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
+    let mut bundle = Bundle::new("clinician", ROLES);
+    bundle.questions["environments"] = json!([edit_environment()]);
+    let (from, to) = ("clinician", "clinician-and-billing");
+    let outcome = bundle.outcome(&mut command(&bundle, tools, repository.path(), from, to));
+    let document = outcome.document();
+    let questions = document["questions"].as_array().expect("questions");
+    assert_eq!(questions.len(), 2, "{document}");
+    assert_eq!(questions[0]["request_env"], edit_environment());
+    assert_eq!(questions[0]["change_impact"], "unchanged");
+    assert_eq!(questions[1]["request_env"], environment());
+    assert_eq!(questions[1]["verdict"], "does_not_hold");
+    assert_eq!(questions[1]["change_impact"], "widened");
+    assert_eq!(questions[1]["trace_binding"], Value::Null);
+    assert_eq!(questions[1]["traces"], json!([]));
+    assert_steps(
+        &questions[1],
+        &[
+            ("equivalent", "does_not_hold"),
+            ("to-implies-from", "does_not_hold"),
+            ("from-implies-to", "holds"),
+        ],
+    );
+    let named = "does not list principal type ClinicApp::User, \
+                 action ClinicApp::Action::\"view\", resource type ClinicApp::Document";
+    assert!(outcome.stderr.contains(named), "{}", outcome.stderr);
+}
+
+/// A schema in JSON format names its environments itself.
+fn a_json_schema_needs_no_translation(tools: &Tools) -> Value {
+    let schema = "roles.cedarschema.json";
+    let (from, to) = ("clinician", "clinician-and-billing");
+    let repository = Repository::with_policies(schema, &[from, to]);
+    let bundle = Bundle::new("clinician", schema);
+    let outcome = bundle.outcome(&mut command(&bundle, tools, repository.path(), from, to));
+    let document = outcome.document();
+    let questions = document["questions"].as_array().expect("questions");
+    let seen: Vec<_> = questions
+        .iter()
+        .map(|asked| &asked["request_env"])
+        .collect();
+    assert_eq!(seen, [&environment(), &edit_environment()]);
+    document
 }
 
 fn a_removed_grant_is_narrowed(tools: &Tools) {
     let repository = Repository::with_policies(ROLES, &["clinician-and-billing", "billing"]);
     let outcome = compare(tools, repository.path(), "clinician-and-billing", "billing");
-    let question = outcome.question();
+    let question = outcome.listed_question();
     assert_eq!(question["verdict"], "holds");
     assert_eq!(question["change_impact"], "narrowed");
     assert_steps(
@@ -287,7 +362,7 @@ fn a_removed_grant_is_narrowed(tools: &Tools) {
 fn a_replaced_grant_is_both(tools: &Tools) {
     let repository = Repository::with_policies(ROLES, &["clinician", "billing"]);
     for (from, to) in [("clinician", "billing"), ("billing", "clinician")] {
-        let question = compare(tools, repository.path(), from, to).question();
+        let question = compare(tools, repository.path(), from, to).listed_question();
         assert_eq!(question["verdict"], "does_not_hold");
         assert_eq!(question["change_impact"], "widened_and_narrowed");
         assert_steps(
@@ -311,7 +386,7 @@ fn a_failed_check_is_not_a_change(tools: &Tools) {
         let bundle = plain();
         let question = bundle
             .outcome(&mut command(&bundle, tools, repository.path(), from, to))
-            .question();
+            .listed_question();
         assert_eq!(question["verdict"], "analysis_failed", "{question}");
         assert!(question.get("change_impact").is_none());
         assert_steps(&question, &[("equivalent", "analysis_failed")]);
@@ -324,7 +399,7 @@ fn a_failed_check_is_not_a_change(tools: &Tools) {
 fn a_grant_the_schema_cannot_express_is_unchanged(tools: &Tools) {
     let schema = "no-user-roles.cedarschema";
     let repository = Repository::with_policies(schema, &["deny-all", "billing"]);
-    let question = compare(tools, repository.path(), "deny-all", "billing").question();
+    let question = compare(tools, repository.path(), "deny-all", "billing").listed_question();
     assert_eq!(question["change_impact"], "unchanged");
 }
 
@@ -376,6 +451,79 @@ fn replayed_new_grant_is_widened() {
     a_new_grant_is_widened(&Tools::replay());
 }
 
+#[trace("FR-116-AC-13")]
+#[test]
+fn replayed_widening_in_an_unlisted_environment_is_reported() {
+    a_widening_in_an_unlisted_environment_is_reported(&Tools::replay());
+}
+
+#[trace("FR-116-AC-14")]
+#[test]
+fn replayed_json_schema_needs_no_translation() {
+    let tools = Tools::replay();
+    a_json_schema_needs_no_translation(&tools);
+    // Only the first guard is recorded for this schema, so neither environment
+    // gets an answer and the second one is not compared.
+    tools.assert_calls(&[
+        "validate",
+        "validate",
+        "equivalent clinician.cedar clinician-and-billing.cedar",
+    ]);
+}
+
+#[trace("FR-116-AC-15")]
+#[test]
+fn a_failed_translation_compares_nothing() {
+    let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
+    for (answer, reason) in [
+        (
+            json!({"exit": 1, "stdout": "", "stderr": "type is not defined"}),
+            "type is not defined",
+        ),
+        (
+            json!({"exit": 0, "stdout": "namespace ClinicApp {}", "stderr": ""}),
+            "the schema in JSON format cannot be read",
+        ),
+    ] {
+        let tools = Tools::replay().with_fault(TRANSLATION, &answer);
+        let outcome = compare(
+            &tools,
+            repository.path(),
+            "clinician",
+            "clinician-and-billing",
+        );
+        // The listed environment widens, but the answer would look complete.
+        let question = outcome.question();
+        assert_eq!(question["verdict"], "analysis_failed", "{question}");
+        assert!(question.get("change_impact").is_none(), "{question}");
+        let excerpt = question["steps"][0]["stderr_excerpt"].as_str();
+        assert!(excerpt.expect("excerpt").contains(reason), "{question}");
+        tools.assert_calls(&["validate", "translate-schema"]);
+    }
+}
+
+#[trace("FR-116-AC-15")]
+#[test]
+fn an_added_environment_that_cedar_refuses_does_not_stop_the_others() {
+    let guard = "cedar validate --deny-warnings environment-edit.cedar --policy-format cedar \
+                 roles.cedarschema --schema-format cedar";
+    let refused = json!({"exit": 3, "stdout": "mixed scripts", "stderr": ""});
+    let tools = Tools::replay().with_fault(guard, &refused);
+    let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
+    let document = compare(
+        &tools,
+        repository.path(),
+        "clinician",
+        "clinician-and-billing",
+    )
+    .document();
+    assert_eq!(document["questions"][0]["change_impact"], "widened");
+    let added = &document["questions"][1];
+    assert_eq!(added["request_env"], edit_environment());
+    assert_eq!(added["verdict"], "analysis_failed");
+    assert_eq!(added["steps"][0]["stderr_excerpt"], "mixed scripts");
+}
+
 #[trace("FR-116-AC-3")]
 #[test]
 fn replayed_removed_grant_is_narrowed() {
@@ -413,9 +561,7 @@ fn a_tool_without_an_established_version_compares_nothing() {
     let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
     for (tools, name, checks) in Tools::without_established_version() {
         let mut bundle = Bundle::new("clinician", ROLES);
-        let mut edit = environment();
-        edit["action"] = json!("ClinicApp::Action::\"edit\"");
-        bundle.questions["environments"] = json!([edit, environment()]);
+        bundle.questions["environments"] = json!([edit_environment(), environment()]);
         bundle
             .outcome(&mut command(
                 &bundle,
@@ -453,7 +599,74 @@ fn a_refused_second_environment_stops_the_first() {
 
 #[cfg(feature = "real-tool-tests")]
 mod real {
-    use super::{Tools, trace};
+    use std::{collections::BTreeMap, fs, process::Command};
+
+    use engineering_assurance::policy_change_impact::schema_environments;
+    use serde_json::{Value, json};
+
+    use super::{Repository, Tools, compare, environment, fixture, trace};
+
+    #[trace("FR-116-AC-13")]
+    #[test]
+    fn a_widening_in_an_unlisted_environment_is_reported() {
+        super::a_widening_in_an_unlisted_environment_is_reported(&Tools::real());
+        // Users have no roles under this schema, but staff have.
+        let schema = "no-user-roles.cedarschema";
+        let repository = Repository::with_policies(schema, &["deny-all", "billing"]);
+        let outcome = compare(&Tools::real(), repository.path(), "deny-all", "billing");
+        assert_eq!(outcome.listed_question()["change_impact"], "unchanged");
+        let mut staff = environment();
+        staff["principal_type"] = json!("ClinicApp::Staff");
+        let document = outcome.document();
+        let questions = document["questions"].as_array().expect("questions");
+        assert_eq!(questions.len(), 4, "{document}");
+        let staff = questions.iter().find(|asked| asked["request_env"] == staff);
+        assert_eq!(staff.expect("staff")["change_impact"], "widened");
+    }
+
+    #[trace("FR-116-AC-14")]
+    #[test]
+    fn a_json_schema_gives_the_same_answers() {
+        let document = super::a_json_schema_needs_no_translation(&Tools::real());
+        assert_eq!(document["questions"][0]["change_impact"], "widened");
+        assert_eq!(document["questions"][1]["change_impact"], "unchanged");
+    }
+
+    /// The replayed translations are no recording, so the real ones must name
+    /// the same environments.
+    #[trace("FR-116-AC-14")]
+    #[test]
+    fn the_replayed_translations_name_the_environments_of_the_real_ones() {
+        let replayed: BTreeMap<String, Value> =
+            serde_json::from_str(include_str!("fixtures/cedar_analysis/derived.json"))
+                .expect("replayed answers");
+        let mut compared = 0;
+        for (call, answer) in &replayed {
+            let Some(arguments) = call.strip_prefix("cedar translate-schema ") else {
+                continue;
+            };
+            let (options, schema) = arguments.rsplit_once(' ').expect("schema name");
+            let directory = tempfile::tempdir().expect("schema directory");
+            let path = directory.path().join(schema);
+            fs::write(&path, fixture(&format!("schemas/{schema}"))).expect("schema");
+            let output = Command::new(Tools::real().cedar)
+                .arg("translate-schema")
+                .args(options.split(' '))
+                .arg("--schema")
+                .arg(&path)
+                .output()
+                .expect("Cedar must start");
+            assert!(output.status.success(), "{schema}: {output:?}");
+            let printed = answer["stdout"].as_str().expect("stdout");
+            assert_eq!(
+                schema_environments(&output.stdout).expect("real translation"),
+                schema_environments(printed.as_bytes()).expect("replayed translation"),
+                "{schema}"
+            );
+            compared += 1;
+        }
+        assert_eq!(compared, 3);
+    }
 
     #[trace("FR-117-AC-9")]
     #[test]
@@ -615,7 +828,7 @@ fn a_comparison_carries_only_the_traces_of_its_own_binding() {
                 "clinician",
                 "clinician-restated",
             ))
-            .question();
+            .listed_question();
         let (traces, expected) = if bound {
             (json!(["AC-change"]), binding)
         } else {
@@ -721,7 +934,7 @@ fn a_hostile_repository_and_environment_run_nothing_and_change_nothing() {
     };
     // The stand-in names a policy by its bytes, so this verdict needs the
     // stored bytes of the selected repository.
-    let question = hostile(&full, "clinician-and-billing").question();
+    let question = hostile(&full, "clinician-and-billing").listed_question();
     assert_eq!(question["change_impact"], "widened");
     let message =
         hostile(&partial, "clinician-and-billing").refusal("cedar_analysis_source_invalid");
@@ -773,7 +986,7 @@ fn git_gets_exactly_the_declared_environment() {
             .env("GIT_CONFIG_NOSYSTEM", "0")
             .env("GIT_NO_REPLACE_OBJECTS", "0"),
         )
-        .question();
+        .listed_question();
     assert_eq!(question["change_impact"], "widened");
 
     let log = fs::read_to_string(log).expect("environment log");
@@ -846,11 +1059,11 @@ fn concurrent_comparisons_of_one_bundle_do_not_share_files() {
         assert_eq!(question["inputs"]["to"], to);
     }
     let mut roots = tools.roots();
-    assert_eq!(roots.len(), 3 * 6);
+    assert_eq!(roots.len(), 3 * 9);
     assert!(roots.iter().all(|root| !Path::new(root).exists()));
     roots.sort();
     roots.dedup();
-    assert_eq!(roots.len(), 3 * 6);
+    assert_eq!(roots.len(), 3 * 9);
 }
 
 #[trace("FR-117-AC-13")]

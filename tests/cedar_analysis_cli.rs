@@ -437,6 +437,7 @@ fn the_page_and_the_help_name_what_the_analysis_does_not_cover() {
         "tool_version_mismatch",
         "cedar_analysis_input_invalid",
         "schema_changed",
+        "cedar_analysis_too_many_environments",
     ] {
         assert!(page.contains(&format!("`{code}`")), "{code}");
     }
