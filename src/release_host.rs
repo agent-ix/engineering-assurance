@@ -58,7 +58,12 @@ pub(crate) struct ReleaseDocument {
 pub(crate) struct GitFailure;
 
 pub(crate) fn git(repository: &Path, arguments: &[&str]) -> Result<CompletedProcess, GitFailure> {
-    run_git(repository, arguments).map_err(|_| GitFailure)
+    let output = run_git(repository, arguments).map_err(|_| GitFailure)?;
+    // 0 and 1 answer these reads; any other end is a failure with a reason.
+    if output.status.code().is_none_or(|code| code > 1) {
+        crate::process_host::report_failure("git", Ok(&output));
+    }
+    Ok(output)
 }
 
 /// The object id git resolves `expression` to, or `None` when it names nothing.
@@ -717,4 +722,23 @@ fn verify(
     }
     result.approval = Some(approval);
     encode_with_report(&result)
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_read_of_release_verify_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        assert!(git(directory.path(), &["rev-parse", "HEAD"]).is_ok());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
+    }
 }
