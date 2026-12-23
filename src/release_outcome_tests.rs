@@ -635,6 +635,36 @@ impl Release {
         .into_bytes()
     }
 
+    /// Signs another test result into the written set, and a summary that
+    /// states `PASSED` over it.
+    fn replace_test_result(&self, predicate: &Value) {
+        let root = self.root.path();
+        let read = |name: &str| -> Value {
+            let bytes = fs::read(root.join(format!("{name}.json"))).expect("statement");
+            serde_json::from_slice(&bytes).expect("statement JSON")
+        };
+        let write = |name: &str, statement: &Value| {
+            let payload = serde_json_canonicalizer::to_vec(statement).expect("canonical");
+            fs::write(root.join(format!("{name}.json")), &payload).expect("payload");
+            fs::write(root.join(format!("{name}.bundle")), dsse(&payload)).expect("bundle");
+            sigstore_verify::crypto::sha256(&payload).to_hex()
+        };
+        let mut tests = read("test_result");
+        tests["predicate"] = predicate.clone();
+        let digest = write("test_result", &tests);
+        let mut summary = read("summary");
+        assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
+        summary["predicate"]["inputAttestations"][2]["digest"]["sha256"] = json!(digest);
+        write("summary", &summary);
+    }
+
+    fn refusal(&self, request: &[u8]) -> (&'static str, String) {
+        let gh = self.gh(Some(self.merged()));
+        let error = attestation_verify_host::execute_with(request, &self.sources(&gh))
+            .expect_err("the set is refused");
+        (error.code(), error.to_string())
+    }
+
     fn verify_set(&self, request: &[u8]) -> Result<Value, &'static str> {
         self.verify_set_with(request, Some(self.merged()))
     }
@@ -694,6 +724,35 @@ fn statements_pending_then_the_same_release_attests_and_verifies() {
     assert_eq!(summary["subject"][2]["digest"]["gitCommit"], release.commit);
     assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
     assert!(!summary.to_string().contains("snapshot-bytes"));
+}
+
+#[trace("FR-068-AC-8")]
+#[test]
+fn a_set_with_an_unclean_test_result_is_refused_whatever_its_summary_says() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    let request = release.attestation_set();
+    for clean in [
+        json!({"result": "PASSED"}),
+        json!({"result": "PASSED", "failedTests": [], "warnedTests": []}),
+    ] {
+        release.replace_test_result(&clean);
+        assert_eq!(
+            release.verify_set(&request).expect("set verifies")["status"],
+            "verified"
+        );
+    }
+    for (tests, lines) in crate::offline_evidence::unclean_tests() {
+        release.replace_test_result(&tests);
+        let (code, message) = release.refusal(&request);
+        assert_eq!(code, "release_tests_not_passed", "{tests}");
+        for (label, value) in lines {
+            assert!(message.contains(&format!("{label} {value:?}")), "{message}");
+        }
+    }
+    release.replace_test_result(&json!({"result": "FAILED", "failedTests": ["a\n\u{1b}[2Kb"]}));
+    let (_, message) = release.refusal(&request);
+    assert!(message.contains(r"a\n\u{1b}[2Kb"), "{message}");
 }
 
 #[trace("FR-067-AC-4")]

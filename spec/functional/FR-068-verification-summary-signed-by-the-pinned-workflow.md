@@ -32,6 +32,10 @@ The summary states what the workflow verified: the verifier id is the workflow i
 - The reusable workflow SHALL add the release commit as a subject by git commit digest.
 - The attestation verifier SHALL reject a summary whose signing identity does not match the `release_attester` entry on every member.
 - The attestation verifier SHALL reject a summary signed by the listed workflow from a source ref outside the listed tag prefix.
+- The attestation verifier SHALL reject a release attestation set whose Test Result statement has a result other than `PASSED` or names a failed test, whatever result the summary states.
+- The attestation verifier SHALL also reject a Test Result statement that has no result, has a result it does not know, or contradicts itself: a `PASSED` that names a warned test, and a list of failed or warned tests that is not a list.
+- One function SHALL decide whether a Test Result is a clean pass, for the workflow that signs a summary and for every command that verifies a set: `attestation-verify`, the `release-attestation` route of `offline-verify`, and the check of a set signed under [FR-111](./FR-111-portable-release-provenance.md).
+- The refusal SHALL state the result and name the failed tests: at most 20 names, each of at most 200 characters, control characters escaped, and the number of names left out.
 - The caller SHALL invoke the reusable workflow at the same tag it passes as `ea_tooling_tag`, because the summary is refused for any other signer ref.
 - The reusable workflow SHALL record the approval source in the `approvalSource` member of the verification summary predicate, `signed_tag` for `not_retained` and `per_pr_statements` otherwise.
 - The reusable workflow SHALL NOT add any other member to the verification summary predicate.
@@ -47,6 +51,7 @@ The summary states what the workflow verified: the verifier id is the workflow i
 | FR-068-AC-5 | The summary carries the release commit as a git commit subject and the tag reference in its resource, and the verifier fails it when the tag reference resolves to a different commit. | Test |
 | FR-068-AC-6 | The summary carries no predicate member beyond those of the third-party schema, the `approvalSource` member and an empty level list. | Test |
 | FR-068-AC-7 | A role status `not_retained` yields `PASSED` with `approvalSource` `signed_tag`; a role status `satisfied` yields `PASSED` with `per_pr_statements`; any other role status yields `FAILED`. `attestation-verify` accepts the first for a repository on sink `none` without a role re-check and rejects it for any other sink, and rejects `per_pr_statements` for sink `none`. | Test |
+| FR-068-AC-8 | A validly signed set whose summary says `PASSED` is refused with `release_tests_not_passed`, by `attestation-verify` and by `offline-verify`, when its Test Result is `FAILED` with a failed test, `PASSED` with a failed test, `FAILED` without one, `WARNED`, `PASSED` with a warned test, an unknown result or none, or when its list of failed tests is not a list. The refusal states the result and names the failed tests within its bounds. The same set with a clean `PASSED` verifies. The summary builder states `PASSED` for the clean form only, and a provider-signed set with one of the other forms is refused. | Test |
 
 ## Dependencies
 

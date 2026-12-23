@@ -594,18 +594,8 @@ fn checked_test_predicate(
     } else {
         return Err(OfflineReleaseError);
     };
-    if predicate.get("result").and_then(serde_json::Value::as_str) != Some("PASSED")
-        || predicate
-            .get("failedTests")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|failed| !failed.is_empty())
-        || predicate
-            .get("warnedTests")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|warned| !warned.is_empty())
-    {
-        return Err(OfflineReleaseError);
-    }
+    attestation_verify::check_test_result(|name| predicate.get(name))
+        .map_err(|_| OfflineReleaseError)?;
     Ok(predicate)
 }
 
@@ -1037,6 +1027,8 @@ fn validate_release_content(
     {
         return Err(OfflineReleaseError);
     }
+    attestation_verify::check_test_result(|name| statements[2].predicate.get(name))
+        .map_err(|_| OfflineReleaseError)?;
     let summary = &statements[3];
     let mut expected_summary_subjects = expected_artifacts.clone();
     expected_summary_subjects.push(attestation_signing::SubjectV1 {
@@ -1594,6 +1586,7 @@ mod tests {
             &expected,
         )
         .expect("archived set verifies without the token");
+        assert_only_a_clean_test_result_is_accepted(&first, &expected);
         let retry = sign_offline_release_attempt(
             &token,
             &policy,
@@ -1956,6 +1949,42 @@ mod tests {
             },
             directory,
         )
+    }
+
+    /// The set with another test result, under a summary that states `PASSED`
+    /// and names it.
+    fn assert_only_a_clean_test_result_is_accepted(
+        set: &SignedReleaseAttempt,
+        expected: &OfflineReleaseExpectations,
+    ) {
+        let check = |tests: &serde_json::Value| {
+            let mut set = set.clone();
+            set.envelopes[2].statement["predicate"] = tests.clone();
+            let canonical = serde_json_canonicalizer::to_vec(&set.envelopes[2].statement).unwrap();
+            let summary = &mut set.envelopes[3].statement["predicate"];
+            assert_eq!(summary["verificationResult"], "PASSED");
+            summary["inputAttestations"][2]["digest"]["sha256"] = json!(digest_hex(&canonical));
+            validate_release_content(&set.envelopes, &set.envelopes[0].run, expected)
+        };
+        assert!(check(&json!({"result":"PASSED","failedTests":[],"warnedTests":[]})).is_ok());
+        for (tests, _) in crate::offline_evidence::unclean_tests() {
+            assert!(check(&tests).is_err(), "{tests}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-068-AC-8")]
+    fn provider_test_evidence_that_is_no_clean_pass_is_not_signed() {
+        let expected = OfflineReleaseExpectations {
+            commit_sha: CONFIG_SHA.to_owned(),
+            artifact_subjects: release_statements()[2].subject.clone(),
+        };
+        let mut statement = serde_json::to_value(&release_statements()[2]).unwrap();
+        assert!(checked_test_predicate(&statement, &expected).is_ok());
+        for (tests, _) in crate::offline_evidence::unclean_tests() {
+            statement["predicate"] = tests;
+            assert!(checked_test_predicate(&statement, &expected).is_err());
+        }
     }
 
     #[test]
