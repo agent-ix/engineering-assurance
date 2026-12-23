@@ -246,12 +246,28 @@ jobs:
             echo "::error::release_verify_status=$status"
             exit 1
           fi
+          printf '%s' "$result" > "$RUNNER_TEMP/release-verify-result.json"
           signer_current_until="$(jq -r '.signer_current_until | fromdateiso8601' <<<"$result")"
           {
             echo "status=$status"
             echo "run_attempt=$GITHUB_RUN_ATTEMPT"
             echo "signer_current_until=$signer_current_until"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Export the SBOM the release record names
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p attestation-inputs
+          request="$(jq -n \
+            --arg repository "$GITHUB_WORKSPACE/source" \
+            --arg release_result_path "$RUNNER_TEMP/release-verify-result.json" \
+            --arg output_path "$GITHUB_WORKSPACE/attestation-inputs/record-sbom.cdx.json" \
+            '{protocol:"engineering-assurance.release-sbom-export-request/v1",repository:$repository,release_result_path:$release_result_path,output_path:$output_path}')"
+          if ! result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-sbom-export --request "$request")"; then
+            echo "::error::$(jq -r '"\(.code): \(.message)"' <<<"$result" || echo release_sbom_export_failed)"
+            exit 1
+          fi
 
       - name: Prepare an isolated Quoin tool directory
         shell: bash
@@ -439,6 +455,9 @@ jobs:
     runs-on: windows-2025
     permissions:
       contents: read
+    outputs:
+      scanned_subjects_sha256: ${{ steps.scanned.outputs.sha256 }}
+      sbom_sha256: ${{ steps.built.outputs.sha256 }}
     steps:
       - name: Check out pinned Engineering Assurance source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -461,6 +480,19 @@ jobs:
         with:
           name: ${{ inputs.artifact_name }}
           path: release-artifacts
+
+      - name: State which files are scanned
+        id: scanned
+        shell: bash
+        run: |
+          set -euo pipefail
+          request="$(jq -n \
+            --arg directory release-artifacts \
+            --arg output_path scanned-subjects.json \
+            '{protocol:"engineering-assurance.artifact-subjects-request/v1",directory:$directory,output_path:$output_path}')"
+          ea-tooling-source/target/release/engineering-assurance artifact-subjects --request "$request"
+          digest="$(sha256sum < scanned-subjects.json)"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Resolve and install pinned Windows Syft
         shell: pwsh
@@ -512,6 +544,14 @@ jobs:
           if ($sbom.bomFormat -ne "CycloneDX" -or -not $sbom.specVersion) { throw "Windows Syft output is not a CycloneDX document" }
           Copy-Item $sbomPath (Join-Path $PWD "sbom.cdx.json")
 
+      - name: State the digest of the Windows-generated SBOM
+        id: built
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(sha256sum < sbom.cdx.json)"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
       - name: Upload Windows-generated SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -558,11 +598,48 @@ jobs:
           name: ${{ needs.verify.outputs.attestation_inputs_artifact }}
           path: attestation-inputs
 
+      # Kept apart from the verified inputs, so that this download replaces none.
       - name: Download Windows-generated SBOM
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-release-sbom
-          path: attestation-inputs
+          path: built-sbom
+
+      - name: Download trusted Engineering Assurance tooling
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ea-tooling"
+          gh release download "$EA_TOOLING_TAG" \
+            --repo agent-ix/engineering-assurance \
+            --pattern engineering-assurance \
+            --dir "$RUNNER_TEMP/ea-tooling"
+          chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+
+      - name: Compare the downloaded files with the verified release
+        shell: bash
+        env:
+          SCANNED_SUBJECTS_SHA256: ${{ needs.windows-sbom.outputs.scanned_subjects_sha256 }}
+          BUILT_SBOM_SHA256: ${{ needs.windows-sbom.outputs.sbom_sha256 }}
+        run: |
+          set -euo pipefail
+          request="$(jq -n \
+            --arg artifact_directory release-artifacts \
+            --arg verified_subjects_path attestation-inputs/release-artifact-subjects.json \
+            --arg scanned_subjects_sha256 "$SCANNED_SUBJECTS_SHA256" \
+            --arg built_sbom_path built-sbom/sbom.cdx.json \
+            --arg built_sbom_sha256 "$BUILT_SBOM_SHA256" \
+            --arg record_sbom_path attestation-inputs/record-sbom.cdx.json \
+            --arg output_sbom_path attestation-inputs/sbom.cdx.json \
+            '{protocol:"engineering-assurance.release-inputs-check-request/v1",artifact_directory:$artifact_directory,verified_subjects_path:$verified_subjects_path,scanned_subjects_sha256:$scanned_subjects_sha256,built_sbom_path:$built_sbom_path,built_sbom_sha256:$built_sbom_sha256,record_sbom_path:$record_sbom_path,output_sbom_path:$output_sbom_path}')"
+          if ! result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-inputs-check --request "$request")"; then
+            echo "::error::$(jq -r '"\(.code): \(.message)"' <<<"$result" || echo release_inputs_check_failed)"
+            exit 1
+          fi
+          jq -r '"SBOM to sign: \(.sbom_source)"' <<<"$result"
 
       - name: Attest SLSA provenance
         id: provenance
@@ -587,20 +664,6 @@ jobs:
           predicate-type: "https://in-toto.io/attestation/test-result/v0.1"
           predicate-path: attestation-inputs/test-result.json
           create-storage-record: false
-
-      - name: Download trusted Engineering Assurance tooling
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/ea-tooling"
-          gh release download "$EA_TOOLING_TAG" \
-            --repo agent-ix/engineering-assurance \
-            --pattern engineering-assurance \
-            --dir "$RUNNER_TEMP/ea-tooling"
-          chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
 
       # The attestation action cannot sign a gitCommit subject, so the summary
       # is signed by the trusted tooling under the same workflow identity.

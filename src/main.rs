@@ -137,6 +137,8 @@ const RELEASE_TOOL_INSTALL_CAPABILITY: &str = "release-tool-install";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
 const ARTIFACT_SUBJECTS_CAPABILITY: &str = "artifact-subjects";
 const BLOB_SIGNATURE_VERIFY_CAPABILITY: &str = "blob-signature-verify";
+const RELEASE_SBOM_EXPORT_CAPABILITY: &str = "release-sbom-export";
+const RELEASE_INPUTS_CHECK_CAPABILITY: &str = "release-inputs-check";
 const RECEIPT_NOTE_CAPABILITY: &str = "receipt-note";
 const RECEIPT_MISSING_CAPABILITY: &str = "receipt-missing";
 const RECEIPT_VERIFY_CAPABILITY: &str = "receipt-verify";
@@ -695,6 +697,14 @@ fn release_commands() -> [Command; 11] {
             BLOB_SIGNATURE_VERIFY_CAPABILITY,
             "Verify a file a GitHub Actions workflow signed",
         ),
+        request_command(
+            RELEASE_SBOM_EXPORT_CAPABILITY,
+            "Write the SBOM a verified release record names",
+        ),
+        request_command(
+            RELEASE_INPUTS_CHECK_CAPABILITY,
+            "Compare a signing job's downloads with the verified release",
+        ),
     ]
 }
 
@@ -1103,6 +1113,24 @@ fn main() -> ExitCode {
             "blob_signature_request_unreadable",
             |bytes| {
                 release_input_host::blob_signature(bytes)
+                    .map_err(|error| (error.code(), error.to_string()))
+            },
+        ),
+        Some((RELEASE_SBOM_EXPORT_CAPABILITY, arguments)) => run_request_line(
+            arguments,
+            RELEASE_SBOM_EXPORT_CAPABILITY,
+            "release_sbom_export_request_unreadable",
+            |bytes| {
+                release_input_host::release_sbom_export(bytes)
+                    .map_err(|error| (error.code(), error.to_string()))
+            },
+        ),
+        Some((RELEASE_INPUTS_CHECK_CAPABILITY, arguments)) => run_request_line(
+            arguments,
+            RELEASE_INPUTS_CHECK_CAPABILITY,
+            "release_inputs_check_request_unreadable",
+            |bytes| {
+                release_input_host::release_inputs_check(bytes)
                     .map_err(|error| (error.code(), error.to_string()))
             },
         ),

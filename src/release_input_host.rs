@@ -1,30 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! The two inputs the release workflow checks before it uses them: the subject
-//! list of the downloaded artifacts (FR-066) and the signed checksum file of
-//! the SBOM tool.
+//! The inputs the release workflow checks before it uses them: the subject
+//! list of the downloaded artifacts and the SBOM to sign (FR-066), and the
+//! signed checksum file of the SBOM tool.
 
 use std::{
-    fs,
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use engineering_assurance::{
     attestation_signing::{BundleVerifier, TransparencyRequirement, WorkflowIdentityPolicy},
     identifiers::GITHUB_ACTIONS_ISSUER,
+    release::{MAX_SBOM_BYTES, SbomArtifact},
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::receipt_host;
+use crate::{receipt_host, release_host};
 
 const SUBJECTS_REQUEST_PROTOCOL: &str = "engineering-assurance.artifact-subjects-request/v1";
 const SUBJECTS_RESULT_PROTOCOL: &str = "engineering-assurance.artifact-subjects-result/v1";
 const SIGNATURE_REQUEST_PROTOCOL: &str = "engineering-assurance.blob-signature-verify-request/v1";
 const SIGNATURE_RESULT_PROTOCOL: &str = "engineering-assurance.blob-signature-verify-result/v1";
+const EXPORT_REQUEST_PROTOCOL: &str = "engineering-assurance.release-sbom-export-request/v1";
+const EXPORT_RESULT_PROTOCOL: &str = "engineering-assurance.release-sbom-export-result/v1";
+const CHECK_REQUEST_PROTOCOL: &str = "engineering-assurance.release-inputs-check-request/v1";
+const CHECK_RESULT_PROTOCOL: &str = "engineering-assurance.release-inputs-check-result/v1";
+/// How many differing names a refusal lists.
+const MAX_NAMED: usize = 10;
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_SIGNED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -36,6 +45,20 @@ pub(crate) enum ReleaseInputError {
     Subjects,
     #[error("the file does not verify under the named workflow identity")]
     Signature,
+    #[error("the SBOM the release record names cannot be read at the release commit")]
+    RecordSbomUnreadable,
+    #[error("the downloaded artifacts are not the files the verification saw: {0}")]
+    ArtifactsChanged(String),
+    #[error("the built SBOM is not the one the SBOM job made from the verified files")]
+    BuiltSbomChanged,
+    #[error(
+        "the {0} is not a CycloneDX document with bomFormat, specVersion and, in the release record, serialNumber"
+    )]
+    SbomInvalid(&'static str),
+    #[error(
+        "the SBOM of the release record and the SBOM of the built files list other components: {0}"
+    )]
+    SbomMismatch(String),
 }
 
 impl ReleaseInputError {
@@ -44,6 +67,11 @@ impl ReleaseInputError {
             Self::Request => "release_input_request_invalid",
             Self::Subjects => "release_artifact_subject_invalid",
             Self::Signature => "blob_signature_invalid",
+            Self::RecordSbomUnreadable => "release_sbom_unreadable",
+            Self::ArtifactsChanged(_) => "release_artifacts_changed",
+            Self::BuiltSbomChanged => "release_built_sbom_changed",
+            Self::SbomInvalid(_) => "release_sbom_invalid",
+            Self::SbomMismatch(_) => "release_sbom_mismatch",
         }
     }
 }
@@ -81,7 +109,18 @@ pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputErr
     if request.protocol != SUBJECTS_REQUEST_PROTOCOL {
         return Err(ReleaseInputError::Request);
     }
-    let subjects = crate::release_provenance_host::release_artifact_subjects(&request.directory)
+    let subjects = subjects_below(&request.directory)?;
+    let document = serde_json::to_vec(&subjects).map_err(|_| ReleaseInputError::Subjects)?;
+    fs::write(&request.output_path, document).map_err(|_| ReleaseInputError::Subjects)?;
+    line(&json!({
+        "protocol": SUBJECTS_RESULT_PROTOCOL,
+        "status": "written",
+        "count": subjects.len(),
+    }))
+}
+
+fn subjects_below(directory: &Path) -> Result<Vec<ArtifactSubject>, ReleaseInputError> {
+    crate::release_provenance_host::release_artifact_subjects(directory)
         .map_err(|_| ReleaseInputError::Subjects)?
         .into_iter()
         .map(|subject| {
@@ -95,14 +134,213 @@ pub(crate) fn artifact_subjects(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputErr
                 digest: ArtifactSubjectDigest { sha256 },
             })
         })
-        .collect::<Result<Vec<_>, ReleaseInputError>>()?;
-    let document = serde_json::to_vec(&subjects).map_err(|_| ReleaseInputError::Subjects)?;
-    fs::write(&request.output_path, document).map_err(|_| ReleaseInputError::Subjects)?;
-    line(&json!({
-        "protocol": SUBJECTS_RESULT_PROTOCOL,
-        "status": "written",
-        "count": subjects.len(),
-    }))
+        .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportRequest {
+    protocol: String,
+    repository: PathBuf,
+    release_result_path: PathBuf,
+    output_path: PathBuf,
+}
+
+/// The members read from the line `release-verify` wrote.
+#[derive(Deserialize)]
+struct VerifiedRelease {
+    status: String,
+    release_commit: String,
+    release: VerifiedRecord,
+}
+
+#[derive(Deserialize)]
+struct VerifiedRecord {
+    sbom_artifact: Option<SbomArtifact>,
+}
+
+/// Write the bytes of the SBOM a released record names, as the release commit
+/// holds them. Without a named SBOM nothing is written.
+#[implements("FR-066-AC-11")]
+pub(crate) fn release_sbom_export(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputError> {
+    let request: ExportRequest = parse(bytes)?;
+    if request.protocol != EXPORT_REQUEST_PROTOCOL {
+        return Err(ReleaseInputError::Request);
+    }
+    let verified: VerifiedRelease = fs::read(&request.release_result_path)
+        .ok()
+        .and_then(|result| serde_json::from_slice(&result).ok())
+        .filter(|result: &VerifiedRelease| result.status == "released")
+        .ok_or(ReleaseInputError::Request)?;
+    let Some(artifact) = verified.release.sbom_artifact else {
+        return line(&json!({"protocol": EXPORT_RESULT_PROTOCOL, "status": "none"}));
+    };
+    let object = format!("{}:{}", verified.release_commit, artifact.artifact_ref());
+    let committed = release_host::git(&request.repository, &["cat-file", "blob", &object])
+        .ok()
+        .filter(|output| {
+            output.status.success()
+                && artifact.matches_bytes(
+                    artifact.artifact_ref(),
+                    artifact.media_type(),
+                    &output.stdout,
+                )
+        })
+        .ok_or(ReleaseInputError::RecordSbomUnreadable)?;
+    fs::write(&request.output_path, committed.stdout)
+        .map_err(|_| ReleaseInputError::RecordSbomUnreadable)?;
+    line(&json!({"protocol": EXPORT_RESULT_PROTOCOL, "status": "written"}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckRequest {
+    protocol: String,
+    artifact_directory: PathBuf,
+    verified_subjects_path: PathBuf,
+    scanned_subjects_sha256: String,
+    built_sbom_path: PathBuf,
+    built_sbom_sha256: String,
+    /// The export of the `verify` job; no file there means the record names none.
+    record_sbom_path: PathBuf,
+    output_sbom_path: PathBuf,
+}
+
+/// Compare what the signing job downloaded with what was verified, and write
+/// the SBOM it is to sign: the record's when it names one, else the built one.
+#[implements("FR-066-AC-10", "FR-066-AC-11")]
+pub(crate) fn release_inputs_check(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputError> {
+    let request: CheckRequest = parse(bytes)?;
+    if request.protocol != CHECK_REQUEST_PROTOCOL {
+        return Err(ReleaseInputError::Request);
+    }
+    let verified =
+        fs::read(&request.verified_subjects_path).map_err(|_| ReleaseInputError::Subjects)?;
+    compare_subjects(&request.artifact_directory, &verified)?;
+    if sha256_hex(&verified) != request.scanned_subjects_sha256 {
+        return Err(ReleaseInputError::BuiltSbomChanged);
+    }
+    let built = read_sbom(&request.built_sbom_path)
+        .map_err(|_| ReleaseInputError::SbomInvalid("built SBOM"))?;
+    if sha256_hex(&built) != request.built_sbom_sha256 {
+        return Err(ReleaseInputError::BuiltSbomChanged);
+    }
+    let (source, signed) = match read_sbom(&request.record_sbom_path) {
+        Ok(record) => {
+            compare_components(&record, &built)?;
+            ("release_record", record)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => ("workflow", built),
+        Err(_) => return Err(ReleaseInputError::SbomInvalid("SBOM of the release record")),
+    };
+    fs::write(&request.output_sbom_path, signed).map_err(|_| ReleaseInputError::Request)?;
+    line(&json!({"protocol": CHECK_RESULT_PROTOCOL, "status": "checked", "sbom_source": source}))
+}
+
+fn compare_subjects(directory: &Path, verified: &[u8]) -> Result<(), ReleaseInputError> {
+    let verified: Vec<ArtifactSubject> =
+        serde_json::from_slice(verified).map_err(|_| ReleaseInputError::Subjects)?;
+    let verified: BTreeMap<String, String> = verified
+        .into_iter()
+        .map(|subject| (subject.name, subject.digest.sha256))
+        .collect();
+    let found: BTreeMap<String, String> = subjects_below(directory)?
+        .into_iter()
+        .map(|subject| (subject.name, subject.digest.sha256))
+        .collect();
+    let changed: BTreeSet<&String> = verified
+        .keys()
+        .chain(found.keys())
+        .filter(|name| verified.get(*name) != found.get(*name))
+        .collect();
+    if changed.is_empty() {
+        Ok(())
+    } else {
+        Err(ReleaseInputError::ArtifactsChanged(named(changed.iter())))
+    }
+}
+
+fn read_sbom(path: &Path) -> io::Result<Vec<u8>> {
+    if fs::metadata(path)?.len() > MAX_SBOM_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    fs::read(path)
+}
+
+/// `type`, `name`, `version` and `purl` of a component.
+type Component = [String; 4];
+
+fn compare_components(record: &[u8], built: &[u8]) -> Result<(), ReleaseInputError> {
+    let record = components(record, true)
+        .ok_or(ReleaseInputError::SbomInvalid("SBOM of the release record"))?;
+    let built = components(built, false).ok_or(ReleaseInputError::SbomInvalid("built SBOM"))?;
+    if record == built {
+        return Ok(());
+    }
+    let shown = |only: Vec<&Component>| {
+        named(
+            only.iter()
+                .map(|[_, name, version, _]| format!("{name} {version}")),
+        )
+    };
+    Err(ReleaseInputError::SbomMismatch(format!(
+        "only in the record [{}], only in the built files [{}]",
+        shown(record.difference(&built).collect()),
+        shown(built.difference(&record).collect()),
+    )))
+}
+
+/// The attestation action signs no `CycloneDX` document without a serial
+/// number, so the record's needs one before anything is signed.
+fn components(document: &[u8], signed: bool) -> Option<BTreeSet<Component>> {
+    let document: Value = serde_json::from_slice(document).ok()?;
+    let stated = |member: &str| {
+        document[member]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    };
+    if document["bomFormat"] != "CycloneDX"
+        || !stated("specVersion")
+        || (signed && !stated("serialNumber"))
+    {
+        return None;
+    }
+    let mut found = BTreeSet::new();
+    let mut pending = vec![document.get("components")];
+    while let Some(list) = pending.pop() {
+        let Some(list) = list else { continue };
+        for component in list.as_array()? {
+            let text = |member: &str| match component.get(member) {
+                None => Some(String::new()),
+                Some(value) => value.as_str().map(str::to_owned),
+            };
+            let entry = [
+                text("type")?,
+                text("name")?,
+                text("version")?,
+                text("purl")?,
+            ];
+            if entry[0] != "file" {
+                found.insert(entry);
+            }
+            pending.push(component.get("components"));
+        }
+    }
+    Some(found)
+}
+
+fn named(names: impl Iterator<Item = impl std::fmt::Display>) -> String {
+    let mut names: Vec<String> = names.map(|name| name.to_string()).collect();
+    let more = names.len().saturating_sub(MAX_NAMED);
+    names.truncate(MAX_NAMED);
+    if more > 0 {
+        names.push(format!("and {more} more"));
+    }
+    names.join(", ")
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[derive(Deserialize)]
