@@ -195,9 +195,12 @@ fn the_draft_pull_request_records_its_provenance() {
         "Propose the change as a draft pull request",
     );
     assert!(script.contains("gh pr create --draft"));
+    assert!(
+        script.contains("'- Subject: `%s`\\n'"),
+        "body lacks Subject"
+    );
     for field in [
         "Step",
-        "Subject",
         "Tracker issue",
         "Request id",
         "Agent",
@@ -487,6 +490,40 @@ fn a_subject_or_tracker_url_that_could_hide_the_report_is_refused() {
     for (subject, tracker_url) in [("AN-001", ""), ("AB-12", url), ("fictional/repo#7", url)] {
         assert!(check(subject, tracker_url).0, "{subject} {tracker_url}");
     }
+    // The shape a controlled-document import sends, without and with its
+    // training part, and a title in another language at the length limit.
+    let document = "CTRL demo-dms tenant=site-alpha doc=DOC-0001@3.0 rev=C approved 2026-01-15";
+    let training = format!("{document} | AS-1/DT-2/CP-3 learner-7/M-4 2026-01-20T09:00:00Z passed");
+    let longest = "Ü".repeat(200);
+    let quoted_url = "https://files.example.test/_api/GetFileById('a1')/$value";
+    for (subject, tracker_url) in [
+        (document, url),
+        (training.as_str(), url),
+        (longest.as_str(), ""),
+        ("AN-001", quoted_url),
+    ] {
+        let (passed, printed) = check(subject, tracker_url);
+        assert!(passed, "{subject} {tracker_url}: {printed}");
+    }
+    let too_long = "a".repeat(201);
+    for subject in [
+        "",
+        too_long.as_str(),
+        "AN-001\r",
+        "AN\t001",
+        "AN-001\u{1b}[2J",
+        "AN-001\u{85}",
+        "AN-001\u{2028}",
+        "AN `001",
+        "AN > 001",
+    ] {
+        let (passed, printed) = check(subject, "");
+        assert!(!passed, "{subject:?}");
+        assert!(
+            printed.contains("::error::agent_step_bad_subject"),
+            "{printed}"
+        );
+    }
     for (subject, tracker_url, code) in [
         ("AN-001\n<!--", "", "agent_step_bad_subject"),
         ("AN-001 <!--", "", "agent_step_bad_subject"),
@@ -500,6 +537,8 @@ fn a_subject_or_tracker_url_that_could_hide_the_report_is_refused() {
             "https://x.test/<!--",
             "agent_step_bad_tracker_url",
         ),
+        ("AN-001", "https://x.test/`a", "agent_step_bad_tracker_url"),
+        ("AN-001", "https://x.test/\"a", "agent_step_bad_tracker_url"),
         ("AN-001", "<!--", "agent_step_bad_tracker_url"),
     ] {
         let (passed, printed) = check(subject, tracker_url);

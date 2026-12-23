@@ -514,7 +514,8 @@ fn prepare_refuses_an_evidence_set_that_lacks_required_evidence() {
     ]);
     set["evidence"] = json!([{
         "evidenceId": "unit-tests", "location": "evidence/unit-tests.json",
-        "digest": "b".repeat(64), "producerId": "runner", "subjects": []
+        "digest": "b".repeat(64), "producerId": "runner",
+        "subjects": [{"subjectId": "widget", "digest": "a".repeat(64)}]
     }]);
     // The control stops later, at the trusted root, which does not parse.
     for (required, code) in [
@@ -542,6 +543,19 @@ fn prepare_refuses_an_evidence_set_that_lacks_required_evidence() {
         }
         assert!(!text.contains("unit-tests"), "{text}");
     }
+
+    // An item that names no subject does not meet its required name.
+    set["evidence"][0]["subjects"] = json!([]);
+    set["requiredPopulation"] = json!(["unit-tests"]);
+    fs::write(&set_path, set.to_string()).expect("evidence set");
+    let output = run("prepare", &path);
+    assert_eq!(
+        error_code(&output),
+        "assurance_package_required_evidence_missing"
+    );
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("unit-tests"), "{text}");
 }
 
 #[test]

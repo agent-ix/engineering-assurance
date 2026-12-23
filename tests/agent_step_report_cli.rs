@@ -162,6 +162,17 @@ impl Caller {
     /// given path. Returns how it ended and the text of the pull request, if one
     /// was opened.
     fn propose_patch(&self, create: impl FnOnce(&Path)) -> (Output, Option<String>) {
+        self.propose_for("draft-investigation", "AN-001", "", create)
+    }
+
+    /// [`Self::propose_patch`] for one step, subject and tracker URL.
+    fn propose_for(
+        &self,
+        step: &str,
+        subject: &str,
+        tracker_url: &str,
+        create: impl FnOnce(&Path),
+    ) -> (Output, Option<String>) {
         fs::create_dir_all(self.path("temp/change")).expect("folder of the artifact");
         create(&self.path("temp/change/change.patch"));
         self.git(&["clone", "-q", "--no-local", ".", "../checkout"]);
@@ -173,7 +184,7 @@ impl Caller {
         let gh = bin.join("gh");
         fs::write(
             &gh,
-            "#!/usr/bin/env bash\nset -eu\n[ \"$1 $2 $3\" = 'pr create --draft' ]\nwhile [ \"$1\" != --body-file ]; do shift; done\ncp \"$2\" \"$RUNNER_TEMP/opened.md\"\n",
+            "#!/usr/bin/env bash\nset -eu\n[ \"$1 $2 $3\" = 'pr create --draft' ]\nwhile [ \"$1\" != --title ]; do shift; done\nprintf %s \"$2\" > \"$RUNNER_TEMP/title\"\nwhile [ \"$1\" != --body-file ]; do shift; done\ncp \"$2\" \"$RUNNER_TEMP/opened.md\"\n",
         )
         .expect("stand-in for gh");
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("executable");
@@ -185,9 +196,9 @@ impl Caller {
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GITHUB_STEP_SUMMARY", self.path("summary"))
             .env("EA_TOOLING", EA)
-            .env("STEP", "draft-investigation")
-            .env("SUBJECT", "AN-001")
-            .env("TRACKER_URL", "")
+            .env("STEP", step)
+            .env("SUBJECT", subject)
+            .env("TRACKER_URL", tracker_url)
             .env("REQUEST_ID", "r-1")
             .env("AGENT_VERSION", "1.2.3")
             .env("RUN_URL", "https://runs.example.test/1")
@@ -242,6 +253,35 @@ fn a_draft_that_closes_and_approves_a_record_names_each_member() {
     );
     assert!(body.contains("Approve workflows to run"), "{body}");
     assert!(body.contains("- Request id: r-1\n"), "{body}");
+}
+
+#[test]
+#[trace("FR-104-AC-17")]
+fn a_long_subject_is_shown_as_code_and_the_title_is_cut_to_what_github_accepts() {
+    let caller = Caller::new();
+    caller.write("notes.md", "Harmless.\n");
+    let start = "CTRL demo-dms doc=DOC-0001@3.0 | @fictional *Ü* ";
+    let subject = format!("{start}{}", "Ü".repeat(200 - start.chars().count()));
+    let url = "https://files.example.test/GetFileById('a1')";
+    // A step name of the greatest length makes the title longest.
+    let step = "s".repeat(64);
+    let patch = caller.write_patch();
+    let (output, body) = caller.propose_for(&step, &subject, url, |handed_over| {
+        fs::copy(patch, handed_over).expect("patch");
+    });
+    assert!(output.status.success(), "{output:?}");
+    let body = body.expect("a draft");
+    assert!(
+        body.contains(&format!("- Subject: `{subject}`\n")),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!("- Tracker issue: `{url}`\n")),
+        "{body}"
+    );
+    let title = fs::read_to_string(caller.path("temp/title")).expect("title");
+    let whole = format!("Agent step {step}: {subject}");
+    assert_eq!(title, whole.chars().take(256).collect::<String>());
 }
 
 #[test]
