@@ -47,9 +47,7 @@ impl Needs {
                 .versions
                 .iter()
                 .filter_map(|other| Some((numbered(other)?, other)))
-                .filter(|((family, _), _)| {
-                    numbered(version).is_some_and(|(own, _)| own == *family)
-                })
+                .filter(|((family, _), _)| numbered(version).is_some_and(|(own, _)| own == *family))
                 .max();
             match (numbered(version), newest) {
                 (Some(own), Some((most, _))) if own <= most => None,

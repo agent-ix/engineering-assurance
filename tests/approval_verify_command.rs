@@ -143,9 +143,9 @@ fn selftest_runs_a_listed_test_of_this_target_against_the_started_program() {
     .expect("other program");
     fs::set_permissions(&decoy, fs::Permissions::from_mode(0o755)).expect("mode");
     let search = env::join_paths(
-        [other].into_iter().chain(env::split_paths(
-            &env::var_os("PATH").expect("PATH"),
-        )),
+        [other]
+            .into_iter()
+            .chain(env::split_paths(&env::var_os("PATH").expect("PATH"))),
     )
     .expect("PATH");
 

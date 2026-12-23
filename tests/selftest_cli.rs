@@ -106,7 +106,11 @@ impl Machine {
             writeln!(script, "{test}) {commands} ;;").expect("script");
         }
         script.push_str("*) echo \"test $2 ... ok\" ;;\nesac\n");
-        for target in tests.iter().map(|test| &test.target).collect::<BTreeSet<_>>() {
+        for target in tests
+            .iter()
+            .map(|test| &test.target)
+            .collect::<BTreeSet<_>>()
+        {
             write_executable(&self.runners().join(target), &script);
         }
     }
@@ -117,7 +121,10 @@ impl Machine {
             .arg("selftest")
             .args(arguments)
             .current_dir(self.at("work"))
-            .env("PATH", format!("{}:/usr/bin:/bin", self.at("tools").display()))
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.at("tools").display()),
+            )
             .env("HOME", self.at("home"))
             .env_remove("XDG_CACHE_HOME")
             .env("EA_SELFTEST_CACHE_DIR", self.at("cache"));
@@ -351,7 +358,10 @@ fn a_full_run_records_each_test_and_exactly_the_specified_members() {
             .expect("utf-8 names");
         assert_eq!(stated, present, "{folder}");
     }
-    assert_eq!(record["anomalySet"]["producerVersion"], record["toolVersion"]);
+    assert_eq!(
+        record["anomalySet"]["producerVersion"],
+        record["toolVersion"]
+    );
 }
 
 #[test]
@@ -581,7 +591,10 @@ fn standard_error_is_recorded_and_decides_nothing() {
     let (first, second) = (tests[0].id.as_str(), tests[1].id.as_str());
     machine.install(&[
         (first, "printf 'a warning' >&2; echo \"test $2 ... ok\""),
-        (second, "printf 'bad \\377 byte' >&2; echo \"test $2 ... ok\""),
+        (
+            second,
+            "printf 'bad \\377 byte' >&2; echo \"test $2 ... ok\"",
+        ),
     ]);
     let (output, record) = machine.run(&["--case", first, "--case", second]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -623,7 +636,10 @@ fn a_test_sees_only_the_four_variables_it_needs() {
     let output = machine
         .run_command()
         .args(["--case", &id])
-        .env("PATH", format!("relative:{}::/usr/bin:/bin", machine.at("tools").display()))
+        .env(
+            "PATH",
+            format!("relative:{}::/usr/bin:/bin", machine.at("tools").display()),
+        )
         .env("TMPDIR", &temporary)
         .env("GIT_DIR", "/nowhere")
         .env("GIT_CONFIG_COUNT", "1")
@@ -672,8 +688,7 @@ fn a_run_without_a_cache_or_temporary_folder_is_refused() {
     for folder in temporary_folder::unusable(machine.root.path()) {
         let mut command = machine.run_command();
         temporary_folder::set(&mut command, &folder);
-        let message =
-            machine.assert_refused(&mut command, "selftest_temporary_folder_unwritable");
+        let message = machine.assert_refused(&mut command, "selftest_temporary_folder_unwritable");
         let named = folder.display().to_string();
         assert!(message.contains(&named), "{message}");
     }
@@ -709,7 +724,10 @@ fn a_runner_that_needs_a_newer_system_than_the_program_is_refused() {
     for accepted in [
         version_needs(&[]),
         version_needs(&[("libc.so.6", &["GLIBC_2.34", "GLIBC_2.39"])]),
-        version_needs(&[("libc.so.6", &["GLIBC_2.9"]), ("libgcc_s.so.1", &["GCC_3.3"])]),
+        version_needs(&[
+            ("libc.so.6", &["GLIBC_2.9"]),
+            ("libgcc_s.so.1", &["GCC_3.3"]),
+        ]),
     ] {
         assert_eq!(accepted.beyond(&program), Vec::<String>::new());
     }

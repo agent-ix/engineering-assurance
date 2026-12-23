@@ -127,7 +127,14 @@ fn build(root: &Path, targets: &BTreeSet<&str>) -> Result<Vec<(String, PathBuf)>
         // Other flags than the usual build: a folder of its own keeps both.
         .env("CARGO_TARGET_DIR", root.join("target/selftest-runner"))
         .args(["test", "--release", "--locked", "--features", "full"])
-        .args(["-j", "4", "--target", TARGET, "--no-run", "--message-format=json"]);
+        .args([
+            "-j",
+            "4",
+            "--target",
+            TARGET,
+            "--no-run",
+            "--message-format=json",
+        ]);
     for target in targets {
         command.args(["--test", target]);
     }
@@ -147,7 +154,11 @@ fn build(root: &Path, targets: &BTreeSet<&str>) -> Result<Vec<(String, PathBuf)>
         }
     }
     runners.sort();
-    if runners.iter().map(|(name, _)| name.as_str()).ne(targets.iter().copied()) {
+    if runners
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .ne(targets.iter().copied())
+    {
         return Err(format!("Cargo built {runners:?} for {targets:?}").into());
     }
     Ok(runners)
@@ -163,7 +174,10 @@ fn check(
 ) -> Result<(), Failure> {
     let listing = run(Command::new(runner).args(["--list", "--format", "terse"]))?;
     for test in tests.iter().filter(|test| test.target == target) {
-        if !listing.lines().any(|line| line == format!("{}: test", test.id)) {
+        if !listing
+            .lines()
+            .any(|line| line == format!("{}: test", test.id))
+        {
             return Err(format!("runner {target} has no test {}", test.id).into());
         }
     }

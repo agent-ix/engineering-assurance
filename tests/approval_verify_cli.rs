@@ -37,8 +37,8 @@ use unread_signer::add_unread_entry;
 mod approval_fixture;
 
 use approval_fixture::{
-    ALICE, DIGEST, Fixture, RECORD_ID, approval, fixture,
-    full_trailers, git, good_message, request, rewrite_tag, run_command, run_program, signed_tag,
+    ALICE, DIGEST, Fixture, RECORD_ID, approval, fixture, full_trailers, git, good_message,
+    request, rewrite_tag, run_command, run_program, signed_tag,
 };
 
 /// The result of a request, from this source commit.

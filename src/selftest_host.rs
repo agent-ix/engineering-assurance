@@ -524,10 +524,7 @@ impl Session {
             .filter(|program| find_executable(program, &self.search).is_none())
             .collect::<Vec<_>>();
         if !absent.is_empty() {
-            let detail = format!(
-                "not in an absolute folder of PATH: {}",
-                absent.join(", ")
-            );
+            let detail = format!("not in an absolute folder of PATH: {}", absent.join(", "));
             return (Status::NotExecuted, detail, Vec::new());
         }
         let ended = TestFolder::new()
@@ -572,8 +569,8 @@ impl Session {
         }
         // The report of a failed test repeats what the test printed, which may
         // look like further outcomes.
-        let failed = exit.code().is_some_and(|code| code != 0)
-            && outcomes.first() == Some(&(id, "FAILED"));
+        let failed =
+            exit.code().is_some_and(|code| code != 0) && outcomes.first() == Some(&(id, "FAILED"));
         if failed {
             return (Status::Fail, format!("{exit}\n{}", report.trim_end()));
         }
@@ -842,7 +839,11 @@ mod tests {
         );
         assert!(elapsed < Duration::from_secs(30), "waited {elapsed:?}");
         assert_eq!(results[0].status, Status::Error);
-        assert!(results[0].detail.contains("timeout"), "{}", results[0].detail);
+        assert!(
+            results[0].detail.contains("timeout"),
+            "{}",
+            results[0].detail
+        );
         assert_eq!(results[0].stderr, "before the limit\n");
         assert_eq!(results[1].status, Status::Pass, "{}", results[1].detail);
     }

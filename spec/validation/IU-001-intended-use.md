@@ -27,6 +27,7 @@ people.
 | Change-assurance records and signed approval or release tags | `engineering-assurance approval-tag`, `engineering-assurance release-decision` |
 | Release attestations, receipts, and published evidence records | `engineering-assurance release-summary`, `engineering-assurance receipt-record`, `engineering-assurance tag-receipt-record` |
 | Producer execution results and retained producer artifacts | `engineering-assurance producer-execute` |
+| Self-test run records | `engineering-assurance selftest` |
 
 ## Who relies on them
 
