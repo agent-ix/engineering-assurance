@@ -34,11 +34,11 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 ## Outputs
 
 - A branch `agent-step/<step>/<request_id>` with the agent's changes, and a draft pull request from it.
-- The pull request body records the provenance: step, subject, tracker URL, request id, the agent's reported version,
+- The pull request body records the provenance: step, subject, tracker URL, request id, the requested agent version,
   the workflow run URL and the base commit.
 - Below that, the report of `engineering-assurance agent-step-report --repository <path> --base <commit> --head
   <commit>`: Markdown text on stdout and exit 0, or a machine error and exit 2.
-- The agent's JSON transcript as a workflow artifact.
+- The agent's JSON transcript and its change, as a patch, as workflow artifacts.
 
 ## Behavior
 
@@ -48,8 +48,17 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
   script.
 - The agent SHALL run with file read and edit tools only: no shell, no network tools.
 - When the agent changes no file, the workflow SHALL open no pull request and say so in the run summary.
-- The job token SHALL be limited to `contents: write` and `pull-requests: write`. The workflow SHALL NOT approve,
-  review, merge or close a pull request, and SHALL NOT push to the calling branch.
+- The agent SHALL run in a job of its own, `agent-step`, whose token is limited to `contents: read` and is not kept in
+  the checkout. No step of that job after the agent SHALL hold a token or a secret, or run a file that the job had
+  before the agent ended, other than the installed programs of the runner. Those steps only write the change as a patch
+  and upload it with the transcript.
+- A second job, `propose`, SHALL compare, push and open the draft. It never runs the agent, checks out the base commit,
+  and installs the Engineering Assurance tooling itself. It SHALL take nothing from the first job but the patch.
+- The token of `propose` SHALL be limited to `contents: write` and `pull-requests: write`. The workflow SHALL NOT
+  approve, review, merge or close a pull request, and SHALL NOT push to the calling branch.
+- The `propose` job SHALL treat the patch as untrusted input: it SHALL apply it to the index of the base commit only and
+  write no file of it. If the patch is missing, is not a regular file or does not apply, then the job SHALL push nothing
+  and name the reason.
 - The workflow SHALL NOT state that nothing was approved, signed or closed. It SHALL state what was compared, and what
   was not read.
 - Before it pushes the branch, the workflow SHALL compare the change with the base commit through `agent-step-report`,
@@ -79,7 +88,7 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 | FR-104-AC-1 | The workflow is callable with the four step inputs, the two version inputs and the API key secret. | Test |
 | FR-104-AC-2 | No `run:` script in the workflow interpolates an input, secret or event field with `${{ }}`. | Test |
 | FR-104-AC-3 | The step and request id are checked against their patterns and the prompt file's existence before any install. | Test |
-| FR-104-AC-4 | The job permissions are exactly `contents: write` and `pull-requests: write`, and the workflow contains no review, approve, merge or close command. | Test |
+| FR-104-AC-4 | The permissions are exactly `contents: read` for the job `agent-step`, and `contents: write` and `pull-requests: write` for `propose`. The workflow has no other job, and contains no review, approve, merge or close command. | Test |
 | FR-104-AC-5 | The pull request is created as a draft, and its body names step, subject, tracker URL, request id, agent version, run URL and base commit. | Test |
 | FR-104-AC-6 | The agent's allowed tools are limited to reading and editing files. | Test |
 | FR-104-AC-7 | A change that closes a record and adds `approved_by` and `signed_at` gives a draft whose body names the three members with both values and does not say that nothing was approved or signed. | Test |
@@ -87,6 +96,9 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 | FR-104-AC-9 | A change of the text below the frontmatter gives a draft that names the path, says that no frontmatter member differs and says what was not read. A new signature file is named by its path. | Test |
 | FR-104-AC-10 | Unreadable frontmatter, a symbolic link and a removed record are named; a change over a limit and an unknown commit are refused; a member name or value cannot end its code span in the report. | Test |
 | FR-104-AC-11 | The tooling tag and its `agent-step-report` are checked before the agent is installed. The body says that the checks of the pull request wait for a person. | Test |
+| FR-104-AC-12 | After the agent, the job `agent-step` has only the step that writes the patch and the uploads of the patch and the transcript. No such step has a token, a secret or a path of the tooling, and the patch is written without the Git configuration and hooks of the checkout. The checkout keeps no token. | Test |
+| FR-104-AC-13 | The job `propose` runs only after `agent-step` and installs the tooling with the same script. It refers to no output of `agent-step`, runs no agent, and downloads only the patch. | Test |
+| FR-104-AC-14 | A patch that is missing, a symbolic link, damaged, or names a path outside the repository or inside `.git` is refused with a named reason; nothing is pushed, no draft is opened and no file outside the repository changes. A patch that adds a symbolic link writes no file: the draft names the link as not compared. The change of the agent, with binary files, removed files and file modes, arrives as it was. | Test |
 
 ## Dependencies
 
