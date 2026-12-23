@@ -1594,6 +1594,7 @@ mod tests {
             &expected,
         )
         .expect("archived set verifies without the token");
+        assert_only_a_clean_test_result_is_accepted(&first, &expected);
         let retry = sign_offline_release_attempt(
             &token,
             &policy,
@@ -1956,6 +1957,42 @@ mod tests {
             },
             directory,
         )
+    }
+
+    /// The set with another test result, under a summary that states `PASSED`
+    /// and names it.
+    fn assert_only_a_clean_test_result_is_accepted(
+        set: &OfflineReleaseAttemptResult,
+        expected: &OfflineReleaseExpectations,
+    ) {
+        let check = |tests: &serde_json::Value| {
+            let mut set = set.clone();
+            set.envelopes[2].statement["predicate"] = tests.clone();
+            let canonical = serde_json_canonicalizer::to_vec(&set.envelopes[2].statement).unwrap();
+            let summary = &mut set.envelopes[3].statement["predicate"];
+            assert_eq!(summary["verificationResult"], "PASSED");
+            summary["inputAttestations"][2]["digest"]["sha256"] = json!(digest_hex(&canonical));
+            validate_release_content(&set.envelopes, &set.envelopes[0].run, expected)
+        };
+        assert!(check(&json!({"result":"PASSED","failedTests":[],"warnedTests":[]})).is_ok());
+        for (tests, _) in crate::offline_evidence::unclean_tests() {
+            assert!(check(&tests).is_err(), "{tests}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-068-AC-8")]
+    fn provider_test_evidence_that_is_no_clean_pass_is_not_signed() {
+        let expected = OfflineReleaseExpectations {
+            commit_sha: CONFIG_SHA.to_owned(),
+            artifact_subjects: release_statements()[2].subject.clone(),
+        };
+        let mut statement = serde_json::to_value(&release_statements()[2]).unwrap();
+        assert!(checked_test_predicate(&statement, &expected).is_ok());
+        for (tests, _) in crate::offline_evidence::unclean_tests() {
+            statement["predicate"] = tests;
+            assert!(checked_test_predicate(&statement, &expected).is_err());
+        }
     }
 
     #[test]

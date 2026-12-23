@@ -30,7 +30,9 @@ use git2::FileMode;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
-use offline_evidence::{Evidence, OTHER_IDENTITY, OTHER_ISSUER, TAG, damaged, tag_check};
+use offline_evidence::{
+    Evidence, OTHER_IDENTITY, OTHER_ISSUER, TAG, damaged, tag_check, unclean_tests,
+};
 use offline_fixture::{Instance, sha256, tag_payload};
 use offline_ssh_key::TestKey;
 
@@ -630,6 +632,77 @@ fn a_tag_that_is_not_a_release_is_reported_with_its_reasons() {
         reasons_of("merge", &[base, &side], &[], &[]),
         json!(["release_commit_not_child_of_baseline"])
     );
+}
+
+#[test]
+#[trace("FR-068-AC-8", "FR-114-AC-7", "FR-114-AC-21")]
+fn a_release_with_an_unclean_test_result_is_refused_and_the_report_says_why() {
+    let evidence = Evidence::new();
+    let clean = json!({ "result": "PASSED" });
+    assert_status(&evidence.release_with_tests(false, &clean), 0, "verified");
+    let mut cases: Vec<(Value, Vec<String>)> = unclean_tests()
+        .into_iter()
+        .map(|(tests, lines)| {
+            let line = |(label, value): (&str, &str)| format!("  {label}: {value}\n");
+            (tests, lines.into_iter().map(line).collect())
+        })
+        .collect();
+    let long = "n".repeat(300);
+    cases.push((
+        json!({
+            "result": "FAILED\n  status: verified",
+            "failedTests": ["a\r\nnext [receipt] verified\u{202e}", long]
+        }),
+        vec![
+            "  test result: FAILED\\u{a}  status: verified\n".to_owned(),
+            "  failed test: a\\u{d}\\u{a}next [receipt] verified\\u{202e}\n".to_owned(),
+            format!("  failed test: {}...\n", "n".repeat(200)),
+        ],
+    ));
+    for (index, (tests, lines)) in cases.into_iter().enumerate() {
+        let check = evidence.release_with_tests(false, &tests);
+        let path = evidence.root.join(format!("tests-report-{index}"));
+        let output = run(&request(&[check]), Some(&path));
+        assert_eq!(output.status.code(), Some(1), "{tests}");
+        let (results, _) = slots_of(&fs::read_to_string(path).expect("report"));
+        let expected = format!(
+            "release [release-attestation] refused: release_tests_not_passed\n{}",
+            lines.concat()
+        );
+        assert_eq!(results, expected, "{tests}");
+    }
+}
+
+#[test]
+#[trace("FR-078-AC-13")]
+fn a_receipt_result_shows_a_signed_test_result_that_is_no_clean_pass() {
+    let evidence = Evidence::new();
+    let check = evidence.receipt();
+    let commit = &evidence.merged;
+    let warned = json!({
+        "result": "WARNED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": ["slow-check"],
+        "failedTests": []
+    });
+    let older = evidence.receipt_lines_with(commit, OLDER, true, true, &warned);
+    let newer = evidence.receipt_lines(commit, NEWER, true, true);
+    let result = |lines: &[&str]| {
+        evidence.note_receipts(commit, lines);
+        let (code, status, slot) = verify(&check);
+        let tests = slot["outcome"]["result"].get("test_results").cloned();
+        (code, status, tests)
+    };
+    let older: Vec<&str> = older.iter().map(String::as_str).collect();
+    assert_eq!(
+        result(&older),
+        (0, "verified".to_owned(), Some(json!([warned])))
+    );
+    // The newest receipt speaks for the commit, and its result is clean.
+    let newer: Vec<&str> = newer.iter().map(String::as_str).collect();
+    let both = [older, newer].concat();
+    assert_eq!(result(&both), (0, "verified".to_owned(), None));
 }
 
 #[test]

@@ -84,6 +84,51 @@ pub fn damaged(line: &str) -> String {
     bundle.to_string()
 }
 
+/// Test results that are no clean pass, each with the lines a refusal states.
+pub fn unclean_tests() -> Vec<(Value, Vec<(&'static str, &'static str)>)> {
+    let failed = ("failed test", "signature-check");
+    let warned = ("warned test", "slow-check");
+    vec![
+        (
+            json!({"result": "FAILED", "failedTests": ["signature-check"]}),
+            vec![("test result", "FAILED"), failed],
+        ),
+        (
+            json!({"result": "PASSED", "failedTests": ["signature-check"]}),
+            vec![("test result", "PASSED"), failed],
+        ),
+        (
+            json!({"result": "FAILED", "failedTests": []}),
+            vec![("test result", "FAILED")],
+        ),
+        (
+            json!({"result": "WARNED", "warnedTests": ["slow-check"]}),
+            vec![("test result", "WARNED"), warned],
+        ),
+        (
+            json!({"result": "PASSED", "warnedTests": ["slow-check"]}),
+            vec![("test result", "PASSED"), warned],
+        ),
+        (json!({"result": "passed"}), vec![("test result", "passed")]),
+        (json!({"result": true}), vec![("test result", "true")]),
+        (json!({}), vec![("test result", "none stated")]),
+        (
+            json!({"result": "PASSED", "failedTests": "signature-check"}),
+            vec![
+                ("test result", "PASSED"),
+                ("failed test", "not a list: signature-check"),
+            ],
+        ),
+        (
+            json!({"result": "PASSED", "failedTests": null}),
+            vec![
+                ("test result", "PASSED"),
+                ("failed test", "not a list: null"),
+            ],
+        ),
+    ]
+}
+
 /// A fictional project with everything signed for it.
 pub struct Evidence {
     _directory: tempfile::TempDir,
@@ -304,8 +349,25 @@ impl Evidence {
         passed: bool,
         approved: bool,
     ) -> [String; 3] {
+        let tests = if passed {
+            passed_tests()
+        } else {
+            failed_tests()
+        };
+        self.receipt_lines_with(commit, time_verified, passed, approved, &tests)
+    }
+
+    /// The same lines over another test result.
+    pub fn receipt_lines_with(
+        &self,
+        commit: &str,
+        time_verified: &str,
+        passed: bool,
+        approved: bool,
+        tests: &Value,
+    ) -> [String; 3] {
         let group = self
-            .receipt_group(commit, time_verified, passed, approved)
+            .receipt_group(commit, time_verified, passed, approved, tests)
             .1;
         [&group.change_record, &group.test_result, &group.summary].map(Value::to_string)
     }
@@ -350,7 +412,8 @@ impl Evidence {
 
     /// The approval statement of `commit` and the receipt note that covers it.
     fn receipt_note(&self, commit: &str) -> (Vec<u8>, Vec<u8>) {
-        let (approval, bundles) = self.receipt_group(commit, "2026-01-01T00:00:00Z", true, true);
+        let (approval, bundles) =
+            self.receipt_group(commit, "2026-01-01T00:00:00Z", true, true, &passed_tests());
         (approval, bundles.encode_note().expect("receipt note"))
     }
 
@@ -361,6 +424,7 @@ impl Evidence {
         time_verified: &str,
         passed: bool,
         approved: bool,
+        tests: &Value,
     ) -> (Vec<u8>, ReceiptBundleSet) {
         let commit_sha256 = git_object_sha256(&self.repository.commit_bytes(commit));
         let subject = json!([{
@@ -389,18 +453,7 @@ impl Evidence {
                 "merged_commit": commit
             }),
         );
-        let tests = if passed {
-            passed_tests()
-        } else {
-            json!({
-                "result": "FAILED",
-                "configuration": {},
-                "passedTests": [],
-                "warnedTests": [],
-                "failedTests": ["fictional"]
-            })
-        };
-        let test_result = statement(&subject, TEST_RESULT_PREDICATE, &tests);
+        let test_result = statement(&subject, TEST_RESULT_PREDICATE, tests);
         let approvals = if approved {
             json!([{
                 "role": "engineer",
@@ -825,6 +878,16 @@ pub fn tag_check(evidence: &Evidence, id: &str, tag: &str) -> Value {
 
 fn path_text(path: PathBuf) -> String {
     path.into_os_string().into_string().expect("UTF-8 path")
+}
+
+fn failed_tests() -> Value {
+    json!({
+        "result": "FAILED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": [],
+        "failedTests": ["fictional"]
+    })
 }
 
 fn passed_tests() -> Value {

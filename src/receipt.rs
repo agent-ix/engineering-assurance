@@ -1232,6 +1232,20 @@ mod tests {
     }
 
     fn valid_receipt_fixture(status: Status) -> (ReceiptBundleSet, OneApprovalReader, RolePolicy) {
+        let tests = json!({
+            "result": if status == Status::Passed { "PASSED" } else { "FAILED" },
+            "configuration": {},
+            "passedTests": if status == Status::Passed { vec!["fixture"] } else { vec![] },
+            "warnedTests": [],
+            "failedTests": if status == Status::Passed { vec![] } else { vec!["fixture"] }
+        });
+        valid_receipt_fixture_with(status, &tests)
+    }
+
+    fn valid_receipt_fixture_with(
+        status: Status,
+        tests: &Value,
+    ) -> (ReceiptBundleSet, OneApprovalReader, RolePolicy) {
         let repository = FIXTURE_REPOSITORY;
         let commit = "a".repeat(40);
         let tree = "b".repeat(40);
@@ -1261,13 +1275,7 @@ mod tests {
                 "digest": {"gitCommit": commit, "gitTree": tree, "sha256": "e".repeat(64)}
             }],
             "predicateType": crate::attestation_verify::TEST_RESULT_PREDICATE,
-            "predicate": {
-                "result": if status == Status::Passed { "PASSED" } else { "FAILED" },
-                "configuration": {},
-                "passedTests": if status == Status::Passed { vec!["fixture"] } else { vec![] },
-                "warnedTests": [],
-                "failedTests": if status == Status::Passed { vec![] } else { vec!["fixture"] }
-            }
+            "predicate": tests
         });
         let test_payload = serde_json::to_vec(&test_statement).unwrap();
         let test_digest = canonical_statement_digest(&test_payload).unwrap();
@@ -1797,6 +1805,39 @@ mod tests {
         }
     }
 
+    #[trace("FR-078-AC-13")]
+    #[test]
+    fn a_verified_receipt_with_warnings_shows_them_and_stays_verified() {
+        let tests = json!({
+            "result": "WARNED", "configuration": {}, "passedTests": [],
+            "warnedTests": ["slow-check"], "failedTests": []
+        });
+        let group = valid_receipt_fixture_with(Status::Passed, &tests).0;
+        let verdict = verdict_of(&[&group], &[], &[]);
+        assert_eq!(verdict.status, ReceiptStatus::Verified);
+        assert_eq!(verdict.test_results, std::slice::from_ref(&tests));
+        let result = ReceiptVerifyResult::new(Ok(verdict));
+        assert!(is_valid_verify_result(&result));
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!({
+                "protocol": VERIFY_RESULT_PROTOCOL, "status": "verified", "test_results": [tests]
+            })
+        );
+
+        let clean = valid_receipt_fixture(Status::Passed).0;
+        assert_eq!(
+            verdict_of(&[&clean], &[], &[]).test_results,
+            [] as [Value; 0]
+        );
+        let altered = ReceiptBundleSet {
+            change_record: damaged(&group.change_record),
+            ..group
+        };
+        let refused = verdict_of(&[&altered], &[&altered.change_record], &[]);
+        assert_eq!(refused.test_results, [] as [Value; 0]);
+    }
+
     #[trace("FR-078-AC-5", "FR-078-AC-11")]
     #[test]
     fn a_result_names_refused_groups_only_when_it_rests_on_them() {
@@ -1809,6 +1850,7 @@ mod tests {
             ReceiptVerifyResult::new(Ok(ReceiptVerdict {
                 status,
                 refused_groups: refused_groups.to_vec(),
+                test_results: Vec::new(),
             }))
         };
         let named = std::slice::from_ref(&group);
@@ -2305,6 +2347,7 @@ mod tests {
             status: ReceiptStatus::Unverifiable,
             reason: None,
             refused_groups: Vec::new(),
+            test_results: Vec::new(),
         };
         assert!(!is_valid_verify_result(&missing_reason));
         let valid = ReceiptVerifyResult {

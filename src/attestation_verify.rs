@@ -1069,6 +1069,60 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-068-AC-8")]
+    fn only_a_passed_result_without_failed_or_warned_tests_is_clean() {
+        let check = |predicate: serde_json::Value| check_test_result(|name| predicate.get(name));
+        for clean in [
+            json!({"result": "PASSED"}),
+            json!({"result": "PASSED", "failedTests": [], "warnedTests": []}),
+            json!({"result": "PASSED", "passedTests": ["one"], "configuration": {}}),
+        ] {
+            assert_eq!(check(clean), Ok(()));
+        }
+        for refused in [
+            json!({}),
+            json!({"result": null}),
+            json!({"result": ["PASSED"]}),
+            json!({"result": "PASSED "}),
+            json!({"result": "FAILED"}),
+            json!({"result": "FAILED", "failedTests": ["one"]}),
+            json!({"result": "PASSED", "failedTests": ["one"]}),
+            json!({"result": "PASSED", "failedTests": [null]}),
+            json!({"result": "PASSED", "failedTests": {}}),
+            json!({"result": "PASSED", "warnedTests": ["one"]}),
+            json!({"result": "PASSED", "warnedTests": "one"}),
+            json!({"result": "WARNED"}),
+        ] {
+            assert!(check(refused.clone()).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-068-AC-8")]
+    fn a_test_refusal_is_bounded_and_its_text_has_no_control_character() {
+        let names: Vec<String> = (0..25).map(|index| format!("test-{index}")).collect();
+        let predicate = json!({"result": "FAILED", "failedTests": names});
+        let refusal = check_test_result(|name| predicate.get(name)).unwrap_err();
+        let lines = refusal.lines();
+        assert_eq!(lines[0], ("test result", "FAILED".to_owned()));
+        assert_eq!(lines[1], ("failed test", "test-0".to_owned()));
+        assert_eq!(lines[20], ("failed test", "test-19".to_owned()));
+        assert_eq!(lines[21], ("failed test", "5 more not shown".to_owned()));
+        assert_eq!(lines.len(), 22);
+
+        let predicate = json!({
+            "result": "r".repeat(500),
+            "failedTests": ["\u{e9}".repeat(500), "a\nb\u{1b}[2K\u{202e}c"]
+        });
+        let refusal = check_test_result(|name| predicate.get(name)).unwrap_err();
+        assert_eq!(refusal.lines()[0].1, format!("{}...", "r".repeat(200)));
+        assert_eq!(refusal.lines()[1].1, format!("{}...", "\u{e9}".repeat(200)));
+        let text = refusal.to_string();
+        assert!(text.contains(r"a\nb\u{1b}[2K\u{202e}c"), "{text}");
+        assert!(!text.contains(['\n', '\u{1b}', '\u{202e}']));
+    }
+
+    #[test]
     #[trace("FR-066-AC-5", "FR-068-AC-4")]
     fn no_summary_is_built_over_other_subjects_or_an_unverified_input() {
         let verdicts = ReleaseVerdicts {

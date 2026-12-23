@@ -183,3 +183,43 @@ fn online_commands_use_the_receipt_the_note_holds() {
         assert_eq!(stored, conflict);
     }
 }
+
+#[trace("FR-078-AC-13")]
+#[test]
+fn receipt_verify_shows_a_signed_test_result_that_is_no_clean_pass() {
+    let evidence = Evidence::new();
+    let failed = evidence.receipt_lines(&evidence.merged, OLDER, false, false);
+    let warned = json!({
+        "result": "WARNED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": ["slow-check"],
+        "failedTests": []
+    });
+    let warned_lines = evidence.receipt_lines_with(&evidence.merged, OLDER, false, false, &warned);
+    let refused = [&failed[0], &damaged(&failed[1]), &failed[2]].map(String::clone);
+    for (lines, status, test) in [
+        (
+            &failed,
+            ReceiptStatus::VerifiedFailed,
+            Some(("FAILED", "failedTests")),
+        ),
+        (
+            &warned_lines,
+            ReceiptStatus::VerifiedFailed,
+            Some(("WARNED", "warnedTests")),
+        ),
+        (&refused, ReceiptStatus::SignatureInvalid, None),
+    ] {
+        let note: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let result = serde_json::to_value(routes(&evidence, &note).0).expect("result is JSON");
+        assert_eq!(result["status"], json!(status));
+        let shown = &result["test_results"];
+        if let Some((stated, member)) = test {
+            assert_eq!(shown[0]["result"], stated);
+            assert_eq!(shown[0][member].as_array().map(Vec::len), Some(1));
+        } else {
+            assert_eq!(shown, &serde_json::Value::Null);
+        }
+    }
+}
