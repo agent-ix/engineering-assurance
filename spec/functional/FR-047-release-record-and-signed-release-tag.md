@@ -91,7 +91,16 @@ signature.
   and `false` mean the same. The optional integer `current_signer_for_seconds`,
   from 1 to 86400 and only beside `require_current_signer` `true`, asks whether
   the signer is still valid that long after `generated_at`. A caller sets it
-  when another step issues later on the result. Unknown members are rejected.
+  when another step issues later on the result. The optional `approving_meanings` names the
+  meanings that approve a release for this caller: either a non-empty list of
+  non-blank strings, or the `<rev>:<path>` address of a committed file, as for
+  `allowed_signers`, that holds the list. Without the member no meaning is
+  judged. A `null` is refused. Unknown members are rejected.
+- The file that `approving_meanings` addresses is one JSON object with exactly
+  the members `protocol` (`engineering-assurance.release-meanings/v1`) and
+  `release_tag`, a list as above. If the commit has no entry at the path, then
+  the list is exactly `approved for release`, the meaning that `release`
+  ([FR-094](./FR-094-release-command.md)) writes.
 - One Release document with a closed frontmatter schema: `id`, `title`,
   `type: Release`, `name`, `baseline_commit` (a string, the full commit
   hash of the baseline commit), `snapshot_path` (the repository-relative path of the release evidence
@@ -132,6 +141,7 @@ signature.
   `signer_not_current`, `signer_expires_soon`, `signer_check_incomplete` and
   `gitsign_signer_not_accepted` (these four only when the request asks for a
   current signer),
+  `meaning_not_approving` (only when the request holds `approving_meanings`),
   and the FR-103 failure codes (`change_report_missing`,
   `change_report_previous_invalid`, `change_report_mismatch`).
 - Every result with a verdict carries `ea_version`, `ea_source_revision`,
@@ -281,11 +291,24 @@ signature.
   the date the tag claims, so that a release signed before a key expired stays
   verifiable. The result is then not a current authorization of the signer
   (FR-037).
+- When the request holds `approving_meanings` and the FR-041 status is
+  `approved`, the command SHALL compare each `Signed-off-meaning` of the tag
+  with the list as exact text and SHALL report `meaning_not_approving` when one
+  of them is not in the list.
+- When the request holds `approving_meanings`, the result SHALL carry the list
+  that was used as `approving_meanings`, whatever the status is, unless the
+  release record could not be read.
+- If the revision of the address does not resolve, git cannot read the commit
+  or the file, a folder of the path is not a directory, or the entry is not a
+  regular file of at most 1 MiB with the content above, then the command SHALL
+  refuse with `release_verify_approving_meanings_invalid` and a message that
+  names the file and its form. None of these counts as an absent file.
 - The command SHALL derive the person only from the FR-041 `approver`.
 - The command SHALL NOT derive a person from the record, the tagger, the
   author or an email.
 - The command SHALL leave the `Signed-off-meaning` rule to FR-041.
-- The command SHALL NOT decide what a meaning permits.
+- The command SHALL NOT decide by itself what a meaning permits. The caller's
+  list decides, and without one the command only shows the meaning.
 - The command SHALL NOT record, compute or accept a digest, hash or manifest of
   the baseline.
 - The command SHALL report `trust` for every verdict from the single trust-input
@@ -320,12 +343,12 @@ signature.
 | FR-047-AC-10 | The `approval` member is the `approval-verify` result for the same tag, record id, digest and trust input, graded under the `release` kind (FR-097) instead of `change_approval`. Where the policy gives the two kinds the same rule, the two differ only in `generated_at`, `signature.grading.kind`, `signature.grading.rule` and what the evaluation instant decides (FR-041-AC-21). Where the rules differ, `signature.status` and every member that status decides follow the `release` rule (FR-097-AC-4). The command refuses a request with an unknown member, a relative path or a `-`-leading value with `release_verify_request_invalid` and exit 2 before starting git. | Test |
 | FR-047-AC-11 | Static inspection shows no signature, certificate, trailer-parsing or hash implementation in the release module (CON-2, CON-3, CON-4). | Inspection |
 | FR-047-AC-12 | The release decision for a record without a change report is exercised without any process over combinations of the FR-041 status, record and commit checks, tag-object match and SBOM check. With no declared SBOM or a valid declared SBOM, exactly one combination of the remaining checks is `released`. With an invalid declared SBOM, every combination is `not_released`. With a signer who is not current, where the request asks for that, every combination is `not_released`. FR-103 covers the change report checks. | Property |
+| FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
 | FR-047-AC-14 | A request whose `gitsign` member carries `principal`, and that otherwise validates, yields `release_verify_gitsign_principal_refused`; an `identity_registry` whose source is `invalid` or whose content is unusable yields `release_verify_identity_registry_invalid`; a git that fails while the registry is read yields `release_verify_git_failed`; each exits 2 with no verdict. | Test |
 | FR-047-AC-15 | Every `release-verify` result with a verdict, `released` or `not_released` and including one with no `approval` member, carries a top-level `trust` equal to the `approval.trust` of the same run when `approval` is present, with `allowed_signers_sha256`, `ea_version`, `git_version` and, for a `<rev>:<path>` source, `allowed_signers_commit`; editing the allowed-signers file after signing changes `allowed_signers_sha256` of an absolute-path request but not that of a `<rev>:<path>` request naming the commit in force at signing. | Test |
 | FR-047-AC-16 | A `released` result carries the `signed_at`, `signed_at_source` and `trusted_at` or `trusted_at_missing` members of the FR-041 result of the same run, and `time_skew` when both times are present and differ. | Test |
 | FR-047-AC-17 | Every `released` or `not_released` verdict, including a verdict without `approval`, carries the executable's `ea_version`, build-embedded `ea_source_revision` (or `null` when unavailable), and one UTC `generated_at` value with source `host_clock`; when `trust` is present top-level `ea_version` equals `trust.ea_version`, and when `approval` is present its producer fields are identical; none of these fields is treated as signing or trusted time. | Test |
 | FR-047-AC-18 | A shallow clone yields `release_verify_repository_shallow` at exit 2 and no verdict, and a full clone of the same repository yields the verdict. | Test |
-| FR-047-AC-13 | A git that fails every call yields `release_verify_git_failed` at exit 2 and no verdict, and a replace ref or a graft in the repository changes neither the record read nor the parent compared. | Test |
 | FR-047-AC-19 | The manual native verification workflow signs one release tag on macOS arm64. The native macOS, Windows and Linux CLIs verify that same Git bundle and committed policy with `release-verify` and `approval-verify`. The fixture records the producer platform, Git and OpenSSH versions, tag object and policy revision, and every verifier observes the expected signed approval and released verdict. | Test |
 | FR-047-AC-20 | With `--report <path>`, `release-verify` writes a UTF-8 plain-text report from its typed verdict containing the tag, status, every failure reason, and the exact `generated_at` string from the JSON result. It preserves the JSON line on stdout; a successful report write exits 0. A pre-link collision or write error leaves the destination untouched, writes a diagnostic to stderr, and exits 2 without a second machine-error line. A sidecar cleanup or parent-directory sync error after link publication writes a diagnostic to stderr and exits 2 while leaving the published report in place. The report states that it records the verifier result and makes no additional decision. | Test |
 | FR-047-AC-21 | A release with a valid optional report and previous tag passes the FR-103 checks and the existing FR-047 checks. The JSON verdict retains the existing protocol and members with the additive `change_report` member. A bad signature or mismatched record still yields `not_released` even when the report checks pass. | Test |
@@ -358,6 +381,8 @@ yields invalid evidence that cannot be cited as a verified inventory.
 EA-295 consumes the same binding and checks the exact SBOM bytes at
 `release_commit` before creating the CycloneDX statement. The statements
 retain their common release subject set.
+| FR-047-AC-28 | With `approving_meanings` as a list, a correctly signed release tag whose meaning is not in it, also one that differs only in case or in a space, and a tag with one listed and one other meaning are `not_released` with the one reason `meaning_not_approving`; the result shows the meaning and the list. A tag with a listed meaning is `released`. Without the member the same tags are `released` and the result shows their meaning. An empty list, a blank entry, `null` and another type are refused with `release_verify_request_invalid`. | Test |
+| FR-047-AC-29 | With `approving_meanings` as the address of a committed file, a tag with an own meaning is `released` when the file lists it. When the commit has no such file, only `approved for release` is accepted. An unknown revision, a symbolic link, a directory, a folder of the path that is a link, a file that is not JSON, an unknown or missing member, another protocol, an empty list and an unreadable blob are each refused with `release_verify_approving_meanings_invalid` and a message that names the file, also for a tag with the meaning `approved for release`. | Test |
 
 ## Dependencies
 

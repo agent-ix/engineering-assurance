@@ -77,6 +77,22 @@ tag claims. This holds for every run, a retry included. If the signer is not,
 the command SHALL sign nothing and refuse with
 `gitlab_release_sign_signer_not_current` and a message that tells the reader to
 sign the release tag again with a key that is valid now.
+The receiver configuration SHALL name the meanings that approve, in
+`approving_meanings`: the list `release_tag`, and `roles` with one list for each
+role. A list is not empty, and a meaning is compared as exact text, with the
+comparison that `release-verify` uses for its own `approving_meanings`. The
+command judges no wording by itself:
+
+- If the configuration has no `approving_meanings`, or `roles` has no list for a
+  required role, then the command SHALL sign nothing and refuse with
+  `gitlab_release_sign_approving_meanings_missing` and a message that names the
+  missing entry.
+- If the meaning of the release tag or of a role approval is not in its list,
+  then the command SHALL sign nothing and refuse with
+  `gitlab_release_sign_meaning_not_approving` and a message that names the
+  approval, its meaning and the entry to change. This holds for every approval
+  in the evidence, also for a role that is not required.
+
 If the gate does not report `released` for another reason, the command SHALL
 sign nothing and refuse with `gitlab_release_sign_not_released` and a message
 that holds each reason with the explanation of FR-047, or the code and text of
@@ -101,7 +117,23 @@ the authenticated token and receiver policy. Its sole `resolvedDependencies`
 entry identifies the GitLab source repository and the authenticated commit
 with a `gitCommit` digest. `runDetails.builder.id` is the authenticated top
 level configuration URI, `runDetails.metadata.invocationId` is the
-`pipeline_id:job_id` pair, and `byproducts` is empty. This build type describes
+`pipeline_id:job_id` pair.
+
+`byproducts` states what the release was admitted on, so that a reader of the
+signed set can see it. It holds, in this order:
+
+- `release-tag-approval`: the `approver`, the `meaning` values and the
+  `claimed_time` of the release tag.
+- One `role-approval` for each approval of the evidence: `approver`, `role`,
+  `meaning`, `claimed_time` and `change_reference`.
+- `test-evidence`: the `signer`, the `result` and `named_passed_tests`, the
+  number of passed tests that the test evidence names. When the number is 0, the
+  entry has a `note` that says so. A result of `PASSED` without a named test is
+  still accepted, because the predicate allows it, but the set no longer hides
+  it.
+
+Each entry has a `name` and carries its values in `annotations`. A claimed time
+is what the signer stated, not a proven time. This build type describes
 admission and release attestation; it does not claim that the attestation job
 compiled the artifacts or that all build environment inputs were captured.
 
@@ -128,6 +160,8 @@ for machine provenance or CI attestations.
 | FR-111-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |
 | FR-111-AC-9 | A signed evidence record by a principal whose `valid-before` passed an hour ago is refused, and one whose `valid-before` is an hour ahead is accepted, with the zone of the process set to UTC, west and east of it, with and without the suffix `Z`. `gitlab-release-sign` signs no statement when the key of the approver or of the test job expired three hours ago, and signs all four when it expires in three hours, in each of these zones. | Test |
 | FR-111-AC-10 | `gitlab-release-sign` refuses, with `gitlab_release_sign_signer_not_current` and no envelope, a correctly signed release tag with an earlier date whose signer's entry has expired since. It signs all four statements when that entry is valid now. `release-verify` without `require_current_signer` still answers `released` for the refused tag. | Test |
+| FR-111-AC-11 | `gitlab-release-sign` refuses, with no envelope, a role approval with the meaning `rejected` and a release tag with the meaning `rejected`, each with `gitlab_release_sign_meaning_not_approving` and a message that names the meaning and the configuration entry. It refuses a configuration without `approving_meanings` and one without a list for a required role with `gitlab_release_sign_approving_meanings_missing`, and an empty list with `gitlab_release_sign_config_invalid`. With the receiver's own wording in both lists the same approvals are signed. | Test |
+| FR-111-AC-12 | The signed provenance statement holds approver, role, meaning and claimed time of each role approval, the approver, meaning and claimed time of the release tag, and the number of passed tests that the evidence names. With test evidence that names no test the note says so. Test evidence with the result `FAILED` is refused. | Test |
 | FR-111-AC-15 | For a tag with the current date by a key that expired yesterday, `gitlab-release-sign` refuses with `gitlab_release_sign_not_released` and names `untrusted_signer`, the list and the validity dates. For a signer list that cannot be read it names `release_verify_allowed_signers_invalid`. | Test |
 
 ## Dependencies
