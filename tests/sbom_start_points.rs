@@ -45,7 +45,7 @@ use syn::visit::Visit;
 const DOCUMENT_WRITERS: &[&str] = &["src/change_record/bom.rs"];
 
 /// Production code that reads a document with a BOM document crate only to check
-/// that it is a CycloneDX document: the release SBOM check of FR-067 and FR-094.
+/// that it is a `CycloneDX` document: the release SBOM check of FR-067 and FR-094.
 const DOCUMENT_CHECKS: &[&str] = &["src/release_input_host.rs"];
 
 /// Every place that starts Syft, one entry for each start. The one entry is the
