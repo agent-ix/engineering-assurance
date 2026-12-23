@@ -22,6 +22,7 @@ use engineering_assurance::onboarding::{
     OnboardingResult, PublicationPlan, authored_result, frontmatter_type, plan,
     render_from_skeleton,
 };
+use ix_trace_rs::implements;
 use thiserror::Error;
 
 use crate::process_host::{self, ProcessLimits};
