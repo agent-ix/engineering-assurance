@@ -33,7 +33,8 @@ commit. One function decides the groups of a note for every command that reads o
 
 - When every summary is verified, the group with the latest `timeVerified` SHALL be the
   receipt, and its result SHALL be the result of the note. The receipt verifier SHALL NOT
-  report an older group in its place.
+  report an older group in its place. A verified summary whose time is not an RFC 3339
+  time makes the result `predicate_invalid`.
 - When some summaries are verified and another is not, the receipt verifier SHALL return
   `unverified_group` and name each group whose summary is not verified. The time such a
   summary states is not proven, so nothing shows that the group is older than the receipt.
