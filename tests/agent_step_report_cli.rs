@@ -273,6 +273,31 @@ fn a_change_of_signers_or_workflows_is_refused_and_not_pushed() {
     fs::remove_file(caller.path("work/keys/allowed_signers")).expect("remove the signers");
     assert_eq!(refusal(&caller.report()).0, "agent_step_protected_path");
 
+    for folder in [".github", ".engineering-assurance"] {
+        let linked = Caller::new();
+        symlink("notes", linked.path("work").join(folder)).expect("symbolic link");
+        let nested = Caller::new();
+        nested.git(&["init", "-q", folder]);
+        nested.git(&[
+            "-C",
+            folder,
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "nested",
+        ]);
+        for (caller, kind) in [(linked, "symbolic link"), (nested, "submodule")] {
+            let (output, body) = caller.propose();
+            assert!(!output.status.success(), "{folder} {kind}: {output:?}");
+            assert_eq!(body, None, "{folder} {kind}");
+            assert!(!caller.pushed(), "{folder} {kind}");
+            let (code, message) = refusal(&caller.report());
+            assert_eq!(code, "agent_step_protected_path", "{folder} {kind}");
+            assert!(message.contains(folder), "{message}");
+        }
+    }
+
     // Without such a path the same step pushes and opens a draft.
     let caller = Caller::new();
     caller.write("notes.md", "Harmless.\n");
