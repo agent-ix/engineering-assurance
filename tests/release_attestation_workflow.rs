@@ -294,7 +294,8 @@ fn signing_jobs_run_no_agent_or_repository_code() {
         "the reusable signing job is exercised"
     );
     // Each run step here is executed with a closed command set by
-    // `summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary`.
+    // `summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary`
+    // and, for the check of the files, by `run_attest_check`.
     let run_steps = reusable_steps
         .iter()
         .filter(|step| step["run"].is_string())
@@ -305,6 +306,7 @@ fn signing_jobs_run_no_agent_or_repository_code() {
         [
             ATTEMPT_STEP,
             "Download trusted Engineering Assurance tooling",
+            "Check the files to sign against the verification",
             "Attest release verification summary"
         ]
     );
@@ -2202,7 +2204,11 @@ fn run_attest_check(
     fs::write(inputs.join("sbom.cdx.json"), "generated").expect("generated SBOM");
     fs::write(inputs.join("release-record-sbom.cdx.json"), "a").expect("recorded SBOM");
     change(&workspace);
-    let output = Command::new("bash")
+    // Only these commands exist, so a step that runs anything else fails.
+    let bin = root.path().join("bin");
+    fs::create_dir_all(&bin).expect("fake commands");
+    link_commands(&bin, &["bash", "jq"]);
+    let output = Command::new(bin.join("bash"))
         .args([
             "-euo",
             "pipefail",
@@ -2214,6 +2220,8 @@ fn run_attest_check(
             ),
         ])
         .current_dir(&workspace)
+        .env_clear()
+        .env("PATH", &bin)
         .env("EA_TOOLING", env!("CARGO_BIN_EXE_engineering-assurance"))
         .env("RECORD_SBOM_DIGEST", record_digest)
         .output()

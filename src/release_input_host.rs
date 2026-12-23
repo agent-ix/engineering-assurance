@@ -166,7 +166,7 @@ pub(crate) fn blob_signature_with(
     line(&json!({"protocol": SIGNATURE_RESULT_PROTOCOL, "status": "verified"}))
 }
 
-/// Whether `bytes` are a CycloneDX JSON document of a specification version the
+/// Whether `bytes` are a `CycloneDX` JSON document of a specification version the
 /// product reads (1.3 to 1.7), as the media type of a release SBOM declares.
 #[implements("FR-094-AC-15", "FR-067-AC-22")]
 pub(crate) fn is_cyclonedx_document(bytes: &[u8]) -> bool {
@@ -184,7 +184,7 @@ struct RecordSbomRequest {
 }
 
 /// Write the SBOM that a verified release record binds: the bytes at the
-/// release commit, only when they have the recorded digest and are a CycloneDX
+/// release commit, only when they have the recorded digest and are a `CycloneDX`
 /// document.
 #[implements("FR-067-AC-22")]
 pub(crate) fn record_sbom(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInputError> {
