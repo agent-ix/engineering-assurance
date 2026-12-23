@@ -130,6 +130,8 @@ pub struct ApprovalTagTrust {
     pub record_digest: String,
     /// Allowed-signers file.
     pub allowed_signers_path: String,
+    /// Revoked-keys file, as `gpg.ssh.revocationFile` names one.
+    pub revoked_keys_path: Option<String>,
     /// Inputs for a tag signed with gitsign.
     pub gitsign: Option<GitsignInput>,
 }
@@ -268,6 +270,8 @@ pub struct ReleaseAttestationTrust {
     pub record_path: String,
     /// Allowed-signers file for the release tag.
     pub allowed_signers_path: String,
+    /// Revoked-keys file for the release tag.
+    pub revoked_keys_path: Option<String>,
     /// Inputs for a release tag signed with gitsign.
     pub gitsign: Option<GitsignInput>,
     /// Sigstore trusted root file.
@@ -397,6 +401,7 @@ impl Check {
         match &self.input {
             RouteInput::ApprovalTag(trust) => {
                 files.push((ALLOWED_SIGNERS, trust.allowed_signers_path.clone()));
+                files.extend(revoked_keys_file(trust.revoked_keys_path.as_ref()));
                 gitsign_files(trust.gitsign.as_ref(), &mut files);
             }
             RouteInput::SignedResponse(trust) => {
@@ -412,6 +417,7 @@ impl Check {
             RouteInput::Receipt(trust) => receipt_files(trust, &mut files),
             RouteInput::ReleaseAttestation(trust) => {
                 files.push((ALLOWED_SIGNERS, trust.allowed_signers_path.clone()));
+                files.extend(revoked_keys_file(trust.revoked_keys_path.as_ref()));
                 gitsign_files(trust.gitsign.as_ref(), &mut files);
                 files.push(("trusted root", trust.trusted_root_path.clone()));
                 files.push(("sink configuration", trust.sink_config_path.clone()));
@@ -454,6 +460,10 @@ fn statement_files(
 ) {
     files.push((payload, statement.payload_path.clone()));
     files.push((bundle, statement.bundle_path.clone()));
+}
+
+fn revoked_keys_file(path: Option<&String>) -> Option<(&'static str, String)> {
+    path.map(|path| ("revoked keys", path.clone()))
 }
 
 fn gitsign_files(gitsign: Option<&GitsignInput>, files: &mut Files) {

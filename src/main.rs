@@ -28,6 +28,7 @@ mod integration_evidence_host;
 mod manifest_host;
 mod offline_git;
 mod offline_release_host;
+mod offline_revocation;
 mod offline_signet_host;
 mod offline_ssh;
 mod offline_verify_host;

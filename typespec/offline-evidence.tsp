@@ -57,6 +57,7 @@ model ApprovalTagTrust {
   record_id: NonBlankText;
   record_digest: NonBlankText;
   allowed_signers_path: NonBlankText;
+  revoked_keys_path?: NonBlankText;
   gitsign?: GitsignInput;
   ...Record<never>;
 }
@@ -114,6 +115,7 @@ model ReleaseAttestationTrust {
   tag: NonBlankText;
   record_path: NonBlankText;
   allowed_signers_path: NonBlankText;
+  revoked_keys_path?: NonBlankText;
   gitsign?: GitsignInput;
   trusted_root_path: NonBlankText;
   signer: SignerIdentityInput;

@@ -4,11 +4,12 @@
 //! Runs the checks of one `offline-verify` request (FR-114): no process, no
 //! network, and no trust input other than the ones the request names.
 
+use std::cell::Cell;
 use std::path::Path;
 
 use engineering_assurance::approval_gate::parse_policy;
 use engineering_assurance::approval_statement::{self, ApprovalStatementLookup};
-use engineering_assurance::approval_verify::{self, Approval};
+use engineering_assurance::approval_verify::{self, Approval, TrustedAtMissing, TrustedTime};
 use engineering_assurance::attestation_signing::{
     SigstoreBundleVerifier, SourceWorkflowPolicy, WorkflowIdentityPolicy, git_object_sha256,
 };
@@ -19,7 +20,7 @@ use engineering_assurance::offline_verify::{
 use engineering_assurance::receipt::{
     ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus,
     ReceiptVerificationContext, ReceiptVerificationError, ReceiptVerifyResult, UnverifiableReason,
-    VERIFY_RESULT_PROTOCOL, verify_receipt_groups,
+    VERIFY_RESULT_PROTOCOL, signed_test_result, verify_receipt_groups,
 };
 use engineering_assurance::record_sink::sink::{
     ApprovalStatementPublishOutcome, ApprovalStatementReadError, ApprovalStatementReader,
@@ -43,6 +44,7 @@ use crate::attestation_verify_host::{
     MAX_ARTIFACT_BYTES, absolute_file, read_bounded, sha256_file,
 };
 use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget, tag_trailers};
+use crate::offline_revocation::RevokedKeys;
 use crate::offline_ssh::{UnsupportedEntry, check_signature};
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
@@ -130,12 +132,18 @@ fn file_facts(check: &Check) -> Vec<Fact> {
 
 /// The report lines of an approval by a signed tag.
 #[implements("FR-114-AC-19")]
-pub(crate) fn tag_approval(approval: Option<&Approval>) -> impl Iterator<Item = Fact> {
-    approval
+pub(crate) fn tag_approval(signers: &TagSigners, approval: Option<&Approval>) -> Vec<Fact> {
+    let Some(approval) = approval else {
+        return Vec::new();
+    };
+    approval_verify::report_lines(approval)
         .into_iter()
-        .flat_map(approval_verify::report_lines)
+        .chain([("revocation", signers.revocation(Some(approval)).to_owned())])
         .map(|(label, value)| Fact::new(label, value))
+        .collect()
 }
+
+const SIGNING_KEY_REVOKED: &str = "signing_key_revoked";
 
 /// Reaches the result of one check, adds what it read to `facts` and what the
 /// result rests on to `basis`.
@@ -152,18 +160,28 @@ fn evaluate(
     match &check.input {
         RouteInput::ApprovalTag(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            let assessment = approval_tag(&repository, trust, host_seconds, facts)?;
-            basis.extend(tag_approval(assessment.approval()));
+            let assessment = approval_tag(&repository, trust, host_seconds, facts, basis)?;
             encode(&assessment)
         }
         RouteInput::SignedResponse(trust) => offline_signet_host::verify(artifact, trust, basis),
         RouteInput::Receipt(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            encode(&receipt(&repository, trust, basis)?)
+            let mut unclean = Vec::new();
+            let result = encode(&receipt(&repository, trust, basis, &mut unclean)?)?;
+            Ok(with_test_results(result, unclean))
         }
         RouteInput::ReleaseAttestation(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            offline_release_host::verify(&repository, trust, host_seconds, facts, basis)
+            let mut unclean = Vec::new();
+            let result = offline_release_host::verify(
+                &repository,
+                trust,
+                host_seconds,
+                facts,
+                basis,
+                &mut unclean,
+            )?;
+            Ok(with_test_results(result, unclean))
         }
         RouteInput::SignedPackage(trust) => {
             if !trust.trusted_root_path.is_absolute() {
@@ -183,6 +201,7 @@ pub(crate) fn encode(result: &impl Serialize) -> Result<Value, Refusal> {
 pub(crate) struct TagSigners {
     allowed: AllowedSignersSnapshot,
     allowed_text: String,
+    revoked: Option<RevokedKeys>,
     gitsign: Option<(GitsignTrust, String)>,
 }
 
@@ -191,6 +210,7 @@ impl TagSigners {
     #[implements("FR-114-AC-18")]
     pub(crate) fn capture(
         allowed_signers_path: &str,
+        revoked_keys_path: Option<&str>,
         gitsign: Option<&GitsignInput>,
     ) -> Result<Self, Refusal> {
         let path = Path::new(allowed_signers_path);
@@ -208,6 +228,9 @@ impl TagSigners {
         // is the temporary folder's.
         let allowed_text =
             std::fs::read_to_string(&allowed.path).map_err(|_| TEMPORARY_FOLDER_UNWRITABLE)?;
+        let revoked = revoked_keys_path
+            .map(|path| RevokedKeys::read(Path::new(path)))
+            .transpose()?;
         let gitsign = gitsign
             .map(|input| {
                 let identity = GitsignIdentity::new(
@@ -225,8 +248,31 @@ impl TagSigners {
         Ok(Self {
             allowed,
             allowed_text,
+            revoked,
             gitsign,
         })
+    }
+
+    /// What the report says about revocation below an approval by this tag.
+    #[implements("FR-114-AC-22")]
+    pub(crate) fn revocation(&self, approval: Option<&Approval>) -> &'static str {
+        let ssh = approval.is_some_and(|approval| {
+            matches!(
+                approval.trusted_time,
+                TrustedTime::Missing {
+                    trusted_at_missing: TrustedAtMissing::SshSignature
+                }
+            )
+        });
+        match (&self.revoked, ssh) {
+            (None, _) => "not checked; the request names no revoked-keys file",
+            (Some(_), true) => "the signing key is not in the revoked-keys file",
+            (Some(_), false) => "not checked; a revoked-keys file applies to SSH keys only",
+        }
+    }
+
+    fn is_revoked(&self, key: &[u8]) -> bool {
+        self.revoked.as_ref().is_some_and(|keys| keys.contains(key))
     }
 
     /// Verifies and grades one tag, and decides whether it approves the record.
@@ -252,7 +298,8 @@ impl TagSigners {
                 let host_time = i64::try_from(host_seconds).unwrap_or(i64::MAX);
                 let reading = self.reading(&object, split.as_ref(), host_time)?;
                 let trailers = tag_trailers(&object);
-                self.allowed.finish_tag(
+                let revoked = Cell::new(false);
+                let checked = self.allowed.finish_tag(
                     Grading {
                         kind: Some(kind),
                         host_seconds,
@@ -261,9 +308,13 @@ impl TagSigners {
                     LoadedTag::new(id, object, trailers),
                     reading,
                     |payload, value, principal| {
-                        self.second_signature(payload, value, principal, host_time)
+                        self.second_signature(payload, value, principal, host_time, &revoked)
                     },
-                )
+                );
+                if revoked.get() {
+                    return Err(SIGNING_KEY_REVOKED);
+                }
+                checked
             }
         };
         Ok(assess(&checked, record_id, record_digest, &log))
@@ -310,6 +361,9 @@ impl TagSigners {
                 SshCheck::Rejected,
                 PrincipalLookup::NotRun,
             ))));
+        }
+        if self.is_revoked(&signature.blob) {
+            return Err(SIGNING_KEY_REVOKED);
         }
         let signed_time = tagger_signed_at(split.payload)
             .and_then(|signed| {
@@ -387,6 +441,7 @@ impl TagSigners {
         value: &str,
         principal: &str,
         host_time: i64,
+        revoked: &Cell<bool>,
     ) -> SecondEvidence {
         let armored = armor(value);
         let Some(signature) =
@@ -395,6 +450,10 @@ impl TagSigners {
             return SecondEvidence::Unchecked(Reason::UnsupportedKeyType);
         };
         if !signature.valid {
+            return SecondEvidence::Rejected;
+        }
+        if self.is_revoked(&signature.blob) {
+            revoked.set(true);
             return SecondEvidence::Rejected;
         }
         match signature.principal(
@@ -419,8 +478,13 @@ fn approval_tag(
     trust: &ApprovalTagTrust,
     host_seconds: u64,
     facts: &mut Vec<Fact>,
+    basis: &mut Vec<Fact>,
 ) -> Result<Assessment, Refusal> {
-    let signers = TagSigners::capture(&trust.allowed_signers_path, trust.gitsign.as_ref())?;
+    let signers = TagSigners::capture(
+        &trust.allowed_signers_path,
+        trust.revoked_keys_path.as_deref(),
+        trust.gitsign.as_ref(),
+    )?;
     let target = repository.tag(&trust.tag).map_err(LocalGitError::code)?;
     if let TagTarget::Annotated {
         commit: Some(commit),
@@ -429,12 +493,63 @@ fn approval_tag(
     {
         facts.push(Fact::new("commit", commit));
     }
-    signers.check(
+    let assessment = signers.check(
         target,
         (&trust.record_id, &trust.record_digest),
         ApprovalKind::ChangeApproval,
         host_seconds,
-    )
+    )?;
+    basis.extend(tag_approval(&signers, assessment.approval()));
+    Ok(assessment)
+}
+
+/// The report lines of a signed test result, as written. One that is not a
+/// `PASSED` naming no warned or failed test is kept for the JSON result too.
+#[implements("FR-114-AC-23")]
+pub(crate) fn state_test_result(
+    label: &'static str,
+    predicate: &Value,
+    basis: &mut Vec<Fact>,
+    unclean: &mut Vec<Value>,
+) {
+    let written = |value: &Value| {
+        value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned)
+    };
+    let result = predicate.get("result");
+    basis.push(Fact::new(
+        label,
+        result.map_or_else(|| "none stated".to_owned(), written),
+    ));
+    let mut clean = result.and_then(Value::as_str) == Some("PASSED");
+    for (member, line) in [
+        ("warnedTests", "warned test"),
+        ("failedTests", "failed test"),
+    ] {
+        for test in predicate
+            .get(member)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            clean = false;
+            basis.push(Fact::new(line, written(test)));
+        }
+    }
+    if !clean {
+        unclean.push(predicate.clone());
+    }
+}
+
+/// The domain result, with the signed test results that were not clean.
+fn with_test_results(mut result: Value, unclean: Vec<Value>) -> Value {
+    if let Some(members) = result.as_object_mut()
+        && !unclean.is_empty()
+    {
+        members.insert("test_results".to_owned(), Value::Array(unclean));
+    }
+    result
 }
 
 /// The FR-078 result for the receipt note of one commit.
@@ -443,12 +558,13 @@ pub(crate) fn receipt(
     repository: &LocalRepository,
     trust: &ReceiptTrust,
     basis: &mut Vec<Fact>,
+    unclean: &mut Vec<Value>,
 ) -> Result<ReceiptVerifyResult, Refusal> {
     let commit = repository
         .commit(&trust.commit)
         .map_err(LocalGitError::code)?;
     let (status, reason) = match receipt_groups(repository, &commit) {
-        Ok(groups) => match receipt_status(&groups, &commit, trust, basis)? {
+        Ok(groups) => match receipt_status(&groups, &commit, trust, basis, unclean)? {
             ReceiptStatus::Unverifiable => (
                 ReceiptStatus::Unverifiable,
                 Some(UnverifiableReason::StatementsNotRetained),
@@ -480,6 +596,7 @@ fn receipt_status(
     commit: &Commit,
     trust: &ReceiptTrust,
     basis: &mut Vec<Fact>,
+    unclean: &mut Vec<Value>,
 ) -> Result<ReceiptStatus, Refusal> {
     let subject = ExpectedReceiptSubject {
         repository: trust.repository.clone(),
@@ -510,23 +627,30 @@ fn receipt_status(
         .iter()
         .map(|statement| approval_statement::report_lines(&statement.statement_bytes))
         .collect::<Vec<_>>();
-    let result = verify_receipt_groups(
-        groups,
-        &ReceiptVerificationContext {
-            subject: &subject,
-            receipt_signer: &signer(&trust.receipt_signer)?,
-            receipt_source: &SourceWorkflowPolicy::from(&trust.receipt_source),
-            approval_signer: &signer(&trust.approval_signer)?,
-            role_policy: &role_policy,
-            approval_reader: &SuppliedStatements(statements),
-            private_destination: "supplied with the request",
-            verifier: &bundle_verifier(&trust.trusted_root_path)?,
-        },
-    );
+    let context = ReceiptVerificationContext {
+        subject: &subject,
+        receipt_signer: &signer(&trust.receipt_signer)?,
+        receipt_source: &SourceWorkflowPolicy::from(&trust.receipt_source),
+        approval_signer: &signer(&trust.approval_signer)?,
+        role_policy: &role_policy,
+        approval_reader: &SuppliedStatements(statements),
+        private_destination: "supplied with the request",
+        verifier: &bundle_verifier(&trust.trusted_root_path)?,
+    };
+    let result = verify_receipt_groups(groups, &context);
     if matches!(
         result,
         Ok(ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed)
     ) {
+        for group in groups {
+            let verified = matches!(
+                verify_receipt_groups(std::slice::from_ref(group), &context),
+                Ok(ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed)
+            );
+            if let Some(predicate) = signed_test_result(group).filter(|_| verified) {
+                state_test_result("receipt test result", &predicate, basis, unclean);
+            }
+        }
         for lines in stated {
             let lines = lines.ok_or("approval_statement_unavailable")?;
             basis.extend(

@@ -8,6 +8,7 @@
 //! (FR-041); this module only says which tags belong to the trail and in what
 //! order they are listed.
 
+pub use crate::approval_verify::is_unprintable;
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 
@@ -124,29 +125,4 @@ pub fn hex(name: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
         out
     })
-}
-
-/// Whether `c` is hidden or reorders text when printed: a control character, a
-/// Unicode format character (bidirectional controls, zero-width characters,
-/// joiners, the byte-order mark and tag characters), or a line or paragraph
-/// separator.
-#[must_use]
-pub fn is_unprintable(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{ad}'
-                | '\u{600}'..='\u{605}'
-                | '\u{61c}'
-                | '\u{6dd}'
-                | '\u{70f}'
-                | '\u{180e}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-                | '\u{fff9}'..='\u{fffb}'
-                | '\u{e0001}'
-                | '\u{e0020}'..='\u{e007f}'
-        )
 }

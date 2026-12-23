@@ -386,20 +386,14 @@ pub fn report_lines(approval: &Approval) -> Vec<(&'static str, String)> {
     .collect()
 }
 
-/// A value on one line of the report: a control character, a line or paragraph
-/// separator, a mark that changes the text direction and a backslash are
-/// written as escapes.
+/// A value on one line of the report: a character that is hidden or reorders
+/// text, and a backslash, are written as escapes.
 #[implements("FR-114-AC-16", "FR-047-AC-27")]
 #[must_use]
 pub fn one_line(value: &str) -> String {
     let mut line = String::with_capacity(value.len());
     for character in value.chars() {
-        let hidden = character.is_control()
-            || matches!(
-                character,
-                '\u{61c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-            );
-        if hidden {
+        if is_unprintable(character) {
             line.extend(character.escape_unicode());
         } else if character == '\\' {
             line.push_str("\\\\");
@@ -408,6 +402,31 @@ pub fn one_line(value: &str) -> String {
         }
     }
     line
+}
+
+/// Whether `c` is hidden or reorders text when printed: a control character, a
+/// Unicode format character (bidirectional controls, zero-width characters,
+/// joiners, the byte-order mark and tag characters), or a line or paragraph
+/// separator.
+#[must_use]
+pub fn is_unprintable(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{600}'..='\u{605}'
+                | '\u{61c}'
+                | '\u{6dd}'
+                | '\u{70f}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0001}'
+                | '\u{e0020}'..='\u{e007f}'
+        )
 }
 
 /// What the status decision yields.

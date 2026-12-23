@@ -7,6 +7,7 @@
 //! workflows. Signature creation and verification remain delegated to the
 //! attestation-signing stack (NFR-010, NFR-011).
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -696,6 +697,16 @@ pub fn verify_receipt_groups(
     context: &ReceiptVerificationContext<'_>,
 ) -> Result<ReceiptStatus, ReceiptVerificationError> {
     verify_receipt_groups_inner(groups, context)
+}
+
+/// The predicate of the signed test result of one group, as written. It
+/// verifies nothing: the caller passes only a group that verified.
+#[implements("FR-114-AC-23")]
+#[must_use]
+pub fn signed_test_result(bundles: &ReceiptBundleSet) -> Option<Value> {
+    let statement = extract_statement(&bundles.test_result).ok()?;
+    let statement: StatementV1 = serde_json::from_slice(&statement.payload).ok()?;
+    Some(Value::Object(statement.predicate.into_iter().collect()))
 }
 
 fn verify_receipt_groups_inner(

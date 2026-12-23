@@ -37,7 +37,8 @@ use crate::attestation_verify_host::{
 };
 use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget};
 use crate::offline_verify_host::{
-    MAX_TRUST_BYTES, Refusal, TagSigners, bundle_verifier, encode, receipt, signer, tag_approval,
+    MAX_TRUST_BYTES, Refusal, TagSigners, bundle_verifier, encode, receipt, signer,
+    state_test_result, tag_approval,
 };
 use crate::receipt_host::{valid_branch, valid_github_repository};
 use crate::release_host::{RELEASE_SCHEMA, ReleaseDocument, document};
@@ -54,6 +55,7 @@ pub(crate) fn verify(
     host_seconds: u64,
     facts: &mut Vec<Fact>,
     basis: &mut Vec<Fact>,
+    unclean: &mut Vec<Value>,
 ) -> Result<Value, Refusal> {
     let [signer_ref] = trust.signer.references.as_slice() else {
         return Err("signer_identity_invalid");
@@ -77,7 +79,7 @@ pub(crate) fn verify(
             "reasons": encode(&failed)?,
         }));
     }
-    let approval_source = approval_source(repository, trust, &commit, basis)?;
+    let approval_source = approval_source(repository, trust, &commit, basis, unclean)?;
 
     let provenance = Statement::read(&trust.statements.provenance)?;
     let sbom = Statement::read(&trust.statements.sbom)?;
@@ -115,6 +117,9 @@ pub(crate) fn verify(
         summary.signed(),
     )
     .map_err(failure_code)?;
+    let signed: Value =
+        serde_json::from_slice(&test_result.payload).map_err(|_| "release_statement_invalid")?;
+    state_test_result("release test result", &signed["predicate"], basis, unclean);
     Ok(json!({
         "status": "verified",
         "tag": trust.tag,
@@ -132,7 +137,11 @@ fn release(
     basis: &mut Vec<Fact>,
 ) -> Result<(Commit, Vec<Reason>), Refusal> {
     let git = LocalGitError::code;
-    let signers = TagSigners::capture(&trust.allowed_signers_path, trust.gitsign.as_ref())?;
+    let signers = TagSigners::capture(
+        &trust.allowed_signers_path,
+        trust.revoked_keys_path.as_deref(),
+        trust.gitsign.as_ref(),
+    )?;
     let target = repository.tag(&trust.tag).map_err(git)?;
     let TagTarget::Annotated {
         commit: Some(commit),
@@ -168,7 +177,7 @@ fn release(
         ApprovalKind::Release,
         host_seconds,
     )?;
-    basis.extend(tag_approval(approval.approval()));
+    basis.extend(tag_approval(&signers, approval.approval()));
     let facts = facts(repository, trust, &commit, &record, &approval)?;
     Ok((commit, reasons(&facts)))
 }
@@ -264,6 +273,7 @@ fn approval_source(
     trust: &ReleaseAttestationTrust,
     commit: &Commit,
     basis: &mut Vec<Fact>,
+    unclean: &mut Vec<Value>,
 ) -> Result<ApprovalSource, Refusal> {
     let visibility = match trust.signer.transparency {
         Transparency::PublicLog => Visibility::Public,
@@ -283,7 +293,7 @@ fn approval_source(
     if input.repository != trust.repository || input.commit != commit.id {
         return Err("release_receipt_subject_mismatch");
     }
-    if receipt(repository, input, basis)?.status == ReceiptStatus::Verified {
+    if receipt(repository, input, basis, unclean)?.status == ReceiptStatus::Verified {
         Ok(ApprovalSource::PerPrStatements)
     } else {
         Err("release_receipt_not_verified")
