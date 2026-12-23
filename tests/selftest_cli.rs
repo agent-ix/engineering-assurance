@@ -182,6 +182,9 @@ fn result<'a>(record: &'a Value, id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no result of {id}: {record}"))
 }
 
+/// One way of making an installed runner unusable.
+type Change = fn(&Path);
+
 #[test]
 #[trace("FR-118-AC-1")]
 fn the_list_needs_no_runner_and_has_the_order_of_the_file() {
@@ -494,7 +497,7 @@ fn a_missing_runner_is_named_and_not_downloaded() {
 
     let proxy = TcpListener::bind("127.0.0.1:0").expect("proxy");
     proxy.set_nonblocking(true).expect("nonblocking");
-    let address = format!("http://{}", proxy.local_addr().expect("address"));
+    let address = proxy.local_addr().expect("address").to_string();
     let mut command = machine.run_command();
     for variable in ["http_proxy", "https_proxy", "HTTPS_PROXY", "ALL_PROXY"] {
         command.env(variable, &address);
@@ -512,7 +515,7 @@ fn a_missing_runner_is_named_and_not_downloaded() {
 #[trace("FR-118-AC-10")]
 fn an_unusable_runner_is_refused_before_a_test_starts() {
     let target = shipped()[0].target.clone();
-    let changes: [(&str, fn(&Path)); 5] = [
+    let changes: [(&str, Change); 5] = [
         ("not executable", |runner| {
             fs::set_permissions(runner, fs::Permissions::from_mode(0o644)).expect("mode");
         }),
