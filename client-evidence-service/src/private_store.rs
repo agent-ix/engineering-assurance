@@ -18,8 +18,8 @@ use engineering_assurance::{
         BundleVerifier, StatementV1, WorkflowIdentityPolicy, record_signature_bundle,
     },
     producer_execution::private_git_store::{
-        ApprovalStatementIdentity, approval_statement_identity, receipt_input_path,
-        statement_matches,
+        ApprovalStatementIdentity, RecordForms, approval_statement_identity, receipt_input_path,
+        require_matching_forms, statement_matches,
     },
     receipt_record::{ReceiptInput, ReceiptInputReadError, ReceiptInputReader, ReceiptInputWriter},
     record_sink::{
@@ -44,15 +44,6 @@ enum OutcomeProtocol {
     /// Names the digests of the retained record forms.
     #[serde(rename = "engineering-assurance.cloud-terminal-outcome/v2")]
     V2,
-}
-
-/// SHA-256 of the exact retained bytes of a record's forms.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-struct RecordForms {
-    private_sha256: String,
-    /// Null states that the record has no public form.
-    public_sha256: Option<String>,
 }
 
 /// The cloud service binds an outcome to its exact location as well as the
@@ -537,15 +528,19 @@ impl<'a> CloudPrivateStore<'a> {
         Ok(Some(outcome))
     }
 
-    #[implements("FR-107-AC-3", "FR-107-AC-8")]
+    /// The verified public form of a record. Its signature also proves which
+    /// approval statement the private form has to hold, so a mismatch is an
+    /// inconsistent private form.
+    #[implements("FR-107-AC-3", "FR-107-AC-8", "FR-107-AC-12")]
     fn read_public(
         &self,
         path: &str,
         outcome: &OutcomeStatement,
+        private: &PrivateRecord,
     ) -> Result<Option<PublicRecord>, RetainedEvidenceError> {
         let key = format!("{path}public.json");
         let bytes = self.read(&key)?;
-        validate_public_state(
+        let public = validate_public_state(
             bytes.as_deref(),
             outcome,
             self.verifier,
@@ -554,7 +549,12 @@ impl<'a> CloudPrivateStore<'a> {
         .map_err(|_| match bytes {
             None => self.lost(&key),
             Some(_) => self.inconsistent(&key),
-        })
+        })?;
+        if let Some(public) = &public {
+            require_matching_forms(private, public)
+                .map_err(|_| self.inconsistent(&format!("{path}private.json")))?;
+        }
+        Ok(public)
     }
 
     /// Return only a complete record and its verified terminal outcome.
@@ -571,7 +571,7 @@ impl<'a> CloudPrivateStore<'a> {
         let signed_outcome = self
             .read_outcome(&path, record_id, &private_sha256)?
             .ok_or_else(|| self.incomplete(&format!("{path}outcome.json")))?;
-        let public = self.read_public(&path, &signed_outcome.evidence)?;
+        let public = self.read_public(&path, &signed_outcome.evidence, &private)?;
         Ok(RetainedRecord {
             integrity: RecordIntegrity::of(&signed_outcome.evidence),
             private,
@@ -581,14 +581,17 @@ impl<'a> CloudPrivateStore<'a> {
     }
 
     /// Fail when a retained record names an index entry below `query_prefix`
-    /// that does not exist.
+    /// that does not exist, or when nothing tells which query a record without
+    /// an index entry belongs to.
     ///
     /// A listing of the index cannot show what is missing from it, so this
     /// compares it with the listing of the records. Records are listed first:
     /// the publisher creates the index before the private form, so a running
     /// publication never looks like a loss. Only records without any index
-    /// entry are read.
-    #[implements("FR-107-AC-10")]
+    /// entry are read. An entry below `approval-index/reviewed/` counts as an
+    /// index entry too: the operator creates it for a record that was
+    /// investigated and that retention forbids to delete.
+    #[implements("FR-107-AC-10", "FR-107-AC-13", "FR-107-AC-14")]
     fn refuse_lost_index(&self, query_prefix: &str) -> Result<(), RetainedEvidenceError> {
         let namespace = self.namespace_prefix()?;
         let records = format!("{namespace}{}", record_prefix(self.repository)?);
@@ -597,6 +600,7 @@ impl<'a> CloudPrivateStore<'a> {
             let Some((id, name)) = key
                 .strip_prefix(&records)
                 .and_then(|tail| tail.split_once('/'))
+                .filter(|(id, _)| RecordId::try_from(*id).is_ok())
             else {
                 return;
             };
@@ -618,7 +622,7 @@ impl<'a> CloudPrivateStore<'a> {
             Some(size) => {
                 (listed.private || listed.finished) && usize::try_from(size) != Ok(no_index)
             }
-            None => listed.private,
+            None => listed.private || listed.finished,
         });
         self.visit(&format!("{namespace}approval-index/"), |key, _| {
             if let Some((_, name)) = key.rsplit_once('/')
@@ -627,8 +631,14 @@ impl<'a> CloudPrivateStore<'a> {
                 unindexed.remove(id);
             }
         })?;
-        for id in unindexed.keys() {
-            if let Some(index) = self.claimed_index(&format!("{records}{id}/"))?
+        for (id, listed) in &unindexed {
+            let path = format!("{records}{id}/");
+            // The publisher writes the claim and the private form first, so
+            // the listing alone proves this loss.
+            if listed.claim_bytes.is_none() && !listed.private {
+                return Err(self.lost(&format!("{path}private.json")));
+            }
+            if let Some(index) = self.claimed_index(&path)?
                 && index.starts_with(query_prefix)
             {
                 return Err(self.lost(&index));
@@ -639,7 +649,7 @@ impl<'a> CloudPrivateStore<'a> {
 
     /// The approval index key a record names: from its claim, or from its
     /// private form when the claim is lost or unreadable.
-    #[implements("FR-107-AC-10")]
+    #[implements("FR-107-AC-10", "FR-107-AC-14")]
     fn claimed_index(&self, path: &str) -> Result<Option<String>, RetainedEvidenceError> {
         let claim_key = format!("{path}claim.json");
         if let Some(bytes) = self.read(&claim_key)?
@@ -660,13 +670,14 @@ impl<'a> CloudPrivateStore<'a> {
     /// Every retained approval statement of one exact query, as
     /// [`ApprovalStatementReader::lookup_approval_statements`] returns it.
     ///
-    /// The statements are not proven by this lookup: each one carries its own
-    /// signature, which the caller verifies. That also holds for a record
-    /// whose integrity is not provable.
+    /// Each statement carries its own signature, which the caller verifies. The
+    /// signed forms prove that the publish result belongs to it, also for a
+    /// record whose integrity is not provable: its signed public form names the
+    /// statement, and a record without a public form is always `refused`.
     ///
     /// # Errors
     /// Names the lost, incomplete or inconsistent retained object.
-    #[implements("FR-107-AC-3", "FR-107-AC-9", "FR-107-AC-10")]
+    #[implements("FR-107-AC-3", "FR-107-AC-9", "FR-107-AC-10", "FR-107-AC-12")]
     pub fn approval_statements(
         &self,
         destination: &str,
@@ -743,6 +754,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
         {
             return Err(StoreError);
         }
+        require_matching_forms(private, public)?;
         let path = self.record_path(&private.record_id)?;
         let (creation, private_sha256) = self.prepare_private(&path, private)?;
         match creation {
@@ -760,7 +772,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
                 else {
                     return Ok(StorePreparation::OutcomeIncomplete);
                 };
-                if self.read_public(&path, &outcome.evidence).is_err() {
+                if self.read_public(&path, &outcome.evidence, private).is_err() {
                     return Ok(StorePreparation::OutcomeIncomplete);
                 }
                 if outcome.evidence.sink != sink {
@@ -783,11 +795,12 @@ impl PrivateStore for CloudPrivateStore<'_> {
         }
         verify_public_signature(public, self.verifier, self.publisher_policy)?;
         let path = self.record_path(&public.record_id)?;
-        let (_, private_sha256) = self.private_form(&path, &public.record_id)?;
+        let (private, private_sha256) = self.private_form(&path, &public.record_id)?;
+        require_matching_forms(&private, public)?;
         let key = format!("{path}public.json");
         let bytes = public.entry_bytes().map_err(|_| StoreError)?;
         if let Some(terminal) = self.read_outcome(&path, &public.record_id, &private_sha256)? {
-            self.read_public(&path, &terminal.evidence)?;
+            self.read_public(&path, &terminal.evidence, &private)?;
             return if self.read(&key)?.as_deref() == Some(bytes.as_slice()) {
                 Ok(())
             } else {
@@ -807,7 +820,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
     ) -> Result<(), StoreError> {
         self.check_writer(destination)?;
         let path = self.record_path(record_id)?;
-        let (_, private_sha256) = self.private_form(&path, record_id)?;
+        let (private, private_sha256) = self.private_form(&path, record_id)?;
         if sink != SinkKind::PrivateStore {
             return Err(StoreError);
         }
@@ -831,7 +844,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
                     .map(sha256_hex),
             }),
         };
-        self.read_public(&path, &expected)?;
+        self.read_public(&path, &expected, &private)?;
         if let Some(stored) = self.read_outcome(&path, record_id, &private_sha256)? {
             return if stored.evidence.agrees_with(&expected) {
                 Ok(())
@@ -856,7 +869,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
                 if !stored.evidence.agrees_with(&expected) {
                     return Err(StoreError);
                 }
-                self.read_public(&path, &stored.evidence)?;
+                self.read_public(&path, &stored.evidence, &private)?;
                 Ok(())
             }
         }
@@ -2221,6 +2234,17 @@ pub(crate) mod tests {
             .visit(&store.namespace_prefix().unwrap(), |_, _| stored += 1)
             .unwrap();
         assert_eq!(stored, 0);
+        store
+            .write_private(DESTINATION, published.private())
+            .unwrap();
+        let other = approval_record_saying(RECORD_ID, PULL_REQUEST, "reject release");
+        assert_eq!(
+            store.write_public(DESTINATION, &signed_public(&other)),
+            Err(StoreError)
+        );
+        store
+            .write_public(DESTINATION, &signed_public(&published))
+            .unwrap();
     }
 
     #[test]

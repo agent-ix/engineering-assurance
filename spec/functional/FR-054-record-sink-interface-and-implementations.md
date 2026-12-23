@@ -134,8 +134,8 @@ publishing role of [FR-065](./FR-065-workflow-roles-and-relation-to-signed-relea
 - When a v1 record has no public form, nothing signed names its approval statement. The approval lookup SHALL fail when
   such a record is `published` and holds a statement of the query, because the result can belong to another statement.
   It SHALL return a `refused` one as refused.
-- When the approval lookup reads a v1 record without a public form and without a statement, it SHALL name the record on
-  standard error as not provable, because a removed statement leaves no trace in it.
+- When the approval lookup reads a v1 record that has no public form and no statement of the query, it SHALL name the
+  record on standard error as not provable, because a removed or replaced statement leaves no trace in it.
 - When the approval lookup refuses a record, it SHALL name the record on standard error, without any retained content.
 - When preparation finds a public form or an outcome without a private form, the Git private store SHALL fail with
   `private_store_outcome_incomplete` and write nothing.

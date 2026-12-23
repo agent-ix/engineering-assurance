@@ -325,7 +325,7 @@ impl CloudObjects {
         }
     }
 
-    #[implements("FR-107-AC-2", "FR-107-CON-1")]
+    #[implements("FR-107-AC-2", "FR-107-AC-15", "FR-107-CON-1")]
     pub(crate) async fn create(&self, key: &str, bytes: &[u8]) -> Result<Creation, CloudError> {
         let location = key_path(key)?;
         if bytes.len() > MAX_OBJECT_BYTES {
@@ -347,6 +347,13 @@ impl CloudObjects {
         match result {
             Ok(_) => Ok(Creation::Created),
             Err(Error::AlreadyExists { .. }) => Ok(Creation::Existing),
+            // Azure documents a permission refusal for an identity that may
+            // create but not overwrite. It can stand for an existing object,
+            // which the caller then compares.
+            Err(Error::PermissionDenied { .. }) => match self.read(key).await? {
+                Some(_) => Ok(Creation::Existing),
+                None => Err(CloudError::Unavailable),
+            },
             // An unknown write result cannot authorize a new invocation. A
             // subsequent caller may inspect the retained state and replay it.
             Err(_) => Err(CloudError::Unavailable),
