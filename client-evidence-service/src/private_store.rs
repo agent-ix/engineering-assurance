@@ -3,16 +3,20 @@
 
 //! FR-054 retained record semantics over the FR-107 object transport.
 
+use std::{cell::RefCell, collections::BTreeMap};
+
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    cloud_objects::{CloudObjects, Creation, EffectiveTarget},
+    cloud_objects::{CloudError, CloudObjects, Creation, EffectiveTarget},
     destination::ClientCloudDestination,
 };
 use engineering_assurance::{
-    attestation_signing::{BundleVerifier, StatementV1, WorkflowIdentityPolicy},
+    attestation_signing::{
+        BundleVerifier, StatementV1, WorkflowIdentityPolicy, record_signature_bundle,
+    },
     identifiers::STATEMENT_V1_TYPE,
     producer_execution::private_git_store::{
         ApprovalStatementIdentity, approval_statement_identity, receipt_input_path,
@@ -30,15 +34,34 @@ use engineering_assurance::{
     },
 };
 
-const PROTOCOL: &str = "engineering-assurance.cloud-terminal-outcome/v1";
 const ENVELOPE_PROTOCOL: &str = "engineering-assurance.cloud-signed-outcome/v1";
+
+/// The version of a signed outcome statement.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+enum OutcomeProtocol {
+    /// Names no record form. Only read, never written.
+    #[serde(rename = "engineering-assurance.cloud-terminal-outcome/v1")]
+    V1,
+    /// Names the digests of the retained record forms.
+    #[serde(rename = "engineering-assurance.cloud-terminal-outcome/v2")]
+    V2,
+}
+
+/// SHA-256 of the exact retained bytes of a record's forms.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RecordForms {
+    private_sha256: String,
+    /// Null states that the record has no public form.
+    public_sha256: Option<String>,
+}
 
 /// The cloud service binds an outcome to its exact location as well as the
 /// record. The inner evidence object's canonical bytes are the signed payload.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct OutcomeStatement {
-    protocol: String,
+    protocol: OutcomeProtocol,
     repository: String,
     destination: String,
     cloud_destination: String,
@@ -46,6 +69,18 @@ struct OutcomeStatement {
     record_id: RecordId,
     sink: SinkKind,
     status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forms: Option<RecordForms>,
+}
+
+impl OutcomeStatement {
+    /// A retained outcome with the same result as `current`, which was built
+    /// from the retained forms. A v1 statement can only agree on the status.
+    fn agrees_with(&self, current: &Self) -> bool {
+        self.sink == current.sink
+            && self.status == current.status
+            && (self.forms.is_none() || self.forms == current.forms)
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -56,15 +91,103 @@ struct SignedCloudOutcome {
     signature_bundle: String,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct RecordClaim {
     private_sha256: String,
     approval_index: Option<String>,
 }
 
+/// Why retained evidence could not be returned.
+///
+/// An object is named by its key within the logical namespace. The text never
+/// holds retained content, but it is for the operator and not for a requester.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum RetainedEvidenceError {
+    /// Other retained evidence proves that this object existed.
+    #[error("retained evidence is lost: {object}")]
+    Lost {
+        /// Key of the lost object within the namespace.
+        object: String,
+    },
+    /// The record was never completed, or this object was removed.
+    #[error("retained record is not complete, object missing: {object}")]
+    Incomplete {
+        /// Key of the missing object within the namespace.
+        object: String,
+    },
+    /// The object is malformed or does not match the evidence that binds it.
+    #[error("retained evidence is inconsistent: {object}")]
+    Inconsistent {
+        /// Key of the inconsistent object within the namespace.
+        object: String,
+    },
+    /// The store could not be read, or the request is outside its scope.
+    #[error("retained evidence store unavailable or request out of scope")]
+    Unavailable,
+}
+
+impl From<StoreError> for RetainedEvidenceError {
+    fn from(_: StoreError) -> Self {
+        Self::Unavailable
+    }
+}
+
+impl From<RetainedEvidenceError> for StoreError {
+    fn from(_: RetainedEvidenceError) -> Self {
+        Self
+    }
+}
+
+/// Whether the retained forms are proven to be the ones that were published.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrityState {
+    /// The signed outcome names the digests of the retained forms.
+    Verified,
+    /// The signed outcome proves the publication result, but not the forms.
+    NotProvable,
+}
+
+/// The integrity of a returned record, for a program and for a person.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct RecordIntegrity {
+    /// The state a program decides on.
+    pub state: IntegrityState,
+    /// What the state means for the reader of the evidence.
+    pub explanation: &'static str,
+}
+
+impl RecordIntegrity {
+    #[implements("FR-107-AC-8", "FR-107-AC-9")]
+    const fn of(outcome: &OutcomeStatement) -> Self {
+        if outcome.forms.is_some() {
+            Self {
+                state: IntegrityState::Verified,
+                explanation: "The signed outcome names the digests of this private and public form, and they match.",
+            }
+        } else {
+            Self {
+                state: IntegrityState::NotProvable,
+                explanation: "This record was signed without digests of its forms. The signature proves the publication result, but it cannot be proven that this evidence is the evidence that was published. Compare it with the original or with the storage audit log.",
+            }
+        }
+    }
+}
+
+/// The objects a listing shows for one record.
+#[derive(Default)]
+struct ListedRecord {
+    claim_bytes: Option<u64>,
+    private: bool,
+    finished: bool,
+}
+
 /// The retained forms of an authenticated, complete private record.
 #[derive(Serialize)]
 pub struct RetainedRecord {
+    /// Whether the forms are proven to be the published ones.
+    pub integrity: RecordIntegrity,
     /// Full retained private form.
     pub private: PrivateRecord,
     /// Linked public-form evidence, if present for the terminal outcome.
@@ -83,6 +206,9 @@ pub struct CloudPrivateStore<'a> {
     signer: Option<&'a dyn Signer>,
     verifier: &'a dyn BundleVerifier,
     publisher_policy: &'a WorkflowIdentityPolicy,
+    /// Digest of each private form this instance prepared, by record
+    /// identifier. An outcome is signed for these bytes only.
+    prepared: RefCell<BTreeMap<String, String>>,
 }
 
 impl<'a> CloudPrivateStore<'a> {
@@ -143,6 +269,7 @@ impl<'a> CloudPrivateStore<'a> {
             signer,
             verifier,
             publisher_policy,
+            prepared: RefCell::default(),
         })
     }
 
@@ -159,10 +286,53 @@ impl<'a> CloudPrivateStore<'a> {
         self.signer.map(|_| ()).ok_or(StoreError)
     }
 
-    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, RetainedEvidenceError> {
         self.runtime
             .block_on(self.objects.read(path))
-            .map_err(|_| StoreError)
+            .map_err(|error| match error {
+                CloudError::InvalidObject => self.inconsistent(path),
+                CloudError::Unavailable | CloudError::Conflict | CloudError::EndpointOverride => {
+                    RetainedEvidenceError::Unavailable
+                }
+            })
+    }
+
+    fn visit(
+        &self,
+        prefix: &str,
+        visitor: impl FnMut(&str, u64),
+    ) -> Result<(), RetainedEvidenceError> {
+        self.runtime
+            .block_on(self.objects.visit(prefix, visitor))
+            .map_err(|_| RetainedEvidenceError::Unavailable)
+    }
+
+    /// The key within the logical namespace. The namespace itself is private
+    /// configuration, so it stays out of error texts.
+    fn object_name(&self, key: &str) -> String {
+        self.namespace_prefix()
+            .ok()
+            .and_then(|prefix| key.strip_prefix(&prefix))
+            .unwrap_or("object outside the configured namespace")
+            .to_owned()
+    }
+
+    fn lost(&self, key: &str) -> RetainedEvidenceError {
+        RetainedEvidenceError::Lost {
+            object: self.object_name(key),
+        }
+    }
+
+    fn incomplete(&self, key: &str) -> RetainedEvidenceError {
+        RetainedEvidenceError::Incomplete {
+            object: self.object_name(key),
+        }
+    }
+
+    fn inconsistent(&self, key: &str) -> RetainedEvidenceError {
+        RetainedEvidenceError::Inconsistent {
+            object: self.object_name(key),
+        }
     }
 
     fn write_exact(&self, path: &str, bytes: &[u8]) -> Result<(), StoreError> {
@@ -240,7 +410,7 @@ impl<'a> CloudPrivateStore<'a> {
     #[implements("FR-107-AC-2", "FR-107-AC-3")]
     fn claim_for(&self, private: &PrivateRecord, bytes: &[u8]) -> Result<RecordClaim, StoreError> {
         Ok(RecordClaim {
-            private_sha256: format!("{:x}", Sha256::digest(bytes)),
+            private_sha256: sha256_hex(bytes),
             approval_index: self.approval_index_key(private)?,
         })
     }
@@ -251,69 +421,100 @@ impl<'a> CloudPrivateStore<'a> {
         path: &str,
         private: &PrivateRecord,
         claim: &RecordClaim,
-    ) -> Result<(), StoreError> {
-        if self.read(&format!("{path}claim.json"))?.as_deref() != Some(canonical(claim)?.as_slice())
-        {
-            return Err(StoreError);
-        }
-        if let Some(key) = &claim.approval_index
-            && self.read(key)?.as_deref() != Some(canonical(&private.record_id)?.as_slice())
-        {
-            return Err(StoreError);
+    ) -> Result<(), RetainedEvidenceError> {
+        self.validate_bound(&format!("{path}claim.json"), &canonical(claim)?)?;
+        if let Some(key) = &claim.approval_index {
+            self.validate_bound(key, &canonical(&private.record_id)?)?;
         }
         Ok(())
+    }
+
+    /// Require an object whose exact bytes follow from the private form. The
+    /// publisher creates it before that form, so its absence is a loss.
+    #[implements("FR-107-AC-3", "FR-107-AC-10")]
+    fn validate_bound(&self, key: &str, expected: &[u8]) -> Result<(), RetainedEvidenceError> {
+        match self.read(key)? {
+            None => Err(self.lost(key)),
+            Some(bytes) if bytes != expected => Err(self.inconsistent(key)),
+            Some(_) => Ok(()),
+        }
     }
 
     /// Claim the record identifier before creating an index. Competing private
     /// forms for the same identifier cannot claim different approval queries.
     /// Keep the index ahead of private creation so a lost private-create
     /// response leaves a visible incomplete entry for the claimed query.
-    #[implements("FR-107-AC-2", "FR-107-AC-3")]
-    fn prepare_private(&self, path: &str, private: &PrivateRecord) -> Result<Creation, StoreError> {
+    ///
+    /// Returns the creation verdict and the digest of the private form.
+    #[implements("FR-107-AC-2", "FR-107-AC-3", "FR-107-AC-11")]
+    fn prepare_private(
+        &self,
+        path: &str,
+        private: &PrivateRecord,
+    ) -> Result<(Creation, String), StoreError> {
         let key = format!("{path}private.json");
         let bytes = canonical(private)?;
         let claim = self.claim_for(private, &bytes)?;
-        if let Some(existing) = self.read(&key)? {
+        let creation = if let Some(existing) = self.read(&key)? {
             if existing != bytes {
                 return Err(StoreError);
             }
             self.validate_binding(path, private, &claim)?;
-            return Ok(Creation::Existing);
-        }
-        self.write_exact(&format!("{path}claim.json"), &canonical(&claim)?)?;
-        if let Some(index_key) = &claim.approval_index {
-            self.write_exact(index_key, &canonical(&private.record_id)?)?;
-        }
-        let created = self.create(&key, &bytes)?;
-        if created == Creation::Existing && self.read(&key)?.as_deref() != Some(bytes.as_slice()) {
-            return Err(StoreError);
-        }
-        Ok(created)
+            Creation::Existing
+        } else {
+            self.write_exact(&format!("{path}claim.json"), &canonical(&claim)?)?;
+            if let Some(index_key) = &claim.approval_index {
+                self.write_exact(index_key, &canonical(&private.record_id)?)?;
+            }
+            let created = self.create(&key, &bytes)?;
+            if created == Creation::Existing
+                && self.read(&key)?.as_deref() != Some(bytes.as_slice())
+            {
+                return Err(StoreError);
+            }
+            created
+        };
+        self.prepared.borrow_mut().insert(
+            private.record_id.as_str().to_owned(),
+            claim.private_sha256.clone(),
+        );
+        Ok((creation, claim.private_sha256))
     }
 
+    /// The retained private form and its digest.
     #[implements("FR-107-AC-3")]
-    fn private_form(&self, path: &str, record_id: &RecordId) -> Result<PrivateRecord, StoreError> {
-        let bytes = self
-            .read(&format!("{path}private.json"))?
-            .ok_or(StoreError)?;
-        let record = PrivateRecord::from_json(&bytes).map_err(|_| StoreError)?;
+    fn private_form(
+        &self,
+        path: &str,
+        record_id: &RecordId,
+    ) -> Result<(PrivateRecord, String), RetainedEvidenceError> {
+        let key = format!("{path}private.json");
+        let bytes = self.read(&key)?.ok_or_else(|| self.incomplete(&key))?;
+        let record = PrivateRecord::from_json(&bytes).map_err(|_| self.inconsistent(&key))?;
         if record.record_id != *record_id || canonical(&record)? != bytes {
-            return Err(StoreError);
+            return Err(self.inconsistent(&key));
         }
-        self.validate_binding(path, &record, &self.claim_for(&record, &bytes)?)?;
-        Ok(record)
+        let claim = self
+            .claim_for(&record, &bytes)
+            .map_err(|_| self.inconsistent(&key))?;
+        self.validate_binding(path, &record, &claim)?;
+        Ok((record, claim.private_sha256))
     }
 
-    #[implements("FR-107-AC-3")]
+    /// The verified outcome of the record whose retained private form has the
+    /// digest `private_sha256`.
+    #[implements("FR-107-AC-3", "FR-107-AC-8")]
     fn read_outcome(
         &self,
         path: &str,
         record_id: &RecordId,
-    ) -> Result<Option<SignedCloudOutcome>, StoreError> {
-        let Some(bytes) = self.read(&format!("{path}outcome.json"))? else {
+        private_sha256: &str,
+    ) -> Result<Option<SignedCloudOutcome>, RetainedEvidenceError> {
+        let key = format!("{path}outcome.json");
+        let Some(bytes) = self.read(&key)? else {
             return Ok(None);
         };
-        verified_outcome_bytes(
+        let outcome = verified_outcome_bytes(
             &bytes,
             OutcomeBinding {
                 record_id,
@@ -325,35 +526,198 @@ impl<'a> CloudPrivateStore<'a> {
             self.verifier,
             self.publisher_policy,
         )
-        .map(Some)
+        .map_err(|_| self.inconsistent(&key))?;
+        if outcome
+            .evidence
+            .forms
+            .as_ref()
+            .is_some_and(|forms| forms.private_sha256 != private_sha256)
+        {
+            return Err(self.inconsistent(&format!("{path}private.json")));
+        }
+        Ok(Some(outcome))
     }
 
+    #[implements("FR-107-AC-3", "FR-107-AC-8")]
     fn read_public(
         &self,
         path: &str,
         outcome: &OutcomeStatement,
-    ) -> Result<Option<PublicRecord>, StoreError> {
+    ) -> Result<Option<PublicRecord>, RetainedEvidenceError> {
+        let key = format!("{path}public.json");
+        let bytes = self.read(&key)?;
         validate_public_state(
-            self.read(&format!("{path}public.json"))?.as_deref(),
+            bytes.as_deref(),
             outcome,
+            self.verifier,
+            self.publisher_policy,
         )
+        .map_err(|_| match bytes {
+            None => self.lost(&key),
+            Some(_) => self.inconsistent(&key),
+        })
     }
 
     /// Return only a complete record and its verified terminal outcome.
     ///
     /// # Errors
-    /// Returns a store failure for missing, malformed or untrusted retained evidence.
-    #[implements("FR-107-AC-3", "FR-107-AC-5")]
-    pub fn read_record(&self, record_id: &RecordId) -> Result<RetainedRecord, StoreError> {
+    /// Names the missing, malformed or untrusted retained object.
+    #[implements("FR-107-AC-3", "FR-107-AC-5", "FR-107-AC-8", "FR-107-AC-9")]
+    pub fn read_record(
+        &self,
+        record_id: &RecordId,
+    ) -> Result<RetainedRecord, RetainedEvidenceError> {
         let path = self.record_path(record_id)?;
-        let private = self.private_form(&path, record_id)?;
-        let signed_outcome = self.read_outcome(&path, record_id)?.ok_or(StoreError)?;
+        let (private, private_sha256) = self.private_form(&path, record_id)?;
+        let signed_outcome = self
+            .read_outcome(&path, record_id, &private_sha256)?
+            .ok_or_else(|| self.incomplete(&format!("{path}outcome.json")))?;
         let public = self.read_public(&path, &signed_outcome.evidence)?;
         Ok(RetainedRecord {
+            integrity: RecordIntegrity::of(&signed_outcome.evidence),
             private,
             public,
             signed_outcome,
         })
+    }
+
+    /// Fail when a retained record names an index entry below `query_prefix`
+    /// that does not exist.
+    ///
+    /// A listing of the index cannot show what is missing from it, so this
+    /// compares it with the listing of the records. Records are listed first:
+    /// the publisher creates the index before the private form, so a running
+    /// publication never looks like a loss. Only records without any index
+    /// entry are read.
+    #[implements("FR-107-AC-10")]
+    fn refuse_lost_index(&self, query_prefix: &str) -> Result<(), RetainedEvidenceError> {
+        let namespace = self.namespace_prefix()?;
+        let records = format!("{namespace}{}", record_prefix(self.repository)?);
+        let mut unindexed = BTreeMap::<String, ListedRecord>::new();
+        self.visit(&records, |key, size| {
+            let Some((id, name)) = key
+                .strip_prefix(&records)
+                .and_then(|tail| tail.split_once('/'))
+            else {
+                return;
+            };
+            let listed = unindexed.entry(id.to_owned()).or_default();
+            match name {
+                "claim.json" => listed.claim_bytes = Some(size),
+                "private.json" => listed.private = true,
+                "public.json" | "outcome.json" => listed.finished = true,
+                _ => {}
+            }
+        })?;
+        // Every claim that names no index has this one length.
+        let no_index = canonical(&RecordClaim {
+            private_sha256: sha256_hex(b""),
+            approval_index: None,
+        })?
+        .len();
+        unindexed.retain(|_, listed| match listed.claim_bytes {
+            Some(size) => {
+                (listed.private || listed.finished) && usize::try_from(size) != Ok(no_index)
+            }
+            None => listed.private,
+        });
+        self.visit(&format!("{namespace}approval-index/"), |key, _| {
+            if let Some((_, name)) = key.rsplit_once('/')
+                && let Some(id) = name.strip_suffix(".json")
+            {
+                unindexed.remove(id);
+            }
+        })?;
+        for id in unindexed.keys() {
+            if let Some(index) = self.claimed_index(&format!("{records}{id}/"))?
+                && index.starts_with(query_prefix)
+            {
+                return Err(self.lost(&index));
+            }
+        }
+        Ok(())
+    }
+
+    /// The approval index key a record names: from its claim, or from its
+    /// private form when the claim is lost or unreadable.
+    #[implements("FR-107-AC-10")]
+    fn claimed_index(&self, path: &str) -> Result<Option<String>, RetainedEvidenceError> {
+        let claim_key = format!("{path}claim.json");
+        if let Some(bytes) = self.read(&claim_key)?
+            && let Ok(claim) = serde_json::from_slice::<RecordClaim>(&bytes)
+        {
+            return Ok(claim.approval_index);
+        }
+        let key = format!("{path}private.json");
+        let bytes = self
+            .read(&key)?
+            .ok_or_else(|| self.inconsistent(&claim_key))?;
+        PrivateRecord::from_json(&bytes)
+            .map_err(|_| StoreError)
+            .and_then(|private| self.approval_index_key(&private))
+            .map_err(|_| self.inconsistent(&key))
+    }
+
+    /// Every retained approval statement of one exact query, as
+    /// [`ApprovalStatementReader::lookup_approval_statements`] returns it.
+    ///
+    /// The statements are not proven by this lookup: each one carries its own
+    /// signature, which the caller verifies. That also holds for a record
+    /// whose integrity is not provable.
+    ///
+    /// # Errors
+    /// Names the lost, incomplete or inconsistent retained object.
+    #[implements("FR-107-AC-3", "FR-107-AC-9", "FR-107-AC-10")]
+    pub fn approval_statements(
+        &self,
+        destination: &str,
+        lookup: ApprovalStatementLookup<'_>,
+    ) -> Result<Vec<RetainedApprovalStatement>, RetainedEvidenceError> {
+        self.check_destination(destination)?;
+        if lookup.repository != self.repository {
+            return Err(RetainedEvidenceError::Unavailable);
+        }
+        let prefix = self.query_prefix(lookup.merged_pull_request, lookup.merged_commit)?;
+        self.refuse_lost_index(&prefix)?;
+        let keys = self
+            .runtime
+            .block_on(self.objects.list(&prefix))
+            .map_err(|_| RetainedEvidenceError::Unavailable)?;
+        let mut statements = Vec::new();
+        for key in keys {
+            let record_id = key
+                .strip_prefix(&prefix)
+                .and_then(|tail| tail.strip_suffix(".json"))
+                .and_then(|id| RecordId::try_from(id.to_owned()).ok())
+                .ok_or_else(|| self.inconsistent(&key))?;
+            self.validate_bound(&key, &canonical(&record_id)?)?;
+            let record = self.read_record(&record_id)?;
+            let (statement, signature_bundle) = approval_envelope(&record.private)
+                .ok()
+                .flatten()
+                .ok_or_else(|| self.inconsistent(&key))?;
+            let statement_bytes = statement.canonical_bytes().map_err(|_| StoreError)?;
+            if !statement_matches(
+                &statement_bytes,
+                lookup.repository,
+                lookup.merged_pull_request,
+                lookup.merged_commit,
+            )
+            .is_ok_and(|matches| matches)
+            {
+                return Err(self.inconsistent(&key));
+            }
+            statements.push(RetainedApprovalStatement {
+                statement_bytes,
+                signature_bundle: signature_bundle.to_owned(),
+                publish_outcome: match record.signed_outcome.evidence.status {
+                    Status::Published => ApprovalStatementPublishOutcome::Published,
+                    Status::Refused => ApprovalStatementPublishOutcome::Refused,
+                    Status::Discarded => return Err(self.inconsistent(&key)),
+                },
+            });
+        }
+        Ok(statements)
     }
 }
 
@@ -381,7 +745,8 @@ impl PrivateStore for CloudPrivateStore<'_> {
             return Err(StoreError);
         }
         let path = self.record_path(&private.record_id)?;
-        match self.prepare_private(&path, private)? {
+        let (creation, private_sha256) = self.prepare_private(&path, private)?;
+        match creation {
             Creation::Created => {
                 if self.read(&format!("{path}public.json"))?.is_some()
                     || self.read(&format!("{path}outcome.json"))?.is_some()
@@ -391,7 +756,9 @@ impl PrivateStore for CloudPrivateStore<'_> {
                 Ok(StorePreparation::NewRecord)
             }
             Creation::Existing => {
-                let Ok(Some(outcome)) = self.read_outcome(&path, &private.record_id) else {
+                let Ok(Some(outcome)) =
+                    self.read_outcome(&path, &private.record_id, &private_sha256)
+                else {
                     return Ok(StorePreparation::OutcomeIncomplete);
                 };
                 if self.read_public(&path, &outcome.evidence).is_err() {
@@ -409,17 +776,18 @@ impl PrivateStore for CloudPrivateStore<'_> {
         }
     }
 
-    #[implements("FR-107-AC-3", "FR-107-CON-1")]
+    #[implements("FR-107-AC-3", "FR-107-AC-11", "FR-107-CON-1")]
     fn write_public(&self, destination: &str, public: &PublicRecord) -> Result<(), StoreError> {
         self.check_writer(destination)?;
-        if public.subject.reference().id() != self.repository || public.signature.is_none() {
+        if public.subject.reference().id() != self.repository {
             return Err(StoreError);
         }
+        verify_public_signature(public, self.verifier, self.publisher_policy)?;
         let path = self.record_path(&public.record_id)?;
-        self.private_form(&path, &public.record_id)?;
+        let (_, private_sha256) = self.private_form(&path, &public.record_id)?;
         let key = format!("{path}public.json");
         let bytes = public.entry_bytes().map_err(|_| StoreError)?;
-        if let Some(terminal) = self.read_outcome(&path, &public.record_id)? {
+        if let Some(terminal) = self.read_outcome(&path, &public.record_id, &private_sha256)? {
             self.read_public(&path, &terminal.evidence)?;
             return if self.read(&key)?.as_deref() == Some(bytes.as_slice()) {
                 Ok(())
@@ -430,7 +798,7 @@ impl PrivateStore for CloudPrivateStore<'_> {
         self.write_exact(&key, &bytes)
     }
 
-    #[implements("FR-107-AC-3", "FR-107-CON-1")]
+    #[implements("FR-107-AC-3", "FR-107-AC-8", "FR-107-AC-11", "FR-107-CON-1")]
     fn write_publish_outcome(
         &self,
         destination: &str,
@@ -440,12 +808,12 @@ impl PrivateStore for CloudPrivateStore<'_> {
     ) -> Result<(), StoreError> {
         self.check_writer(destination)?;
         let path = self.record_path(record_id)?;
-        self.private_form(&path, record_id)?;
+        let (_, private_sha256) = self.private_form(&path, record_id)?;
         if sink != SinkKind::PrivateStore {
             return Err(StoreError);
         }
         let expected = OutcomeStatement {
-            protocol: PROTOCOL.to_owned(),
+            protocol: OutcomeProtocol::V2,
             repository: self.repository.to_owned(),
             destination: self.destination.clone(),
             cloud_destination: self.cloud_destination.clone(),
@@ -456,14 +824,26 @@ impl PrivateStore for CloudPrivateStore<'_> {
                 ApprovalStatementPublishOutcome::Published => Status::Published,
                 ApprovalStatementPublishOutcome::Refused => Status::Refused,
             },
+            forms: Some(RecordForms {
+                private_sha256: private_sha256.clone(),
+                public_sha256: self
+                    .read(&format!("{path}public.json"))?
+                    .as_deref()
+                    .map(sha256_hex),
+            }),
         };
         self.read_public(&path, &expected)?;
-        if let Some(stored) = self.read_outcome(&path, record_id)? {
-            return if stored.evidence == expected {
+        if let Some(stored) = self.read_outcome(&path, record_id, &private_sha256)? {
+            return if stored.evidence.agrees_with(&expected) {
                 Ok(())
             } else {
                 Err(StoreError)
             };
+        }
+        // The digest above is of the retained bytes. Sign it only when they
+        // are the bytes this publisher was given.
+        if self.prepared.borrow().get(record_id.as_str()) != Some(&private_sha256) {
+            return Err(StoreError);
         }
         let signer = self.signer.ok_or(StoreError)?;
         let envelope =
@@ -471,8 +851,10 @@ impl PrivateStore for CloudPrivateStore<'_> {
         match self.create(&format!("{path}outcome.json"), &envelope)? {
             Creation::Created => Ok(()),
             Creation::Existing => {
-                let stored = self.read_outcome(&path, record_id)?.ok_or(StoreError)?;
-                if stored.evidence != expected {
+                let stored = self
+                    .read_outcome(&path, record_id, &private_sha256)?
+                    .ok_or(StoreError)?;
+                if !stored.evidence.agrees_with(&expected) {
                     return Err(StoreError);
                 }
                 self.read_public(&path, &stored.evidence)?;
@@ -483,78 +865,27 @@ impl PrivateStore for CloudPrivateStore<'_> {
 }
 
 impl ApprovalStatementReader for CloudPrivateStore<'_> {
-    #[implements("FR-107-AC-3")]
+    /// The shared error has no member for the object, so the name of a lost or
+    /// inconsistent object goes to the operator's standard error here.
+    #[implements("FR-107-AC-3", "FR-107-AC-10")]
     fn lookup_approval_statements(
         &self,
         destination: &str,
         lookup: ApprovalStatementLookup<'_>,
     ) -> Result<Vec<RetainedApprovalStatement>, ApprovalStatementReadError> {
-        self.check_destination(destination)
-            .map_err(|_| ApprovalStatementReadError)?;
-        if lookup.repository != self.repository {
-            return Err(ApprovalStatementReadError);
-        }
-        let prefix = self
-            .query_prefix(lookup.merged_pull_request, lookup.merged_commit)
-            .map_err(|_| ApprovalStatementReadError)?;
-        let keys = self
-            .runtime
-            .block_on(self.objects.list(&prefix))
-            .map_err(|_| ApprovalStatementReadError)?;
-        let mut statements = Vec::new();
-        for key in keys {
-            let id = key
-                .strip_prefix(&prefix)
-                .and_then(|tail| tail.strip_suffix(".json"))
-                .ok_or(ApprovalStatementReadError)?;
-            let record_id =
-                RecordId::try_from(id.to_owned()).map_err(|_| ApprovalStatementReadError)?;
-            if self
-                .read(&key)
-                .map_err(|_| ApprovalStatementReadError)?
-                .as_deref()
-                != Some(
-                    canonical(&record_id)
-                        .map_err(|_| ApprovalStatementReadError)?
-                        .as_slice(),
-                )
-            {
-                return Err(ApprovalStatementReadError);
-            }
-            let record = self
-                .read_record(&record_id)
-                .map_err(|_| ApprovalStatementReadError)?;
-            let (statement, signature_bundle) = approval_envelope(&record.private)
-                .map_err(|_| ApprovalStatementReadError)?
-                .ok_or(ApprovalStatementReadError)?;
-            let statement_bytes = statement
-                .canonical_bytes()
-                .map_err(|_| ApprovalStatementReadError)?;
-            if !statement_matches(
-                &statement_bytes,
-                lookup.repository,
-                lookup.merged_pull_request,
-                lookup.merged_commit,
-            )
-            .map_err(|_| ApprovalStatementReadError)?
-            {
-                return Err(ApprovalStatementReadError);
-            }
-            statements.push(RetainedApprovalStatement {
-                statement_bytes,
-                signature_bundle: signature_bundle.to_owned(),
-                publish_outcome: match record.signed_outcome.evidence.status {
-                    Status::Published => ApprovalStatementPublishOutcome::Published,
-                    Status::Refused => ApprovalStatementPublishOutcome::Refused,
-                    Status::Discarded => return Err(ApprovalStatementReadError),
-                },
-            });
-        }
-        Ok(statements)
+        self.approval_statements(destination, lookup)
+            .map_err(|error| {
+                eprintln!("approval lookup refused: {error}");
+                ApprovalStatementReadError
+            })
     }
 }
 
 impl ReceiptInputReader for CloudPrivateStore<'_> {
+    /// Receipt inputs carry no signature and belong to no record. The input is
+    /// checked for its form and its pull request, and is returned as **not
+    /// proven**: somebody who can overwrite objects can change it, and a
+    /// deleted input reads as `None`.
     #[implements("FR-107-AC-3")]
     fn read_receipt_input(
         &self,
@@ -614,6 +945,10 @@ fn canonical(value: &impl Serialize) -> Result<Vec<u8>, StoreError> {
     serde_json_canonicalizer::to_vec(value).map_err(|_| StoreError)
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 #[implements("FR-107-AC-3")]
 fn approval_envelope(private: &PrivateRecord) -> Result<Option<(StatementV1, &str)>, StoreError> {
     let Some(value) = private.statement.as_ref() else {
@@ -642,7 +977,7 @@ struct OutcomeBinding<'a> {
     effective_target: &'a EffectiveTarget,
 }
 
-#[implements("FR-107-AC-3")]
+#[implements("FR-107-AC-3", "FR-107-AC-9")]
 fn verified_outcome_bytes(
     bytes: &[u8],
     binding: OutcomeBinding<'_>,
@@ -654,7 +989,11 @@ fn verified_outcome_bytes(
         return Err(StoreError);
     }
     let statement = &envelope.evidence;
-    if statement.protocol != PROTOCOL
+    let names_forms = match statement.protocol {
+        OutcomeProtocol::V1 => false,
+        OutcomeProtocol::V2 => true,
+    };
+    if statement.forms.is_some() != names_forms
         || statement.record_id != *binding.record_id
         || statement.repository != binding.repository
         || statement.destination != binding.destination
@@ -704,12 +1043,36 @@ fn signed_outcome_bytes(
     })
 }
 
+/// Verify the signature of a public form over its canonical bytes without the
+/// `signature` member. The private-store sink signs it in the same publisher
+/// workload as the outcome, so the same identity is required.
+#[implements("FR-107-AC-8")]
+fn verify_public_signature(
+    public: &PublicRecord,
+    verifier: &dyn BundleVerifier,
+    publisher_policy: &WorkflowIdentityPolicy,
+) -> Result<(), StoreError> {
+    let signature = public.signature.as_ref().ok_or(StoreError)?;
+    let bundle = record_signature_bundle(signature.as_str()).map_err(|_| StoreError)?;
+    let payload = public.signed_bytes().map_err(|_| StoreError)?;
+    verifier
+        .verify(&payload, &bundle, publisher_policy)
+        .map_err(|_| StoreError)
+}
+
 /// Validate the shared public-form state against a verified terminal outcome.
-#[implements("FR-107-AC-3")]
+#[implements("FR-107-AC-3", "FR-107-AC-8")]
 fn validate_public_state(
     bytes: Option<&[u8]>,
     outcome: &OutcomeStatement,
+    verifier: &dyn BundleVerifier,
+    publisher_policy: &WorkflowIdentityPolicy,
 ) -> Result<Option<PublicRecord>, StoreError> {
+    if let Some(forms) = &outcome.forms
+        && forms.public_sha256 != bytes.map(sha256_hex)
+    {
+        return Err(StoreError);
+    }
     match (outcome.sink, outcome.status, bytes) {
         (SinkKind::PrivateStore, Status::Refused, None) => Ok(None),
         (SinkKind::PublicLog | SinkKind::None, _, _)
@@ -720,10 +1083,10 @@ fn validate_public_state(
             if public.entry_bytes().map_err(|_| StoreError)? != bytes
                 || public.record_id != outcome.record_id
                 || public.subject.reference().id() != outcome.repository
-                || public.signature.is_none()
             {
                 return Err(StoreError);
             }
+            verify_public_signature(&public, verifier, publisher_policy)?;
             Ok(Some(public))
         }
     }
@@ -992,6 +1355,7 @@ pub(crate) mod tests {
                     .lookup_approval_statements(DESTINATION, lookup(winner_query))
                     .is_err()
             );
+            store.write_private(DESTINATION, winner.private()).unwrap();
             finish(&store, winner);
             assert_eq!(
                 &store.read_record(winner.id()).unwrap().private,
@@ -1374,7 +1738,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[trace("FR-107-AC-3")]
+    #[trace("FR-107-AC-3", "FR-107-AC-10")]
     fn exact_approval_lookup_scales_past_the_old_repository_object_ceiling() {
         use object_store::{ObjectStoreExt, path::Path};
         let provider = Arc::new(InMemory::new());
@@ -1423,6 +1787,12 @@ pub(crate) mod tests {
                 .lookup_approval_statements(DESTINATION, lookup("fictional/ledger#43"))
                 .unwrap(),
             []
+        );
+        let index = store.approval_index_key(record.private()).unwrap().unwrap();
+        delete(&store, &provider, &index);
+        assert_eq!(
+            store.approval_statements(DESTINATION, lookup(PULL_REQUEST)),
+            Err(store.lost(&index))
         );
     }
 
@@ -1499,24 +1869,242 @@ pub(crate) mod tests {
             .unwrap();
     }
 
+    fn record_without_approval(record_id: &str) -> Record {
+        let approval = approval_record_with_id(record_id, PULL_REQUEST);
+        let mut private = approval.private().clone();
+        private.statement = None;
+        Record::new(approval.public().clone(), private).unwrap()
+    }
+
+    fn overwrite(
+        store: &CloudPrivateStore<'_>,
+        provider: &InMemory,
+        key: &str,
+        change: impl FnOnce(&mut serde_json::Value),
+    ) {
+        use object_store::{ObjectStoreExt, path::Path};
+        let mut document = serde_json::from_slice(&store.read(key).unwrap().unwrap()).unwrap();
+        change(&mut document);
+        let bytes = canonical(&document).unwrap();
+        store
+            .runtime
+            .block_on(provider.put(&Path::parse(key).unwrap(), bytes.into()))
+            .unwrap();
+    }
+
     #[test]
     #[trace("FR-107-AC-3", "FR-107-AC-10")]
-    fn deleted_approval_index_is_not_an_empty_list_of_approvals() {
+    fn deleted_approval_index_is_reported_by_name_and_not_as_no_approvals() {
+        const OTHER_ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e35";
+        const PLAIN_ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e36";
+        const UNFINISHED_ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e37";
+        const NEVER_APPROVED: &str = "fictional/ledger#43";
+        let provider = Arc::new(InMemory::new());
+        let policy = publisher_policy();
+        let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
+        let query = |pull_request| {
+            store
+                .approval_statements(DESTINATION, lookup(pull_request))
+                .map(|found| found.len())
+        };
+        let record = approval_record();
+        let other = approval_record_with_id(OTHER_ID, PULL_REQUEST);
+        publish(&store, &record);
+        publish(&store, &other);
+        publish(&store, &record_without_approval(PLAIN_ID));
+        // An interrupted publication: a claim that names an index of the same
+        // query, and nothing else.
+        let unfinished = approval_record_with_id(UNFINISHED_ID, PULL_REQUEST);
+        let claim = store
+            .claim_for(
+                unfinished.private(),
+                &canonical(unfinished.private()).unwrap(),
+            )
+            .unwrap();
+        store
+            .write_exact(
+                &format!("{}claim.json", store.record_path(unfinished.id()).unwrap()),
+                &canonical(&claim).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(query(PULL_REQUEST), Ok(2));
+        assert_eq!(query(NEVER_APPROVED), Ok(0));
+
+        // One of two approvals: the remaining one must not hide the loss.
+        let index = store.approval_index_key(record.private()).unwrap().unwrap();
+        delete(&store, &provider, &index);
+        let lost = query(PULL_REQUEST).unwrap_err();
+        let name = index
+            .strip_prefix(&store.namespace_prefix().unwrap())
+            .unwrap();
+        assert_eq!(
+            lost,
+            RetainedEvidenceError::Lost {
+                object: name.to_owned()
+            }
+        );
+        assert_eq!(
+            lost.to_string(),
+            format!("retained evidence is lost: {name}")
+        );
+        assert!(
+            store
+                .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
+                .is_err()
+        );
+        assert_eq!(store.read_record(record.id()).err(), Some(lost.clone()));
+        assert_eq!(query(NEVER_APPROVED), Ok(0));
+
+        // The other index as well, and then the claim that named the first.
+        let other_index = store.approval_index_key(other.private()).unwrap().unwrap();
+        delete(&store, &provider, &other_index);
+        assert!(query(PULL_REQUEST).is_err());
+        let claim_key = format!("{}claim.json", store.record_path(record.id()).unwrap());
+        delete(&store, &provider, &claim_key);
+        assert_eq!(query(PULL_REQUEST), Err(lost));
+        assert_eq!(query(NEVER_APPROVED), Ok(0));
+    }
+
+    #[test]
+    #[trace("FR-107-AC-8")]
+    fn signed_outcome_names_the_exact_retained_forms() {
+        let provider = Arc::new(InMemory::new());
+        let policy = publisher_policy();
+        let store = memory_store(CloudObjects::from_provider(provider), &policy);
+        let published = approval_record();
+        publish(&store, &published);
+        let refused = approval_record_with_id("0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e35", PULL_REQUEST);
+        store.write_private(DESTINATION, refused.private()).unwrap();
+        store
+            .write_publish_outcome(
+                DESTINATION,
+                refused.id(),
+                SinkKind::PrivateStore,
+                ApprovalStatementPublishOutcome::Refused,
+            )
+            .unwrap();
+        for (record, has_public) in [(&published, true), (&refused, false)] {
+            let path = store.record_path(record.id()).unwrap();
+            let digest = |name: &str| {
+                store
+                    .read(&format!("{path}{name}"))
+                    .unwrap()
+                    .map(|bytes| sha256_hex(&bytes))
+            };
+            let outcome: serde_json::Value = serde_json::from_slice(
+                &store.read(&format!("{path}outcome.json")).unwrap().unwrap(),
+            )
+            .unwrap();
+            let statement = &outcome["evidence"];
+            assert_eq!(
+                statement["protocol"],
+                "engineering-assurance.cloud-terminal-outcome/v2"
+            );
+            assert_eq!(
+                statement["forms"],
+                json!({"private_sha256": digest("private.json"), "public_sha256": digest("public.json")})
+            );
+            assert_eq!(statement["forms"]["public_sha256"].is_string(), has_public);
+        }
+    }
+
+    #[test]
+    #[trace("FR-107-AC-9")]
+    fn an_old_record_keeps_its_approvals_and_its_replay_without_a_new_signature() {
         let provider = Arc::new(InMemory::new());
         let policy = publisher_policy();
         let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
         let record = approval_record();
         publish(&store, &record);
-        let count = |pull_request| {
+        let path = store.record_path(record.id()).unwrap();
+        let outcome_key = format!("{path}outcome.json");
+        overwrite(&store, &provider, &outcome_key, |envelope| {
+            let statement = &mut envelope["evidence"];
+            statement["protocol"] = json!("engineering-assurance.cloud-terminal-outcome/v1");
+            statement.as_object_mut().unwrap().remove("forms");
+            let signed = canonical(statement).unwrap();
+            envelope["signature_bundle"] =
+                json!(FixtureSignatures.sign_without_public_log(&signed).unwrap());
+        });
+        let old_outcome = store.read(&outcome_key).unwrap();
+        assert_eq!(
+            store.read_record(record.id()).unwrap().integrity.state,
+            IntegrityState::NotProvable
+        );
+        assert_eq!(
             store
-                .lookup_approval_statements(DESTINATION, lookup(pull_request))
-                .map(|found| found.len())
-        };
-        assert_eq!(count(PULL_REQUEST), Ok(1));
-        assert_eq!(count("fictional/ledger#43"), Ok(0));
-        let index = store.approval_index_key(record.private()).unwrap().unwrap();
-        delete(&store, &provider, &index);
-        assert!(count(PULL_REQUEST).is_err(), "the claim names a lost index");
-        assert_eq!(count("fictional/ledger#43"), Ok(0));
+                .approval_statements(DESTINATION, lookup(PULL_REQUEST))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            store
+                .prepare_record(
+                    DESTINATION,
+                    record.private(),
+                    record.public(),
+                    SinkKind::PrivateStore
+                )
+                .unwrap(),
+            StorePreparation::AlreadyPublished
+        );
+        finish(&store, &record);
+        assert_eq!(store.read(&outcome_key).unwrap(), old_outcome);
+        assert!(
+            store
+                .write_publish_outcome(
+                    DESTINATION,
+                    record.id(),
+                    SinkKind::PrivateStore,
+                    ApprovalStatementPublishOutcome::Refused
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    #[trace("FR-107-AC-11")]
+    fn the_publisher_signs_only_the_forms_it_was_given() {
+        let policy = publisher_policy();
+        let record = approval_record();
+        for altered in [false, true] {
+            let provider = Arc::new(InMemory::new());
+            let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
+            store
+                .prepare_record(
+                    DESTINATION,
+                    record.private(),
+                    record.public(),
+                    SinkKind::PrivateStore,
+                )
+                .unwrap();
+            let mut forged = signed_public(&record);
+            forged.signature = Some(Signature::try_from("Zm9yZ2Vk").unwrap());
+            assert!(store.write_public(DESTINATION, &forged).is_err());
+            store
+                .write_public(DESTINATION, &signed_public(&record))
+                .unwrap();
+            let path = store.record_path(record.id()).unwrap();
+            if altered {
+                let key = format!("{path}private.json");
+                overwrite(&store, &provider, &key, |private| {
+                    private["ticket_text"] = json!("ALTERED BY STORAGE WRITER");
+                });
+                let digest = sha256_hex(&store.read(&key).unwrap().unwrap());
+                overwrite(&store, &provider, &format!("{path}claim.json"), |claim| {
+                    claim["private_sha256"] = json!(digest);
+                });
+            }
+            let signed = store.write_publish_outcome(
+                DESTINATION,
+                record.id(),
+                SinkKind::PrivateStore,
+                ApprovalStatementPublishOutcome::Published,
+            );
+            assert_eq!(signed.is_ok(), !altered);
+            let outcome = store.read(&format!("{path}outcome.json")).unwrap();
+            assert_eq!(outcome.is_some(), !altered);
+        }
     }
 }

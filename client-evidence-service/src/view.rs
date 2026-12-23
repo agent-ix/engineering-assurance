@@ -194,7 +194,7 @@ async fn identity(State(state): State<Arc<ViewState>>, headers: HeaderMap) -> Re
     }
 }
 
-#[implements("FR-107-AC-5")]
+#[implements("FR-107-AC-5", "FR-107-AC-8", "FR-107-AC-9")]
 async fn evidence(
     State(state): State<Arc<ViewState>>,
     headers: HeaderMap,
@@ -222,9 +222,12 @@ async fn evidence(
             state.config.store.publisher_policy(),
         )
         .map_err(|_| EvidenceViewError::Unavailable)?;
-        let record = store
-            .read_record(&record_id)
-            .map_err(|_| EvidenceViewError::Unavailable)?;
+        let record = store.read_record(&record_id).map_err(|error| {
+            // Only the operator learns which object is lost or altered. The
+            // requester gets a refusal without detail.
+            eprintln!("evidence record {} refused: {error}", record_id.as_str());
+            EvidenceViewError::Unavailable
+        })?;
         Ok::<_, EvidenceViewError>(json!({"identity": person, "record": record}))
     })
     .await;

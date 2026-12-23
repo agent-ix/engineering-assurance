@@ -395,26 +395,36 @@ impl CloudObjects {
 
     #[implements("FR-107-AC-3")]
     pub(crate) async fn list(&self, prefix: &str) -> Result<Vec<String>, CloudError> {
+        let mut objects = Vec::new();
+        self.visit(prefix, |key, _| objects.push(key.to_owned()))
+            .await?;
+        objects.sort_unstable();
+        Ok(objects)
+    }
+
+    /// Visit the key and size of every object below `prefix`. The deadline
+    /// applies to each step of the listing, so the number of objects has no
+    /// ceiling.
+    #[implements("FR-107-AC-3", "FR-107-AC-10")]
+    pub(crate) async fn visit(
+        &self,
+        prefix: &str,
+        mut visitor: impl FnMut(&str, u64),
+    ) -> Result<(), CloudError> {
         let path = key_path(prefix.trim_end_matches('/'))?;
-        tokio::time::timeout(OPERATION_TIMEOUT, async {
-            let mut listing = self.provider.list(Some(&path));
-            let mut objects = Vec::new();
-            while let Some(meta) = listing
-                .try_next()
-                .await
-                .map_err(|_| CloudError::Unavailable)?
-            {
-                let key = meta.location.to_string();
-                if !key.starts_with(prefix) {
-                    return Err(CloudError::InvalidObject);
-                }
-                objects.push(key);
+        let mut listing = self.provider.list(Some(&path));
+        while let Some(meta) = tokio::time::timeout(OPERATION_TIMEOUT, listing.try_next())
+            .await
+            .map_err(|_| CloudError::Unavailable)?
+            .map_err(|_| CloudError::Unavailable)?
+        {
+            let key = meta.location.as_ref();
+            if !key.starts_with(prefix) {
+                return Err(CloudError::InvalidObject);
             }
-            objects.sort_unstable();
-            Ok(objects)
-        })
-        .await
-        .map_err(|_| CloudError::Unavailable)?
+            visitor(key, meta.size);
+        }
+        Ok(())
     }
 }
 

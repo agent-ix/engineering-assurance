@@ -1390,9 +1390,22 @@ impl Signer for SigstoreSigner {
     }
 
     fn verification_bundle(&self, bundle: &str) -> Result<String, SinkSigningFailed> {
-        let decoded = STANDARD.decode(bundle).map_err(|_| SinkSigningFailed)?;
-        String::from_utf8(decoded).map_err(|_| SinkSigningFailed)
+        record_signature_bundle(bundle)
     }
+}
+
+/// The Sigstore bundle JSON held by the `signature` member of a public record
+/// form. The member is the padded base64 of that JSON. The signer that writes
+/// it and every reader that verifies it use this one decoder.
+///
+/// # Errors
+///
+/// Returns a signing failure when the member is not base64 of UTF-8 text.
+#[cfg(feature = "full")]
+#[implements("FR-107-AC-8")]
+pub fn record_signature_bundle(signature: &str) -> Result<String, SinkSigningFailed> {
+    let decoded = STANDARD.decode(signature).map_err(|_| SinkSigningFailed)?;
+    String::from_utf8(decoded).map_err(|_| SinkSigningFailed)
 }
 
 #[cfg(feature = "full")]

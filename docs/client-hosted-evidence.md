@@ -41,14 +41,27 @@ Provision the bucket, container, encryption keys and audit-log destination in th
 | Provider | Customer configuration |
 |---|---|
 | Amazon S3 | Use a customer-owned bucket, versioning, Object Lock retention and a bucket policy that requires `If-None-Match: *` on evidence writes. Deny object deletion and retention changes to the application credential. Enable CloudTrail object read and write data events. |
-| Azure Blob Storage | Create a private container with an appropriate locked immutable retention policy. Scope the publisher's custom data-plane permissions to creating and reading blobs in that container. Do not grant delete or policy modification. Export blob read and write resource logs to a protected log destination. |
+| Azure Blob Storage | Create a private container with an appropriate locked immutable retention policy. Scope the publisher's custom data-plane role to `blobs/add/action` and `blobs/read` in that container. Do not grant `blobs/write`, which can overwrite, or delete or policy modification. Export blob read and write resource logs to a protected log destination. |
 | Google Cloud Storage | Use a private bucket with an appropriate locked retention policy and scoped object-creator and object-viewer permissions for the publisher, object-viewer alone for the hosted view. Enable Cloud Audit Logs data reads and writes for the bucket's project. |
+
+### Store permissions that keep a finished record safe
+
+The publisher needs to create, get and list objects. The view needs to get and list them. Grant nothing more. With these permissions, conditional writes and no overwrite or delete, nobody who holds an application credential can change a finished record.
+
+| Permission in the wrong hands | What it allows | What Engineering Assurance shows |
+|---|---|---|
+| Create only | Adding objects that did not exist, such as a public form beside a refused record | The view refuses the record: the signed outcome says that there is no public form |
+| Overwrite | Changing a private form, public form, claim or index entry | The view refuses the record. A record signed before digests existed is shown as `not_provable` |
+| Delete | Removing one object of a record | The view refuses the record, and an approval lookup reports a lost index entry by name |
+| Delete, for a whole record | Removing every trace | Nothing. Only provider retention prevents this, and only the audit log shows it |
+
+Versioning alone does not protect a record. An overwrite creates a new version, and readers get the newest one. Object Lock and versioned retention keep the old version for an investigation, but they do not stop the new one either. Deny the overwrite itself. Test this with the publisher's credential and the provider's own command-line tool, because Engineering Assurance never tries it: an unconditional overwrite and a delete of a fictional object must both be refused.
 
 Choose the retention interval and audit retention with the customer's records owner. Keep retention administration and audit administration separate from both application roles. Use the provider's current conditional-write, retention and data-event configuration guidance.
 
 Engineering Assurance creates each object using the provider's atomic conditional write. It never requests overwrite or delete. It checks an existing record's bytes and its signed final outcome before accepting an identical replay. An incomplete record or an untrusted outcome stops publication and prevents an authenticated read. The customer operations team may investigate the retained partial evidence using its own audit access. Retry an identical publication with its original record identifier. Assign a new record identifier to each new record. Audit events in the storage service identify the workload credential. To audit the person who viewed an object, retain identity-provider sign-in events and reverse-proxy access logs in the customer's log store. Correlate the authenticated subject, request path and time with the provider event. Keep bearer tokens, credentials and response bodies out of HTTP logs.
 
-Each record identifier first receives an immutable `claim.json` object binding the digest of its canonical private form to the exact approval index key, if applicable. Approval statements are indexed by the SHA-256 digest of the canonical repository, pull request and merged commit tuple. The publisher creates the claimed index before the corresponding private record. Competing publications with different private forms for the same identifier cannot create additional index entries. Lookup lists only the exact query prefix across all provider pages and validates each indexed record, its claim and its signed final outcome. Total repository history does not impose an object-count limit on a query. A dangling or mismatched index entry fails the query closed. A failure creating a claim or index, or before private creation, permits an identical retry to validate the retained objects and complete the record. An indeterminate private creation with retained private bytes and missing terminal proof requires investigation. Claims, index entries and records share the provider's retention and audit controls.
+Each record identifier first receives an immutable `claim.json` object binding the digest of its canonical private form to the exact approval index key, if applicable. Approval statements are indexed by the SHA-256 digest of the canonical repository, pull request and merged commit tuple. The publisher creates the claimed index before the corresponding private record. Competing publications with different private forms for the same identifier cannot create additional index entries. Lookup lists only the exact query prefix across all provider pages and validates each indexed record, its claim and its signed final outcome. Each lookup also compares a listing of the repository's records with a listing of the index. When a record names an index entry of this query that no longer exists, the lookup fails and names the entry instead of returning a list without it. The two listings need about one request for each 1,000 objects in the store. Total repository history does not impose an object-count limit on a query. A dangling or mismatched index entry fails the query closed. A failure creating a claim or index, or before private creation, permits an identical retry to validate the retained objects and complete the record. An indeterminate private creation with retained private bytes and missing terminal proof requires investigation. Claims, index entries and records share the provider's retention and audit controls.
 
 Publish through the existing private sink interface from the customer's authorized record-publisher CI workload. The service consumes an `engineering-assurance.client-evidence-publish/v1` request with the `public` and `private` record forms and returns the existing typed sink result. Use an unsigned public form paired with its exact private record identifier. For instance, a fictional receipt request can contain:
 
@@ -80,7 +93,53 @@ The private signing path uses the GitHub Sigstore instance, whose signing servic
 
 Private and public record forms, receipt input content, approval statements, terminal-outcome evidence, evidence digests and assembled signature bundles are retained in the customer store. The signing services receive the workload identity claims (including workflow and repository identity), the certificate request, signature imprint and ordinary request metadata such as source address and request time. The timestamp imprint represents the signature rather than the evidence content; the evidence payload itself is signed locally. Cloud credential exchanges likewise disclose the workload's identity to its provider. The customer should account for these service-side metadata disclosures when deciding its signing and audit policy. The hosted view uses local verification and its read-only cloud credential, with browser sign-in handled by the selected identity provider or SAML broker.
 
-The cloud terminal proof records the repository, logical destination, exact cloud destination, effective HTTPS host and object path prefix (and AWS region when applicable), record identifier, sink and final status in the signed evidence object. This location binding prevents a copied outcome from establishing authority in another logical namespace or cloud destination. The record and receipt-input forms remain those of Engineering Assurance. The package also implements its public `PrivateStore`, `ReceiptInputReader`, `ReceiptInputWriter` and `ApprovalStatementReader` traits for native callers.
+The cloud terminal proof records the repository, logical destination, exact cloud destination, effective HTTPS host and object path prefix (and AWS region when applicable), record identifier, sink, final status and the digests of the record forms in the signed evidence object. This location binding prevents a copied outcome from establishing authority in another logical namespace or cloud destination. The record and receipt-input forms remain those of Engineering Assurance. The package also implements its public `PrivateStore`, `ReceiptInputReader`, `ReceiptInputWriter` and `ApprovalStatementReader` traits for native callers.
+
+## What a returned record proves
+
+`GET /evidence/{record-id}` returns the record with an `integrity` object. Its `state` is for a program and its `explanation` is for a person.
+
+| `state` | Meaning |
+|---|---|
+| `verified` | The signed outcome names the SHA-256 digests of the private and the public form, and both match. |
+| `not_provable` | The record was signed by a version that did not sign these digests. The signature proves the result, `published` or `refused`. It does not prove that the private form shown is the one that was published. |
+
+Each object of a record is checked against something signed, or is marked as not proven:
+
+| Object | Check |
+|---|---|
+| `outcome.json` | Signed by the record publisher. The signature is verified on every read. |
+| `private.json` | Its digest is in the signed outcome. In a `not_provable` record it is not. |
+| `public.json` | Its own signature is verified against the record publisher on every read. Its digest, or the statement that there is no public form, is in the signed outcome. In a `not_provable` record that second check is missing. |
+| `claim.json` and the approval index entry | Not signed. Both must equal the values computed from the private form. |
+| Receipt input | Not signed and not part of a record. The view never returns it. Code that reads it through `ReceiptInputReader` gets it as not proven. |
+
+A refused record returns status 502 and an empty body. The service writes the name of the lost or altered object to its standard error, so keep that output in the operator's log. The name is an object key without the customer namespace. It holds no evidence content.
+
+### Check records that are not provable
+
+A `not_provable` record is not known to be altered. Nothing in the store can prove it either way, so compare it with a source outside the record:
+
+1. If your storage permissions always denied overwrite, the storage audit log and the list of object versions confirm it. Each of `private.json`, `public.json`, `claim.json` and `outcome.json` must have one version, written by the publisher's identity.
+2. If you still have the original request, run `publish` again with the same record identifier. It returns `published` only when the stored private form is byte for byte the one in the request. It writes and signs nothing.
+3. Otherwise treat the private form as unproven. To keep it as evidence, publish it again under a new record identifier after a person confirmed the content.
+
+An old record does not become `verified` later. The publisher cannot know what the record held when it was first signed.
+
+Approval statements in a `not_provable` record are still used, because each statement has its own signature and the approval gate verifies it.
+
+### What a lookup cannot find
+
+An approval lookup reports a lost index entry while the record's claim or private form still names it. It cannot report:
+
+- a record whose claim and private form were both deleted, with or without the rest of the record;
+- an index entry that was deleted while the claim was also overwritten so that it names no index, or while a false entry for the same record was created under another query. Reading that record by its identifier refuses it.
+
+These need delete permission in the store. Keep retention locked, and alert on delete events in the storage audit log.
+
+## Update the view before the publisher
+
+A view from an older version refuses records that a newer publisher signed. Update the hosted view and every other reader before the publisher.
 
 ## Organizational sign-in
 
@@ -130,7 +189,7 @@ Do not expose the loopback port through another proxy that bypasses TLS, redirec
 
 ## Customer acceptance exercise
 
-Use a fictional repository and a separate cloud account administered by the customer's cloud team. Use its protected deployment configuration to select the cloud destination and publish a record via the `publish` command in the authorized signing workload. Confirm the record forms and the signed terminal outcome in the customer's bucket and record the provider's audit event. Replay the exact record request and compare bytes and object versions. Attempt a conflicting write using the application credential. Confirm refusal and the original objects. Confirm only the intended destination received private data and the public log was untouched. Check that provider-managed retention and restricted credentials remain in force.
+Use a fictional repository and a separate cloud account administered by the customer's cloud team. Use its protected deployment configuration to select the cloud destination and publish a record via the `publish` command in the authorized signing workload. Confirm the record forms and the signed terminal outcome in the customer's bucket and record the provider's audit event. Replay the exact record request and compare bytes and object versions. Attempt a conflicting write using the application credential. Confirm refusal and the original objects. With the same credential and the provider's own tool, attempt an unconditional overwrite and a delete, and confirm that the provider refuses both. Confirm only the intended destination received private data and the public log was untouched. Check that provider-managed retention and restricted credentials remain in force.
 
 Open the hosted `/identity` and `/evidence/{record-id}` via the HTTPS authentication proxy. First authenticate as the configured approver through the direct OIDC provider and confirm the exact principal and role; repeat through the SAML broker, observing the IdP's signed SAML response validated at the broker, the successful OIDC session issued by the broker, and the expected identity binding in the returned view. Repeat with an unmapped identity and without a session; neither request may expose private evidence. Retain the cloud account identifier (redacted where needed), audit events, provider configuration evidence, record ID and the results of both sign-in routes in the customer's review record. Do not retain the session token or the raw SAML assertion in that review record.
 

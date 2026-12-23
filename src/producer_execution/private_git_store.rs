@@ -692,6 +692,7 @@ impl PrivateStore for GitPrivateStore<'_> {
 }
 
 impl ApprovalStatementReader for GitPrivateStore<'_> {
+    #[implements("FR-054-AC-19")]
     fn lookup_approval_statements(
         &self,
         destination: &str,
@@ -723,6 +724,17 @@ impl ApprovalStatementReader for GitPrivateStore<'_> {
                 .map(str::to_owned)
                 .collect();
             files.sort();
+            // The private form is written first. A record directory without
+            // it lost evidence, and the lost form can match this query.
+            for path in output.lines() {
+                if let Some((record, "public.json" | "outcome.json")) = path.rsplit_once('/')
+                    && files
+                        .binary_search(&format!("{record}/private.json"))
+                        .is_err()
+                {
+                    return Err(StoreError);
+                }
+            }
             let mut statements = Vec::new();
             for private_path in files {
                 let bytes = self
