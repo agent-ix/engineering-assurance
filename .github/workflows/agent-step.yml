@@ -68,16 +68,20 @@ jobs:
             echo "::error::agent_step_bad_request_id"
             exit 1
           fi
-          # Both are written into the draft above the report: a line break or
-          # markup there could hide it.
-          subject_pattern='^[A-Za-z0-9][A-Za-z0-9 ._#/:-]{0,127}$'
-          if [[ ! "$SUBJECT" =~ $subject_pattern ]]; then
-            echo "::error::agent_step_bad_subject"
-            exit 1
-          fi
-          url_pattern='^(https:/{2}[A-Za-z0-9._~:/?#@!$&()*+,;=%-]+)?$'
+          # Both are written into the draft above the report, as code: a line
+          # break, markup or the end of the code there could hide it.
+          quote="'"
+          url_pattern="^(https:/{2}[A-Za-z0-9._~:/?#@!\$&()*+,;=%${quote}-]+)?\$"
           if [[ ! "$TRACKER_URL" =~ $url_pattern ]]; then
             echo "::error::agent_step_bad_tracker_url"
+            exit 1
+          fi
+          # In a UTF-8 locale a subject is counted in characters, and every
+          # control character is one, not only those of ASCII.
+          export LC_ALL=C.UTF-8
+          subject_pattern='^[^[:cntrl:]<>`]{1,200}$'
+          if [[ ! "$SUBJECT" =~ $subject_pattern ]]; then
+            echo "::error::agent_step_bad_subject"
             exit 1
           fi
           if [[ ! -f ".github/agent-steps/$STEP.md" ]]; then
@@ -252,20 +256,27 @@ jobs:
             exit 1
           fi
           git push --quiet origin "$branch"
+          tracker=none
+          if [[ -n "$TRACKER_URL" ]]; then
+            tracker="\`$TRACKER_URL\`"
+          fi
           {
             printf 'Drafted by an agent step for a person to review.\n\n'
             printf 'The checks of this pull request wait for a person: select **Approve workflows to run** first.\n\n'
             printf -- '- Step: %s\n' "$STEP"
-            printf -- '- Subject: %s\n' "$SUBJECT"
-            printf -- '- Tracker issue: %s\n' "${TRACKER_URL:-none}"
+            printf -- '- Subject: `%s`\n' "$SUBJECT"
+            printf -- '- Tracker issue: %s\n' "$tracker"
             printf -- '- Request id: %s\n' "$REQUEST_ID"
             printf -- '- Agent: %s\n' "$AGENT_VERSION"
             printf -- '- Run: %s\n' "$RUN_URL"
             printf -- '- Base commit: %s\n\n' "$BASE_SHA"
             cat "$RUNNER_TEMP/report.md"
           } > "$RUNNER_TEMP/body.md"
+          # GitHub refuses a title of more than 256 characters.
+          export LC_ALL=C.UTF-8
+          title="Agent step $STEP: $SUBJECT"
           gh pr create --draft \
             --base "$BASE_REF" \
             --head "$branch" \
-            --title "Agent step $STEP: $SUBJECT" \
+            --title "${title:0:256}" \
             --body-file "$RUNNER_TEMP/body.md"

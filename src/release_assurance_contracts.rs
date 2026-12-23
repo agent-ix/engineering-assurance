@@ -842,13 +842,15 @@ pub fn validate_evidence_set(manifest: &EvidenceSetManifest) -> Result<(), Contr
 }
 
 /// The names of `required_population` that no evidence item of the set has as its
-/// `evidence_id`, in the order of the set.
+/// `evidence_id`, in the order of the set. An item that names no subject is about
+/// no software of the set and meets no name.
 #[implements("FR-099-AC-27", "FR-099-AC-28")]
 #[must_use]
 pub fn missing_required_evidence(manifest: &EvidenceSetManifest) -> Vec<&str> {
     let present: BTreeSet<&str> = manifest
         .evidence
         .iter()
+        .filter(|item| !item.subjects.is_empty())
         .map(|item| item.evidence_id.as_str())
         .collect();
     manifest
