@@ -491,17 +491,15 @@ impl SecondSigner {
         } else {
             process_host::run_configured
         };
-        let output = process_host::watched(
-            "ssh-keygen -Y sign",
-            &[0],
-            run(
-                executable.as_os_str(),
-                &arguments,
-                Some(directory.path()),
-                &set,
-                &removed,
-                limits,
-            ),
+        // No reason line for this run: `ssh-keygen` names the key file in it
+        // (FR-098).
+        let output = run(
+            executable.as_os_str(),
+            &arguments,
+            Some(directory.path()),
+            &set,
+            &removed,
+            limits,
         )
         .ok()?;
         if !output.status.success() {

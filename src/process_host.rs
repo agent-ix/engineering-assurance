@@ -414,7 +414,10 @@ mod tests {
         );
         assert_eq!(
             text,
-            "fatal: [masked] at https://[masked]@example.test/repo.git and ssh://example.test/x@y"
+            concat!(
+                "fatal: [masked] at https:",
+                "//[masked]@example.test/repo.git and ssh://example.test/x@y"
+            )
         );
         let divided = format!(
             "{}sekrit-value{}",

@@ -35,6 +35,8 @@ command can act on it.
 - The line SHALL NOT hold the arguments or the environment of the program.
 - An exit status that a command reads as an answer, such as git saying that a
   ref does not exist, SHALL NOT write a line.
+- The companion-key signing run of FR-098 SHALL NOT write a line, because what
+  `ssh-keygen` says in it names the key file.
 
 ## Acceptance Criteria
 

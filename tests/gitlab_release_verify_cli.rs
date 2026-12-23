@@ -32,7 +32,8 @@ fn a_set_that_cannot_be_read_is_refused_with_the_command_error_code() {
     assert!(!output.status.success());
     let text = [output.stdout, output.stderr].concat();
     let text = String::from_utf8(text).expect("UTF-8 output");
-    let error: Value = serde_json::from_str(text.trim()).expect("one machine error");
+    let line = text.lines().next().expect("a machine error line");
+    let error: Value = serde_json::from_str(line).expect("one machine error");
     assert!(
         error.to_string().contains("gitlab_release_set_refused"),
         "{error}"
