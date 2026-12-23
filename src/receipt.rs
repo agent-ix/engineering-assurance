@@ -746,9 +746,12 @@ fn verify_receipt_approvals(
     })
 }
 
-/// One receipt of a note with what its summary alone establishes.
+/// One receipt of a note with what each statement alone establishes.
 struct Group<'a> {
     bundles: &'a ReceiptBundleSet,
+    /// Digest of the change record and of the test result, and why it is not a
+    /// statement of the trusted signer for this commit.
+    inputs: [(Option<String>, Option<ReceiptStatus>); 2],
     summary_digest: String,
     claimed_time: Option<time::OffsetDateTime>,
     /// Why the summary is not one of the trusted signer for this commit.
@@ -769,6 +772,12 @@ impl<'a> Group<'a> {
             });
         Self {
             bundles,
+            inputs: [&bundles.change_record, &bundles.test_result].map(|bundle| {
+                (
+                    statement_payload(bundle).and_then(|payload| canonical_json_digest(&payload)),
+                    statement_refusal(bundle, context),
+                )
+            }),
             summary_digest: canonical_json_digest(&payload).unwrap_or_default(),
             claimed_time,
             refusal: statement_refusal(&bundles.summary, context),
@@ -844,7 +853,7 @@ fn latest_verdict(
     let results: Vec<(&Group<'_>, ReceiptStatus)> = candidates
         .iter()
         .filter(|group| Some(group.claimed_time) == latest)
-        .map(|group| (*group, group_status(group.bundles, note, context)))
+        .map(|group| (*group, group_status(group, note, context)))
         .collect();
     let status = results
         .iter()
@@ -908,21 +917,19 @@ fn unclean_test_result(bundles: &ReceiptBundleSet) -> Option<Value> {
 /// statement the receipt names, and the order of the lines decides which one
 /// was grouped with it, so every copy counts.
 fn group_status(
-    group: &ReceiptBundleSet,
+    group: &Group<'_>,
     note: &[Group<'_>],
     context: &ReceiptVerificationContext<'_>,
 ) -> ReceiptStatus {
-    let digest = |bundle: &Value| {
-        statement_payload(bundle).and_then(|payload| canonical_json_digest(&payload))
-    };
-    let named = [digest(&group.change_record), digest(&group.test_result)];
+    let own = verify_receipt(group.bundles, context).unwrap_or_else(status_from_verification_error);
+    if note.len() == 1 {
+        return own;
+    }
     note.iter()
-        .flat_map(|other| [&other.bundles.change_record, &other.bundles.test_result])
-        .filter(|copy| note.len() > 1 && named.contains(&digest(copy)))
-        .filter_map(|copy| statement_refusal(copy, context))
-        .chain([verify_receipt(group, context).unwrap_or_else(status_from_verification_error)])
-        .max()
-        .unwrap_or(ReceiptStatus::PredicateInvalid)
+        .flat_map(|other| &other.inputs)
+        .filter(|(digest, _)| group.inputs.iter().any(|(named, _)| named == digest))
+        .filter_map(|(_, refusal)| *refusal)
+        .fold(own, ReceiptStatus::max)
 }
 
 /// Why `bundle` is not a statement of the receipt signer about the commit.
