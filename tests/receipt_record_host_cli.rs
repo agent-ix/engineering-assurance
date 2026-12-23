@@ -40,7 +40,8 @@ fn complete_policy() -> Value {
     json!({
         "protocol": "engineering-assurance.receipt-policy/v1",
         "gates": [{"name": "focused", "argv": ["true"]}],
-        "adopted_at": "2026-11-14T00:00:00Z",
+        // `project` puts the id of the commit before the policy here.
+        "adopted_at": "set by the project",
         "grace_minutes": 0
     })
 }
@@ -128,7 +129,12 @@ fn project(receipt_policy: &Value) -> Project {
     ] {
         git_text(&source, &["config", key, value]);
     }
-    git_policies(&source, receipt_policy);
+    git_text(&source, &["commit", "-qm", "adoption", "--allow-empty"]);
+    let mut receipt_policy = receipt_policy.clone();
+    if let Some(adopted_at) = receipt_policy.get_mut("adopted_at") {
+        *adopted_at = git_text(&source, &["rev-parse", "HEAD"]).into();
+    }
+    git_policies(&source, &receipt_policy);
     fs::write(source.join("tracked.txt"), "receipt fixture\n").expect("tracked file");
     git_text(&source, &["add", "."]);
     git_text(&source, &["commit", "-qm", "fixture"]);

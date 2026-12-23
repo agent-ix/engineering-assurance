@@ -636,11 +636,8 @@ fn decide_rating(fixture: &Fixture, run: &str) -> Value {
 
 fn rating_workflow(fixture: &Fixture, request: &Value) -> (Option<i32>, Value) {
     fs::create_dir_all(fixture.root.path().join("state")).expect("state directory");
-    let file = fixture.root.path().join("workflow-request.json");
-    fs::write(&file, request.to_string()).expect("request");
     let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args(["feature-risk-rating", "--request"])
-        .arg(&file)
+        .args(["feature-risk-rating", "--request", &request.to_string()])
         .output()
         .expect("command starts");
     let value =
