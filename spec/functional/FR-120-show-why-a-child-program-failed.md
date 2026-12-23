@@ -14,8 +14,8 @@ relationships:
 ## Description
 
 Tracked by Linear PLAT-2852. Many commands start another program: git,
-ssh-keygen, gh, curl, Quire, Quoin, ix-flow, a package tool or an evaluation
-runner. A command that refuses because such a program failed keeps its machine
+ssh-keygen, gitsign, gh, curl, Quire, Quoin, ix-flow, Cedar, cvc5, a package
+tool or an evaluation runner. A command that refuses because such a program failed keeps its machine
 error code and also says why the program failed, so that the person who ran the
 command can act on it.
 
@@ -46,8 +46,8 @@ command can act on it.
 | --- | --- | --- |
 | FR-120-AC-1 | The text for a failed program holds the exit status or signal and what the program wrote, or why it could not be run, on one bounded line; a status that the caller expects writes nothing. | Test |
 | FR-120-AC-2 | A protected token and the user information of a URL do not appear in the text, also where the cut would divide them. | Test |
-| FR-120-AC-3 | A failed git or ssh-keygen run of the release, release verification, release setup, approval tag, approval publication, release attestation, receipt, content-rights and feature-rating commands shows the program's reason, including a rejected push and an unreadable `origin`. | Test |
-| FR-120-AC-4 | A failed Quire, Quoin, ix-flow, package tool, evaluation runner or gh run of the evidence, onboarding, workflow, assurance-package, package-audit, agent-evaluation and receipt commands shows the program's reason. | Test |
+| FR-120-AC-3 | A failed git or ssh-keygen run of the release, release verification, release setup, approval tag, approval publication, release attestation, receipt, content-rights and feature-rating commands, of a gitsign verification, of the approval publication's ref transaction, of the private record store and of the policy change-impact git reads shows the program's reason, including a rejected push and an unreadable `origin`. | Test |
+| FR-120-AC-4 | A failed Quire, Quoin, ix-flow, package tool, evaluation runner or gh run of the evidence, onboarding, workflow, assurance-package, package-audit, agent-evaluation and receipt commands, and a Cedar or cvc5 run that establishes no version, shows the program's reason. | Test |
 
 ## Dependencies
 
