@@ -1480,3 +1480,387 @@ fn an_input_over_eight_mebibytes_is_refused_naming_the_file() {
     let value = refused(&request, "release_input_unreadable");
     assert!(value["message"].as_str().expect("message").contains(&path));
 }
+
+/// A `present` request that supplies every input.
+fn every_input(fixture: &Fixture, run: &str) -> Value {
+    let mut request = present_request(fixture, run);
+    for (member, name, text) in [
+        ("evidence_status", "evidence.json", EVIDENCE),
+        ("soup_report", "soup.json", SOUP),
+        ("anomalies", "anomalies.json", ANOMALIES),
+        ("risk_summary", "risk.json", r#"{"rows":[{"score":1.0}]}"#),
+        ("snapshot_file", "snapshot.json", SNAPSHOT_TEXT),
+    ] {
+        request[member] = json!(fixture.input(name, text));
+    }
+    request["overall_evaluation"] =
+        json!(fixture.input("evaluation.md", &evaluation_document("acceptable")));
+    request["risk_review"] = json!(fixture.input("review.md", &review_document("yes", "ready")));
+    request
+}
+
+fn digest_of(answer: &Value) -> &str {
+    answer["presentation_sha256"]
+        .as_str()
+        .expect("presentation_sha256")
+}
+
+fn retained(fixture: &Fixture, run: &str) -> Value {
+    ix_flow(fixture, &["status", run])["data"]["items"]["release_presentation"][0].clone()
+}
+
+#[test]
+#[trace("FR-048-AC-23")]
+fn presented_again_the_run_shows_each_input_as_it_is_now_and_names_it() {
+    let fixture = fixture();
+    let other_text = |name: &str, text: &str| json!(fixture.input(name, text));
+    let changes: [(&str, Value, &str, &str); 9] = [
+        ("release_id", json!("REL-2"), "/release_id", "REL-2"),
+        (
+            "record_path",
+            json!("release/REL-2.md"),
+            "/record_path",
+            "release/REL-2.md",
+        ),
+        (
+            "evidence_status",
+            other_text(
+                "evidence-2.json",
+                r#"{"requirements":[{"criteria":[{"id":"FR-9-AC-1","evidence_status":"stale"}]}]}"#,
+            ),
+            "/evidence_status/criteria/0/id",
+            "FR-9-AC-1",
+        ),
+        (
+            "soup_report",
+            other_text(
+                "soup-2.json",
+                r#"{"rows":[{"purl":"pkg:cargo/serde@2.0.0"}]}"#,
+            ),
+            "/soup/report/document/rows/0/purl",
+            "pkg:cargo/serde@2.0.0",
+        ),
+        (
+            "anomalies",
+            other_text(
+                "anomalies-2.json",
+                r#"{"anomalies":[{"id":"ANOM-7","status":"open"}]}"#,
+            ),
+            "/anomalies/items/0/id",
+            "ANOM-7",
+        ),
+        (
+            "risk_summary",
+            other_text("risk-2.json", r#"{"rows":[{"score":"high"}]}"#),
+            "/risk/summary/document/rows/0/score",
+            "high",
+        ),
+        (
+            "overall_evaluation",
+            other_text("evaluation-2.md", &evaluation_document("not_acceptable")),
+            "/risk/overall_evaluation/text",
+            &evaluation_document("not_acceptable"),
+        ),
+        (
+            "risk_review",
+            other_text("review-2.md", &review_document("no", "not ready")),
+            "/risk/review/text",
+            &review_document("no", "not ready"),
+        ),
+        (
+            "snapshot_file",
+            other_text("snapshot-2.json", "other snapshot"),
+            "/snapshot/file/text",
+            "other snapshot",
+        ),
+    ];
+    for (member, value, shown_at, shown) in changes {
+        let run = format!("run-again-{}", member.replace('_', "-"));
+        let mut request = every_input(&fixture, &run);
+        let first = ok(&request);
+        assert!(first.get("replaced").is_none(), "{first}");
+
+        request[member] = value;
+        let second = ok(&request);
+        assert_eq!(second["replaced"]["inputs"], json!([member]), "{second}");
+        assert_eq!(
+            second["replaced"]["presentation_sha256"],
+            digest_of(&first),
+            "{member}"
+        );
+        assert_ne!(digest_of(&second), digest_of(&first), "{member}");
+        assert_eq!(
+            second["presentation"].pointer(shown_at),
+            Some(&json!(shown))
+        );
+        assert_eq!(retained(&fixture, &run), second["presentation"], "{member}");
+
+        let third = ok(&request);
+        assert!(third.get("replaced").is_none(), "{third}");
+        assert_eq!(third["presentation"], second["presentation"], "{member}");
+        assert_eq!(digest_of(&third), digest_of(&second), "{member}");
+    }
+}
+
+#[test]
+#[trace("FR-048-AC-23")]
+fn presented_again_a_baseline_revision_that_moved_shows_its_new_commit() {
+    let fixture = fixture();
+    let mut request = present_request(&fixture, "run-moved");
+    request["baseline_commit"] = json!("main");
+    let first = ok(&request);
+    assert_eq!(first["presentation"]["baseline_commit"], fixture.baseline);
+
+    let moved = commit_files(&fixture.repo(), &[("spec/b.md", "spec b\n")], "next");
+    let second = ok(&request);
+    assert_eq!(second["replaced"]["inputs"], json!(["baseline_commit"]));
+    assert_eq!(second["presentation"]["baseline_commit"], moved);
+}
+
+#[test]
+#[trace("FR-048-AC-23")]
+fn presented_again_with_equal_content_the_presentation_and_its_digest_stay() {
+    let fixture = fixture();
+    let mut request = every_input(&fixture, "run-equal");
+    let first = ok(&request);
+    request["anomalies"] = json!(fixture.input("renamed.json", &format!("\n{ANOMALIES}\n")));
+    let second = ok(&request);
+    assert!(second.get("replaced").is_none(), "{second}");
+    assert_eq!(second["presentation"], first["presentation"]);
+    assert_eq!(digest_of(&second), digest_of(&first));
+    // A caller can compute the digest from the answer.
+    assert_eq!(
+        digest_of(&first),
+        engineering_assurance::change_record::canonical_digest(&first["presentation"])
+            .expect("canonical JSON")
+    );
+}
+
+const NEW_ANOMALY: &str = r#"{"anomalies":[{"id":"ANOM-7","status":"open"}]}"#;
+
+#[test]
+#[trace("FR-048-AC-24")]
+fn presented_again_a_new_open_anomaly_must_be_named_as_accepted() {
+    let fixture = fixture();
+    let mut request = present_request(&fixture, "run-new-anomaly");
+    request["anomalies"] = json!(fixture.input("report.json", r#"{"anomalies":[]}"#));
+    ok(&request);
+    fixture.input("report.json", NEW_ANOMALY);
+    let shown = ok(&request);
+    assert_eq!(
+        shown["presentation"]["anomalies"]["items"][0]["id"],
+        "ANOM-7"
+    );
+
+    let mut decide = decide_request(&fixture, "run-new-anomaly", Some("release"));
+    decide["presentation_sha256"] = shown["presentation_sha256"].clone();
+    let value = refused(&decide, "anomaly_not_accepted");
+    assert!(
+        value["message"]
+            .as_str()
+            .expect("message")
+            .contains("ANOM-7")
+    );
+    decide["accepted_anomalies"] = json!(["ANOM-7"]);
+    let document = ok(&decide)["release"]["document"].clone();
+    assert!(
+        document
+            .as_str()
+            .expect("document")
+            .contains("accepted_anomalies:\n  - \"ANOM-7\"\n")
+    );
+}
+
+#[test]
+#[trace("FR-048-AC-24")]
+fn in_a_new_run_the_same_open_anomaly_must_be_named_as_accepted() {
+    let fixture = fixture();
+    let mut request = present_request(&fixture, "run-control");
+    request["anomalies"] = json!(fixture.input("report.json", NEW_ANOMALY));
+    ok(&request);
+    let mut decide = decide_request(&fixture, "run-control", Some("release"));
+    refused(&decide, "anomaly_not_accepted");
+    decide["accepted_anomalies"] = json!(["ANOM-7"]);
+    assert_eq!(ok(&decide)["decision"]["choice"], "release");
+}
+
+#[test]
+#[trace("FR-048-AC-25")]
+fn presented_again_only_a_choice_on_the_last_presentation_is_recorded() {
+    let fixture = fixture();
+    for choice in ["release", "reject"] {
+        let run = format!("run-digest-{choice}");
+        let mut request = present_request(&fixture, &run);
+        let first = ok(&request);
+        request["soup_report"] = json!(fixture.input("soup.json", SOUP));
+        let second = ok(&request);
+
+        let before = tree_snapshot(&fixture.state());
+        let mut decide = decide_request(&fixture, &run, Some(choice));
+        refused(&decide, "release_presentation_outdated");
+        decide["presentation_sha256"] = first["presentation_sha256"].clone();
+        let value = refused(&decide, "release_presentation_outdated");
+        assert!(
+            value["message"]
+                .as_str()
+                .expect("message")
+                .contains("run `present` again")
+        );
+        assert_eq!(tree_snapshot(&fixture.state()), before);
+
+        decide["presentation_sha256"] = second["presentation_sha256"].clone();
+        assert_eq!(ok(&decide)["decision"]["choice"], choice);
+        // The recorded choice can be read again in the same way.
+        assert_eq!(ok(&decide)["decision"]["choice"], choice);
+    }
+}
+
+#[test]
+#[trace("FR-048-AC-25")]
+fn a_run_presented_once_takes_a_choice_with_or_without_the_digest() {
+    let fixture = fixture();
+    ok(&present_request(&fixture, "run-once"));
+    ok(&decide_request(&fixture, "run-once", Some("release")));
+
+    let shown = ok(&present_request(&fixture, "run-once-digest"));
+    let mut decide = decide_request(&fixture, "run-once-digest", None);
+    decide["presentation_sha256"] = shown["presentation_sha256"].clone();
+    refused(&decide, "release_decision_request_invalid");
+    decide["choice"] = json!("reject");
+    ok(&decide);
+}
+
+#[test]
+#[trace("FR-048-AC-26")]
+fn presented_again_after_a_choice_other_content_is_refused_by_name() {
+    let fixture = fixture();
+    for choice in ["release", "reject"] {
+        let run = format!("run-chosen-{choice}");
+        let mut request = present_request(&fixture, &run);
+        let first = ok(&request);
+        ok(&decide_request(&fixture, &run, Some(choice)));
+
+        let same = ok(&request);
+        assert_eq!(same["presentation"], first["presentation"]);
+
+        let before = tree_snapshot(&fixture.state());
+        request["anomalies"] = json!(fixture.input("report.json", NEW_ANOMALY));
+        request["record_path"] = json!("release/other.md");
+        let value = refused(&request, "release_decision_changed");
+        let message = value["message"].as_str().expect("message");
+        assert!(message.contains("record_path, anomalies;"), "{message}");
+        assert!(message.contains("another run_id"), "{message}");
+        assert_eq!(tree_snapshot(&fixture.state()), before);
+    }
+}
+
+#[test]
+#[trace("FR-048-AC-26")]
+fn presented_again_a_stored_outcome_without_an_acknowledgement_is_withdrawn() {
+    let fixture = fixture();
+    let run = "run-withdrawn";
+    let mut request = present_request(&fixture, run);
+    ok(&request);
+    // The state an interruption leaves: the outcome stored, the gate open.
+    let outcome = json!({
+        "id": "outcome",
+        "meaning": "approved for release",
+        "accepted_anomalies": [],
+        "document": "---\nid: REL-1\n---\n",
+        "record_path": RECORD_PATH,
+        "tag_message": "Release x\n",
+    })
+    .to_string();
+    ix_flow(
+        &fixture,
+        &["add-item", run, "release_outcome", "--item", &outcome],
+    );
+    request["anomalies"] = json!(fixture.input("report.json", NEW_ANOMALY));
+    let shown = ok(&request);
+
+    let (output, value) = command(
+        "workflow-host",
+        &json!({
+            "protocol": "engineering-assurance.workflow-host/v1",
+            "operation": "decide",
+            "state_dir": fixture.state(),
+            "skill_root": skill_root(),
+            "ix_flow_executable": "ix-flow",
+            "binding": {
+                "run_id": run,
+                "repository_id": fixture.repo(),
+                "workflow": "release-decision",
+                "workflow_version": "0.1.0",
+                "decision_boundary": format!(
+                    r#"{{"name":"{NAME}","baseline_commit":"{}","snapshot_path":"{SNAPSHOT_PATH}"}}"#,
+                    fixture.baseline
+                ),
+                "decision_owner": OWNER,
+            },
+            "choice": "release",
+        }),
+    );
+    assert_eq!(output.status.code(), Some(2), "{value}");
+    assert_eq!(value["code"], "workflow_invariant_refused", "{value}");
+    assert_eq!(phase(&fixture, run), "decision_ready");
+
+    let mut decide = decide_request(&fixture, run, Some("release"));
+    decide["presentation_sha256"] = shown["presentation_sha256"].clone();
+    refused(&decide, "anomaly_not_accepted");
+    decide["accepted_anomalies"] = json!(["ANOM-7"]);
+    let release = ok(&decide)["release"].clone();
+    assert!(
+        release["document"]
+            .as_str()
+            .expect("document")
+            .contains("ANOM-7"),
+        "{release}"
+    );
+}
+
+/// Leaves each retained presentation of `state` as a version before
+/// `release_id` wrote it.
+fn as_an_earlier_version_left_it(state: &Path) {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(members) => {
+                if let Some(Value::Array(items)) = members.get_mut("release_presentation") {
+                    for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                        item.remove("release_id");
+                        item.remove("record_path");
+                    }
+                }
+                members.values_mut().for_each(strip);
+            }
+            Value::Array(values) => values.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    for (path, bytes) in tree_snapshot(state) {
+        if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
+            strip(&mut value);
+            fs::write(state.join(path), value.to_string()).expect("state file");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-048-AC-27")]
+fn a_run_left_open_by_an_earlier_version_is_presented_again_before_a_choice() {
+    let fixture = fixture();
+    let run = "run-earlier";
+    let request = present_request(&fixture, run);
+    let first = ok(&request);
+    as_an_earlier_version_left_it(&fixture.state());
+    assert_eq!(retained(&fixture, run).get("release_id"), None);
+
+    let mut decide = decide_request(&fixture, run, Some("release"));
+    refused(&decide, "release_presentation_outdated");
+    decide["presentation_sha256"] = first["presentation_sha256"].clone();
+    refused(&decide, "release_presentation_outdated");
+
+    let shown = ok(&request);
+    assert!(shown["presentation"]["release_id"].is_string(), "{shown}");
+    decide["presentation_sha256"] = shown["presentation_sha256"].clone();
+    assert_eq!(ok(&decide)["decision"]["choice"], "release");
+}

@@ -38,12 +38,29 @@ test = false
 doc = false
 required-features = ["full"]
 
+# Makes the release asset of `selftest` runner files (`make selftest-runner`).
+[[example]]
+name = "package_selftest_runner"
+path = "examples/package_selftest_runner/main.rs"
+required-features = ["full"]
+
+# Names the built programs of a release and writes their checksums (FR-106).
+[[example]]
+name = "package_release_assets"
+path = "examples/package_release_assets/main.rs"
+required-features = ["full"]
+
 # Under the empty `default`, a test target builds only when the features it
 # imports are on (each needs at least `serde_json`, which only a capability
 # feature provides), so each declares them; `cargo test --all-features` runs
 # every target. `full` is used where a test runs the binary (which requires
 # `full`) or spans several capabilities and dev crates. Unlisted targets are
 # still auto-discovered; `default_features` needs no feature and is not listed.
+
+[[test]]
+name = "agent_step_report_cli"
+path = "tests/agent_step_report_cli.rs"
+required-features = ["full"]
 
 [[test]]
 name = "agent_evals_provider_cli"
@@ -231,6 +248,16 @@ path = "tests/scope_footprint.rs"
 required-features = ["full"]
 
 [[test]]
+name = "selftest_cli"
+path = "tests/selftest_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "selftest_command"
+path = "tests/selftest_command.rs"
+required-features = ["full"]
+
+[[test]]
 name = "semantic_exports"
 path = "tests/semantic_exports.rs"
 required-features = ["full"]
@@ -346,6 +373,11 @@ path = "tests/release_attestation_workflow.rs"
 required-features = ["full"]
 
 [[test]]
+name = "release_assets"
+path = "tests/release_assets.rs"
+required-features = ["full"]
+
+[[test]]
 name = "release_verify_cli"
 path = "tests/release_verify_cli.rs"
 required-features = ["full"]
@@ -353,6 +385,21 @@ required-features = ["full"]
 [[test]]
 name = "request_schema_cli"
 path = "tests/request_schema_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "signature_verify_command"
+path = "tests/signature_verify_command.rs"
+required-features = ["full"]
+
+[[test]]
+name = "release_verify_command"
+path = "tests/release_verify_command.rs"
+required-features = ["full"]
+
+[[test]]
+name = "approval_verify_command"
+path = "tests/approval_verify_command.rs"
 required-features = ["full"]
 
 [[test]]
@@ -648,7 +695,7 @@ approval-trail = ["approval-verify", "dep:serde"]
 # FR-047, FR-051: pure decision of whether a signed tag is a release of its
 # parent commit and the path and frontmatter rules it reads; the git adapter lives
 # in the binary.
-release = ["approval-verify", "dep:serde", "ix-signet/policy"]
+release = ["approval-verify", "dep:serde", "dep:thiserror", "ix-signet/policy"]
 # FR-054 to FR-057: record forms, sink selection, the fail-closed leak check and
 # the sink layer. Pure: the log, the store, the visibility source and the
 # delegated signing stack are traits the caller supplies.
@@ -705,6 +752,7 @@ attestation-verify = [
 receipt = [
   "attestation-verify",
   "change-record",
+  "dep:ix-trace-rs",
   "dep:time",
   "dep:serde",
   "dep:serde_json",
@@ -775,6 +823,7 @@ full = [
   "signature-verify",
   "ix-signet/runtime",
   "dep:ssh-key",
+  "dep:sha1",
   "source-audit",
   "structured-yaml",
   "workflow",
@@ -823,6 +872,7 @@ rustix = { version = "1.1", features = ["fs", "process"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 serde_json_canonicalizer = { version = "0.3", optional = true }
+sha1 = { version = "0.10", optional = true }
 sha2 = { version = "0.10", optional = true }
 sigstore-sign = { version = "0.16", default-features = false, features = ["aws-lc-rs", "rustls", "tuf"], optional = true }
 sigstore-types = { version = "0.16", default-features = false, optional = true }

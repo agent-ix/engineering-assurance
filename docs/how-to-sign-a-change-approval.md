@@ -100,11 +100,23 @@ sign.
    ```text
    CLAIMED_AT            STATUS    REASON  APPROVER            MEANING             TAG                TRUSTED_AT  TRUSTED_AT_SOURCE  TRUSTED_AT_MISSING
    2026-11-29T08:39:41Z  approved  -       alice@example.test  approved for merge  approval/CA-001/1  -           -                  ssh_signature
+   tag receipts checked no
    considered 1, unreadable 0, truncated no, complete no
    ```
 
    `complete` stays `no` for a request without `tag_receipts`. Leave out
    `--format table` for the JSON result.
+
+   Read `complete yes` together with the line above it. With `tag receipts
+   checked no`, the receipt policy has no `tag_receipts`, and a deleted tag is
+   not noticed. A policy with a typing error is refused, not read as one without
+   the member.
+
+   `tag_ref_broken` in the `REASON` column is a tag whose ref git cannot read, or
+   whose ref is a symbolic ref to a ref that does not exist,
+   for example after a power loss. Fetch the tag again from the remote and
+   repeat the command before you rely on the list: the tag can hold a
+   revocation.
 
 ## Verify a detached timestamp
 

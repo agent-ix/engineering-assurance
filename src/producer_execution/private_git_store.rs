@@ -9,6 +9,8 @@
 //! Sigstore ports.
 
 use std::{
+    cell::RefCell,
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -29,7 +31,7 @@ use crate::{
     },
     record_sink::{
         config::{PolicySource, SinkKind, valid_repository},
-        form::{PrivateRecord, PublicRecord, RecordId},
+        form::{PrivateRecord, PublicRecord, RecordId, RecordKind},
         sink::{
             ApprovalStatementLookup, ApprovalStatementPublishOutcome, ApprovalStatementReadError,
             ApprovalStatementReader, PrivateStore, RetainedApprovalStatement, Signer, StoreError,
@@ -48,7 +50,6 @@ pub const PRIVATE_RECORDS_REF: &str = "refs/heads/engineering-assurance-private-
 /// Protected-base workflow-identity policy path.
 pub const WORKFLOW_IDENTITIES_PATH: &str = ".engineering-assurance/workflow-identities.json";
 const BRANCH: &str = "engineering-assurance-private-records";
-const PROTOCOL: &str = "engineering-assurance.private-store-outcome/v1";
 const ENVELOPE_PROTOCOL: &str = "engineering-assurance.private-store-signed-outcome/v1";
 use crate::identifiers::STATEMENT_V1_TYPE as STATEMENT_TYPE;
 const APPROVAL_PREDICATE_TYPE: &str = "https://schemas.agent-ix.ai/attestation/approval/v1";
@@ -174,6 +175,9 @@ pub struct GitPrivateStore<'a> {
     publisher_policy: WorkflowIdentityPolicy,
     publishing_repository: String,
     git_executable: PathBuf,
+    /// Digest of each private form this instance prepared, by record
+    /// identifier. An outcome is signed for these bytes only.
+    prepared: RefCell<BTreeMap<String, String>>,
 }
 
 impl<'a> GitPrivateStore<'a> {
@@ -223,6 +227,7 @@ impl<'a> GitPrivateStore<'a> {
             publisher_policy,
             publishing_repository: publishing_repository.to_owned(),
             git_executable: git_executable.into(),
+            prepared: RefCell::default(),
         })
     }
 
@@ -427,7 +432,11 @@ impl<'a> GitPrivateStore<'a> {
         let statement_bytes = envelope.statement.as_bytes();
         let statement: OutcomeStatement =
             serde_json::from_slice(statement_bytes).map_err(|_| OutcomeReadError::Invalid)?;
-        if statement.protocol != PROTOCOL
+        let names_forms = match statement.protocol {
+            OutcomeProtocol::V1 => false,
+            OutcomeProtocol::V2 => true,
+        };
+        if statement.forms.is_some() != names_forms
             || statement.record_id != record_id.as_str()
             || statement.sink == SinkKind::None
         {
@@ -450,86 +459,289 @@ impl<'a> GitPrivateStore<'a> {
         Ok(Some(statement))
     }
 
+    /// Sign the final result for the retained forms and commit it, or accept an
+    /// equal outcome that is already there.
+    #[implements("FR-054-AC-13", "FR-054-AC-14", "FR-054-AC-20", "FR-054-AC-22")]
     fn commit_outcome(
         &self,
         destination: &str,
-        record_path: &str,
-        expected: &OutcomeStatement,
-        bytes: &[u8],
+        record_id: &RecordId,
+        sink: SinkKind,
+        outcome: PublishOutcome,
     ) -> Result<(), StoreError> {
-        let path = format!("{record_path}outcome.json");
+        let record_path = Self::record_path(record_id, &self.publishing_repository)?;
+        let mut signed: Option<(OutcomeStatement, Vec<u8>)> = None;
+        let mut signing_failed = false;
         for _ in 0..MAX_PUSH_ATTEMPTS {
             let result = self.with_repository(destination, |repository| {
-                let private_path = format!("{record_path}private.json");
-                if self.read_file(repository, &private_path)?.is_none() {
-                    return Err(StoreError);
-                }
-                self.validate_public_state(repository, record_path, expected)?;
+                let private = self
+                    .read_file(repository, &format!("{record_path}private.json"))?
+                    .ok_or(StoreError)?;
+                let public = self.read_file(repository, &format!("{record_path}public.json"))?;
+                let forms = RecordForms::of(&private, public.as_deref());
+                // The retained bytes are signed only when they are the bytes
+                // this publisher was given.
+                let prepared =
+                    self.prepared.borrow().get(record_id.as_str()) == Some(&forms.private_sha256);
+                let expected = OutcomeStatement {
+                    protocol: OutcomeProtocol::V2,
+                    record_id: record_id.as_str().to_owned(),
+                    sink,
+                    outcome,
+                    forms: Some(forms),
+                };
+                self.validate_forms(repository, &record_path, &private, &expected)?;
                 if let Some(current) = self
-                    .verified_outcome(
-                        repository,
-                        record_path,
-                        &RecordId::try_from(expected.record_id.clone()).map_err(|_| StoreError)?,
-                    )
+                    .verified_outcome(repository, &record_path, record_id)
                     .map_err(|_| StoreError)?
                 {
-                    self.validate_public_state(repository, record_path, &current)?;
-                    return if current == *expected {
-                        Ok(true)
+                    self.validate_forms(repository, &record_path, &private, &current)?;
+                    return if current.agrees_with(&expected) {
+                        Ok(())
                     } else {
                         Err(StoreError)
                     };
                 }
-                self.write_file(repository, &path, bytes)?;
-                self.push(repository)?;
-                Ok(false)
+                if !prepared {
+                    return Err(StoreError);
+                }
+                let bytes = match &signed {
+                    Some((statement, bytes)) if *statement == expected => bytes.clone(),
+                    _ => {
+                        let bytes = self
+                            .signed_outcome(&expected)
+                            .inspect_err(|_| signing_failed = true)?;
+                        signed = Some((expected, bytes.clone()));
+                        bytes
+                    }
+                };
+                self.write_file(repository, &format!("{record_path}outcome.json"), &bytes)?;
+                self.push(repository)
             });
             if result.is_ok() {
                 return Ok(());
+            }
+            if signing_failed {
+                break;
             }
         }
         Err(StoreError)
     }
 
-    fn validate_public_state(
+    fn signed_outcome(&self, statement: &OutcomeStatement) -> Result<Vec<u8>, StoreError> {
+        let statement_bytes =
+            serde_json_canonicalizer::to_vec(statement).map_err(|_| StoreError)?;
+        let signature_bundle = self
+            .signer
+            .sign_without_public_log(&statement_bytes)
+            .map_err(|_| StoreError)?;
+        if self
+            .signer
+            .signed_payload(&signature_bundle)
+            .map_err(|_| StoreError)?
+            != statement_bytes
+            || self
+                .verifier
+                .verify(&statement_bytes, &signature_bundle, &self.publisher_policy)
+                .is_err()
+        {
+            return Err(StoreError);
+        }
+        serde_json_canonicalizer::to_vec(&SignedOutcome {
+            protocol: ENVELOPE_PROTOCOL.to_owned(),
+            statement: String::from_utf8(statement_bytes).map_err(|_| StoreError)?,
+            signature_bundle,
+        })
+        .map_err(|_| StoreError)
+    }
+
+    /// Verify the signature of a public form over its canonical bytes without
+    /// the `signature` member. The private-store sink signs it in the same
+    /// publisher workload as the outcome.
+    #[implements("FR-054-AC-20", "FR-054-AC-22")]
+    fn verify_public_signature(&self, public: &PublicRecord) -> Result<(), StoreError> {
+        let signature = public.signature.as_ref().ok_or(StoreError)?;
+        let bundle = self
+            .signer
+            .verification_bundle(signature.as_str())
+            .map_err(|_| StoreError)?;
+        let payload = public.signed_bytes().map_err(|_| StoreError)?;
+        self.verifier
+            .verify(&payload, &bundle, &self.publisher_policy)
+            .map_err(|_| StoreError)
+    }
+
+    /// Validate the retained forms of a record against its verified outcome,
+    /// and return whether the record has a public form.
+    #[implements("FR-054-AC-16", "FR-054-AC-20", "FR-054-AC-21")]
+    fn validate_forms(
         &self,
         repository: &Path,
         record_path: &str,
+        private: &[u8],
         outcome: &OutcomeStatement,
-    ) -> Result<(), StoreError> {
-        let public_path = format!("{record_path}public.json");
-        let public = self.read_file(repository, &public_path)?;
+    ) -> Result<bool, StoreError> {
+        let public = self.read_file(repository, &format!("{record_path}public.json"))?;
+        if outcome
+            .forms
+            .as_ref()
+            .is_some_and(|forms| *forms != RecordForms::of(private, public.as_deref()))
+        {
+            return Err(StoreError);
+        }
         match (outcome.sink, outcome.outcome, public) {
             (SinkKind::PublicLog, _, None)
-            | (SinkKind::PrivateStore, PublishOutcome::Refused, None) => Ok(()),
+            | (SinkKind::PrivateStore, PublishOutcome::Refused, None) => Ok(false),
             (SinkKind::PublicLog, _, Some(_))
             | (SinkKind::None, _, _)
             | (SinkKind::PrivateStore, PublishOutcome::Published, None) => Err(StoreError),
-            (SinkKind::PrivateStore, PublishOutcome::Published, Some(bytes)) => {
+            (SinkKind::PrivateStore, _, Some(bytes)) => {
                 let record = PublicRecord::from_json(&bytes).map_err(|_| StoreError)?;
-                let canonical = record.entry_bytes().map_err(|_| StoreError)?;
-                if canonical == bytes
-                    && record.record_id.as_str() == outcome.record_id
-                    && record.subject.reference().id() == self.publishing_repository
+                if record.entry_bytes().map_err(|_| StoreError)? != bytes
+                    || record.record_id.as_str() != outcome.record_id
+                    || record.subject.reference().id() != self.publishing_repository
                 {
-                    Ok(())
-                } else {
-                    Err(StoreError)
+                    return Err(StoreError);
                 }
-            }
-            (SinkKind::PrivateStore, PublishOutcome::Refused, Some(bytes)) => {
-                let record = PublicRecord::from_json(&bytes).map_err(|_| StoreError)?;
-                if record.entry_bytes().map_err(|_| StoreError)? == bytes
-                    && record.record_id.as_str() == outcome.record_id
-                    && record.subject.reference().id() == self.publishing_repository
-                {
-                    Ok(())
-                } else {
-                    Err(StoreError)
-                }
+                self.verify_public_signature(&record)?;
+                let private = PrivateRecord::from_json(private).map_err(|_| StoreError)?;
+                require_matching_forms(&private, &record)?;
+                Ok(true)
             }
         }
     }
+
+    /// The statement of one retained record when it matches the query.
+    #[implements("FR-054-AC-20", "FR-054-AC-21")]
+    fn matching_statement(
+        &self,
+        repository: &Path,
+        record_path: &str,
+        lookup: ApprovalStatementLookup<'_>,
+    ) -> Result<RecordAnswer, StoreError> {
+        let bytes = self
+            .read_file(repository, &format!("{record_path}private.json"))?
+            .ok_or(StoreError)?;
+        let private = PrivateRecord::from_json(&bytes).map_err(|_| StoreError)?;
+        if serde_json_canonicalizer::to_vec(&private).map_err(|_| StoreError)? != bytes
+            || record_path != Self::record_path(&private.record_id, lookup.repository)?
+        {
+            return Err(StoreError);
+        }
+        let outcome = self
+            .verified_outcome(repository, record_path, &private.record_id)
+            .map_err(|_| StoreError)?
+            .ok_or(StoreError)?;
+        let has_public = self.validate_forms(repository, record_path, &bytes, &outcome)?;
+        // Nothing signed names the statement of such a record, so it can have
+        // held another one.
+        let provable = has_public || outcome.forms.is_some();
+        let no_match = if provable {
+            RecordAnswer::NoMatch
+        } else {
+            RecordAnswer::NotProvable
+        };
+        let Some(envelope) = private.statement else {
+            return Ok(no_match);
+        };
+        let envelope: ApprovalEnvelope =
+            serde_json::from_value(envelope).map_err(|_| StoreError)?;
+        let statement_bytes =
+            serde_json_canonicalizer::to_vec(&envelope.statement).map_err(|_| StoreError)?;
+        if !statement_matches(
+            &statement_bytes,
+            lookup.repository,
+            lookup.merged_pull_request,
+            lookup.merged_commit,
+        )? {
+            return Ok(no_match);
+        }
+        let publish_outcome = match outcome.outcome {
+            PublishOutcome::Published if provable => ApprovalStatementPublishOutcome::Published,
+            PublishOutcome::Published => return Err(StoreError),
+            PublishOutcome::Refused => ApprovalStatementPublishOutcome::Refused,
+        };
+        Ok(RecordAnswer::Match(RetainedApprovalStatement {
+            statement_bytes,
+            signature_bundle: envelope.signature_bundle,
+            publish_outcome,
+        }))
+    }
+}
+
+/// What one retained record contributes to an approval lookup.
+enum RecordAnswer {
+    Match(RetainedApprovalStatement),
+    NoMatch,
+    /// No match, but nothing signed proves that the record never held one.
+    NotProvable,
+}
+
+/// SHA-256 of the exact retained bytes of a record's forms, as a signed
+/// outcome names them. Both private-store adapters sign and read this type.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordForms {
+    /// Lowercase SHA-256 of the private form.
+    pub private_sha256: String,
+    /// Lowercase SHA-256 of the public form. Null states that no public form
+    /// is retained beside the private form.
+    pub public_sha256: Option<String>,
+}
+
+impl RecordForms {
+    /// The digests of these exact retained bytes.
+    #[must_use]
+    pub fn of(private: &[u8], public: Option<&[u8]>) -> Self {
+        let digest = |bytes| sigstore_verify::crypto::sha256(bytes).to_hex();
+        Self {
+            private_sha256: digest(private),
+            public_sha256: public.map(digest),
+        }
+    }
+}
+
+/// Refuse a private and a public form that do not belong together
+/// (FR-056-AC-7). The public form is signed, so this proves the approval
+/// statement also for an outcome that names no form digests.
+///
+/// # Errors
+///
+/// Returns an error when the public form names another private form or another
+/// approval statement, or when only one of the two forms is an approval.
+#[implements("FR-054-AC-20", "FR-054-AC-21", "FR-054-AC-22", "FR-107-AC-12")]
+pub fn require_matching_forms(
+    private: &PrivateRecord,
+    public: &PublicRecord,
+) -> Result<(), StoreError> {
+    if let Some(named) = &public.hashes.private_form
+        && named.as_str() != canonical_digest(private)?
+    {
+        return Err(StoreError);
+    }
+    let statement = private
+        .statement
+        .as_ref()
+        .and_then(|envelope| envelope.get("statement"));
+    let is_approval = statement
+        .and_then(|statement| statement.get("predicateType"))
+        .is_some_and(|kind| kind == APPROVAL_PREDICATE_TYPE);
+    if public.kind != RecordKind::Approval {
+        return if is_approval { Err(StoreError) } else { Ok(()) };
+    }
+    let digest = canonical_digest(statement.ok_or(StoreError)?)?;
+    match &public.hashes.statement {
+        Some(named) if named.as_str() == digest => Ok(()),
+        _ => Err(StoreError),
+    }
+}
+
+fn canonical_digest(value: &impl Serialize) -> Result<String, StoreError> {
+    let bytes = serde_json_canonicalizer::to_vec(value).map_err(|_| StoreError)?;
+    Ok(format!(
+        "sha256:{}",
+        sigstore_verify::crypto::sha256(&bytes).to_hex()
+    ))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -547,13 +759,36 @@ enum PublishOutcome {
     Refused,
 }
 
+/// The version of a signed outcome statement.
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+enum OutcomeProtocol {
+    /// Names no record form. Only read, never written.
+    #[serde(rename = "engineering-assurance.private-store-outcome/v1")]
+    V1,
+    /// Names the digests of the retained record forms.
+    #[serde(rename = "engineering-assurance.private-store-outcome/v2")]
+    V2,
+}
+
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct OutcomeStatement {
-    protocol: String,
+    protocol: OutcomeProtocol,
     record_id: String,
     sink: SinkKind,
     outcome: PublishOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forms: Option<RecordForms>,
+}
+
+impl OutcomeStatement {
+    /// A retained outcome with the same result as `current`, which was built
+    /// from the retained forms. A v1 statement can only agree on the result.
+    fn agrees_with(&self, current: &Self) -> bool {
+        self.sink == current.sink
+            && self.outcome == current.outcome
+            && (self.forms.is_none() || self.forms == current.forms)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -567,9 +802,12 @@ impl PrivateStore for GitPrivateStore<'_> {
         let repository = Self::record_path(&private.record_id, &self.publishing_repository)?;
         let path = format!("{repository}private.json");
         let bytes = serde_json_canonicalizer::to_vec(private).map_err(|_| StoreError)?;
-        self.commit_new_file(destination, &path, &bytes, true)
+        self.commit_new_file(destination, &path, &bytes, true)?;
+        self.remember_prepared(private, &bytes);
+        Ok(())
     }
 
+    #[implements("FR-054-AC-16", "FR-054-AC-19", "FR-054-AC-22")]
     fn prepare_record(
         &self,
         destination: &str,
@@ -583,6 +821,7 @@ impl PrivateStore for GitPrivateStore<'_> {
         {
             return Err(StoreError);
         }
+        require_matching_forms(private, public)?;
         let repository = Self::record_path(&private.record_id, public.subject.reference().id())?;
         let private_path = format!("{repository}private.json");
         let bytes = serde_json_canonicalizer::to_vec(private).map_err(|_| StoreError)?;
@@ -591,6 +830,15 @@ impl PrivateStore for GitPrivateStore<'_> {
             let result = self.with_repository(destination, |repo| {
                 match self.read_file(repo, &private_path)? {
                     None => {
+                        for later in ["public.json", "outcome.json"] {
+                            if self
+                                .read_file(repo, &format!("{repository}{later}"))?
+                                .is_some()
+                            {
+                                preparation = StorePreparation::OutcomeIncomplete;
+                                return Ok(());
+                            }
+                        }
                         self.write_file(repo, &private_path, &bytes)?;
                         self.push(repo)?;
                         preparation = StorePreparation::NewRecord;
@@ -606,7 +854,7 @@ impl PrivateStore for GitPrivateStore<'_> {
                                 Err(OutcomeReadError::Store) => return Err(StoreError),
                             };
                         if self
-                            .validate_public_state(repo, &repository, &outcome)
+                            .validate_forms(repo, &repository, &bytes, &outcome)
                             .is_err()
                         {
                             preparation = StorePreparation::OutcomeIncomplete;
@@ -625,7 +873,10 @@ impl PrivateStore for GitPrivateStore<'_> {
                 Ok(())
             });
             match result {
-                Ok(()) => return Ok(preparation),
+                Ok(()) => {
+                    self.remember_prepared(private, &bytes);
+                    return Ok(preparation);
+                }
                 Err(StoreError) if attempt + 1 < MAX_PUSH_ATTEMPTS => {}
                 Err(StoreError) => return Err(StoreError),
             }
@@ -637,6 +888,7 @@ impl PrivateStore for GitPrivateStore<'_> {
         if public.subject.reference().id() != self.publishing_repository {
             return Err(StoreError);
         }
+        self.verify_public_signature(public)?;
         let repository = Self::record_path(&public.record_id, public.subject.reference().id())?;
         let path = format!("{repository}public.json");
         let bytes = public.entry_bytes().map_err(|_| StoreError)?;
@@ -653,45 +905,16 @@ impl PrivateStore for GitPrivateStore<'_> {
         if sink == SinkKind::None {
             return Err(StoreError);
         }
-        let statement = OutcomeStatement {
-            protocol: PROTOCOL.to_owned(),
-            record_id: record_id.as_str().to_owned(),
-            sink,
-            outcome: match outcome {
-                ApprovalStatementPublishOutcome::Published => PublishOutcome::Published,
-                ApprovalStatementPublishOutcome::Refused => PublishOutcome::Refused,
-            },
+        let outcome = match outcome {
+            ApprovalStatementPublishOutcome::Published => PublishOutcome::Published,
+            ApprovalStatementPublishOutcome::Refused => PublishOutcome::Refused,
         };
-        let statement_bytes =
-            serde_json_canonicalizer::to_vec(&statement).map_err(|_| StoreError)?;
-        let signature_bundle = self
-            .signer
-            .sign_without_public_log(&statement_bytes)
-            .map_err(|_| StoreError)?;
-        if self
-            .signer
-            .signed_payload(&signature_bundle)
-            .map_err(|_| StoreError)?
-            != statement_bytes
-            || self
-                .verifier
-                .verify(&statement_bytes, &signature_bundle, &self.publisher_policy)
-                .is_err()
-        {
-            return Err(StoreError);
-        }
-        let envelope = SignedOutcome {
-            protocol: ENVELOPE_PROTOCOL.to_owned(),
-            statement: String::from_utf8(statement_bytes).map_err(|_| StoreError)?,
-            signature_bundle,
-        };
-        let record_path = Self::record_path(record_id, &self.publishing_repository)?;
-        let bytes = serde_json_canonicalizer::to_vec(&envelope).map_err(|_| StoreError)?;
-        self.commit_outcome(destination, &record_path, &statement, &bytes)
+        self.commit_outcome(destination, record_id, sink, outcome)
     }
 }
 
 impl ApprovalStatementReader for GitPrivateStore<'_> {
+    #[implements("FR-054-AC-19", "FR-054-AC-21")]
     fn lookup_approval_statements(
         &self,
         destination: &str,
@@ -717,66 +940,47 @@ impl ApprovalStatementReader for GitPrivateStore<'_> {
             if output.len() > MAX_GIT_OUTPUT {
                 return Err(StoreError);
             }
-            let mut files: Vec<String> = output
-                .lines()
-                .filter(|path| path.ends_with("/private.json"))
-                .map(str::to_owned)
-                .collect();
-            files.sort();
-            let mut statements = Vec::new();
-            for private_path in files {
-                let bytes = self
-                    .read_file(repository, &private_path)?
-                    .ok_or(StoreError)?;
-                let private = PrivateRecord::from_json(&bytes).map_err(|_| StoreError)?;
-                if serde_json_canonicalizer::to_vec(&private).map_err(|_| StoreError)? != bytes {
-                    return Err(StoreError);
-                }
-                let record_directory = private_path
-                    .strip_prefix(&prefix)
-                    .and_then(|tail| tail.strip_suffix("/private.json"))
-                    .ok_or(StoreError)?;
-                if record_directory != private.record_id.as_str() {
-                    return Err(StoreError);
-                }
-                let record_path = private_path
-                    .strip_suffix("private.json")
-                    .ok_or(StoreError)?;
-                let outcome = self
-                    .verified_outcome(repository, record_path, &private.record_id)
-                    .map_err(|_| StoreError)?
-                    .ok_or(StoreError)?;
-                self.validate_public_state(repository, record_path, &outcome)?;
-                let Some(envelope_value) = private.statement.as_ref() else {
-                    continue;
-                };
-                let envelope: ApprovalEnvelope =
-                    serde_json::from_value(envelope_value.clone()).map_err(|_| StoreError)?;
-                let statement_bytes = serde_json_canonicalizer::to_vec(&envelope.statement)
-                    .map_err(|_| StoreError)?;
-                if statement_matches(
-                    &statement_bytes,
-                    lookup.repository,
-                    lookup.merged_pull_request,
-                    lookup.merged_commit,
-                )? {
-                    statements.push((
-                        private.record_id.as_str().to_owned(),
-                        RetainedApprovalStatement {
-                            statement_bytes,
-                            signature_bundle: envelope.signature_bundle,
-                            publish_outcome: match outcome.outcome {
-                                PublishOutcome::Published => {
-                                    ApprovalStatementPublishOutcome::Published
-                                }
-                                PublishOutcome::Refused => ApprovalStatementPublishOutcome::Refused,
-                            },
-                        },
-                    ));
+            let mut records = BTreeMap::<&str, bool>::new();
+            for path in output.lines() {
+                if let Some((record, name)) = path.rsplit_once('/') {
+                    match name {
+                        "private.json" => {
+                            records.insert(record, true);
+                        }
+                        "public.json" | "outcome.json" => {
+                            records.entry(record).or_insert(false);
+                        }
+                        _ => {}
+                    }
                 }
             }
-            statements.sort_by(|left, right| left.0.cmp(&right.0));
-            Ok(statements.into_iter().map(|(_, item)| item).collect())
+            let mut statements = Vec::new();
+            let mut not_provable = Vec::new();
+            for (record, has_private) in records {
+                // The private form is written first. A record directory without
+                // it lost evidence, and the lost form can match this query.
+                let answer = if has_private {
+                    self.matching_statement(repository, &format!("{record}/"), lookup)
+                } else {
+                    Err(StoreError)
+                };
+                match answer {
+                    Ok(RecordAnswer::Match(statement)) => statements.push(statement),
+                    Ok(RecordAnswer::NoMatch) => {}
+                    Ok(RecordAnswer::NotProvable) => not_provable.push(record),
+                    Err(error) => {
+                        eprintln!("approval lookup refused: {record}");
+                        return Err(error);
+                    }
+                }
+            }
+            if !not_provable.is_empty() {
+                eprintln!(
+                    "approval lookup: not provable, a removed approval statement would leave no trace: {}",
+                    not_provable.join(", ")
+                );
+            }
+            Ok(statements)
         });
         result.map_err(|_| ApprovalStatementReadError)
     }
@@ -802,6 +1006,13 @@ impl GitPrivateStore<'_> {
         let path = receipt_input_path(repository, merged_pull_request)?;
         self.commit_new_file(destination, &path, &bytes, true)
             .map_err(|_| ReceiptInputReadError)
+    }
+
+    fn remember_prepared(&self, private: &PrivateRecord, bytes: &[u8]) {
+        self.prepared.borrow_mut().insert(
+            private.record_id.as_str().to_owned(),
+            RecordForms::of(bytes, None).private_sha256,
+        );
     }
 
     fn record_path_for_repository(repository: &str) -> Result<String, StoreError> {
@@ -1583,6 +1794,15 @@ mod tests {
         repository: &str,
         record_id: &str,
     ) -> Record {
+        approval_record_saying(signatures, repository, record_id, "approve release")
+    }
+
+    fn approval_record_saying(
+        signatures: &FixtureSignatures,
+        repository: &str,
+        record_id: &str,
+        meaning: &str,
+    ) -> Record {
         let statement = json!({
             "_type": STATEMENT_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {"gitCommit": MERGED_COMMIT}}],
@@ -1592,13 +1812,16 @@ mod tests {
                 "approver": "github:1234",
                 "approver_name": "fixture person",
                 "role": "release_lead",
-                "meaning": "approve release",
+                "meaning": meaning,
                 "signed_at": "2026-11-14T10:00:00Z",
                 "head_commit": "0123456789abcdef0123456789abcdef01234567",
                 "pull_request": PULL_REQUEST,
                 "merged_commit": MERGED_COMMIT
             }
         });
+        let statement_bytes =
+            serde_json_canonicalizer::to_vec(&statement).expect("canonical approval statement");
+        let digest = sigstore_verify::crypto::sha256(&statement_bytes).to_hex();
         let public = PublicRecord::from_json(
             json!({
                 "protocol":"engineering-assurance.record-public/v1",
@@ -1606,7 +1829,7 @@ mod tests {
                 "kind":"approval",
                 "subject":{"kind":"repo","id":repository},
                 "references":[],
-                "hashes":{"statement":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+                "hashes":{"statement":format!("sha256:{digest}")},
                 "verdicts":{"approval":"satisfied"},
                 "timestamps":{"created":"2026-11-14T10:00:00Z"}
             })
@@ -1614,8 +1837,6 @@ mod tests {
             .as_bytes(),
         )
         .expect("valid public form");
-        let statement_bytes =
-            serde_json_canonicalizer::to_vec(&statement).expect("canonical approval statement");
         let signature_bundle = signatures
             .sign_without_public_log(&statement_bytes)
             .expect("fixture signer returns the approval bundle");
@@ -1652,6 +1873,16 @@ mod tests {
         (statement_bytes, signature_bundle)
     }
 
+    fn signed_public(signatures: &FixtureSignatures, public: &PublicRecord) -> PublicRecord {
+        let bytes = public.signed_bytes().expect("public bytes");
+        let bundle = signatures
+            .sign_without_public_log(&bytes)
+            .expect("fixture signature");
+        let mut signed = public.clone();
+        signed.signature = Some(Signature::try_from(bundle).expect("valid fixture bundle"));
+        signed
+    }
+
     fn persist_record_outcome(
         store: &GitPrivateStore<'_>,
         signatures: &FixtureSignatures,
@@ -1671,14 +1902,11 @@ mod tests {
             StorePreparation::NewRecord
         );
         if sink == SinkKind::PrivateStore && outcome == ApprovalStatementPublishOutcome::Published {
-            let bytes = record.public().signed_bytes().expect("public bytes");
-            let bundle = signatures
-                .sign_without_public_log(&bytes)
-                .expect("fixture signature");
-            let mut public = record.public().clone();
-            public.signature = Some(Signature::try_from(bundle).expect("valid fixture bundle"));
             store
-                .write_public("agent-ix/private-records", &public)
+                .write_public(
+                    "agent-ix/private-records",
+                    &signed_public(signatures, record.public()),
+                )
                 .expect("public form is linked");
         }
         store
@@ -2196,6 +2424,404 @@ mod tests {
         );
     }
 
+    #[trace("FR-054-AC-19")]
+    #[test]
+    fn a_record_whose_private_form_was_deleted_fails_the_lookup() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let git_executable = fixture_git();
+        let bare = initialized_remote(temp.path(), &git_executable);
+        let resolver = LocalResolver(format!("file://{}", bare.display()));
+        let signatures = FixtureSignatures::default();
+        let store = store(&resolver, &signatures, &git_executable);
+        let kept = approval_record(&signatures, REPOSITORY);
+        let lost = approval_record_with_id(
+            &signatures,
+            REPOSITORY,
+            "0a9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34",
+        );
+        for record in [&kept, &lost] {
+            persist_record_outcome(
+                &store,
+                &signatures,
+                record,
+                SinkKind::PrivateStore,
+                ApprovalStatementPublishOutcome::Published,
+            );
+        }
+        let found = store
+            .lookup_approval_statements("agent-ix/private-records", exact_lookup())
+            .expect("both records are complete");
+        assert_eq!(found.len(), 2);
+        let lost_path = GitPrivateStore::record_path(lost.id(), REPOSITORY).expect("record path");
+        remove_remote_file(
+            &git_executable,
+            &bare,
+            &format!("{lost_path}private.json"),
+            temp.path(),
+        );
+        assert!(
+            store
+                .lookup_approval_statements("agent-ix/private-records", exact_lookup())
+                .is_err(),
+            "the outcome of the lost approval is still there"
+        );
+        assert_eq!(
+            store
+                .prepare_record(
+                    "agent-ix/private-records",
+                    lost.private(),
+                    lost.public(),
+                    SinkKind::PrivateStore,
+                )
+                .expect("the loss is not a store failure"),
+            StorePreparation::OutcomeIncomplete
+        );
+        assert!(
+            store
+                .lookup_approval_statements("agent-ix/private-records", exact_lookup())
+                .is_err(),
+            "a new preparation does not cover the loss"
+        );
+    }
+
+    /// One private store whose files a test changes behind the adapter.
+    struct Remote {
+        root: tempfile::TempDir,
+        git: PathBuf,
+        bare: PathBuf,
+        signatures: FixtureSignatures,
+    }
+
+    impl Remote {
+        fn new() -> Self {
+            let root = tempfile::tempdir().expect("temp dir");
+            let git = fixture_git();
+            let bare = initialized_remote(root.path(), &git);
+            Self {
+                root,
+                git,
+                bare,
+                signatures: FixtureSignatures::default(),
+            }
+        }
+
+        fn resolver(&self) -> LocalResolver {
+            LocalResolver(format!("file://{}", self.bare.display()))
+        }
+
+        fn path(record: &Record, file: &str) -> String {
+            let directory = GitPrivateStore::record_path(record.id(), REPOSITORY);
+            format!("{}{file}", directory.expect("record path"))
+        }
+
+        fn read(&self, record: &Record, file: &str) -> Vec<u8> {
+            let object = format!("{PRIVATE_RECORDS_REF}:{}", Self::path(record, file));
+            let bare = path_arg(&self.bare).unwrap();
+            git_output(&self.git, &["--git-dir", bare, "show", &object])
+        }
+
+        fn write(&self, record: &Record, file: &str, bytes: &[u8]) {
+            let path = Self::path(record, file);
+            update_remote_file(&self.git, &self.bare, &path, bytes, self.root.path());
+        }
+
+        fn remove(&self, record: &Record, file: &str) {
+            let path = Self::path(record, file);
+            remove_remote_file(&self.git, &self.bare, &path, self.root.path());
+        }
+
+        fn write_private(&self, record: &Record, private: &PrivateRecord) {
+            let bytes = serde_json_canonicalizer::to_vec(private).expect("private form");
+            self.write(record, "private.json", &bytes);
+        }
+
+        /// Change the signed outcome statement and sign it again as the publisher.
+        fn sign_outcome_again(&self, record: &Record, change: impl FnOnce(&mut Value)) {
+            let mut envelope: Value =
+                serde_json::from_slice(&self.read(record, "outcome.json")).expect("envelope");
+            let mut statement: Value =
+                serde_json::from_str(envelope["statement"].as_str().unwrap()).expect("statement");
+            change(&mut statement);
+            let bytes = serde_json_canonicalizer::to_vec(&statement).expect("statement");
+            envelope["signature_bundle"] = json!(
+                self.signatures
+                    .sign_without_public_log(&bytes)
+                    .expect("fixture signature")
+            );
+            envelope["statement"] = json!(String::from_utf8(bytes).unwrap());
+            let envelope = serde_json_canonicalizer::to_vec(&envelope).expect("envelope");
+            self.write(record, "outcome.json", &envelope);
+        }
+
+        fn finish(
+            &self,
+            record: &Record,
+            sink: SinkKind,
+            outcome: ApprovalStatementPublishOutcome,
+        ) {
+            let resolver = self.resolver();
+            let store = store(&resolver, &self.signatures, &self.git);
+            persist_record_outcome(&store, &self.signatures, record, sink, outcome);
+        }
+
+        /// The publish results the lookup reports, or its refusal.
+        fn results(
+            &self,
+            lookup: ApprovalStatementLookup<'_>,
+        ) -> Result<Vec<ApprovalStatementPublishOutcome>, ApprovalStatementReadError> {
+            let resolver = self.resolver();
+            let found = store(&resolver, &self.signatures, &self.git)
+                .lookup_approval_statements("agent-ix/private-records", lookup)?;
+            Ok(found.into_iter().map(|item| item.publish_outcome).collect())
+        }
+
+        fn replay(
+            &self,
+            private: &PrivateRecord,
+            public: &PublicRecord,
+            sink: SinkKind,
+        ) -> Result<StorePreparation, StoreError> {
+            let resolver = self.resolver();
+            store(&resolver, &self.signatures, &self.git).prepare_record(
+                "agent-ix/private-records",
+                private,
+                public,
+                sink,
+            )
+        }
+    }
+
+    const REFUSED_ID: &str = "0a9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34";
+
+    /// A published approval, and a refused statement of the same query.
+    fn published_and_refused(signatures: &FixtureSignatures) -> (Record, Record) {
+        (
+            approval_record(signatures, REPOSITORY),
+            approval_record_saying(signatures, REPOSITORY, REFUSED_ID, "reject release"),
+        )
+    }
+
+    fn without_statement(record: &Record) -> PrivateRecord {
+        let mut private = record.private().clone();
+        private.statement = None;
+        private
+    }
+
+    fn with_statement_of(record: &Record, other: &Record) -> PrivateRecord {
+        let mut private = record.private().clone();
+        private.statement.clone_from(&other.private().statement);
+        private
+    }
+
+    fn as_v1(statement: &mut Value) {
+        statement["protocol"] = json!("engineering-assurance.private-store-outcome/v1");
+        statement
+            .as_object_mut()
+            .expect("statement object")
+            .remove("forms");
+    }
+
+    #[trace("FR-054-AC-20")]
+    #[test]
+    fn an_altered_form_neither_hides_an_approval_nor_changes_its_result() {
+        type Case = (&'static str, fn(&Remote, &Record, &Record));
+        let cases: [Case; 6] = [
+            ("statement of the refusal removed", |remote, _, refused| {
+                remote.write_private(refused, &without_statement(refused));
+            }),
+            ("refused statement moved", |remote, published, refused| {
+                remote.write_private(published, &with_statement_of(published, refused));
+                for file in ["private.json", "outcome.json"] {
+                    remote.remove(refused, file);
+                }
+            }),
+            ("text altered", |remote, published, _| {
+                let mut private = published.private().clone();
+                private.ticket_text = Some("altered".to_owned());
+                remote.write_private(published, &private);
+            }),
+            ("other signed public form", |remote, published, _| {
+                let mut public = published.public().clone();
+                public.timestamps = crate::record_sink::form::Timestamps::default();
+                let public = signed_public(&remote.signatures, &public);
+                remote.write(published, "public.json", &public.entry_bytes().unwrap());
+            }),
+            ("public form removed", |remote, published, _| {
+                remote.remove(published, "public.json");
+            }),
+            ("public form added", |remote, _, refused| {
+                let public = signed_public(&remote.signatures, refused.public());
+                remote.write(refused, "public.json", &public.entry_bytes().unwrap());
+            }),
+        ];
+        for (name, alter) in cases {
+            let remote = Remote::new();
+            let (published, refused) = published_and_refused(&remote.signatures);
+            let sink = SinkKind::PrivateStore;
+            remote.finish(&published, sink, ApprovalStatementPublishOutcome::Published);
+            remote.finish(&refused, sink, ApprovalStatementPublishOutcome::Refused);
+            assert_eq!(
+                remote.results(exact_lookup()),
+                Ok(vec![
+                    ApprovalStatementPublishOutcome::Refused,
+                    ApprovalStatementPublishOutcome::Published
+                ]),
+                "{name}"
+            );
+            for (record, file) in [(&published, "public.json"), (&refused, "")] {
+                let outcome: Value =
+                    serde_json::from_slice(&remote.read(record, "outcome.json")).unwrap();
+                let statement: Value =
+                    serde_json::from_str(outcome["statement"].as_str().unwrap()).unwrap();
+                let digest = |file: &str| {
+                    sigstore_verify::crypto::sha256(&remote.read(record, file)).to_hex()
+                };
+                let public = (!file.is_empty()).then(|| digest(file));
+                assert_eq!(
+                    statement["protocol"],
+                    "engineering-assurance.private-store-outcome/v2"
+                );
+                assert_eq!(
+                    statement["forms"],
+                    json!({"private_sha256": digest("private.json"), "public_sha256": public})
+                );
+            }
+            alter(&remote, &published, &refused);
+            assert!(remote.results(exact_lookup()).is_err(), "{name}");
+            let altered = if name.contains("refusal") || name.contains("added") {
+                &refused
+            } else {
+                &published
+            };
+            let private = PrivateRecord::from_json(&remote.read(altered, "private.json")).unwrap();
+            let replay = remote.replay(&private, altered.public(), sink);
+            assert!(
+                matches!(replay, Err(_) | Ok(StorePreparation::OutcomeIncomplete)),
+                "{name}: {replay:?}"
+            );
+        }
+    }
+
+    #[trace("FR-054-AC-21")]
+    #[test]
+    fn an_old_outcome_proves_a_result_only_for_the_statement_its_public_form_names() {
+        use ApprovalStatementPublishOutcome::{Published, Refused};
+        let remote = Remote::new();
+        let (published, refused) = published_and_refused(&remote.signatures);
+        remote.finish(&published, SinkKind::PrivateStore, Published);
+        remote.sign_outcome_again(&published, as_v1);
+        assert_eq!(remote.results(exact_lookup()), Ok(vec![Published]));
+        assert_eq!(
+            remote.replay(
+                published.private(),
+                published.public(),
+                SinkKind::PrivateStore
+            ),
+            Ok(StorePreparation::AlreadyPublished)
+        );
+        for altered in [
+            with_statement_of(&published, &refused),
+            without_statement(&published),
+        ] {
+            remote.write_private(&published, &altered);
+            assert!(remote.results(exact_lookup()).is_err());
+        }
+        remote.write_private(&published, published.private());
+        assert_eq!(remote.results(exact_lookup()), Ok(vec![Published]));
+        let mut forged = published.public().clone();
+        forged.signature = Some(Signature::try_from("dGVzdA==").expect("fixture signature"));
+        let signed = remote.read(&published, "public.json");
+        remote.write(&published, "public.json", &forged.entry_bytes().unwrap());
+        assert!(remote.results(exact_lookup()).is_err());
+        remote.write(&published, "public.json", &signed);
+        let changes: [fn(&mut Value); 2] = [
+            |statement| {
+                statement["protocol"] = json!("engineering-assurance.private-store-outcome/v2");
+            },
+            |statement| {
+                as_v1(statement);
+                statement["forms"] =
+                    json!({"private_sha256": "0".repeat(64), "public_sha256": null});
+            },
+        ];
+        for change in changes {
+            remote.sign_outcome_again(&published, change);
+            assert!(remote.results(exact_lookup()).is_err());
+        }
+
+        // The public log keeps the public form, so nothing here names the
+        // statement of such a record.
+        for (outcome, expected) in [
+            (Published, Err(ApprovalStatementReadError)),
+            (Refused, Ok(vec![Refused])),
+        ] {
+            let remote = Remote::new();
+            let record = approval_record(&remote.signatures, REPOSITORY);
+            remote.finish(&record, SinkKind::PublicLog, outcome);
+            assert_eq!(remote.results(exact_lookup()), Ok(vec![outcome]));
+            remote.sign_outcome_again(&record, as_v1);
+            assert_eq!(remote.results(exact_lookup()), expected);
+            let other_query = ApprovalStatementLookup {
+                merged_pull_request: "acme/ledger#43",
+                ..exact_lookup()
+            };
+            assert_eq!(remote.results(other_query), Ok(Vec::new()));
+        }
+    }
+
+    #[trace("FR-054-AC-22")]
+    #[test]
+    fn the_publisher_stores_and_signs_only_forms_that_belong_together() {
+        let remote = Remote::new();
+        let (record, other) = published_and_refused(&remote.signatures);
+        for private in [
+            with_statement_of(&record, &other),
+            without_statement(&record),
+        ] {
+            assert_eq!(
+                remote.replay(&private, record.public(), SinkKind::PrivateStore),
+                Err(StoreError)
+            );
+        }
+        assert_eq!(remote.results(exact_lookup()), Ok(Vec::new()));
+
+        let resolver = remote.resolver();
+        let store = store(&resolver, &remote.signatures, &remote.git);
+        let destination = "agent-ix/private-records";
+        let sink = SinkKind::PrivateStore;
+        assert_eq!(
+            store.prepare_record(destination, record.private(), record.public(), sink),
+            Ok(StorePreparation::NewRecord)
+        );
+        let mut forged = record.public().clone();
+        forged.signature = Some(Signature::try_from("dGVzdA==").expect("fixture signature"));
+        assert!(store.write_public(destination, &forged).is_err());
+        store
+            .write_public(
+                destination,
+                &signed_public(&remote.signatures, record.public()),
+            )
+            .expect("signed public form is stored");
+        let mut altered = record.private().clone();
+        altered.ticket_text = Some("altered".to_owned());
+        remote.write_private(&record, &altered);
+        let sign = || {
+            store.write_publish_outcome(
+                destination,
+                record.id(),
+                sink,
+                ApprovalStatementPublishOutcome::Published,
+            )
+        };
+        assert!(sign().is_err());
+        remote.write_private(&record, record.private());
+        sign().expect("no outcome was stored for the altered form");
+        assert_eq!(
+            remote.results(exact_lookup()).map(|found| found.len()),
+            Ok(1)
+        );
+    }
+
     #[trace("FR-054-AC-17", "FR-064-AC-24")]
     #[test]
     fn structurally_valid_changed_outcome_field_fails_lookup() {
@@ -2466,6 +3092,7 @@ mod tests {
 
     fn assert_private_form_round_trip(
         store: &GitPrivateStore<'_>,
+        signatures: &FixtureSignatures,
         record: &Record,
         bare: &Path,
         source_bare: &Path,
@@ -2493,8 +3120,7 @@ mod tests {
                 .expect("unfinished prior record fails closed"),
             StorePreparation::OutcomeIncomplete
         );
-        let mut public = record.public().clone();
-        public.signature = Some(Signature::try_from("dGVzdA==").expect("fixture signature"));
+        let public = signed_public(signatures, record.public());
         store
             .write_public("agent-ix/private-records", &public)
             .expect("linked public form is stored");
@@ -2754,8 +3380,14 @@ mod tests {
         assert_unprotected_policy_is_refused(&resolver, &signatures, &git_executable);
         let store = store(&resolver, &signatures, &git_executable);
         let record = approval_record(&signatures, REPOSITORY);
-        let (private_path, public_path) =
-            assert_private_form_round_trip(&store, &record, &bare, &source_bare, &git_executable);
+        let (private_path, public_path) = assert_private_form_round_trip(
+            &store,
+            &signatures,
+            &record,
+            &bare,
+            &source_bare,
+            &git_executable,
+        );
         assert_private_writes_are_idempotent_and_outcomes_are_immutable(
             &store,
             &record,

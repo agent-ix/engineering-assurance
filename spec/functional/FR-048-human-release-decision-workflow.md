@@ -86,6 +86,8 @@ scheduled, or agent-made release choice; signing; pushing the tag.
   the repository-relative `snapshot_path` the owner is to commit the snapshot at.
 - At presentation: the Release document `release_id` (`REL-` and digits, the id the Release schema requires) and the
   repository-relative `record_path` the owner is to commit the Release document at, which differs from `snapshot_path`.
+- With a choice, optionally `presentation_sha256`: the digest that `present` returned for the presentation the owner
+  decided on. It is required once the presentation of the run was replaced.
 - The optional FR-047 `sbom_artifact`, with `artifact_ref`, `media_type` and
   `digest`. The same tuple accompanies the presentation and every resumed
   choice. Its path can coexist with the record and snapshot as a regular file.
@@ -103,7 +105,11 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 
 ## Outputs
 
-- The review presentation above, including the SBOM tuple when supplied,
+- With every presentation, `presentation_sha256`: `sha256:` and the lowercase hexadecimal digest of the canonical JSON
+  (RFC 8785) of the retained presentation. When the call replaced an earlier presentation, also `replaced` with the
+  names of the request members whose content differs (`inputs`) and the digest of the replaced presentation
+  (`presentation_sha256`).
+- The review presentation above, including the `release_id`, the `record_path` and the SBOM tuple when supplied,
   retained with the run. Its size as the workflow engine prints it (indented, at the depth it has in an
   answer) is bounded (8 MiB, the same bound as every supplied input, so that an ix-flow answer carrying it stays within the host read) so that the run stays readable by every later command.
 - On `release`: the Release document (decision owner, baseline commit,
@@ -127,6 +133,24 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 
 ## Behavior
 
+The person decides about what they were shown, and what they were shown is what the supplied files held at the last
+`present`.
+
+- The workflow SHALL read every supplied file on every `present`, also when the run holds a presentation.
+- While the owner has not made a choice, when `present` finds content other than the retained content, the workflow SHALL
+  retain and return the new presentation, keep in it the digest of the one it replaces, and name the inputs that differ.
+- When it replaces a presentation, the workflow SHALL withdraw a stored outcome that the owner has not acknowledged, so
+  that the gate into `released` stays closed until a new choice.
+- If `present` finds other content after the owner made a choice, then the workflow SHALL refuse with
+  `release_decision_changed`, name the inputs that differ and change no state.
+- The workflow SHALL compare the content of an input and not the name of its file. When the content is the same, the
+  workflow SHALL return the retained presentation with the same digest.
+- If a choice carries a `presentation_sha256` other than the digest of the retained presentation, or carries none after
+  the presentation was replaced, then the workflow SHALL refuse it with `release_presentation_outdated` and change no
+  state.
+- A presentation without `release_id` was made by an earlier version, which did not read the files again. While the
+  owner has not made a choice, the workflow SHALL refuse a choice on it with `release_presentation_outdated`, and the
+  next `present` SHALL replace it also when the content is the same.
 - The workflow SHALL leave every transition into a terminal phase at the
   `hitl` gate type, as FR-005 requires.
 - If no named owner supplies a choice, then the workflow SHALL leave the run at
@@ -211,6 +235,11 @@ scheduled, or agent-made release choice; signing; pushing the tag.
 | FR-048-AC-21 | A `present` request with no `anomalies` file or with a blank `name` yields `release_decision_request_invalid`; a baseline commit not in the repository yields `baseline_commit_unknown`; a real `quoin anomaly report --json` document, with its `byHazard`, `byRequirement`, `ungrouped` and `unreadable` members, is accepted and presented verbatim, and a `release` that names each listed anomaly id and each unreadable path as accepted writes a Release document whose `accepted_anomalies` are exactly those. | Test |
 | FR-048-AC-20 | A risk summary that is not a JSON object with a `rows` list, an evaluation of another document type and a review of another document type each yield `release_input_unreadable` naming the file and leave the run before the gate. | Test |
 | FR-048-AC-22 | A workflow presented with a valid SBOM identity carries it in the presentation and Release record. A resumed run with a different SBOM reference or digest is refused. | Test |
+| FR-048-AC-23 | A second `present` of a run without a choice, with other content of any one of the commit that the baseline revision names, the release id, the record path, the evidence status, the SOUP report, the anomaly report, the risk summary, the overall evaluation, the risk review or the snapshot file, returns and retains the new content, names exactly that input in `replaced.inputs` and gives the digest of the replaced presentation. A second `present` with equal content, also from a file with another name, returns the same presentation and digest without `replaced`. | Test |
+| FR-048-AC-24 | After the anomaly report gained an open anomaly and the run was presented again, a `release` that does not name it as accepted is refused with `anomaly_not_accepted`, as in a new run. | Test |
+| FR-048-AC-25 | A choice with the digest of a replaced presentation, and a choice without a digest after a replacement, are refused with `release_presentation_outdated` and change no state; with the current digest the choice is recorded. A run that was presented once takes a choice without the digest. | Test |
+| FR-048-AC-26 | After a choice, `present` with other content is refused with `release_decision_changed` naming the inputs and changes no state, and `present` with the same content returns the retained presentation. An outcome that was stored but not acknowledged is withdrawn when the presentation is replaced, and the generic workflow host cannot then reach `released`. | Test |
+| FR-048-AC-27 | A run without a choice whose presentation has no `release_id` refuses a choice, with and without a digest, with `release_presentation_outdated`; after `present` with the same files a choice with the new digest is recorded. | Test |
 
 ## Dependencies
 

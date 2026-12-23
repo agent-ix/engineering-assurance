@@ -323,7 +323,7 @@ fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
 }
 
 #[test]
-#[trace("FR-081-AC-2")]
+#[trace("FR-081-AC-2", "FR-081-AC-12")]
 fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -352,6 +352,21 @@ fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
     );
     let error = bad.err().expect("malformed member");
     assert_eq!(error.code(), "tag_receipt_policy_invalid");
+    // So does a typing error, which must not read as a policy without the member.
+    for (document, named) in [
+        (
+            r#"{"protocol":"engineering-assurance.receipt-policy/v1","tag_reciepts":{"prefixes":["a-"]}}"#,
+            "tag_reciepts",
+        ),
+        (r#"{"tag-receipts":{"prefixes":["a-"]}}"#, "tag-receipts"),
+        (r#"{"protocol":"something-else/v9"}"#, "protocol"),
+    ] {
+        let error = Protected::from_policy_bytes(Some(document.as_bytes()), true, Vec::new())
+            .err()
+            .expect("misspelled policy");
+        assert_eq!(error.code(), "tag_receipt_policy_invalid", "{document}");
+        assert!(error.to_string().contains(named), "{document}: {error}");
+    }
     // A tag name that is not valid UTF-8 fails the run.
     let mut request = record_request(&repo, "approve-1", &rev(&repo, "refs/tags/approve-1"), 1);
     request.tag_hex = "617070726f76652dff".to_owned();
@@ -1232,4 +1247,58 @@ fn an_unobtainable_github_root_is_not_an_invalid_receipt() {
         .expect_err("no findings without the root");
     assert_eq!(error.code(), "github_trust_root_unavailable");
     assert!(error.to_string().contains("fixture outage"), "{error}");
+}
+
+/// Contents a power loss or a bad copy can leave in a ref file.
+const DAMAGED_REFS: [&str; 3] = ["", "garbage\n", "ref: refs/tags/none\n"];
+
+#[test]
+#[trace("FR-082-AC-16")]
+fn the_repository_check_refuses_a_damaged_tag_or_notes_ref_by_name() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let repo = repository(directory.path());
+    let commit = rev(&repo, "HEAD");
+    tag_message(&repo, "approve-1", "m", None);
+    let object = rev(&repo, "refs/tags/approve-1");
+    write_receipt(&repo, "refs/tags/approve-1", &object, &commit, &[], true);
+    for reference in ["refs/tags/approve-1", TAG_RECEIPT_NOTES_REF] {
+        assert_eq!(findings_of(&repo, &json!([]), &[]), []);
+        let file = repo.join(".git").join(reference);
+        let intact = std::fs::read(&file).expect("ref file");
+        for damage in DAMAGED_REFS {
+            std::fs::write(&file, damage).expect("damaged ref");
+            let error = repository_findings(
+                &repo,
+                &identities(),
+                &policy(&json!([])),
+                &FakeSource(FakeVerifier::default()),
+            )
+            .expect_err("a damaged ref is not an absent one");
+            assert_eq!(error.code(), "tag_receipt_git_failed", "{damage:?}");
+            assert!(error.to_string().contains(reference), "{error}");
+        }
+        std::fs::write(&file, intact).expect("intact ref");
+    }
+}
+
+#[test]
+#[trace("FR-076-AC-8")]
+fn a_damaged_notes_ref_takes_no_tag_receipt() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (remote, clone) = remote_and_clone(directory.path(), "work");
+    let commit = rev(&clone, "HEAD");
+    let bundle = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    let file = clone.join(".git").join(TAG_RECEIPT_NOTES_REF);
+    std::fs::create_dir_all(file.parent().expect("notes folder")).expect("notes folder");
+    for damage in DAMAGED_REFS {
+        std::fs::write(&file, damage).expect("damaged ref");
+        let error = execute_note(&note_request(&clone, &commit, &bundle))
+            .expect_err("earlier receipts may be lost");
+        assert_eq!(error.code(), "tag_receipt_git_failed", "{damage:?}");
+        assert_eq!(std::fs::read_to_string(&file).expect("ref file"), damage);
+        assert_eq!(remote_note(&remote, &commit), Vec::<String>::new());
+    }
+    std::fs::remove_file(&file).expect("remove");
+    execute_note(&note_request(&clone, &commit, &bundle)).expect("an absent ref is empty");
+    assert_eq!(remote_note(&remote, &commit).len(), 1);
 }

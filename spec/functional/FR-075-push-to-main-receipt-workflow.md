@@ -25,8 +25,11 @@ The receipt policy is `engineering-assurance.receipt-policy/v1` at `.engineering
 
 A direct push with no pull request, or a pull request with no receipt input, still gets a receipt: it is `failed` with `approvals_incomplete` or `contract_missing`. A repository on sink `none` fails with `receipt_private_store_required` ([FR-074](./FR-074-per-change-receipt-bundle-records-failures-too.md)). A failed receipt run does not revert, rewrite or reset the default branch. The subject is the pushed commit and tree, so a squash-merged change is covered by the merge commit.
 
+One reader serves every command that reads this policy. A command that writes or checks change receipts needs `gates`, `adopted_at` and `grace_minutes`. A command that only reads `tag_receipts` accepts a policy without them, but refuses the same documents otherwise: a typing error in a member name must not read as a policy without that member.
+
 ## Behavior
 
+- If the receipt policy is not a JSON object, has an unknown or repeated member, has a member with the value `null`, names no protocol or another one, or holds a value outside its bounds, then every command that reads it SHALL refuse it and SHALL NOT read the policy as one without the member.
 - The receipt workflow SHALL run on push to the default branch.
 - The receipt workflow SHALL read the receipt policy from the protected base branch.
 - The receipt workflow SHALL re-run each gate listed in the receipt policy in a job that holds only `contents: read`.
@@ -52,6 +55,7 @@ A direct push with no pull request, or a pull request with no receipt input, sti
 | FR-075-AC-7 | A repository on sink `none` fails with `receipt_private_store_required` and no receipt is written. | Test |
 | FR-075-AC-8 | The private store retains a receipt input immutably under its exact repository and pull-request key, and a lookup using another key returns no input. | Test |
 | FR-075-AC-9 | With valid protected policies and gate evidence, the receipt producer reads receipt input and approvals from the configured private store and retains the private failed record before refusing an unavailable signer. | Test |
+| FR-075-AC-10 | The policy reader refuses a misspelled `tag_receipts`, `tag-receipts`, a missing or other protocol, a repeated member, `tag_receipts` with the value `null`, an empty gate list and `grace_minutes` 1441, and the error names the unknown member. It accepts the protocol alone, and the change receipt commands refuse that document. | Test |
 
 ## Dependencies
 

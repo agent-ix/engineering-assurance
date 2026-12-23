@@ -136,6 +136,9 @@ The members must agree with the evidence set:
 - each software subject has exactly one `software_archive` member whose file name
   is the subject's `artifactName` and whose bytes have its digest;
 - each evidence item's `location` is a member with the item's digest;
+- each name in `requiredPopulation` is the `evidenceId` of an evidence item that names at least one subject.
+  Otherwise `prepare` refuses with `assurance_package_required_evidence_missing`
+  and names what is missing, and `verify` reports `evidence_incomplete`;
 - the intended-use and policy references are `policy` or `evidence` members.
 
 ### Report request
@@ -255,7 +258,8 @@ Sealing needs more than `prepare` does. `release-seal` and `verify` require that
 
 - `expectedPopulation` declares at least one item, and a test activity satisfies
   each item. Without it `prepare` succeeds and sealing refuses the package.
-- every outcome in every test activity is `pass`.
+- the report has a test activity, every test activity has an entry, and every
+  outcome is `pass`.
 
 ## Handoff directory
 

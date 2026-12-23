@@ -4,7 +4,7 @@
 //! Protected GitLab release production and verification at the binary boundary.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
     io::{Read, Seek, Write},
@@ -14,10 +14,12 @@ use std::{
 
 use engineering_assurance::{
     approval_gate, attestation_signing, attestation_verify,
+    release::ApprovingMeanings,
     release_provenance::{
         OfflineReleaseEnvelope, OfflineReleaseProductionRequest, OfflineReleaseReceiverConfig,
-        OfflineSignerConfig, ProviderRunAssertion, ProviderRunPolicy, RoleEvidenceRecord,
-        SignedReleaseAttempt, SignedTestResultEvidence, verify_gitlab_release_token,
+        OfflineSignerConfig, ProviderRunAssertion, ProviderRunPolicy, ReleaseApprovingMeanings,
+        RoleEvidenceRecord, SignedReleaseAttempt, SignedTestResultEvidence,
+        verify_gitlab_release_token,
     },
 };
 use ix_trace_rs::implements;
@@ -33,6 +35,7 @@ use crate::{
 };
 
 const OFFLINE_RELEASE_REQUEST_PROTOCOL: &str = "release-sign-request/v1";
+const ENVELOPE_NAMESPACE: &str = "ea-release-attestation-v1";
 const MAX_SBOM_BYTES: usize = 64 * 1024 * 1024;
 const RELEASE_TOOL_LIMITS: ProcessLimits = ProcessLimits {
     timeout: Duration::from_secs(120),
@@ -86,6 +89,8 @@ fn run_with_input(
     "FR-111-AC-5",
     "FR-111-AC-6",
     "FR-111-AC-10",
+    "FR-111-AC-11",
+    "FR-111-AC-12",
     "FR-111-AC-15"
 )]
 pub(crate) fn produce_offline_release_attempt(
@@ -95,13 +100,41 @@ pub(crate) fn produce_offline_release_attempt(
     produce_offline_release_attempt_with_gates(request, receiver, run_release_gate)
 }
 
-#[implements("FR-111-AC-4")]
+/// The receiver's approving meanings, with a list for every required role.
+#[implements("FR-111-AC-11")]
+fn receiver_meanings(
+    receiver: &OfflineReleaseReceiverConfig,
+) -> Result<&ReleaseApprovingMeanings, ReleaseRefusal> {
+    let missing = |entry: String| ReleaseRefusal::ApprovingMeaningsMissing { entry };
+    let meanings = receiver
+        .approving_meanings
+        .as_ref()
+        .ok_or_else(|| missing("approving_meanings".to_owned()))?;
+    match receiver
+        .role_policy
+        .required_roles
+        .iter()
+        .find(|role| !meanings.roles.contains_key(*role))
+    {
+        Some(role) => Err(missing(role_entry(role))),
+        None => Ok(meanings),
+    }
+}
+
+/// The configuration entry that lists the approving meanings of `role`.
+fn role_entry(role: &str) -> String {
+    format!("approving_meanings.roles.{role}")
+}
+
+/// Verifies the role approvals and returns every one of them.
+#[implements("FR-111-AC-4", "FR-111-AC-11")]
 fn verify_gitlab_role_evidence(
     path: &Path,
     allowed_signers_path: &Path,
     policy: &approval_gate::RolePolicy,
+    approving: &BTreeMap<String, ApprovingMeanings>,
     run: &ProviderRunAssertion,
-) -> Result<(), OfflineReleaseError> {
+) -> Result<Vec<approval_gate::Approval>, ReleaseRefusal> {
     let evidence: RoleEvidenceRecord =
         serde_json::from_slice(&read_bounded(path, 4 * 1024 * 1024)?)
             .map_err(|_| OfflineReleaseError)?;
@@ -116,7 +149,7 @@ fn verify_gitlab_role_evidence(
         || evidence.approvals.len() > 128
         || approval_gate::validate_policy(policy).is_err()
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     let mut approvals = Vec::with_capacity(evidence.approvals.len());
     let mut account_types = BTreeMap::new();
@@ -130,7 +163,7 @@ fn verify_gitlab_role_evidence(
                 })
             })
         }) {
-            return Err(OfflineReleaseError);
+            return Err(OfflineReleaseError.into());
         }
         let unsigned = serde_json::json!({
             "protocol": evidence.protocol,
@@ -149,13 +182,27 @@ fn verify_gitlab_role_evidence(
             }
         });
         let bytes = serde_json_canonicalizer::to_vec(&unsigned).map_err(|_| OfflineReleaseError)?;
-        verify_ssh_signature_bytes(
+        judge_signature(
             &bytes,
             &item.signature,
             allowed_signers_path,
             &item.principal,
             "provider-role-approval-v1",
+        )?
+        .admit(
+            || format!("the approval of {} as {}", item.principal, item.role),
+            "the same person has to approve again with a key that is valid now",
         )?;
+        if !approving
+            .get(&item.role)
+            .is_some_and(|listed| listed.approve(&[&item.meaning]))
+        {
+            return Err(ReleaseRefusal::MeaningNotApproving {
+                approval: format!("the approval of {} as {}", item.principal, item.role),
+                meaning: format!("{:?}", item.meaning),
+                entry: role_entry(&item.role),
+            });
+        }
         let account = approval_gate::AccountRef {
             source: "provider-local".to_owned(),
             id: item.principal.clone(),
@@ -181,9 +228,146 @@ fn verify_gitlab_role_evidence(
     }
     let result = approval_gate::evaluate(policy, &approvals, &account_types);
     if result.status != approval_gate::GateStatus::Satisfied {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
-    Ok(())
+    Ok(approvals)
+}
+
+/// What the release was admitted on: the tag approval, each role approval and
+/// how many tests the test evidence names.
+#[implements("FR-111-AC-12")]
+fn admission_byproducts(
+    release: &serde_json::Value,
+    approvals: &[approval_gate::Approval],
+    test_signer: &str,
+    test_predicate: &serde_json::Value,
+) -> Result<Vec<serde_json::Value>, OfflineReleaseError> {
+    let entry = |name: &str, annotations: serde_json::Value| serde_json::json!({"name": name, "annotations": annotations});
+    let (Some(approver), Some(meaning)) = (release.get("approver"), release.get("meaning")) else {
+        return Err(OfflineReleaseError);
+    };
+    let mut byproducts = vec![entry(
+        "release-tag-approval",
+        serde_json::json!({
+            "approver": approver, "meaning": meaning, "claimed_time": release.get("signed_at"),
+        }),
+    )];
+    byproducts.extend(approvals.iter().map(|approval| {
+        entry(
+            "role-approval",
+            serde_json::json!({
+                "approver": approval.account.id, "role": approval.role,
+                "meaning": approval.meaning, "claimed_time": approval.timestamp,
+                "change_reference": approval.pull_request,
+            }),
+        )
+    }));
+    let named = named_passed_tests(test_predicate)?;
+    let mut tests = serde_json::json!({
+        "signer": test_signer, "result": test_predicate.get("result"),
+        "named_passed_tests": named,
+    });
+    if named == 0 {
+        tests["note"] = "the test evidence names no test".into();
+    }
+    byproducts.push(entry("test-evidence", tests));
+    Ok(byproducts)
+}
+
+/// How many passed tests a Test Result predicate names.
+#[implements("FR-111-AC-12")]
+fn named_passed_tests(predicate: &serde_json::Value) -> Result<usize, OfflineReleaseError> {
+    let Some(passed) = predicate.get("passedTests") else {
+        return Ok(0);
+    };
+    passed
+        .as_array()
+        .filter(|names| {
+            names
+                .iter()
+                .all(|name| name.as_str().is_some_and(|name| !name.trim().is_empty()))
+        })
+        .map(Vec::len)
+        .ok_or(OfflineReleaseError)
+}
+
+/// What `ssh-keygen` says about a signature for one principal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SignatureState {
+    Valid,
+    /// It verifies at a date the allowed-signers file names, but not now.
+    KeyNotCurrent,
+    Refused,
+}
+
+impl SignatureState {
+    /// Refuses everything but a valid signature. `signed` names the signature
+    /// and its principal, and `advice` how to continue when only the key is old.
+    fn admit(
+        self,
+        signed: impl FnOnce() -> String,
+        advice: &'static str,
+    ) -> Result<(), ReleaseRefusal> {
+        match self {
+            Self::Valid => Ok(()),
+            Self::KeyNotCurrent => Err(ReleaseRefusal::KeyNotCurrent {
+                signed: signed(),
+                advice,
+            }),
+            Self::Refused => Err(OfflineReleaseError.into()),
+        }
+    }
+}
+
+/// Judges a signature now and, when it fails, at each date that limits an entry
+/// of the allowed-signers file. Every validity window holds one of its own
+/// limits, so a key whose only fault is its window verifies at one of them.
+#[implements("FR-111-AC-14")]
+fn judge_signature(
+    bytes: &[u8],
+    signature: &str,
+    allowed_signers_path: &Path,
+    principal: &str,
+    namespace: &str,
+) -> Result<SignatureState, OfflineReleaseError> {
+    let verifies_at = |time: Option<&str>| {
+        signature_verifies(
+            bytes,
+            signature,
+            allowed_signers_path,
+            principal,
+            namespace,
+            time,
+        )
+    };
+    if verifies_at(None)? {
+        return Ok(SignatureState::Valid);
+    }
+    let listed = fs::read(allowed_signers_path).map_err(|_| OfflineReleaseError)?;
+    for limit in validity_limits(&String::from_utf8_lossy(&listed)) {
+        if verifies_at(Some(limit))? {
+            return Ok(SignatureState::KeyNotCurrent);
+        }
+    }
+    Ok(SignatureState::Refused)
+}
+
+/// The dates that `valid-after` and `valid-before` give in an allowed-signers
+/// text, each once. OpenSSH reads option names without regard to case.
+fn validity_limits(allowed_signers: &str) -> BTreeSet<&str> {
+    let folded = allowed_signers.to_ascii_lowercase();
+    let mut limits = BTreeSet::new();
+    for option in ["valid-after=\"", "valid-before=\""] {
+        limits.extend(folded.match_indices(option).filter_map(|(start, name)| {
+            let value = allowed_signers.get(start + name.len()..)?;
+            let (limit, _) = value.split_once('"')?;
+            limit
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric())
+                .then_some(limit)
+        }));
+    }
+    limits
 }
 
 fn verify_ssh_signature_bytes(
@@ -193,13 +377,38 @@ fn verify_ssh_signature_bytes(
     principal: &str,
     namespace: &str,
 ) -> Result<(), OfflineReleaseError> {
+    signature_verifies(
+        bytes,
+        signature,
+        allowed_signers_path,
+        principal,
+        namespace,
+        None,
+    )?
+    .then_some(())
+    .ok_or(OfflineReleaseError)
+}
+
+/// Whether `ssh-keygen` accepts the signature for `principal`, at `verify_time`
+/// or else at the clock of the run.
+fn signature_verifies(
+    bytes: &[u8],
+    signature: &str,
+    allowed_signers_path: &Path,
+    principal: &str,
+    namespace: &str,
+    verify_time: Option<&str>,
+) -> Result<bool, OfflineReleaseError> {
     let directory = tempfile::tempdir().map_err(|_| OfflineReleaseError)?;
     let signature_path = directory.path().join("evidence.sig");
     fs::write(&signature_path, signature).map_err(|_| OfflineReleaseError)?;
     let (executable, search) = resolve_program("ssh-keygen").map_err(|_| OfflineReleaseError)?;
-    let arguments = [
-        OsStr::new("-Y"),
-        OsStr::new("verify"),
+    let verify_time = verify_time.map(|time| format!("verify-time={time}"));
+    let mut arguments = vec![OsStr::new("-Y"), OsStr::new("verify")];
+    if let Some(verify_time) = &verify_time {
+        arguments.extend([OsStr::new("-O"), OsStr::new(verify_time)]);
+    }
+    arguments.extend([
         OsStr::new("-f"),
         allowed_signers_path.as_os_str(),
         OsStr::new("-I"),
@@ -208,19 +417,14 @@ fn verify_ssh_signature_bytes(
         OsStr::new(namespace),
         OsStr::new("-s"),
         signature_path.as_os_str(),
-    ];
-    if !run_with_input(
+    ]);
+    let output = run_with_input(
         &executable,
         &arguments,
         &judging_environment(&search),
         bytes,
-    )?
-    .status
-    .success()
-    {
-        return Err(OfflineReleaseError);
-    }
-    Ok(())
+    )?;
+    Ok(output.status.success())
 }
 
 #[implements("FR-111-AC-4")]
@@ -230,7 +434,7 @@ fn verify_gitlab_test_evidence(
     expected_principal: &str,
     run: &ProviderRunAssertion,
     expected: &OfflineReleaseExpectations,
-) -> Result<serde_json::Value, OfflineReleaseError> {
+) -> Result<serde_json::Value, ReleaseRefusal> {
     let evidence: SignedTestResultEvidence =
         serde_json::from_slice(&read_bounded(path, 8 * 1024 * 1024)?)
             .map_err(|_| OfflineReleaseError)?;
@@ -244,7 +448,7 @@ fn verify_gitlab_test_evidence(
         || evidence.principal != expected_principal
         || expected_principal.is_empty()
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     let unsigned = serde_json::json!({
         "protocol": evidence.protocol,
@@ -258,14 +462,18 @@ fn verify_gitlab_test_evidence(
         "principal": evidence.principal,
     });
     let bytes = serde_json_canonicalizer::to_vec(&unsigned).map_err(|_| OfflineReleaseError)?;
-    verify_ssh_signature_bytes(
+    judge_signature(
         &bytes,
         &evidence.signature,
         allowed_signers_path,
         expected_principal,
         "provider-test-evidence-v1",
+    )?
+    .admit(
+        || format!("the test evidence of {expected_principal}"),
+        "list a key for it that is valid now, and run the job again",
     )?;
-    checked_test_predicate(&evidence.statement, expected)
+    Ok(checked_test_predicate(&evidence.statement, expected)?)
 }
 
 #[allow(
@@ -288,6 +496,7 @@ fn produce_offline_release_attempt_with_gates(
     {
         return Err(OfflineReleaseError.into());
     }
+    let approving = receiver_meanings(receiver)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| OfflineReleaseError)?
@@ -334,14 +543,24 @@ fn produce_offline_release_attempt_with_gates(
         "gitsign": null,
         "identity_registry": receiver.identity_registry,
         "require_current_signer": true,
+        "approving_meanings": approving.release_tag,
     });
     let release = run_gate(&release_request)?;
-    if release
-        .get("reasons")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|reasons| reasons.iter().any(|reason| reason == "signer_not_current"))
-    {
+    let failed = |name: &str| {
+        release
+            .get("reasons")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|reasons| reasons.iter().any(|reason| reason == name))
+    };
+    if failed("signer_not_current") {
         return Err(ReleaseRefusal::SignerNotCurrent);
+    }
+    if failed("meaning_not_approving") {
+        return Err(ReleaseRefusal::MeaningNotApproving {
+            approval: "the release tag".to_owned(),
+            meaning: release["approval"]["meaning"].to_string(),
+            entry: "approving_meanings.release_tag".to_owned(),
+        });
     }
     let refusals = release_host::refusal_lines(&release);
     if !refusals.is_empty() {
@@ -357,10 +576,11 @@ fn produce_offline_release_attempt_with_gates(
     {
         return Err(OfflineReleaseError.into());
     }
-    verify_gitlab_role_evidence(
+    let approvals = verify_gitlab_role_evidence(
         &request.role_evidence_path,
         &receiver.allowed_signers_path,
         &receiver.role_policy,
+        &approving.roles,
         &admitted,
     )?;
 
@@ -377,6 +597,12 @@ fn produce_offline_release_attempt_with_gates(
         &receiver.test_evidence_principal,
         &admitted,
         &expected,
+    )?;
+    let byproducts = admission_byproducts(
+        &release,
+        &approvals,
+        &receiver.test_evidence_principal,
+        &test_predicate,
     )?;
     let subjects = expected.artifact_subjects.clone();
     let statement = |predicate_type: &str, predicate| attestation_signing::StatementV1 {
@@ -409,7 +635,7 @@ fn produce_offline_release_attempt_with_gates(
                     "metadata": {
                         "invocationId": format!("{}:{}", admitted.pipeline_id, admitted.job_id)
                     },
-                    "byproducts": []
+                    "byproducts": byproducts
                 }
             }),
         ),
@@ -447,7 +673,7 @@ fn produce_offline_release_attempt_with_gates(
             approval_source: attestation_verify::ApprovalSource::PerPrStatements,
         },
     };
-    Ok(sign_offline_release_attempt(
+    sign_offline_release_attempt(
         &request.token,
         &receiver.run_policy,
         &admitted.commit_sha,
@@ -455,7 +681,7 @@ fn produce_offline_release_attempt_with_gates(
         &expected,
         &facts,
         source_statements,
-    )?)
+    )
 }
 
 #[implements("FR-111-AC-5")]
@@ -594,18 +820,8 @@ fn checked_test_predicate(
     } else {
         return Err(OfflineReleaseError);
     };
-    if predicate.get("result").and_then(serde_json::Value::as_str) != Some("PASSED")
-        || predicate
-            .get("failedTests")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|failed| !failed.is_empty())
-        || predicate
-            .get("warnedTests")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|warned| !warned.is_empty())
-    {
-        return Err(OfflineReleaseError);
-    }
+    attestation_verify::check_test_result(|name| predicate.get(name))
+        .map_err(|_| OfflineReleaseError)?;
     Ok(predicate)
 }
 
@@ -637,7 +853,7 @@ pub(crate) fn expected_release_subjects(
                 .ok_or(OfflineReleaseError)
                 .and_then(release_relative_name)
         })
-        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+        .collect::<Result<BTreeSet<_>, _>>()?;
     let discovered_names = discovered
         .iter()
         .map(|subject| subject.name.clone())
@@ -765,6 +981,36 @@ pub(crate) enum ReleaseRefusal {
     /// `release-verify` gave another reason, or ended with an error.
     #[error("the release tag is not verified as a release; {0}")]
     NotReleased(String),
+    /// A key that signs during the run may not sign anything now.
+    #[error(
+        "the key that signed {signed} is outside its validity dates now; nothing is issued: {advice}"
+    )]
+    KeyNotCurrent {
+        /// The signature and its principal.
+        signed: String,
+        /// How to continue.
+        advice: &'static str,
+    },
+    /// The receiver does not say which meanings approve.
+    #[error(
+        "the receiver configuration has no `{entry}`; add the meanings that approve for you there, for example \"approved for release\""
+    )]
+    ApprovingMeaningsMissing {
+        /// The missing entry of the configuration.
+        entry: String,
+    },
+    /// An approval states a meaning that the receiver does not list.
+    #[error(
+        "{approval} states the meaning {meaning}, which `{entry}` of the receiver configuration does not list; nothing is signed. If these words approve for you, add them there exactly as written; if not, the approval has to be given again"
+    )]
+    MeaningNotApproving {
+        /// Whose approval it is.
+        approval: String,
+        /// The stated meaning, quoted.
+        meaning: String,
+        /// The entry of the configuration that lists the approving meanings.
+        entry: String,
+    },
     /// Another gate, or the transaction, failed.
     #[error(transparent)]
     Failed(#[from] OfflineReleaseError),
@@ -776,6 +1022,11 @@ impl ReleaseRefusal {
         match self {
             Self::SignerNotCurrent => "gitlab_release_sign_signer_not_current",
             Self::NotReleased(_) => "gitlab_release_sign_not_released",
+            Self::KeyNotCurrent { .. } => "gitlab_release_sign_key_not_current",
+            Self::ApprovingMeaningsMissing { .. } => {
+                "gitlab_release_sign_approving_meanings_missing"
+            }
+            Self::MeaningNotApproving { .. } => "gitlab_release_sign_meaning_not_approving",
             Self::Failed(_) => "gitlab_release_sign_refused",
         }
     }
@@ -818,11 +1069,11 @@ fn sign_offline_release_attempt(
     expected: &OfflineReleaseExpectations,
     facts: &attestation_verify::SummaryFacts,
     source_statements: [attestation_signing::StatementV1; 3],
-) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
+) -> Result<SignedReleaseAttempt, ReleaseRefusal> {
     use attestation_verify::{ReleaseInputs, SignedStatement, build_verification_summary_with};
 
     if !facts.verdicts.release_verified || !facts.verdicts.roles_satisfied {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     if expected.commit_sha != checkout_commit
         || expected.artifact_subjects.is_empty()
@@ -830,7 +1081,7 @@ fn sign_offline_release_attempt(
             .iter()
             .any(|statement| statement.subject != expected.artifact_subjects)
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -847,17 +1098,17 @@ fn sign_offline_release_attempt(
         || facts.commit != admitted.commit_sha
         || facts.commit != checkout_commit
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     if signer.principal != derive_principal(&admitted) {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     ensure_ed25519_private_key(&signer.private_key_path)?;
     let input_digest = attempt_input_digest(&admitted, facts, &source_statements)?;
     fs::create_dir_all(&signer.replay_directory).map_err(|_| OfflineReleaseError)?;
     let ledger_path = ledger_path(&signer.replay_directory, &admitted.jti);
     let mut ledger = match read_ledger(&ledger_path)? {
-        Some(entry) if entry.input_digest != input_digest => return Err(OfflineReleaseError),
+        Some(entry) if entry.input_digest != input_digest => return Err(OfflineReleaseError.into()),
         Some(entry) => entry,
         None => {
             let entry = AttemptLedgerEntry {
@@ -873,7 +1124,7 @@ fn sign_offline_release_attempt(
     // our initial read and write. Recheck both the complete attempt digest
     // and the authenticated assertion before resuming or returning its result.
     if ledger.input_digest != input_digest || ledger.assertion.jti != admitted.jti {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     if let Some(result) = ledger.result {
         return Ok(result);
@@ -1037,6 +1288,8 @@ fn validate_release_content(
     {
         return Err(OfflineReleaseError);
     }
+    attestation_verify::check_test_result(|name| statements[2].predicate.get(name))
+        .map_err(|_| OfflineReleaseError)?;
     let summary = &statements[3];
     let mut expected_summary_subjects = expected_artifacts.clone();
     expected_summary_subjects.push(attestation_signing::SubjectV1 {
@@ -1220,7 +1473,7 @@ fn sign_envelope(
             OsStr::new("-f"),
             signer.private_key_path.as_os_str(),
             OsStr::new("-n"),
-            OsStr::new("ea-release-attestation-v1"),
+            OsStr::new(ENVELOPE_NAMESPACE),
             path.as_os_str(),
         ],
         RELEASE_TOOL_LIMITS,
@@ -1242,7 +1495,7 @@ fn verify_envelope(
     payload: &[u8],
     envelope: &OfflineReleaseEnvelope,
     signer: &OfflineSignerConfig,
-) -> Result<(), OfflineReleaseError> {
+) -> Result<(), ReleaseRefusal> {
     let statement: attestation_signing::StatementV1 =
         serde_json::from_value(envelope.statement.clone()).map_err(|_| OfflineReleaseError)?;
     if statement
@@ -1250,9 +1503,19 @@ fn verify_envelope(
         .map_err(|_| OfflineReleaseError)?
         != payload
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
-    verify_envelope_with_policy(envelope, &signer.allowed_signers_path, &signer.principal)
+    judge_signature(
+        &envelope_bytes(envelope)?,
+        &envelope.signature,
+        &signer.allowed_signers_path,
+        &signer.principal,
+        ENVELOPE_NAMESPACE,
+    )?
+    .admit(
+        || format!("the release statement of {}", signer.principal),
+        "list a key for it that is valid now, and run the job again",
+    )
 }
 
 fn verify_envelope_with_policy(
@@ -1260,6 +1523,17 @@ fn verify_envelope_with_policy(
     allowed_signers_path: &Path,
     principal: &str,
 ) -> Result<(), OfflineReleaseError> {
+    verify_ssh_signature_bytes(
+        &envelope_bytes(envelope)?,
+        &envelope.signature,
+        allowed_signers_path,
+        principal,
+        ENVELOPE_NAMESPACE,
+    )
+}
+
+/// The bytes the signature of an envelope covers.
+fn envelope_bytes(envelope: &OfflineReleaseEnvelope) -> Result<Vec<u8>, OfflineReleaseError> {
     if envelope.protocol != "release-envelope/v1" {
         return Err(OfflineReleaseError);
     }
@@ -1268,14 +1542,7 @@ fn verify_envelope_with_policy(
         statement: &envelope.statement,
         run: &envelope.run,
     };
-    let payload = serde_json_canonicalizer::to_vec(&unsigned).map_err(|_| OfflineReleaseError)?;
-    verify_ssh_signature_bytes(
-        &payload,
-        &envelope.signature,
-        allowed_signers_path,
-        principal,
-        "ea-release-attestation-v1",
-    )
+    serde_json_canonicalizer::to_vec(&unsigned).map_err(|_| OfflineReleaseError)
 }
 
 #[cfg(test)]
@@ -1594,6 +1861,7 @@ mod tests {
             &expected,
         )
         .expect("archived set verifies without the token");
+        assert_only_a_clean_test_result_is_accepted(&first, &expected);
         let retry = sign_offline_release_attempt(
             &token,
             &policy,
@@ -1958,6 +2226,42 @@ mod tests {
         )
     }
 
+    /// The set with another test result, under a summary that states `PASSED`
+    /// and names it.
+    fn assert_only_a_clean_test_result_is_accepted(
+        set: &SignedReleaseAttempt,
+        expected: &OfflineReleaseExpectations,
+    ) {
+        let check = |tests: &serde_json::Value| {
+            let mut set = set.clone();
+            set.envelopes[2].statement["predicate"] = tests.clone();
+            let canonical = serde_json_canonicalizer::to_vec(&set.envelopes[2].statement).unwrap();
+            let summary = &mut set.envelopes[3].statement["predicate"];
+            assert_eq!(summary["verificationResult"], "PASSED");
+            summary["inputAttestations"][2]["digest"]["sha256"] = json!(digest_hex(&canonical));
+            validate_release_content(&set.envelopes, &set.envelopes[0].run, expected)
+        };
+        assert!(check(&json!({"result":"PASSED","failedTests":[],"warnedTests":[]})).is_ok());
+        for (tests, _) in crate::offline_evidence::unclean_tests() {
+            assert!(check(&tests).is_err(), "{tests}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-068-AC-8")]
+    fn provider_test_evidence_that_is_no_clean_pass_is_not_signed() {
+        let expected = OfflineReleaseExpectations {
+            commit_sha: CONFIG_SHA.to_owned(),
+            artifact_subjects: release_statements()[2].subject.clone(),
+        };
+        let mut statement = serde_json::to_value(&release_statements()[2]).unwrap();
+        assert!(checked_test_predicate(&statement, &expected).is_ok());
+        for (tests, _) in crate::offline_evidence::unclean_tests() {
+            statement["predicate"] = tests;
+            assert!(checked_test_predicate(&statement, &expected).is_err());
+        }
+    }
+
     #[test]
     #[trace("FR-111-AC-4", "FR-111-AC-5")]
     fn release_gate_preserves_a_large_verified_result() {
@@ -2246,6 +2550,8 @@ mod tests {
         let release_gate_result = json!({
             "status":"released",
             "release_commit":commit,
+            "approver":"alice", "meaning":["approved for release"],
+            "signed_at":"2026-12-21T12:00:00Z",
             "release":{"id":"fixture","sbom_artifact":{
                 "artifact_ref":"docs/sbom.cdx.json",
                 "media_type":"application/vnd.cyclonedx+json",
@@ -2347,6 +2653,14 @@ mod tests {
                 roles: [("release".to_owned(), vec!["alice".to_owned()])].into(),
                 agents: vec![],
             },
+            approving_meanings: Some(ReleaseApprovingMeanings {
+                release_tag: ApprovingMeanings::without_a_file(),
+                roles: [(
+                    "release".to_owned(),
+                    vec!["approved".to_owned()].try_into().expect("one meaning"),
+                )]
+                .into(),
+            }),
             test_evidence_principal: signer.principal.clone(),
             base_branch: "main".to_owned(),
             record_path: "docs/release.md".to_owned(),
@@ -2363,6 +2677,10 @@ mod tests {
                     "engineering-assurance.release-verify-request/v1"
                 );
                 assert_eq!(gate_request["require_current_signer"], true);
+                assert_eq!(
+                    gate_request["approving_meanings"],
+                    json!(["approved for release"])
+                );
                 Ok(release_gate_result.clone())
             })
             .expect("protected production route creates release set");

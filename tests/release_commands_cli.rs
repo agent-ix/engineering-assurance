@@ -1624,3 +1624,142 @@ fn a_release_rule_requiring_post_quantum_is_met_by_an_enrolled_companion() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(json(&output)["status"], "released");
 }
+
+/// The presentation that the decision run of `TAG` retains.
+fn retained_presentation(repo: &Path) -> Value {
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    let status = Command::new("ix-flow")
+        .args(["status", &format!("release-{TAG}-{}", &head[..12])])
+        .arg("--state-dir")
+        .arg(repo.join(".git/engineering-assurance/release"))
+        .arg("--json")
+        .output()
+        .expect("ix-flow starts");
+    json(&status)["data"]["items"]["release_presentation"][0].clone()
+}
+
+#[trace("FR-094-AC-13")]
+#[test]
+fn a_repeated_release_decides_on_the_reports_as_they_are_now() {
+    let evidence = |status: &str| {
+        format!(
+            r#"{{"requirements":[{{"criteria":[{{"id":"FR-1-AC-1","evidence_status":"{status}"}}]}}]}}"#
+        )
+    };
+    let soup = |version: &str| format!(r#"{{"rows":[{{"purl":"pkg:cargo/widget@{version}"}}]}}"#);
+    let one = r#"{"anomalies":[{"id":"AN-1","status":"open"}]}"#;
+    let two = r#"{"anomalies":[{"id":"AN-1","status":"open"},{"id":"AN-2","status":"open"}]}"#;
+
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let paths = ["evidence.json", "soup.json", "snapshot.json"]
+        .map(|name| fixture.path(name).display().to_string());
+    let write = |evidence_text: &str, soup_text: &str, snapshot_text: &str| {
+        for (path, text) in paths.iter().zip([evidence_text, soup_text, snapshot_text]) {
+            fs::write(path, text).expect("input");
+        }
+    };
+    let run = |quoin: &str, accepted: &[&str]| {
+        let mut arguments = vec!["--no-push", "--quoin", quoin];
+        for (option, path) in ["--evidence-status", "--soup-report", "--snapshot"]
+            .iter()
+            .zip(&paths)
+        {
+            arguments.extend([*option, path]);
+        }
+        for id in accepted {
+            arguments.extend(["--accept-anomaly", *id]);
+        }
+        release(&fixture, &arguments)
+    };
+    let first_quoin = fake_quoin(&fixture, "one", one, 0);
+    let second_quoin = fake_quoin(&fixture, "two", two, 0);
+
+    write(&evidence("bound"), &soup("1.0.0"), "first snapshot");
+    refused(&run(&first_quoin, &[]), "anomaly_not_accepted");
+    let first = retained_presentation(&repo);
+
+    // Each file alone, and then the anomaly report.
+    for (evidence_text, soup_text, snapshot_text, option) in [
+        (
+            evidence("stale"),
+            soup("1.0.0"),
+            "first snapshot",
+            "evidence_status",
+        ),
+        (
+            evidence("stale"),
+            soup("2.0.0"),
+            "first snapshot",
+            "soup_report",
+        ),
+        (
+            evidence("stale"),
+            soup("2.0.0"),
+            "second snapshot",
+            "snapshot_file",
+        ),
+    ] {
+        write(&evidence_text, &soup_text, snapshot_text);
+        let retry = run(&first_quoin, &[]);
+        refused(&retry, "anomaly_not_accepted");
+        let shown = String::from_utf8_lossy(&retry.stderr).into_owned();
+        assert!(
+            shown.contains(&format!("showed: {option}\n")),
+            "{option}: {shown}"
+        );
+    }
+    let retry = run(&second_quoin, &["AN-1"]);
+    refused(&retry, "anomaly_not_accepted");
+    assert!(
+        json(&retry)["message"]
+            .as_str()
+            .expect("message")
+            .contains("AN-2"),
+        "{retry:?}"
+    );
+    assert_eq!(local_tags(&repo), "");
+
+    let accepted = run(&second_quoin, &["AN-1", "AN-2"]);
+    assert!(accepted.status.success(), "{accepted:?}");
+    let last = retained_presentation(&repo);
+    assert_eq!(
+        last["evidence_status"]["criteria"][0]["evidence_status"],
+        "stale"
+    );
+    assert_eq!(
+        last["soup"]["report"]["document"]["rows"][0]["purl"],
+        "pkg:cargo/widget@2.0.0"
+    );
+    assert_eq!(last["snapshot"]["file"]["text"], "second snapshot");
+    assert_eq!(last["anomalies"]["items"][1]["id"], "AN-2");
+    assert_eq!(last["release_id"], first["release_id"]);
+    let record = git(&repo, &["show", &format!("{TAG}:release/{TAG}.md")]);
+    assert!(
+        record.contains("accepted_anomalies:\n  - \"AN-1\"\n  - \"AN-2\"\n---"),
+        "{record}"
+    );
+    let release_id = last["release_id"].as_str().expect("release_id");
+    assert!(record.contains(&format!("id: {release_id}\n")), "{record}");
+}
+
+#[trace("FR-094-AC-13")]
+#[test]
+fn a_first_release_with_the_same_reports_is_refused_for_the_same_anomaly() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let quoin = fake_quoin(
+        &fixture,
+        "two",
+        r#"{"anomalies":[{"id":"AN-1","status":"open"},{"id":"AN-2","status":"open"}]}"#,
+        0,
+    );
+    let refusal = release(
+        &fixture,
+        &["--no-push", "--quoin", &quoin, "--accept-anomaly", "AN-1"],
+    );
+    refused(&refusal, "anomaly_not_accepted");
+    let shown = String::from_utf8_lossy(&refusal.stderr);
+    assert!(!shown.contains("earlier try"), "{shown}");
+}

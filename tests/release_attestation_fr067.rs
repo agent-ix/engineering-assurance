@@ -51,7 +51,7 @@ fn release_verify_script() -> String {
         .to_owned()
 }
 
-#[trace("FR-067-AC-3")]
+#[trace("FR-067-AC-3", "FR-067-AC-16")]
 #[test]
 fn release_verification_reads_allowed_signers_from_the_protected_base() {
     let temp = tempfile::tempdir().expect("temporary directory");
@@ -138,6 +138,10 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
     assert_eq!(
         request["allowed_signers"],
         format!("{base_commit}:allowed_signers")
+    );
+    assert_eq!(
+        request["approving_meanings"],
+        format!("{base_commit}:.engineering-assurance/release-meanings.json")
     );
     // The address resolves to the protected bytes in the repository the request
     // names, whose own `allowed_signers` differs. `release_verify_cli` runs this

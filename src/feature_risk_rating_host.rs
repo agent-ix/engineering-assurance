@@ -12,7 +12,7 @@ use std::{
 };
 
 use engineering_assurance::{
-    release::frontmatter,
+    release::{frontmatter, may_open_frontmatter},
     signature_grade::SignatureGrade,
     structured_yaml::parse_unambiguous_yaml_json,
     workflow::{
@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::{
+    presentation_host::{self, Replaced},
     process_host::{self, CompletedProcess, ProcessError, ProcessLimits},
     signature_verify_host::{self, REMOVED_ENVIRONMENT},
     workflow_host::{self, BoundRun, WorkflowHostError},
@@ -40,6 +41,7 @@ const WORKFLOW_VERSION: &str = "0.1.0";
 const SIGNATURE_REQUEST_PROTOCOL: &str = "engineering-assurance.signature-verify-request/v1";
 const SIGNATURE_RESULT_PROTOCOL: &str = "engineering-assurance.signature-verify-result/v1";
 const ACCEPTANCE_MEANING: &str = "feature-risk-rating-accepted";
+const RATING_FOLDER: &str = "spec/validation";
 /// The relation `spec-artifacts-process` declares from an FR to its rating.
 const RATING_RELATION: &str = "fr-has-risk-rating";
 const MAX_DOCUMENT_BYTES: u64 = 1024 * 1024;
@@ -62,6 +64,17 @@ pub(crate) enum FeatureRiskRatingError {
     Validation { detail: String },
     #[error("rating file is invalid: {detail}")]
     RatingFile { detail: String },
+    #[error(
+        "the decision owner accepted or rejected another draft in this run; these members differ: \
+         {}; give the same draft, or decide in a new run (another run_id)",
+        inputs.join(", ")
+    )]
+    DecisionChanged { inputs: Vec<&'static str> },
+    #[error(
+        "the choice is not on the proposal shown last; run `present` again, read it and give its \
+         presentation_sha256 with the choice"
+    )]
+    PresentationOutdated,
     #[error("could not encode feature-risk-rating result")]
     Encoding,
 }
@@ -76,6 +89,8 @@ impl FeatureRiskRatingError {
             Self::Workflow(error) => error.code(),
             Self::Validation { .. } => "feature_risk_rating_validation_failed",
             Self::RatingFile { .. } => "rating_acceptance_file_invalid",
+            Self::DecisionChanged { .. } => "feature_risk_rating_decision_changed",
+            Self::PresentationOutdated => "feature_risk_rating_presentation_outdated",
             Self::Encoding => "feature_risk_rating_result_encoding_failed",
         }
     }
@@ -125,6 +140,7 @@ struct WorkflowRequest {
     rationale: Option<String>,
     assurance_activities: Option<String>,
     choice: Option<Choice>,
+    presentation_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +156,9 @@ struct AcceptanceRequest {
 enum WorkflowOutput {
     Proposal {
         presentation: Value,
+        presentation_sha256: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        replaced: Option<Replaced>,
         snapshot: WorkflowSnapshot,
     },
     Waiting {
@@ -264,8 +283,10 @@ fn validate_workflow_request(request: &WorkflowRequest) -> Result<(), FeatureRis
     }
     match request.operation {
         Operation::Present => {
-            if request.choice.is_some() {
-                return Err(invalid_request("present does not take a choice"));
+            if request.choice.is_some() || request.presentation_sha256.is_some() {
+                return Err(invalid_request(
+                    "present does not take a choice or presentation_sha256",
+                ));
             }
             validate_draft_fields(request)?;
             validate_decision_owner(
@@ -419,75 +440,160 @@ fn host_request(request: &WorkflowRequest) -> WorkflowHostRequest {
     }
 }
 
+#[implements("FR-090-AC-4")]
 fn present(
     request: &WorkflowRequest,
     run: &mut BoundRun,
 ) -> Result<WorkflowOutput, FeatureRiskRatingError> {
-    let existing = run.items("rating_proposal")?.first().cloned();
-    let proposal = if let Some(proposal) = existing {
-        proposal
-    } else {
-        let repository = Path::new(&request.repository);
-        let unrated =
-            validation_unrated_features(repository, Path::new(&request.quire_executable))?;
-        let allowed_signers = request.allowed_signers.as_deref().unwrap_or_default();
-        let rated_by = request.rated_by.as_deref().unwrap_or_default();
-        validate_rated_by(rated_by, allowed_signers)?;
-        let draft = RatingDraft {
-            rating_id: request.rating_id.clone().unwrap_or_default(),
-            rating_path: request.rating_path.clone().unwrap_or_default(),
-            rating: request.rating.unwrap_or(Rating::NotHighProcessRisk),
-            rated_by: rated_by.to_owned(),
-            intended_use: request.intended_use.clone().unwrap_or_default(),
-            fr_ids: request.fr_ids.clone().unwrap_or_default(),
-            rationale: request.rationale.clone().unwrap_or_default(),
-            assurance_activities: request.assurance_activities.clone().unwrap_or_default(),
-        };
-        if draft
-            .fr_ids
-            .iter()
-            .any(|id| !unrated.iter().any(|feature| feature["id"] == *id))
-        {
-            return Err(invalid_request(
-                "fr_ids must be selected from the validator's unrated features",
-            ));
+    let draft = requested_draft(request);
+    let retained = run.items("rating_proposal")?.first().cloned();
+    let replaced = match retained {
+        Some(retained) if choice_made(run)? => {
+            let inputs = changed_draft_members(&retained["draft"], &json!(draft));
+            if !inputs.is_empty() {
+                return Err(FeatureRiskRatingError::DecisionChanged { inputs });
+            }
+            None
         }
-        validate_rendered_rating(
-            repository,
-            Path::new(&request.quire_executable),
-            &render_rating_document(&request.repository_id, &draft),
-        )?;
-        if run.items("rating_request")?.is_empty() {
-            let answers = json!({
-                "repository": request.repository,
-                "decision_owner": request.decision_owner,
-                "fr_ids": draft.fr_ids.join(", "),
-            });
-            run.record_answers("rating", &answers)?;
-        }
-        if run.phase()? == "capture" {
-            run.advance("proposal_ready")?;
-        }
-        let proposal = json!({
-            "id": "proposal",
-            "repository": request.repository,
-            "unrated_features": unrated,
-            "draft": draft,
-            "draft_status": "draft, not accepted",
-        });
-        run.add_item("rating_proposal", &proposal)?;
-        proposal
+        retained => propose(request, run, &draft, retained)?,
     };
     if run.phase()? == "proposal_ready" {
         run.advance("decision_ready")?;
     }
-    let snapshot = run.snapshot()?;
+    let presentation = run
+        .items("rating_proposal")?
+        .first()
+        .cloned()
+        .ok_or_else(|| invalid_request("rating proposal is missing after present"))?;
     Ok(WorkflowOutput::Proposal {
-        presentation: proposal,
-        snapshot,
+        presentation_sha256: proposal_digest(&presentation)?,
+        presentation,
+        replaced,
+        snapshot: run.snapshot()?,
     })
 }
 
+fn requested_draft(request: &WorkflowRequest) -> RatingDraft {
+    RatingDraft {
+        rating_id: request.rating_id.clone().unwrap_or_default(),
+        rating_path: request.rating_path.clone().unwrap_or_default(),
+        rating: request.rating.unwrap_or(Rating::NotHighProcessRisk),
+        rated_by: request.rated_by.clone().unwrap_or_default(),
+        intended_use: request.intended_use.clone().unwrap_or_default(),
+        fr_ids: request.fr_ids.clone().unwrap_or_default(),
+        rationale: request.rationale.clone().unwrap_or_default(),
+        assurance_activities: request.assurance_activities.clone().unwrap_or_default(),
+    }
+}
+
+fn proposal_digest(proposal: &Value) -> Result<String, FeatureRiskRatingError> {
+    presentation_host::digest(proposal).ok_or(FeatureRiskRatingError::Encoding)
+}
+
+/// Whether the person's choice is acknowledged, or the run has left the gate.
+#[implements("FR-090-AC-4")]
+fn choice_made(run: &BoundRun) -> Result<bool, FeatureRiskRatingError> {
+    Ok(!matches!(
+        run.phase()?,
+        "capture" | "proposal_ready" | "decision_ready"
+    ) || run.terminal_acknowledged("recorded")?
+        || run.terminal_acknowledged("abandoned")?)
+}
+
+/// The draft members whose value differs, by their name in the request.
+#[implements("FR-090-AC-4")]
+fn changed_draft_members(retained: &Value, draft: &Value) -> Vec<&'static str> {
+    [
+        "rating_id",
+        "rating_path",
+        "rating",
+        "rated_by",
+        "intended_use",
+        "fr_ids",
+        "rationale",
+        "assurance_activities",
+    ]
+    .into_iter()
+    .filter(|name| retained[*name] != draft[*name])
+    .collect()
+}
+
+/// Checks the draft and retains it with the unrated features, in place of an
+/// earlier proposal that says something else.
+#[implements("FR-090-AC-4")]
+fn propose(
+    request: &WorkflowRequest,
+    run: &mut BoundRun,
+    draft: &RatingDraft,
+    retained: Option<Value>,
+) -> Result<Option<Replaced>, FeatureRiskRatingError> {
+    let repository = Path::new(&request.repository);
+    let unrated = validation_unrated_features(repository, Path::new(&request.quire_executable))?;
+    let allowed_signers = request.allowed_signers.as_deref().unwrap_or_default();
+    validate_rated_by(&draft.rated_by, allowed_signers)?;
+    if draft
+        .fr_ids
+        .iter()
+        .any(|id| !unrated.iter().any(|feature| feature["id"] == *id))
+    {
+        return Err(invalid_request(
+            "fr_ids must be selected from the validator's unrated features",
+        ));
+    }
+    validate_rendered_rating(
+        repository,
+        Path::new(&request.quire_executable),
+        &render_rating_document(&request.repository_id, draft),
+    )?;
+    let proposal = json!({
+        "id": "proposal",
+        "repository": request.repository,
+        "unrated_features": unrated,
+        "draft": draft,
+        "draft_status": "draft, not accepted",
+    });
+    let inputs = retained.as_ref().map_or_else(Vec::new, |retained| {
+        let mut inputs = changed_draft_members(&retained["draft"], &proposal["draft"]);
+        if retained["unrated_features"] != proposal["unrated_features"] {
+            inputs.push("unrated_features");
+        }
+        inputs
+    });
+    if retained.is_some() && inputs.is_empty() {
+        return Ok(None);
+    }
+    let answers = json!({
+        "repository": request.repository,
+        "decision_owner": request.decision_owner,
+        "fr_ids": draft.fr_ids.join(", "),
+    });
+    if run
+        .items("rating_request")?
+        .first()
+        .is_none_or(|held| held["fr_ids"] != answers["fr_ids"])
+    {
+        run.record_answers("rating", &answers)?;
+    }
+    let Some(retained) = retained else {
+        if run.phase()? == "capture" {
+            run.advance("proposal_ready")?;
+        }
+        run.add_item("rating_proposal", &proposal)?;
+        return Ok(None);
+    };
+    let presentation_sha256 = proposal_digest(&retained)?;
+    run.update_item(
+        "rating_proposal",
+        "proposal",
+        &presentation_host::replacement(&retained, &proposal, &presentation_sha256),
+    )?;
+    Ok(Some(Replaced {
+        inputs,
+        presentation_sha256,
+    }))
+}
+
+#[implements("FR-090-AC-5")]
 fn decide(
     request: &WorkflowRequest,
     mut run: BoundRun,
@@ -497,6 +603,9 @@ fn decide(
         .first()
         .cloned()
         .ok_or_else(|| invalid_request("rating proposal is missing; present first"))?;
+    if !presentation_host::is_choice_on(&proposal, request.presentation_sha256.as_deref()) {
+        return Err(FeatureRiskRatingError::PresentationOutdated);
+    }
     let draft: RatingDraft = serde_json::from_value(proposal["draft"].clone())
         .map_err(|_| invalid_request("stored rating draft is malformed"))?;
     validate_decision_owner(&request.decision_owner, &draft.rated_by)?;
@@ -715,7 +824,19 @@ fn encode_workflow(output: WorkflowOutput) -> Result<Vec<u8>, FeatureRiskRatingE
     Ok(bytes)
 }
 
-pub(crate) fn execute_acceptance(bytes: &[u8]) -> Result<(Vec<u8>, bool), FeatureRiskRatingError> {
+/// What the ratings of a repository say together.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum AcceptanceVerdict {
+    AllAccepted,
+    NotAccepted,
+    /// Nothing below this folder is a rating.
+    NoRating(PathBuf),
+}
+
+#[implements("FR-090-AC-7")]
+pub(crate) fn execute_acceptance(
+    bytes: &[u8],
+) -> Result<(Vec<u8>, AcceptanceVerdict), FeatureRiskRatingError> {
     let request: AcceptanceRequest = serde_json::from_slice(bytes).map_err(|error| {
         FeatureRiskRatingError::AcceptanceRequest {
             detail: error.to_string(),
@@ -730,14 +851,20 @@ pub(crate) fn execute_acceptance(bytes: &[u8]) -> Result<(Vec<u8>, bool), Featur
         });
     }
     let results = acceptance_results(&request.repository, &request.allowed_signers)?;
-    let complete = results.iter().all(|result| result.status == "accepted");
+    let verdict = if results.is_empty() {
+        AcceptanceVerdict::NoRating(request.repository.join(RATING_FOLDER))
+    } else if results.iter().all(|result| result.status == "accepted") {
+        AcceptanceVerdict::AllAccepted
+    } else {
+        AcceptanceVerdict::NotAccepted
+    };
     let mut line = serde_json::to_vec(&AcceptanceResultLine {
         protocol: ACCEPTANCE_RESULT_PROTOCOL,
         results,
     })
     .map_err(|_| FeatureRiskRatingError::Encoding)?;
     line.push(b'\n');
-    Ok((line, complete))
+    Ok((line, verdict))
 }
 
 #[implements("FR-097-AC-2", "FR-037-AC-27")]
@@ -769,20 +896,54 @@ fn acceptance_results(
         signature_verify_host::CaptureFailure::Invalid
         | signature_verify_host::CaptureFailure::Git(_) => FeatureRiskRatingError::AllowedSigners,
     })?;
-    let directory = root.join("spec/validation");
+    let directory = root.join(RATING_FOLDER);
     let mut files = Vec::new();
     collect_rating_files(&directory, &root, &mut files, 0)?;
     files.sort();
     files
         .into_iter()
-        .map(|path| evaluate_rating_file(&root, &path, &snapshot.path))
+        .map(|file| match file {
+            RatingFile::Rating(path) => evaluate_rating_file(&root, &path, &snapshot.path),
+            RatingFile::Unreadable(path) => Ok(RatingResult {
+                id: "unknown".to_owned(),
+                path: path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .into_owned(),
+                commit: None,
+                status: "not_accepted",
+                reason: Some("unreadable"),
+                signing_time: None,
+            }),
+        })
         .collect()
 }
 
+/// A file below `spec/validation` that the acceptance has to answer for.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum RatingFile {
+    /// A readable `FeatureRiskRating`.
+    Rating(PathBuf),
+    /// A file or link that can hold a rating and cannot be read.
+    Unreadable(PathBuf),
+}
+
+/// Whether the document `bytes` is a rating; `None` when that cannot be read.
+fn is_rating(bytes: &[u8]) -> Option<bool> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let Some(frontmatter) = frontmatter(text) else {
+        return (!may_open_frontmatter(text)).then_some(false);
+    };
+    let data = parse_unambiguous_yaml_json(frontmatter.as_bytes())?;
+    Some(data.get("type").and_then(Value::as_str) == Some("FeatureRiskRating"))
+}
+
+#[implements("FR-090-AC-6")]
 fn collect_rating_files(
     directory: &Path,
     root: &Path,
-    files: &mut Vec<PathBuf>,
+    files: &mut Vec<RatingFile>,
     depth: usize,
 ) -> Result<(), FeatureRiskRatingError> {
     if depth > 12 {
@@ -808,13 +969,16 @@ fn collect_rating_files(
             fs::symlink_metadata(&path).map_err(|error| FeatureRiskRatingError::RatingFile {
                 detail: error.to_string(),
             })?;
+        let named_as_document = path.extension().is_some_and(|extension| extension == "md");
         if metadata.file_type().is_symlink() {
+            if named_as_document || !fs::metadata(&path).is_ok_and(|target| target.is_file()) {
+                files.push(RatingFile::Unreadable(path));
+            }
             continue;
         }
         if metadata.is_dir() {
             collect_rating_files(&path, root, files, depth + 1)?;
-        } else if metadata.is_file() && path.extension().is_some_and(|extension| extension == "md")
-        {
+        } else if metadata.is_file() && named_as_document {
             if !path.starts_with(root) {
                 return Err(FeatureRiskRatingError::RatingFile {
                     detail: "rating file escaped the repository".to_owned(),
@@ -825,17 +989,16 @@ fn collect_rating_files(
                     detail: error.to_string(),
                 })?;
             if metadata.len() > MAX_DOCUMENT_BYTES {
+                files.push(RatingFile::Unreadable(path));
                 continue;
             }
             let bytes = fs::read(&path).map_err(|error| FeatureRiskRatingError::RatingFile {
                 detail: error.to_string(),
             })?;
-            let is_rating = frontmatter(std::str::from_utf8(&bytes).unwrap_or_default())
-                .and_then(|frontmatter| parse_unambiguous_yaml_json(frontmatter.as_bytes()))
-                .and_then(|data| data.get("type").and_then(Value::as_str).map(str::to_owned))
-                .is_some_and(|kind| kind == "FeatureRiskRating");
-            if is_rating {
-                files.push(path);
+            match is_rating(&bytes) {
+                Some(true) => files.push(RatingFile::Rating(path)),
+                Some(false) => {}
+                None => files.push(RatingFile::Unreadable(path)),
             }
         }
     }

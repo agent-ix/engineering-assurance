@@ -8,6 +8,7 @@
 //! (FR-041); this module only says which tags belong to the trail and in what
 //! order they are listed.
 
+pub use crate::approval_verify::is_unprintable;
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 
@@ -73,8 +74,16 @@ pub enum TagNameNotUtf8 {
     TagNameNotUtf8,
 }
 
-/// Why an annotated tag that could name the record is not in the trail: the
-/// FR-041 reason a message or tag cannot be read, or a name that is not UTF-8.
+/// The single value of the reason `tag_ref_broken`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagRefBroken {
+    /// Git skips the ref, so neither its object nor its kind is known.
+    TagRefBroken,
+}
+
+/// Why a tag that could name the record is not in the trail: the FR-041 reason a
+/// message or tag cannot be read, a name that is not UTF-8, or a damaged ref.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum UnreadableReason {
@@ -82,6 +91,8 @@ pub enum UnreadableReason {
     Unverifiable(UnverifiableReason),
     /// The ref name is not UTF-8.
     Name(TagNameNotUtf8),
+    /// The ref is damaged.
+    Ref(TagRefBroken),
 }
 
 impl UnreadableReason {
@@ -124,29 +135,4 @@ pub fn hex(name: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
         out
     })
-}
-
-/// Whether `c` is hidden or reorders text when printed: a control character, a
-/// Unicode format character (bidirectional controls, zero-width characters,
-/// joiners, the byte-order mark and tag characters), or a line or paragraph
-/// separator.
-#[must_use]
-pub fn is_unprintable(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{ad}'
-                | '\u{600}'..='\u{605}'
-                | '\u{61c}'
-                | '\u{6dd}'
-                | '\u{70f}'
-                | '\u{180e}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-                | '\u{fff9}'..='\u{fffb}'
-                | '\u{e0001}'
-                | '\u{e0020}'..='\u{e007f}'
-        )
 }

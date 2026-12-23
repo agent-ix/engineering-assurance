@@ -1991,3 +1991,190 @@ fn git_in(repository: &std::path::Path, arguments: &[&str]) -> String {
         .trim()
         .to_owned()
 }
+
+/// Each step that PowerShell runs, in every workflow, as (workflow, step,
+/// script). It is the shell of a Windows runner when the step names none.
+fn powershell_steps() -> Vec<(String, String, String)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).expect("workflows") {
+        let path = entry.expect("workflow entry").path();
+        let file = path.file_name().expect("file name").to_string_lossy();
+        let workflow: Value =
+            yaml_serde::from_slice(&fs::read(&path).expect("workflow")).expect("workflow YAML");
+        for job in workflow["jobs"].as_object().expect("jobs").values() {
+            let windows = format!("{} {}", job["runs-on"], job["strategy"]).contains("windows");
+            for step in job["steps"].as_array().into_iter().flatten() {
+                let powershell = match step["shell"].as_str() {
+                    Some(shell) => matches!(shell, "pwsh" | "powershell"),
+                    None => windows,
+                };
+                if let (true, Some(script)) = (powershell, step["run"].as_str()) {
+                    found.push((
+                        file.clone().into_owned(),
+                        step["name"].as_str().expect("step name").to_owned(),
+                        script.to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[trace("FR-111-AC-13")]
+#[test]
+fn no_powershell_step_assigns_a_variable_that_powershell_keeps() {
+    // `Get-Variable` of PowerShell 7.4.6, read-only and constant.
+    const KEPT: [&str; 19] = [
+        "enabledexperimentalfeatures",
+        "error",
+        "executioncontext",
+        "false",
+        "home",
+        "host",
+        "iscoreclr",
+        "islinux",
+        "ismacos",
+        "iswindows",
+        "pid",
+        "psculture",
+        "psedition",
+        "pshome",
+        "psstyle",
+        "psuiculture",
+        "psversiontable",
+        "shellid",
+        "true",
+    ];
+    let steps = powershell_steps();
+    assert_eq!(
+        steps
+            .iter()
+            .map(|(file, name, _)| (file.as_str(), name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "native-release-check.yml",
+                "Build the production controls program"
+            ),
+            (
+                "native-release-check.yml",
+                "Build the release binary and test it with an empty PATH"
+            ),
+            (
+                "native-release-check.yml",
+                "Check Windows process containment"
+            ),
+            (
+                "native-release-check.yml",
+                "Verify the exact macOS-signed fixture and native paths"
+            ),
+            (
+                "release-attestation.yml",
+                "Build the pinned Windows release-tool verifier"
+            ),
+            (
+                "release-attestation.yml",
+                "Resolve and install pinned Windows Syft"
+            ),
+        ]
+    );
+    for (file, name, script) in steps {
+        for line in script.to_lowercase().lines() {
+            for (at, _) in line.match_indices('$') {
+                let rest = &line[at + 1..];
+                let end = rest
+                    .find(|character: char| !(character.is_alphanumeric() || character == '_'))
+                    .unwrap_or(rest.len());
+                let (variable, after) = rest.split_at(end);
+                let after = after.trim_start();
+                let assigned = ["=", "+=", "-=", "*=", "/=", "%=", "??=", "++", "--", "in "]
+                    .iter()
+                    .any(|operator| after.starts_with(operator));
+                assert!(
+                    !(assigned && KEPT.contains(&variable)),
+                    "{file}: {name}: ${variable} is assigned: {line}"
+                );
+            }
+        }
+    }
+}
+
+/// Runs the Windows step as written. `EA_TEST_PWSH` names a PowerShell 7; on
+/// Linux it shows that the script ends, not that Windows runs it.
+#[cfg(all(unix, feature = "real-tool-tests"))]
+#[trace("FR-111-AC-13")]
+#[test]
+fn powershell_runs_the_windows_sbom_step_to_its_end() {
+    let pwsh = std::path::PathBuf::from(
+        std::env::var_os("EA_TEST_PWSH").expect("EA_TEST_PWSH must be set"),
+    );
+    assert!(pwsh.is_absolute(), "EA_TEST_PWSH must be an absolute path");
+    let root = tempfile::tempdir().expect("workflow fixture root");
+    let (bin, temp, workspace) = (
+        root.path().join("bin"),
+        root.path().join("runner-temp"),
+        root.path().join("workspace"),
+    );
+    let tooling = workspace.join("ea-tooling-source/target/release");
+    for folder in [
+        &bin,
+        &temp,
+        &tooling,
+        &workspace.join("release-artifacts"),
+        &root.path().join("home"),
+    ] {
+        fs::create_dir_all(folder).expect("fixture folder");
+    }
+    fs::write(workspace.join("release-artifacts/app.zip"), "artifact").expect("artifact");
+    write_executable(&bin.join("gh"), "#!/bin/sh\nexit 0\n");
+    let syft = bin.join("syft-stand-in");
+    write_executable(
+        &syft,
+        "#!/bin/sh\n[ -f scan/release-artifacts/app.zip ] || exit 3\nprintf '%s' '{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}' > out/sbom.cdx.json\n",
+    );
+    let installed = temp.join("syft");
+    write_executable(
+        &tooling.join("engineering-assurance.exe"),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\nrelease-tool-resolve) echo '{{\"asset_name\":\"syft_1.57.1_windows_amd64.zip\",\"release_tag\":\"v1.57.1\",\"source_repository\":\"anchore/syft\"}}' ;;\nblob-signature-verify) echo '{{\"status\":\"verified\"}}' ;;\nrelease-tool-install) mkdir -p '{0}' && cp '{1}' '{0}/syft.exe' ;;\n*) exit 2 ;;\nesac\n",
+            installed.display(),
+            syft.display()
+        ),
+    );
+    // GitHub puts this line before a script with `shell: pwsh`.
+    let script = root.path().join("step.ps1");
+    fs::write(
+        &script,
+        format!(
+            "$ErrorActionPreference = 'stop'\n{}",
+            step_script(
+                &reusable_workflow(),
+                "windows-sbom",
+                "Resolve and install pinned Windows Syft"
+            )
+        ),
+    )
+    .expect("script");
+    let output = Command::new(pwsh)
+        .args(["-NoProfile", "-Command"])
+        .arg(format!(". '{}'", script.display()))
+        .current_dir(&workspace)
+        .env("HOME", root.path().join("home"))
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH")),
+        )
+        .env("RUNNER_TEMP", &temp)
+        .env("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1")
+        .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
+        .output()
+        .expect("PowerShell starts");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(workspace.join("sbom.cdx.json")).expect("the SBOM"),
+        "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}"
+    );
+}

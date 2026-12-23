@@ -17,6 +17,89 @@ or refused, and 2 when the request is rejected or the report cannot be written.
 An existing report with other content is not replaced, so use a new name for each
 run.
 
+## Read what stands behind a positive status
+
+A positive status says that the signature, the signer and the record check out.
+It does not say what the signer wrote: the command gives a meaning no
+semantics, so a tag whose meaning is `rejected` is still `approved`. Read the
+lines below the status before you file the report:
+
+```text
+approval-1 [approval-tag] approved
+  approval source: signed tag
+  approver: alice@example.invalid
+  meaning: rejected
+  claimed time: 2026-06-01T12:00:00Z (tagger date, the signer's claim)
+  trusted time: none (ssh_signature); the claimed time is not attested
+  revocation: not checked; the request names no revoked-keys file
+  artifact: /srv/evidence/project
+```
+
+- `meaning` is printed as written, one line for each, in the order of the tag or
+  statement.
+- A `release-attestation` check states the approval of the release tag and, when
+  the approvals are retained, of each approval statement. A `receipt` check
+  states each approval statement, with the approver's name and role.
+- A `signed-response` check states what was signed. A response carries no
+  signing time: the request window is judged at the `evaluation_time` that your
+  request supplies.
+- A `signed-package` check states no approval: a package signature is not one.
+- A `receipt` check states the signed test result of the newest receipt, and each
+  warned and failed test. A `release-attestation` check states the test result of
+  the release, and also the receipt's when that is not a clean pass. A receipt
+  whose result is `WARNED` is still `verified`; its JSON result holds that test
+  result too, as `test_results`.
+
+The JSON result of a `receipt` or `release-attestation` check does not hold the
+approver, the meaning or a time. Only the report shows them, so ask for one with
+`--report`.
+
+A character that could hide or reorder text, such as a text-direction mark, is
+printed as an escape such as `\u{202e}`: controls, line separators,
+text-direction marks, zero-width and tag characters.
+
+## What a positive answer leaves open
+
+- **The meaning.** The command does not judge it. An approval that says
+  `rejected` is positive.
+- **The date.** A claimed time is the signer's word
+  ([What the signature does not show](#what-the-signature-does-not-show)).
+- **A later revocation.** The command knows only the signer inputs and the
+  revoked-keys file your request names. It does not learn that a key or identity
+  was revoked since you got them.
+- **Failed tests.** An `approval-tag` or `signed-response` check looks at no test
+  result.
+
+## Name the revoked keys
+
+The online checks take revoked keys from the file that git's
+`gpg.ssh.revocationFile` names. `offline-verify` reads no git configuration:
+name the file in the `trust` inputs of an `approval-tag` or
+`release-attestation` check.
+
+```json
+"trust": { "revoked_keys_path": "/srv/evidence/revoked_keys" }
+```
+
+Ask whoever gave you the signer list whether such a file exists, or run
+`git config gpg.ssh.revocationFile` in a clone that verifies these tags. The
+file is a list of public keys, one per line, or a KRL written by
+`ssh-keygen -k`. A check signed by a named key is refused
+`signing_key_revoked`. Without the file, the report says that revocation was not
+checked.
+
+| Code | What to do |
+| --- | --- |
+| `revoked_keys_unreadable` | The path is not an absolute path to a readable file. |
+| `revoked_keys_empty` | The list names no key, or the KRL has no section. Leave the input out if no key is revoked. |
+| `revoked_keys_invalid` | A line of the list is not a public key. |
+| `revoked_keys_krl_invalid` | The KRL is truncated or damaged, or uses a section or version the command does not know. |
+
+A KRL cut exactly between two sections cannot be told from a whole one: the
+format has no section count and no end marker. Compare the SHA-256 the report
+states for the file with the one its source gives. A `signed-response` check
+takes no revoked-keys file, and its report says that revocation was not checked.
+
 ## Give it a writable temporary folder
 
 An `approval-tag` or `release-attestation` check keeps a private copy of your
@@ -56,6 +139,54 @@ After version 0.20.0, the other commands that read a signer list report the same
 temporary-folder condition as their own code, for example
 `approval_verify_temporary_folder_unwritable`.
 
+## A commit with more than one receipt
+
+The receipt note of a commit can hold more than one receipt, for example after the
+workflow ran again. The newest one counts: the one whose signed summary states the
+latest time. If its change record or test result is damaged, the result is
+`signature_invalid`. The command does not fall back to an older receipt. Versions up to
+0.20.0 do, so check a receipt again that such a version reported as `verified` or
+`verified_failed`.
+
+`unverified_group` means that the note holds a verified receipt and another one whose
+summary does not verify. The time in that summary is not proven, so nobody can tell
+whether it is newer. The report names it:
+
+```text
+receipt [receipt] unverified_group
+  refused group: sha256:<digest>, signature_invalid, states the time <time>
+```
+
+1. Fetch `refs/notes/assurance-receipts` from the project again, and read a fresh trusted
+   root. A trusted root that lacks a newer certificate authority refuses the receipts
+   signed under it.
+2. If the result stays, ask the project where the named receipt comes from. A receipt
+   made before the repository was renamed, or before a private repository became public,
+   does not verify under the present identity.
+3. Do not remove the lines yourself to get a positive result.
+
+Two limits follow from how a note is stored:
+
+- Whoever can write the note can add a receipt that does not verify, and so stop a good
+  receipt from verifying. The check fails closed.
+- Whoever can write the note can also remove a whole receipt. The note alone does not
+  show that, neither to this command nor to `receipt-verify`. If it matters which receipt
+  is the last one, compare with the workflow runs of the project.
+
+## A release whose tests did not pass
+
+`release_tests_not_passed` means that every signature of the set verifies, but the signed
+test result is not a clean pass: its result is not `PASSED`, or it names a failed or
+warned test. The report states the result and the tests. A signed summary that says
+`PASSED` does not change this. Versions up to 0.20.0 rely on the summary and do not read
+the test result, so check a release again that such a version reported as `verified`.
+
+A receipt is different, because it records what happened to a commit. It stays `verified`
+when its test result is `WARNED`. The JSON result then holds that test result as
+`test_results`. A release that is verified over such a receipt stays `verified`
+too: its result holds the same `test_results`, and the report names the receipt's
+test result and warned tests.
+
 ## What the signature does not show
 
 The released command signs approval tags and release tags with the signer's Git SSH
@@ -71,8 +202,9 @@ has the old key can write an earlier time into a new tag, and the result is
 
 When a key is lost, stolen or retired, do one of these:
 
-- Remove the key from the signer list. The tags that the person made with it
-  before are then refused too.
+- Remove the key from the signer list, or name it in the revoked-keys file
+  ([Name the revoked keys](#name-the-revoked-keys)). The tags that the person
+  made with it before are then refused too.
 - Keep the key for the tags made before:
   1. Set `valid-before` in the signer list to a time before the key was lost or
      stolen, or to the time when it was retired. With a later date, or none, a thief

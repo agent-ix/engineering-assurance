@@ -22,11 +22,14 @@ people.
 | Record kind | Command that writes it |
 |---|---|
 | Onboarding and evaluation reports | `engineering-assurance onboard-report`, `engineering-assurance agent-evals` |
-| Measurement, qualification, and assurance results | `engineering-assurance measurement-verify`, `engineering-assurance profile-verify`, `engineering-assurance integration-evidence` |
+| Measurement, qualification, and assurance results | `engineering-assurance evaluation-aggregate`, `engineering-assurance manifest-validate`, `engineering-assurance integration-evidence` |
 | Signature, approval, scope, release, and receipt verification results | `engineering-assurance signature-verify`, `engineering-assurance approval-verify`, `engineering-assurance scope-footprint`, `engineering-assurance release-verify`, `engineering-assurance receipt-verify` |
-| Change-assurance records and signed approval or release tags | `engineering-assurance approval-tag`, `engineering-assurance release-decision` |
-| Release attestations, receipts, and published evidence records | `engineering-assurance attest`, `engineering-assurance receipt-record`, `engineering-assurance record-sink` |
+| Signed approval tags for change-assurance records | `engineering-assurance approval-tag` |
+| Release decision records and tag messages | `engineering-assurance release-decision` |
+| Release records, snapshots, and signed release tags | `engineering-assurance release` |
+| Release attestations, receipts, and published evidence records | `engineering-assurance release-summary`, `engineering-assurance receipt-record`, `engineering-assurance tag-receipt-record` |
 | Producer execution results and retained producer artifacts | `engineering-assurance producer-execute` |
+| Self-test run records | `engineering-assurance selftest` |
 
 ## Who relies on them
 

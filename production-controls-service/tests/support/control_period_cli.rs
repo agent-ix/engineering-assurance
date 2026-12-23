@@ -3,7 +3,7 @@
 
 //! Contract tests for the private control-period reporting command.
 
-use std::{process::Output, sync::LazyLock};
+use std::{collections::BTreeSet, process::Output, sync::LazyLock};
 
 use super::*;
 
@@ -587,18 +587,33 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
     assert_eq!(complete["sample"]["sampler_reported"], "fictional reviewer");
     assert_eq!(complete["sample"]["independence_reported"], true);
     assert_eq!(complete["deficiencies"], json!([]));
-    // Separate SOX and SOC 2 reader runs consume the same retained request.
-    let sox_report = period_run(&request, None);
-    let soc2_report = period_run(&request, None);
-    assert_eq!(sox_report, soc2_report);
+    // The SOX reader took the sample above. A SOC 2 reader takes another one from
+    // the same evidence: only the sample may differ between the two reports.
+    let mut soc2_request = request.clone();
+    select(&mut soc2_request, &[2, 3, 4]);
+    let soc2_report = period_run(&soc2_request, None);
+    assert_eq!(soc2_report["sample"]["verdict"], "pass");
+    let soc2_sample: Vec<_> = soc2_report["sample"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["event"]["id"].as_str().unwrap())
+        .collect();
     assert_eq!(
-        sox_report["population_digest"],
-        soc2_report["population_digest"]
+        BTreeSet::from_iter(soc2_sample),
+        BTreeSet::from([
+            "access-001-parent-grant",
+            "access-002-nested-grant",
+            "access-004-parent-removal"
+        ])
     );
-    assert_eq!(
-        sox_report["sample"]["artifact"],
-        soc2_report["sample"]["artifact"]
-    );
+    assert_ne!(complete["sample"], soc2_report["sample"]);
+    let without_sample = |report: &Value| {
+        let mut report = report.clone();
+        report.as_object_mut().unwrap().remove("sample").unwrap();
+        report
+    };
+    assert_eq!(without_sample(&complete), without_sample(&soc2_report));
     let sampled = complete["sample"]["events"].as_array().unwrap();
     assert_eq!(sampled.len(), 3);
     assert_eq!(sampled[0]["event"]["kind"], "change");
