@@ -18,8 +18,9 @@ use engineering_assurance::{
         WorkflowIdentityPolicy, WorkflowRole,
     },
     attestation_verify::{
-        ApprovalSource, ArtifactSubject, ExpectedRelease, ReleaseInputs, ReleaseVerdicts,
-        SignedStatement, canonical_digest, policy_uri, verifier_id, verify_release_attestation_set,
+        ApprovalSource, ArtifactSubject, AttestationVerificationError, ExpectedRelease,
+        ReleaseInputs, ReleaseVerdicts, SignedStatement, TestRefusal, canonical_digest, policy_uri,
+        verifier_id, verify_release_attestation_set,
     },
     producer_execution::private_git_store::HttpsGitDestinationResolver,
 };
@@ -123,6 +124,8 @@ pub(crate) enum AttestationVerifyError {
     Release,
     #[error("attestation-verify statement set is invalid")]
     Statement,
+    #[error("attestation-verify signed test result is not a clean pass: {0}")]
+    Tests(TestRefusal),
     #[error("attestation-verify result cannot be encoded")]
     Encoding,
     #[error(transparent)]
@@ -140,6 +143,7 @@ impl AttestationVerifyError {
             Self::Unprotected => "policy_branch_unprotected",
             Self::Release => "release_not_verified",
             Self::Statement => "attestation_set_invalid",
+            Self::Tests(_) => "release_tests_not_passed",
             Self::Encoding => "attestation_verify_result_encoding_failed",
             Self::TrustRoot(error) => error.code(),
         }
@@ -163,7 +167,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, AttestationVerifyError> {
     )
 }
 
-#[implements("FR-067-AC-9", "FR-068-AC-1")]
+#[implements("FR-067-AC-9", "FR-068-AC-1", "FR-068-AC-8")]
 pub(crate) fn execute_with(
     bytes: &[u8],
     sources: &RoleSources<'_>,
@@ -212,7 +216,10 @@ pub(crate) fn execute_with(
         attestations.inputs(),
         attestations.summary.signed(),
     )
-    .map_err(|_| AttestationVerifyError::Statement)?;
+    .map_err(|error| match error {
+        AttestationVerificationError::TestsNotPassed(tests) => AttestationVerifyError::Tests(tests),
+        _ => AttestationVerifyError::Statement,
+    })?;
     encode_result(request.tag, commit)
 }
 

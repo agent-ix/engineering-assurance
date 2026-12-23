@@ -129,7 +129,7 @@ pub enum VerificationResult {
 }
 
 /// Error returned when a signed release-attestation set is invalid.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AttestationVerificationError {
     /// A signed statement is not valid under the delegated signer policy.
     #[error("statement signature or signer verification failed")]
@@ -149,6 +149,92 @@ pub enum AttestationVerificationError {
     /// The release did not satisfy all conditions required for PASSED.
     #[error("release verification conditions are not all satisfied")]
     NotPassed,
+    /// The signed Test Result is not a clean pass.
+    #[error("the signed test result is not a clean pass: {0}")]
+    TestsNotPassed(TestRefusal),
+}
+
+const MAX_REFUSED_TESTS: usize = 20;
+const MAX_TEST_NAME_CHARS: usize = 200;
+
+/// What a Test Result states that is not a clean pass, as labels and values.
+/// The number of values and their length are bounded. A value is otherwise as
+/// signed, so a caller writes it on one line; [`std::fmt::Display`] does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TestRefusal(Vec<(&'static str, String)>);
+
+impl TestRefusal {
+    /// The stated result, then each failed and each warned test.
+    #[must_use]
+    pub fn lines(&self) -> &[(&'static str, String)] {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for TestRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, (label, value)) in self.0.iter().enumerate() {
+            let separator = if index == 0 { "" } else { ", " };
+            write!(formatter, "{separator}{label} {value:?}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Decide whether a Test Result predicate is a clean pass: it states `PASSED`
+/// and names no failed and no warned test. `member` reads one member of the
+/// predicate. This is the one rule for signing and for verifying a release.
+///
+/// # Errors
+///
+/// Returns what the predicate states when it is anything else, also when it
+/// contradicts itself, has no result, or has a list that is not one.
+#[implements("FR-068-AC-8")]
+pub fn check_test_result<'a>(
+    member: impl Fn(&str) -> Option<&'a serde_json::Value>,
+) -> Result<(), TestRefusal> {
+    let result = member("result");
+    let mut clean = result.and_then(serde_json::Value::as_str) == Some("PASSED");
+    let mut lines = vec![(
+        "test result",
+        result.map_or_else(|| "none stated".to_owned(), bounded),
+    )];
+    for (name, label) in [
+        ("failedTests", "failed test"),
+        ("warnedTests", "warned test"),
+    ] {
+        match member(name) {
+            None => {}
+            Some(serde_json::Value::Array(tests)) => {
+                clean &= tests.is_empty();
+                let shown = tests.iter().take(MAX_REFUSED_TESTS);
+                lines.extend(shown.map(|test| (label, bounded(test))));
+                if let Some(more) = tests.len().checked_sub(MAX_REFUSED_TESTS + 1) {
+                    lines.push((label, format!("{} more not shown", more + 1)));
+                }
+            }
+            Some(other) => {
+                clean = false;
+                lines.push((label, format!("not a list: {}", bounded(other))));
+            }
+        }
+    }
+    if clean {
+        Ok(())
+    } else {
+        Err(TestRefusal(lines))
+    }
+}
+
+/// The text of a signed value, cut to a length a report can hold.
+fn bounded(value: &serde_json::Value) -> String {
+    let text = value
+        .as_str()
+        .map_or_else(|| value.to_string().into(), std::borrow::Cow::Borrowed);
+    match text.char_indices().nth(MAX_TEST_NAME_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.into_owned(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -324,11 +410,7 @@ pub fn build_verification_summary_with(
             None => artifacts = Some(artifact_subjects(&statement)?),
         }
         if predicate_type == TEST_RESULT_PREDICATE {
-            test_passed = statement
-                .predicate
-                .get("result")
-                .and_then(serde_json::Value::as_str)
-                == Some("PASSED");
+            test_passed = check_test_result(|name| statement.predicate.get(name)).is_ok();
         }
         input_attestations.push(serde_json::json!({
             "uri": predicate_type,
@@ -436,7 +518,9 @@ pub const fn result_for(conditions: VerificationConditions) -> VerificationResul
 /// # Errors
 ///
 /// Returns a typed failure for invalid predicates or subjects, an untrusted
-/// source workflow, an invalid summary, or an unmet release condition.
+/// source workflow, a Test Result that is not a clean pass, an invalid summary,
+/// or an unmet release condition.
+#[implements("FR-068-AC-8")]
 pub fn verify_release_attestation_set(
     verifier: &dyn BundleVerifier,
     signer_policy: &WorkflowIdentityPolicy,
@@ -473,6 +557,11 @@ pub fn verify_release_attestation_set(
                     value: &artifact.sha256,
                 },
             )?;
+        }
+        // The summary is not asked: it can state `PASSED` over any result.
+        if predicate_type == TEST_RESULT_PREDICATE {
+            check_test_result(|name| statement.predicate.get(name))
+                .map_err(AttestationVerificationError::TestsNotPassed)?;
         }
     }
 

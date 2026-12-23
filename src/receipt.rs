@@ -16,7 +16,7 @@ use crate::attestation_signing::{
     BundleVerifier, ExpectedSubject, SourceWorkflowPolicy, StatementV1, SubjectKind,
     VerificationFailure, WorkflowIdentityPolicy, verify_statement_with_source,
 };
-use crate::attestation_verify::VerificationSummaryStatement;
+use crate::attestation_verify::{VerificationSummaryStatement, check_test_result};
 use crate::change_record::predicate::validate_predicate;
 use crate::change_record::{ChangeStatement, PREDICATE_TYPE, Status};
 use crate::{
@@ -120,6 +120,8 @@ pub struct ReceiptVerdict {
     pub status: ReceiptStatus,
     /// The receipts a refusal rests on, when the note holds more than one.
     pub refused_groups: Vec<RefusedGroup>,
+    /// The signed test results of a verified receipt that are not a clean pass.
+    pub test_results: Vec<Value>,
 }
 
 /// One machine-readable receipt verification result.
@@ -136,14 +138,18 @@ pub struct ReceiptVerifyResult {
     /// The receipts a refusal rests on, when the note holds more than one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_groups: Vec<RefusedGroup>,
+    /// The signed test results of a verified receipt that are not a clean pass,
+    /// as signed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_results: Vec<Value>,
 }
 
 impl ReceiptVerifyResult {
     /// The result for a note, or for the reason why none was reached.
     #[must_use]
-    #[implements("FR-078-AC-5", "FR-078-AC-12")]
+    #[implements("FR-078-AC-5", "FR-078-AC-12", "FR-078-AC-13")]
     pub fn new(outcome: Result<ReceiptVerdict, UnverifiableReason>) -> Self {
-        let (status, reason, refused_groups) = match outcome {
+        let (status, reason, refused_groups, test_results) = match outcome {
             Ok(ReceiptVerdict {
                 status: ReceiptStatus::Unverifiable,
                 ..
@@ -151,15 +157,27 @@ impl ReceiptVerifyResult {
                 ReceiptStatus::Unverifiable,
                 Some(UnverifiableReason::StatementsNotRetained),
                 Vec::new(),
+                Vec::new(),
             ),
-            Ok(verdict) => (verdict.status, None, verdict.refused_groups),
-            Err(reason) => (ReceiptStatus::Unverifiable, Some(reason), Vec::new()),
+            Ok(verdict) => (
+                verdict.status,
+                None,
+                verdict.refused_groups,
+                verdict.test_results,
+            ),
+            Err(reason) => (
+                ReceiptStatus::Unverifiable,
+                Some(reason),
+                Vec::new(),
+                Vec::new(),
+            ),
         };
         Self {
             protocol: VERIFY_RESULT_PROTOCOL.to_owned(),
             status,
             reason,
             refused_groups,
+            test_results,
         }
     }
 }
@@ -801,6 +819,7 @@ pub fn verify_receipt_groups(
         return ReceiptVerdict {
             status: ReceiptStatus::UnverifiedGroup,
             refused_groups: refused,
+            test_results: Vec::new(),
         };
     }
     let undated: Vec<RefusedGroup> = verified
@@ -815,7 +834,7 @@ pub fn verify_receipt_groups(
 }
 
 /// The result of the receipts with the latest time in `candidates`.
-#[implements("FR-078-AC-7", "FR-078-AC-10")]
+#[implements("FR-078-AC-7", "FR-078-AC-10", "FR-078-AC-13")]
 fn latest_verdict(
     candidates: &[&Group<'_>],
     note: &[Group<'_>],
@@ -833,12 +852,29 @@ fn latest_verdict(
         .max()
         // A note without receipts proves nothing.
         .unwrap_or(ReceiptStatus::PredicateInvalid);
+    let test_results = if receipt_status_allows_idempotent_skip(status) {
+        let mut stated: Vec<Value> = Vec::new();
+        for test in results
+            .iter()
+            .filter_map(|(group, _)| unclean_test_result(group.bundles))
+        {
+            if !stated.contains(&test) {
+                stated.push(test);
+            }
+        }
+        stated
+    } else {
+        Vec::new()
+    };
     let refused = results
         .into_iter()
         .filter(|(_, status)| !receipt_status_allows_idempotent_skip(*status))
         .map(|(group, status)| group.refused(status))
         .collect();
-    verdict(status, refused, note.len())
+    ReceiptVerdict {
+        test_results,
+        ..verdict(status, refused, note.len())
+    }
 }
 
 /// A verdict that names its refused receipts only where the reader has more
@@ -855,7 +891,17 @@ fn verdict(
         } else {
             Vec::new()
         },
+        test_results: Vec::new(),
     }
+}
+
+/// The test result of a receipt, as signed, when it is not a clean pass.
+fn unclean_test_result(bundles: &ReceiptBundleSet) -> Option<Value> {
+    let statement: StatementV1 =
+        serde_json::from_slice(&statement_payload(&bundles.test_result)?).ok()?;
+    check_test_result(|name| statement.predicate.get(name))
+        .is_err()
+        .then(|| statement.predicate.into_iter().collect())
 }
 
 /// The result of one receipt. A note can hold several signed copies of a

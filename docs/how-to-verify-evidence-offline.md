@@ -90,6 +90,18 @@ Two limits follow from how a note is stored:
   show that, neither to this command nor to `receipt-verify`. If it matters which receipt
   is the last one, compare with the workflow runs of the project.
 
+## A release whose tests did not pass
+
+`release_tests_not_passed` means that every signature of the set verifies, but the signed
+test result is not a clean pass: its result is not `PASSED`, or it names a failed or
+warned test. The report states the result and the tests. A signed summary that says
+`PASSED` does not change this. Versions up to 0.20.0 rely on the summary and do not read
+the test result, so check a release again that such a version reported as `verified`.
+
+A receipt is different, because it records what happened to a commit. It stays `verified`
+when its test result is `WARNED`. The JSON result then holds that test result as
+`test_results`.
+
 ## What the signature does not show
 
 The released command signs approval tags and release tags with the signer's Git SSH

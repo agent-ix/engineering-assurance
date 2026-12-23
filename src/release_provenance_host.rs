@@ -594,18 +594,8 @@ fn checked_test_predicate(
     } else {
         return Err(OfflineReleaseError);
     };
-    if predicate.get("result").and_then(serde_json::Value::as_str) != Some("PASSED")
-        || predicate
-            .get("failedTests")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|failed| !failed.is_empty())
-        || predicate
-            .get("warnedTests")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|warned| !warned.is_empty())
-    {
-        return Err(OfflineReleaseError);
-    }
+    attestation_verify::check_test_result(|name| predicate.get(name))
+        .map_err(|_| OfflineReleaseError)?;
     Ok(predicate)
 }
 
@@ -1037,6 +1027,8 @@ fn validate_release_content(
     {
         return Err(OfflineReleaseError);
     }
+    attestation_verify::check_test_result(|name| statements[2].predicate.get(name))
+        .map_err(|_| OfflineReleaseError)?;
     let summary = &statements[3];
     let mut expected_summary_subjects = expected_artifacts.clone();
     expected_summary_subjects.push(attestation_signing::SubjectV1 {
@@ -1962,7 +1954,7 @@ mod tests {
     /// The set with another test result, under a summary that states `PASSED`
     /// and names it.
     fn assert_only_a_clean_test_result_is_accepted(
-        set: &OfflineReleaseAttemptResult,
+        set: &SignedReleaseAttempt,
         expected: &OfflineReleaseExpectations,
     ) {
         let check = |tests: &serde_json::Value| {

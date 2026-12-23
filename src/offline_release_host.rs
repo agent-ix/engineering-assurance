@@ -47,7 +47,7 @@ const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Verifies the attestation set of the release a tag names. A tag that is not a
 /// release is reported with the FR-047 reasons.
-#[implements("FR-114-AC-7")]
+#[implements("FR-114-AC-7", "FR-114-AC-21")]
 pub(crate) fn verify(
     repository: &LocalRepository,
     trust: &ReleaseAttestationTrust,
@@ -113,7 +113,14 @@ pub(crate) fn verify(
         },
         summary.signed(),
     )
-    .map_err(failure_code)?;
+    .map_err(|error| {
+        if let AttestationVerificationError::TestsNotPassed(tests) = &error {
+            // Above the lines that state what was checked.
+            let lines = tests.lines().iter();
+            facts.splice(0..0, lines.map(|(label, value)| Fact::new(label, value)));
+        }
+        failure_code(&error)
+    })?;
     Ok(json!({
         "status": "verified",
         "tag": trust.tag,
@@ -339,7 +346,7 @@ impl Statement {
     }
 }
 
-const fn failure_code(error: AttestationVerificationError) -> Refusal {
+const fn failure_code(error: &AttestationVerificationError) -> Refusal {
     match error {
         AttestationVerificationError::Signature(VerificationFailure::InvalidSignature) => {
             "release_statement_signature_invalid"
@@ -354,5 +361,6 @@ const fn failure_code(error: AttestationVerificationError) -> Refusal {
         | AttestationVerificationError::DigestUnavailable => "release_statement_invalid",
         AttestationVerificationError::SummaryInvalid => "release_summary_mismatch",
         AttestationVerificationError::NotPassed => "release_not_verified",
+        AttestationVerificationError::TestsNotPassed(_) => "release_tests_not_passed",
     }
 }
