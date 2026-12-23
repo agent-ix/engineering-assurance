@@ -97,7 +97,9 @@ jobs:
 The engine starts a step with the GitHub API (`startAgentStep` in the contract), using a token that may dispatch
 workflows in this repository and nothing more. The `run-name` carries the engine's `request_id`, so it can find the run.
 
-The agent reads and edits files only. When it changes something, the workflow pushes a branch
+The agent reads and edits files only, in a job that cannot write to your repository. That job hands over the change as a
+patch. A second job, which never ran the agent, compares the patch with the base commit. When there is a change, it
+pushes a branch
 `agent-step/<step>/<request_id>` and opens a draft pull request whose body records the step, subject, tracker issue,
 request id, agent version, run and base commit. The workflow does not approve, merge or close a pull request, and an
 agent is never an approver.
@@ -116,7 +118,9 @@ in a table or in a JSON file is shown only as a changed path. Read the whole cha
 
 The workflow refuses the change and pushes nothing when the agent touched a file that decides who signs, who reviews or
 what runs: a path under `.github/` or `.engineering-assurance/`, or a file named `allowed_signers`, `CODEOWNERS`,
-`.gitattributes` or `.gitmodules`. The error is `agent_step_protected_path`. The transcript stays with the run.
+`.gitattributes` or `.gitmodules`. The error is `agent_step_protected_path`. A patch that is missing or does not
+apply gives `agent_step_change_missing` or `agent_step_change_not_applicable`; start the step again. The transcript
+stays with the run.
 
 GitHub does not start the checks of a pull request that a workflow opened with its own token. A person with write access
 selects **Approve workflows to run** in the pull request.

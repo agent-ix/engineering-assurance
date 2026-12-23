@@ -4,7 +4,9 @@ name: Agent step
 # name; the step's prompt lives in the caller at .github/agent-steps/<step>.md.
 # The agent edits files only, and the result is a draft pull request for a
 # person to accept, change or close. No step of this workflow approves, merges or
-# closes. What the agent wrote is compared with the base, and the draft names it.
+# closes. The job of the agent can only read the repository and hands its change
+# over as a patch. A job that did not run the agent compares the patch with the
+# base and opens the draft, which names what the change does.
 
 on:
   workflow_call:
@@ -40,13 +42,13 @@ jobs:
   agent-step:
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - name: Check out the calling repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Check the step and request id
         shell: bash
@@ -103,7 +105,6 @@ jobs:
           npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
 
       - name: Run the step
-        id: agent
         shell: bash
         env:
           ANTHROPIC_API_KEY: ${{ secrets.anthropic_api_key }}
@@ -119,18 +120,82 @@ jobs:
             printf -- '- Tracker issue: %s\n' "${TRACKER_URL:-none}"
             printf '\nEdit files in this repository only. Do not approve, sign or close any record.\n'
           } > "$RUNNER_TEMP/prompt.md"
-          echo "agent_version=$(claude --version | head -n 1)" >> "$GITHUB_OUTPUT"
           claude -p "$(cat "$RUNNER_TEMP/prompt.md")" \
             --output-format json \
             --permission-mode acceptEdits \
             --allowedTools "Read,Edit,Write,Glob,Grep" \
             > "$RUNNER_TEMP/transcript.json"
 
+      # The files of the checkout are data here: git uses a folder of its own.
+      - name: Write the change as a patch
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          compare="$(mktemp -d)"
+          git init --quiet --template= "$compare"
+          export GIT_DIR="$compare/.git" GIT_WORK_TREE="$PWD"
+          export GIT_ALTERNATE_OBJECT_DIRECTORIES="$PWD/.git/objects"
+          git read-tree "$BASE_SHA"
+          git add --all
+          mkdir -p "$RUNNER_TEMP/change"
+          git diff --cached --binary --full-index --no-renames --no-ext-diff --no-textconv --no-color \
+            "$BASE_SHA" > "$RUNNER_TEMP/change/change.patch"
+
       - name: Keep the transcript
         uses: actions/upload-artifact@v4
         with:
           name: agent-step-transcript
           path: ${{ runner.temp }}/transcript.json
+
+      - name: Hand over the patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-step-change
+          path: ${{ runner.temp }}/change/change.patch
+          if-no-files-found: error
+
+  propose:
+    needs: agent-step
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install the Engineering Assurance tooling
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$EA_TOOLING_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::agent_step_bad_tooling_tag"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ea-tooling"
+          gh release download "$EA_TOOLING_TAG" \
+            --repo agent-ix/engineering-assurance \
+            --pattern engineering-assurance \
+            --dir "$RUNNER_TEMP/ea-tooling"
+          chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+          if ! "$RUNNER_TEMP/ea-tooling/engineering-assurance" agent-step-report --help > /dev/null; then
+            echo "::error::agent_step_tooling_unsupported: $EA_TOOLING_TAG has no agent-step-report; use the tag at which you call this workflow"
+            exit 1
+          fi
+
+      - name: Take the patch
+        uses: actions/download-artifact@v4
+        with:
+          name: agent-step-change
+          path: ${{ runner.temp }}/change
 
       - name: Propose the change as a draft pull request
         shell: bash
@@ -141,13 +206,18 @@ jobs:
           SUBJECT: ${{ inputs.subject }}
           TRACKER_URL: ${{ inputs.tracker_url }}
           REQUEST_ID: ${{ inputs.request_id }}
-          AGENT_VERSION: ${{ steps.agent.outputs.agent_version }}
+          AGENT_VERSION: Claude Code ${{ inputs.claude-code-version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BASE_SHA: ${{ github.sha }}
           BASE_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [[ -z "$(git status --porcelain)" ]]; then
+          change="$RUNNER_TEMP/change/change.patch"
+          if [[ -L "$change" || ! -f "$change" ]]; then
+            echo "::error::agent_step_change_missing: the job of the agent handed over no patch; start the step again"
+            exit 1
+          fi
+          if [[ ! -s "$change" ]]; then
             echo "The agent changed no file; no pull request opened." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -155,7 +225,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch --create "$branch"
-          git add --all
+          # The index only: no file of the patch is written to the checkout.
+          if ! git apply --cached --binary --whitespace=nowarn "$change"; then
+            echo "::error::agent_step_change_not_applicable: the patch does not apply to the base commit; start the step again"
+            exit 1
+          fi
           git commit --quiet --message "Agent step $STEP for $SUBJECT"
           if ! "$EA_TOOLING" agent-step-report --repository . --base "$BASE_SHA" --head HEAD \
             > "$RUNNER_TEMP/report.md"; then
