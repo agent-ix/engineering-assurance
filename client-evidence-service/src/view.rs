@@ -676,7 +676,7 @@ mod tests {
         let attempts: [Case; 5] = [
             ("rewritten as v1 without a signing identity", |stored| {
                 edit(stored, "outcome.json", |outcome| {
-                    as_v1(&mut outcome["evidence"])
+                    as_v1(&mut outcome["evidence"]);
                 });
             }),
             ("only the protocol rewritten", |stored| {

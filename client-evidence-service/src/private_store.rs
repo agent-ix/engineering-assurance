@@ -17,7 +17,6 @@ use engineering_assurance::{
     attestation_signing::{
         BundleVerifier, StatementV1, WorkflowIdentityPolicy, record_signature_bundle,
     },
-    identifiers::STATEMENT_V1_TYPE,
     producer_execution::private_git_store::{
         ApprovalStatementIdentity, approval_statement_identity, receipt_input_path,
         statement_matches,
@@ -1113,6 +1112,7 @@ pub(crate) mod tests {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use engineering_assurance::{
         attestation_signing::{TransparencyRequirement, VerificationFailure},
+        identifiers::STATEMENT_V1_TYPE,
         record_sink::{
             form::{Record, Signature},
             leak::PublicPathProof,
