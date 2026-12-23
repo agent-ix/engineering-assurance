@@ -841,6 +841,24 @@ pub fn validate_evidence_set(manifest: &EvidenceSetManifest) -> Result<(), Contr
     unique_non_empty(&manifest.required_population)
 }
 
+/// The names of `required_population` that no evidence item of the set has as its
+/// `evidence_id`, in the order of the set.
+#[implements("FR-099-AC-27", "FR-099-AC-28")]
+#[must_use]
+pub fn missing_required_evidence(manifest: &EvidenceSetManifest) -> Vec<&str> {
+    let present: BTreeSet<&str> = manifest
+        .evidence
+        .iter()
+        .map(|item| item.evidence_id.as_str())
+        .collect();
+    manifest
+        .required_population
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !present.contains(name))
+        .collect()
+}
+
 /// Ensures a human decision covers one exact frozen evidence set and subject list.
 ///
 /// # Errors
