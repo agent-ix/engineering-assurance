@@ -1070,9 +1070,7 @@ fn path_with_npm(fixture: &Fixture) -> OsString {
     )
     .expect("npm");
     fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).expect("mode");
-    let inherited = std::env::var_os("PATH").expect("PATH");
-    std::env::join_paths(std::iter::once(directory).chain(std::env::split_paths(&inherited)))
-        .expect("PATH")
+    prefixed_path(directory)
 }
 
 #[trace("FR-094-AC-11")]
@@ -1381,6 +1379,153 @@ fn release_adds_a_second_signature_or_leaves_no_tag() {
         .expect("signed");
     let last = message.lines().last().expect("message");
     assert!(last.starts_with("Second-Signature: "), "{last}");
+}
+
+/// The inherited `PATH` with `directory` first.
+fn prefixed_path(directory: PathBuf) -> OsString {
+    let inherited = std::env::var_os("PATH").expect("PATH");
+    std::env::join_paths(std::iter::once(directory).chain(std::env::split_paths(&inherited)))
+        .expect("PATH")
+}
+
+/// The shell blocks of the release guide that sign a release tag again.
+fn signing_again_blocks() -> Vec<&'static str> {
+    let guide = include_str!("../docs/how-to-release.md");
+    let (_, section) = guide
+        .split_once("\n## Issue a release while its key is valid\n")
+        .expect("section");
+    let section = section.split("\n## ").next().expect("section text");
+    section
+        .split("```sh\n")
+        .skip(1)
+        .map(|rest| rest.split_once("```").expect("closed block").0)
+        .collect()
+}
+
+/// Runs the guide's blocks in one shell, for the tag [`TAG`] and with the keys
+/// that the guide names in the home of `fixture`, and returns the verdict.
+fn sign_again(fixture: &Fixture, blocks: &[&str]) -> Value {
+    let script = blocks.concat().replace("v1.0.0", TAG);
+    let bin = fixture.path("bin");
+    fs::create_dir(&bin).expect("program directory");
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+        bin.join("engineering-assurance"),
+    )
+    .expect("program");
+    let output = Command::new("bash")
+        .args(["-euo", "pipefail", "-c", &script])
+        .current_dir(fixture.repo())
+        .env("HOME", fixture.root.path())
+        .env("PATH", prefixed_path(bin))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("SSH_AUTH_SOCK")
+        .output()
+        .expect("bash starts");
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).expect("UTF-8");
+    let verdict = text.lines().find(|line| line.starts_with('{'));
+    serde_json::from_str(verdict.expect("a verdict")).expect("verdict JSON")
+}
+
+/// The verdict on [`TAG`] for a caller that issues on the result.
+fn verdict_for_issuance(repo: &Path) -> Value {
+    let request = json!({
+        "protocol": "engineering-assurance.release-verify-request/v1",
+        "repository": repo, "tag": TAG, "record_path": format!("release/{TAG}.md"),
+        "allowed_signers": repo.join(".engineering-assurance/allowed_signers"),
+        "require_current_signer": true,
+    });
+    json(&cli(
+        repo,
+        &["release-verify", "--request", &request.to_string()],
+    ))
+}
+
+#[trace("FR-094-AC-14")]
+#[test]
+fn the_guide_signs_a_release_again_after_its_key_expired() {
+    for dual in [false, true] {
+        let fixture = fixture(true);
+        let repo = fixture.repo();
+        fs::create_dir(fixture.path(".ssh")).expect("key directory");
+        for name in ["release-next", "release-companion"] {
+            second::generate(&fixture.path(".ssh"), name, "ed25519");
+        }
+        let remote = fixture.path("remote.git").display().to_string();
+        run(
+            "git",
+            fixture.root.path(),
+            &["init", "-q", "--bare", &remote],
+        );
+        git(&repo, &["remote", "add", "origin", &remote]);
+        setup(&fixture);
+        let signers = repo.join(".engineering-assurance/allowed_signers");
+        let entry = |limit: &str| {
+            let own = second::limited_line(OWNER, fixture.root.path(), "key", limit);
+            let keys = fixture.path(".ssh");
+            let next = second::signer_line(OWNER, &keys, "release-next");
+            let companion = second::signer_line(OWNER, &keys, "release-companion");
+            format!("{own}{next}{companion}")
+        };
+        fs::write(&signers, entry("")).expect("signers");
+        git(
+            &repo,
+            &["commit", "-q", "-a", "-m", "list the keys of the owner"],
+        );
+
+        let companion = fixture.path(".ssh/release-companion").display().to_string();
+        let extra = ["--second-signature-key", companion.as_str()];
+        let extra = if dual { extra.as_slice() } else { &[] };
+        let output = release_invocation(&fixture, &repo, extra)
+            .env("GIT_COMMITTER_DATE", "2019-06-01T12:00:00Z")
+            .output()
+            .expect("release starts");
+        assert!(output.status.success(), "{output:?}");
+        let commit = git(&repo, &["rev-parse", &format!("{TAG}^{{commit}}")]);
+        let first = tag_object(&repo);
+        assert_eq!(first.contains("\nSecond-Signature: "), dual, "{first}");
+
+        fs::write(&signers, entry("valid-before=\"20200101Z\"")).expect("signers");
+        let expired = verdict_for_issuance(&repo);
+        // With a second signature, the command dates the tag itself: now.
+        let reason = if dual {
+            "untrusted_signer"
+        } else {
+            "signer_not_current"
+        };
+        assert_eq!(expired["reasons"], json!([reason]), "{expired}");
+
+        let blocks: Vec<&str> = signing_again_blocks()
+            .into_iter()
+            .filter(|block| dual || !block.contains("Second-Signature: %s"))
+            .collect();
+        let signed = sign_again(&fixture, &blocks);
+        assert_eq!(signed["status"], "released", "{signed}");
+        assert_eq!(verdict_for_issuance(&repo)["status"], "released");
+        let evidence = &signed["approval"]["signature"]["grading"]["second_signature"];
+        assert_eq!(
+            evidence,
+            if dual { "verified" } else { "absent" },
+            "{signed}"
+        );
+        assert_eq!(
+            git(&repo, &["rev-parse", &format!("{TAG}^{{commit}}")]),
+            commit
+        );
+        let message = |object: &str| {
+            let (_, rest) = object.split_once("\n\n").expect("message");
+            let end = rest.find("Second-Signature: ").or(rest.find("-----BEGIN "));
+            rest[..end.expect("signature")].to_owned()
+        };
+        assert_eq!(message(&tag_object(&repo)), message(&first));
+        let tag = format!("refs/tags/{TAG}");
+        assert_eq!(
+            run("git", &fixture.path("remote.git"), &["rev-parse", &tag]),
+            git(&repo, &["rev-parse", &tag])
+        );
+    }
 }
 
 #[trace("FR-037-AC-27", "FR-098-AC-8")]

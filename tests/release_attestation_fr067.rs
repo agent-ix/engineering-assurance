@@ -90,7 +90,7 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
              let args = env::args().collect::<Vec<_>>();\n\
              let request_index = args.iter().position(|arg| arg == \"--request\").expect(\"request flag\");\n\
              fs::write(env::var_os(\"OBSERVED_REQUEST\").expect(\"observed request path\"), &args[request_index + 1]).expect(\"write request\");\n\
-             println!(\"{{\\\"status\\\":\\\"released\\\"}}\");\n\
+             println!(\"{{\\\"status\\\":\\\"released\\\",\\\"signer_current_until\\\":\\\"2030-01-02T03:04:05Z\\\"}}\");\n\
          }\n",
     )
     .expect("Rust fake verifier source");
@@ -119,6 +119,7 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
         .env("ALLOWED_SIGNERS_PATH", "allowed_signers")
         .env("GITHUB_WORKSPACE", temp.path())
         .env("GITHUB_OUTPUT", temp.path().join("github-output"))
+        .env("GITHUB_RUN_ATTEMPT", "1")
         .env("OBSERVED_REQUEST", &observed_request)
         .output()
         .expect("release-verify workflow step starts");

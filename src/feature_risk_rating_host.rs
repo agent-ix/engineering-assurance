@@ -192,6 +192,32 @@ struct RatingResult {
     commit: Option<String>,
     status: &'static str,
     reason: Option<&'static str>,
+    #[serde(flatten)]
+    signing_time: Option<ClaimedTime>,
+}
+
+/// The date at which the signer of an accepted rating was judged. It is the
+/// committer date, the signer's own claim: an SSH signature has no trusted time.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+struct ClaimedTime {
+    signed_at: String,
+    signed_at_source: &'static str,
+    trusted_at_missing: &'static str,
+}
+
+impl ClaimedTime {
+    /// `seconds` is the committer date as git prints it for `%ct`.
+    #[implements("FR-090-AC-8")]
+    fn of_commit(seconds: &str) -> Option<Self> {
+        let instant = time::OffsetDateTime::from_unix_timestamp(seconds.parse().ok()?).ok()?;
+        Some(Self {
+            signed_at: instant
+                .format(&time::format_description::well_known::Rfc3339)
+                .ok()?,
+            signed_at_source: "committer_date",
+            trusted_at_missing: "ssh_signature",
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -850,8 +876,9 @@ fn evaluate_rating_file(
         .as_ref()
         .and_then(|data| data.get("status"))
         .and_then(Value::as_str);
+    let mut claimed = None;
     let (commit, reason) = match latest_commit(repository, relative) {
-        Ok(Some(commit)) => match path_is_dirty(repository, relative) {
+        Ok(Some((commit, seconds))) => match path_is_dirty(repository, relative) {
             Err(_) => (Some(commit), Some("unverifiable")),
             Ok(true) => (Some(commit), Some("not_committed")),
             Ok(false) if rating_status != Some("accepted") => (
@@ -865,15 +892,17 @@ fn evaluate_rating_file(
             Ok(false) if rated_by.as_deref().is_none_or(str::is_empty) => {
                 (Some(commit), Some("unverifiable"))
             }
-            Ok(false) => (
-                Some(commit.clone()),
-                verify_rating_commit(
+            Ok(false) => {
+                claimed = ClaimedTime::of_commit(&seconds);
+                let refused = verify_rating_commit(
                     repository,
                     &commit,
                     allowed_signers,
                     rated_by.as_deref().unwrap_or_default(),
-                ),
-            ),
+                );
+                let undated = claimed.is_none().then_some("unverifiable");
+                (Some(commit), refused.or(undated))
+            }
         },
         Ok(None) => (None, Some("not_committed")),
         Err(_) => (None, Some("unverifiable")),
@@ -889,16 +918,20 @@ fn evaluate_rating_file(
         commit,
         status,
         reason,
+        signing_time: claimed.filter(|_| reason.is_none()),
     })
 }
 
-fn latest_commit(repository: &Path, path: &Path) -> Result<Option<String>, ProcessError> {
+/// The last commit that changed `path`: its id and its committer date in Unix
+/// seconds.
+fn latest_commit(repository: &Path, path: &Path) -> Result<Option<(String, String)>, ProcessError> {
     let (git, path_env) = signature_verify_host::resolve_program("git")?;
     let path_arg = path.as_os_str();
     let args = [
         OsStr::new("log"),
         OsStr::new("-1"),
-        OsStr::new("--format=%H"),
+        OsStr::new("--no-show-signature"),
+        OsStr::new("--format=%H %ct"),
         OsStr::new("HEAD"),
         OsStr::new("--"),
         path_arg,
@@ -924,11 +957,9 @@ fn latest_commit(repository: &Path, path: &Path) -> Result<Option<String>, Proce
     let commit = std::str::from_utf8(&result.stdout)
         .ok()
         .map_or_default(str::trim);
-    if commit.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(commit.to_owned()))
-    }
+    Ok(commit
+        .split_once(' ')
+        .map(|(id, seconds)| (id.to_owned(), seconds.to_owned())))
 }
 
 fn path_is_dirty(repository: &Path, path: &Path) -> Result<bool, ProcessError> {

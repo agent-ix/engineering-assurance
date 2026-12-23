@@ -57,6 +57,8 @@ jobs:
       attestation_inputs_artifact: ${{ steps.attestation-artifact-name.outputs.name }}
       release_commit: ${{ steps.roles.outputs.commit }}
       release_status: ${{ steps.release-verify.outputs.status }}
+      run_attempt: ${{ steps.release-verify.outputs.run_attempt }}
+      signer_current_until: ${{ steps.release-verify.outputs.signer_current_until }}
       role_status: ${{ steps.roles.outputs.status }}
       assurance_package_policy_sha256: ${{ steps.package-preflight.outputs.policy_sha256 }}
     steps:
@@ -224,14 +226,27 @@ jobs:
             --arg repository "$GITHUB_WORKSPACE/source" \
             --arg record_path "$RECORD_PATH" \
             --arg allowed_signers "$allowed_signers" \
-            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers}')"
-          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-verify --request "$request")"
+            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers,require_current_signer:true,current_signer_for_seconds:3600}')"
+          reasons="$RUNNER_TEMP/release-verify-reasons.txt"
+          if ! result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-verify --request "$request" 2>"$reasons")"; then
+            cat "$reasons" >&2
+            echo "::error::$(jq -r '"\(.code): \(.message)"' <<<"$result" || echo release_verify_failed)"
+            exit 1
+          fi
           status="$(jq -r '.status // "unknown"' <<<"$result")"
           if [[ "$status" != "released" ]]; then
+            while IFS= read -r reason; do
+              echo "::error::$reason"
+            done <"$reasons"
             echo "::error::release_verify_status=$status"
             exit 1
           fi
-          echo "status=$status" >> "$GITHUB_OUTPUT"
+          signer_current_until="$(jq -r '.signer_current_until | fromdateiso8601' <<<"$result")"
+          {
+            echo "status=$status"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "signer_current_until=$signer_current_until"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Prepare an isolated Quoin tool directory
         shell: bash
@@ -506,6 +521,22 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Require a verification from this run attempt
+        shell: bash
+        env:
+          VERIFIED_ATTEMPT: ${{ needs.verify.outputs.run_attempt }}
+          SIGNER_CURRENT_UNTIL: ${{ needs.verify.outputs.signer_current_until }}
+        run: |
+          set -euo pipefail
+          if [[ "$VERIFIED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::release_verification_from_another_attempt: this job signs only after a release verification in the same run attempt, because the signer may have expired or been removed since. Re-run all jobs."
+            exit 1
+          fi
+          if [[ ! "$SIGNER_CURRENT_UNTIL" =~ ^[0-9]+$ ]] || (( $(date +%s) > SIGNER_CURRENT_UNTIL )); then
+            echo "::error::release_verification_too_old: this job started later than the time until which the verification checked the keys of the release tag. Re-run all jobs."
+            exit 1
+          fi
+
       - name: Download release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -618,6 +649,22 @@ jobs:
     outputs:
       assurance_package_artifact: ${{ steps.seal-package.outputs.name }}
     steps:
+      - name: Require a verification from this run attempt
+        shell: bash
+        env:
+          VERIFIED_ATTEMPT: ${{ needs.verify.outputs.run_attempt }}
+          SIGNER_CURRENT_UNTIL: ${{ needs.verify.outputs.signer_current_until }}
+        run: |
+          set -euo pipefail
+          if [[ "$VERIFIED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::release_verification_from_another_attempt: this job signs only after a release verification in the same run attempt, because the signer may have expired or been removed since. Re-run all jobs."
+            exit 1
+          fi
+          if [[ ! "$SIGNER_CURRENT_UNTIL" =~ ^[0-9]+$ ]] || (( $(date +%s) > SIGNER_CURRENT_UNTIL )); then
+            echo "::error::release_verification_too_old: this job started later than the time until which the verification checked the keys of the release tag. Re-run all jobs."
+            exit 1
+          fi
+
       - name: Download verified attestation inputs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

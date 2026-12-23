@@ -28,6 +28,7 @@ use crate::{
     assurance_package_host::{digest_hex, hex},
     process_host::{self, CompletedProcess, ProcessLimits},
     release_host,
+    signature_verify_host::judging_environment,
     verifier_tools::resolve_program,
 };
 
@@ -80,11 +81,17 @@ fn run_with_input(
 
 /// Run all protected release gates and internally assemble/sign one release set.
 /// The request contains no verdict booleans or caller-created in-toto statements.
-#[implements("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6")]
+#[implements(
+    "FR-111-AC-4",
+    "FR-111-AC-5",
+    "FR-111-AC-6",
+    "FR-111-AC-10",
+    "FR-111-AC-15"
+)]
 pub(crate) fn produce_offline_release_attempt(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
-) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
+) -> Result<SignedReleaseAttempt, ReleaseRefusal> {
     produce_offline_release_attempt_with_gates(request, receiver, run_release_gate)
 }
 
@@ -205,7 +212,7 @@ fn verify_ssh_signature_bytes(
     if !run_with_input(
         &executable,
         &arguments,
-        &[(OsStr::new("PATH"), &search)],
+        &judging_environment(&search),
         bytes,
     )?
     .status
@@ -268,8 +275,8 @@ fn verify_gitlab_test_evidence(
 fn produce_offline_release_attempt_with_gates(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
-    mut run_gate: impl FnMut(&serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError>,
-) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
+    mut run_gate: impl FnMut(&serde_json::Value) -> Result<serde_json::Value, ReleaseRefusal>,
+) -> Result<SignedReleaseAttempt, ReleaseRefusal> {
     if request.protocol != OFFLINE_RELEASE_REQUEST_PROTOCOL
         || !request.repository.is_absolute()
         || !request.repository.is_dir()
@@ -279,7 +286,7 @@ fn produce_offline_release_attempt_with_gates(
         || receiver.run_policy.jwks_json.len() > 1024 * 1024
         || receiver.record_path.is_empty()
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -304,7 +311,7 @@ fn produce_offline_release_attempt_with_gates(
         RELEASE_TOOL_LIMITS,
     )?;
     if !tag_commit.status.success() {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     let checkout_commit = String::from_utf8(tag_commit.stdout)
         .map_err(|_| OfflineReleaseError)?
@@ -326,8 +333,20 @@ fn produce_offline_release_attempt_with_gates(
         "allowed_signers": allowed_signers,
         "gitsign": null,
         "identity_registry": receiver.identity_registry,
+        "require_current_signer": true,
     });
     let release = run_gate(&release_request)?;
+    if release
+        .get("reasons")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|reasons| reasons.iter().any(|reason| reason == "signer_not_current"))
+    {
+        return Err(ReleaseRefusal::SignerNotCurrent);
+    }
+    let refusals = release_host::refusal_lines(&release);
+    if !refusals.is_empty() {
+        return Err(ReleaseRefusal::NotReleased(refusals.join(" ")));
+    }
     if release.get("status").and_then(serde_json::Value::as_str) != Some("released")
         || release.get("release").is_none()
         || release
@@ -336,7 +355,7 @@ fn produce_offline_release_attempt_with_gates(
             != Some(admitted.commit_sha.as_str())
         || checkout_commit != admitted.commit_sha
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     verify_gitlab_role_evidence(
         &request.role_evidence_path,
@@ -428,7 +447,7 @@ fn produce_offline_release_attempt_with_gates(
             approval_source: attestation_verify::ApprovalSource::PerPrStatements,
         },
     };
-    sign_offline_release_attempt(
+    Ok(sign_offline_release_attempt(
         &request.token,
         &receiver.run_policy,
         &admitted.commit_sha,
@@ -436,7 +455,7 @@ fn produce_offline_release_attempt_with_gates(
         &expected,
         &facts,
         source_statements,
-    )
+    )?)
 }
 
 #[implements("FR-111-AC-5")]
@@ -528,10 +547,11 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, OfflineReleaseError>
 }
 
 #[implements("FR-111-AC-4", "FR-111-AC-5")]
-fn run_release_gate(request: &serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError> {
+fn run_release_gate(request: &serde_json::Value) -> Result<serde_json::Value, ReleaseRefusal> {
     let bytes = serde_json::to_vec(request).map_err(|_| OfflineReleaseError)?;
-    let output = release_host::execute(&bytes).map_err(|_| OfflineReleaseError)?;
-    serde_json::from_slice(&output).map_err(|_| OfflineReleaseError)
+    let output = release_host::execute(&bytes)
+        .map_err(|error| ReleaseRefusal::NotReleased(format!("{}: {error}", error.code())))?;
+    serde_json::from_slice(&output).map_err(|_| OfflineReleaseError.into())
 }
 
 fn checked_test_predicate(
@@ -733,6 +753,33 @@ fn collect_release_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), Of
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("offline release attestation transaction failed")]
 pub(crate) struct OfflineReleaseError;
+
+/// Why `gitlab-release-sign` signed nothing.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub(crate) enum ReleaseRefusal {
+    /// The signer of the release tag may not authorize anything now.
+    #[error(
+        "a key that signed the release tag is outside its validity dates now; sign the release tag again with a key that is valid now"
+    )]
+    SignerNotCurrent,
+    /// `release-verify` gave another reason, or ended with an error.
+    #[error("the release tag is not verified as a release; {0}")]
+    NotReleased(String),
+    /// Another gate, or the transaction, failed.
+    #[error(transparent)]
+    Failed(#[from] OfflineReleaseError),
+}
+
+impl ReleaseRefusal {
+    /// Stable machine error code.
+    pub(crate) const fn code(&self) -> &'static str {
+        match self {
+            Self::SignerNotCurrent => "gitlab_release_sign_signer_not_current",
+            Self::NotReleased(_) => "gitlab_release_sign_not_released",
+            Self::Failed(_) => "gitlab_release_sign_refused",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1999,6 +2046,62 @@ mod tests {
         );
     }
 
+    #[test]
+    #[trace("FR-111-AC-9")]
+    fn the_zone_of_the_host_does_not_move_the_limit_of_an_evidence_signer() {
+        // Judged in a child process, because the zone is part of its environment.
+        for zone in ["UTC0", "PST8", "JST-9"] {
+            let output = Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "release_provenance_host::tests::judge_evidence_signer_limits",
+                    "--ignored",
+                ])
+                .env("TZ", zone)
+                .output()
+                .expect("test executable launches");
+            assert!(output.status.success(), "{zone}: {output:?}");
+            assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+        }
+    }
+
+    #[test]
+    #[ignore = "run in several zones by the test above"]
+    fn judge_evidence_signer_limits() {
+        const NAMESPACE: &str = "provider-test-evidence-v1";
+        let (signer, _signer_directory) = ssh_signer();
+        let listed = fs::read_to_string(&signer.allowed_signers_path).expect("signer list");
+        let signature = sign_fixture_bytes(&signer.private_key_path, NAMESPACE, b"record");
+        for (hours, accepted) in [(-1, false), (1, true)] {
+            let limit = time::OffsetDateTime::now_utc() + time::Duration::hours(hours);
+            let limit = format!(
+                "{}{:02}{:02}{:02}{:02}{:02}",
+                limit.year(),
+                u8::from(limit.month()),
+                limit.day(),
+                limit.hour(),
+                limit.minute(),
+                limit.second()
+            );
+            for suffix in ["", "Z"] {
+                let option = format!(" valid-before=\"{limit}{suffix}\" ");
+                fs::write(
+                    &signer.allowed_signers_path,
+                    listed.replacen(' ', &option, 1),
+                )
+                .expect("limited signer list");
+                let verified = verify_ssh_signature_bytes(
+                    b"record",
+                    &signature,
+                    &signer.allowed_signers_path,
+                    &signer.principal,
+                    NAMESPACE,
+                );
+                assert_eq!(verified.is_ok(), accepted, "{option}");
+            }
+        }
+    }
+
     fn sign_fixture_bytes(key: &Path, namespace: &str, bytes: &[u8]) -> String {
         let directory = tempfile::tempdir().unwrap();
         let payload = directory.path().join("payload.json");
@@ -2259,6 +2362,7 @@ mod tests {
                     gate_request["protocol"],
                     "engineering-assurance.release-verify-request/v1"
                 );
+                assert_eq!(gate_request["require_current_signer"], true);
                 Ok(release_gate_result.clone())
             })
             .expect("protected production route creates release set");

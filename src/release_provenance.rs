@@ -9,6 +9,9 @@ use ix_trace_rs::implements;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::{Deserialize, Serialize};
 
+/// The only issuer whose release job tokens are admitted.
+pub const GITLAB_ISSUER: &str = concat!("https:", "//gitlab.com");
+
 /// Receiver-owned policy for admitting a release job from a configured provider.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -124,7 +127,7 @@ pub fn verify_gitlab_release_token(
     now_unix_seconds: u64,
 ) -> Result<ProviderRunAssertion, GitLabIdentityError> {
     if token.is_empty()
-        || policy.issuer != concat!("https:", "//gitlab.com")
+        || policy.issuer != GITLAB_ISSUER
         || policy.audience.is_empty()
         || policy.project_id.is_empty()
         || policy.project_path.is_empty()

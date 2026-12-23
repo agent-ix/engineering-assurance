@@ -2122,10 +2122,16 @@ fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
         RELEASE_VERIFY_CAPABILITY,
         "release_verify_request_unreadable",
         |bytes| {
-            release_host::execute_with_report(bytes)
-                .map_err(|error| (error.code(), error.to_string()))
+            let (line, report) = release_host::execute_with_report(bytes)
+                .map_err(|error| (error.code(), error.to_string()))?;
+            let result = serde_json::from_slice(&line).unwrap_or_default();
+            let refusals = release_host::refusal_lines(&result);
+            Ok((line, (report, refusals)))
         },
-        |report| {
+        |(report, refusals)| {
+            for refusal in refusals {
+                eprintln!("{refusal}");
+            }
             let Some(path) = arguments.get_one::<PathBuf>("report") else {
                 return Ok(ExitCode::SUCCESS);
             };
@@ -2209,9 +2215,9 @@ fn run_gitlab_release_sign(arguments: &ArgMatches) -> ExitCode {
             release_provenance_host::produce_offline_release_attempt(&request, &receiver)
                 .and_then(|result| {
                     serde_json::to_vec(&result)
-                        .map_err(|_| release_provenance_host::OfflineReleaseError)
+                        .map_err(|_| release_provenance_host::OfflineReleaseError.into())
                 })
-                .map_err(|error| ("gitlab_release_sign_refused", error.to_string()))
+                .map_err(|error| (error.code(), error.to_string()))
         },
     )
 }

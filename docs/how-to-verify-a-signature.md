@@ -36,6 +36,18 @@ printf 'alice@example.test %s\n' "$(cat "$HOME/.ssh/release.pub")" \
   > build/allowed_signers
 ```
 
+An entry can limit when its key counts, with `valid-after` and `valid-before`
+between the person and the key:
+
+```text
+alice@example.test valid-after="20300101Z",valid-before="20310101120000Z" ssh-ed25519 AAAA...
+```
+
+Engineering Assurance reads a time without a zone as UTC, on every host. OpenSSH
+and Git read it in the local time of the host when you run them yourself. Write
+the `Z`, so that all tools agree. OpenSSH before 9.1 does not know the `Z` and
+ignores an entry that has one; there, omit it and set `TZ=UTC0` for your own runs.
+
 This example builds the list from a local key file. A verifier takes the keys
 from a list it trusts: a `<revision>:<path>` whose revision it has reviewed, or
 a file it holds outside the repository being verified. Never name the branch or
@@ -155,6 +167,8 @@ source, for the person who signed the tag:
   of type `mldsa44_ed25519` the tag reaches `post_quantum_dual`. A second
   signature by a key with no companion entry is verified and reported, and
   adds no strength.
+- The second key is judged at the date the tag claims, as the first one is, so a
+  tag stays valid after that key has expired.
 - An `mldsa44_ed25519` key needs an `ssh-keygen` of OpenSSH 10.4 or later;
   an older one gives `unverifiable`.
 - When the enrollment names a `companion` for the person, each of their tags

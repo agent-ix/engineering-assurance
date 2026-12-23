@@ -24,6 +24,12 @@ existing signer, principal, commit, and exact signed-meaning checks pass. A
 `proposed` rating SHALL return `not_accepted` with reason `status_proposed`,
 even when all signature checks pass. Any other missing or non-accepted status
 SHALL return `not_accepted` with reason `status_not_accepted`.
+The command SHALL judge the signer at the date that the signed commit claims, so
+that an accepted rating stays accepted after the key of its signer has expired.
+Because no independent source confirms this date, each accepted result SHALL
+carry it as `signed_at` with `signed_at_source` `committer_date` and
+`trusted_at_missing` `ssh_signature`, the terms of
+[FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md).
 The command SHALL verify the record commit with approval kind `risk_rating`.
 When the signature verdict is a status FR-097 adds, the command SHALL return
 `not_accepted` with that status as its reason.
@@ -49,6 +55,7 @@ principals the file names.
 | FR-090-AC-1 | A signed, clean rating with status `proposed` and the acceptance meaning trailer yields `not_accepted` with reason `status_proposed`; the same signed record with status `accepted` is accepted. | Test |
 | FR-090-AC-2 | The `feature-risk-rating` decide output is a FeatureRiskRating with `scope: supplier`, `status: accepted`, `rated_by`, a title, exactly one `uses_intended_use` relationship and one `rates_feature` relationship per selected FR, each targeting `ix://<org>/<repo>/<id>`; `present` refuses a draft that `quire validate` refuses. | Test |
 | FR-090-AC-3 | A `rated_by` holding spaces that a quoted allowed-signers principals field names is accepted by `present`, rendered as one YAML string, and accepted by `rating-acceptance` for a commit signed with that line's key; part of such a name is refused. | Test |
+| FR-090-AC-8 | A rating whose signed commit claims a date in 2019, by a key that expired in 2020, is accepted, and its result carries `signed_at` with that date, `signed_at_source` `committer_date` and `trusted_at_missing` `ssh_signature`. With a commit date after the expiry it is not accepted, and a result that is not accepted carries none of the three members. | Test |
 
 ## Dependencies
 
