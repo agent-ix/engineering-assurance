@@ -120,7 +120,8 @@ request-only signer.
   the run ends without an exit status.
 - The command SHALL pass no `verify-time` to that run, so validity windows of
   allowed-signers entries are judged at the clock of the run, as for the run
-  that reads the key type of the tag signature.
+  that reads the key type of the tag signature. A window time without a zone is
+  UTC (FR-037), so the zone of the host does not move the window.
 - The command SHALL report `second_signature_bad` when the second signature's
   fingerprint equals the tag signature's.
 - The command SHALL look for a carrier only in an annotated tag.
@@ -198,6 +199,7 @@ request-only signer.
 | FR-098-AC-13 | The companion `ssh-keygen` sees a null standard input and only the listed environment. With a `gesture`, an askpass program answers a passphrase-protected key and the tag is created. Without one, from a terminal or not, nothing prompts, the caller's askpass is not run and the command fails at once, within 60 seconds; an agent-held key signs. No output holds the passphrase or the key path. | Test |
 | FR-098-AC-14 | A message that does not end in LF yields no second-signed payload and no carrier. | Test |
 | FR-098-AC-15 | At creation, a second signature by the tag key, and a signing key for which `find-principals` prints two principals (the first entry holding it names both), each fail with the code in Outputs and leave no tag. | Test |
+| FR-098-AC-16 | A second signature by a key whose `valid-before` passed an hour ago, or whose `valid-after` is an hour ahead, yields `second_signature_bad`, and one whose `valid-before` is an hour ahead, or whose `valid-after` passed an hour ago, is `verified`. Each result is the same with the zone of the command set to UTC, west and east of it, with and without the suffix `Z`. | Test |
 
 ## Dependencies
 

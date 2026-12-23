@@ -88,6 +88,8 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
 - The gate SHALL delegate that second judgment to `ssh-keygen -Y verify`, run
   on the same tag object, signer and captured list with the time of the gate
   run as `verify-time`.
+- The gate SHALL read a validity time without a zone as UTC (FR-037), so the
+  zone of the runner does not change the answer.
 - If the entry is not valid at the time of the gate run, or the run cannot show
   that it is, then the gate SHALL refuse with
   `review_gate_signer_policy_signer_not_current`. This code differs from
@@ -124,6 +126,7 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
 | FR-109-AC-9 | The adopter instructions identify the required workflow and trigger, pin the workflow and tool source, specify strict squash-only protection without bypass, and identify which run to rerun after the signature and exact-head role reviews arrive. | Inspection |
 | FR-109-AC-10 | On git 2.35 or later, a correctly bound approval tag whose date lies inside the validity window of its signer's entry is refused with `review_gate_signer_policy_signer_not_current` when the gate runs outside that window: after `valid-before` with an earlier tag date, and before `valid-after` with a later tag date. With a tag date outside the window the change is refused with `review_gate_signer_policy_approval_required`. The CLI test reads the git version first and is skipped, not passed, on an older git. A test with a fixed evaluation time covers both ends of the window. The same holds for the validity dates of a certificate whose authority the list names. | Test |
 | FR-109-AC-11 | A tag by a signer whose entry is valid when the gate runs is accepted with the current date and with a date some days earlier inside the window, and a tag by a signer whose entry has no dates is accepted. `approval-verify` and `release-verify` still accept, at its claimed date, a tag whose signer's entry has expired since. | Test |
+| FR-109-AC-12 | An approval with the current date by a key whose `valid-before` passed an hour ago is refused, and one by a key whose `valid-before` is an hour ahead is accepted, with the zone of the gate set to UTC, west and east of it, with and without the suffix `Z`. | Test |
 
 ## Dependencies
 

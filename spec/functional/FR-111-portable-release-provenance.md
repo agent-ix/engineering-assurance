@@ -64,6 +64,10 @@ and artifact subjects inside its admission boundary. The complete Test Result
 statement SHALL be OpenSSH-signed by a receiver-pinned protected-job principal.
 Every role and test record SHALL bind project, commit, pipeline, job and token
 id from the authenticated token.
+The validity window of an allowed-signers entry SHALL be judged at the clock of
+the run, with a window time without a zone read as UTC and in the environment
+that [FR-037](./FR-037-signer-mapping-and-signed-off-meaning.md) sets for every
+signature check.
 The records SHALL be evaluated by the pure approval-role evaluator; caller
 booleans and unsigned caller-created statements cannot satisfy the gates. The
 bearer token SHALL stay inside that boundary. GitHub-specific review and
@@ -109,6 +113,7 @@ for machine provenance or CI attestations.
 | FR-111-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
 | FR-111-AC-7 | GitHub and GitLab fixture release sets preserve identical predicate types and artifact subject digests and verify under explicitly selected trust roots; private signing does not contact a public signing service. | Test |
 | FR-111-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |
+| FR-111-AC-9 | A signed evidence record by a principal whose `valid-before` passed an hour ago is refused, and one whose `valid-before` is an hour ahead is accepted, with the zone of the process set to UTC, west and east of it, with and without the suffix `Z`. | Test |
 
 ## Dependencies
 
