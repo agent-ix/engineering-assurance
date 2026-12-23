@@ -42,7 +42,7 @@ own contracts.
 
 | Route | `artifact` | `trust` |
 | --- | --- | --- |
-| `approval-tag` | Git repository | tag name, record id and digest, allowed-signers file, and for gitsign the expected identity and issuer, an identity registry file and a Sigstore trusted root |
+| `approval-tag` | Git repository | tag name, record id and digest, allowed-signers file, optional revoked-keys file, and for gitsign the expected identity and issuer, an identity registry file and a Sigstore trusted root |
 | `signed-response` | Signet response file | Signet verifier policy directory, optional policy file, expected purpose, audience, subject, principal, and evaluation time |
 | `receipt` | Git repository | repository name, commit, merged pull request, Sigstore trusted root, receipt and approval signer identities, role policy file, and the approval statements with their bundles |
 | `release-attestation` | Git repository | tag and record path with the `approval-tag` signer inputs, repository name and base branch, Sigstore trusted root, signer identity, sink configuration file, artifact files, the four signed statements, and a `receipt` input when approvals are retained |
@@ -60,6 +60,8 @@ own contracts.
   or package values, that the route has; and the path of each file the `trust` inputs name
   with the SHA-256 it had when the check started. It says once that each file digest was
   taken just before its check began. A file that cannot be read is listed as `unavailable`.
+  Below a slot's status and reasons the report states what its route's verdict rests on, as
+  [Report lines](#report-lines) defines.
 - Exit status 0 when every check completed with the positive status of its route; 1 when
   any check is negative, incomplete or refused; 2 when the request is rejected or the
   report cannot be written.
@@ -71,6 +73,68 @@ own contracts.
 | `receipt` | `verified` |
 | `release-attestation` | `verified` |
 | `signed-package` | `current` is `satisfied` |
+
+## Report lines
+
+A status alone does not say who approved, what they wrote or when. The report states it
+below the status. It shows a meaning as written and gives it no semantics
+([FR-041](./FR-041-signed-tag-approval-of-a-change-assurance-record.md)): a person reads
+it.
+
+For each approval a check established, the report states, in this order:
+
+- where the approval is: a signed tag, or an approval statement;
+- the approver, and for a statement also the approver's name and role;
+- every meaning, one line each, in the order written;
+- the claimed time with its source, or that there is none and why;
+- the trusted time with its source, or that there is none and that the claimed time is
+  not attested;
+- for a signed tag, what was checked about revocation of the signing key.
+
+| Route | What the report states below the status |
+| --- | --- |
+| `approval-tag` | the approval of the tag, when the status is `approved` |
+| `receipt` | the approval of each approval statement, when the status is `verified` or `verified_failed` |
+| `release-attestation` | the approval of the release tag, when that tag is `approved`, and, when the approvals are retained and the status is `verified`, the approval of each statement of the receipt |
+| `signed-response` | when the grade is `approved`: that the response states no signing time, that its window is judged at the evaluation time of the request, each member of the signed purpose with the issue and expiry times the request inside the response states, and that revocation was not checked |
+| `signed-package` | nothing: a package signature is not a human approval ([FR-099](./FR-099-assurance-package-operations.md)) |
+
+The report also states the signed test results behind a `verified` or `verified_failed`
+verdict. For a receipt these are the results of its newest receipts
+([FR-078](./FR-078-receipt-verify.md)): `PASSED` when the JSON result has no
+`test_results`, and otherwise the result of the test-result statement as written with each
+warned and failed test it names, within the bounds of FR-068. A `verified` release states
+its own test result, which is a clean `PASSED`, and the receipt's when the receipt has
+`test_results`. A `WARNED` receipt stays `verified`.
+
+A refused check states no approval.
+
+A value of a report line is written on that one line. A control character, a line or
+paragraph separator and every character that is hidden or reorders text when printed
+([FR-043](./FR-043-approval-trail-of-a-change-assurance-record.md), the set the trail
+table replaces), and a backslash, are written as escapes.
+
+## Revoked keys
+
+The `approval-tag` and `release-attestation` routes take an optional revoked-keys file,
+the file `gpg.ssh.revocationFile` names for the online checks. It is read as
+`ssh-keygen -Q` reads it, in process: a list of public keys, one per line, or a KRL of
+format version 1 with explicit keys, SHA1 and SHA256 fingerprints and certificate
+sections. A certificate section revokes no plain key.
+
+- A check whose tag, or second signature, is signed by a key the file names SHALL be
+  refused `signing_key_revoked`, whatever the signer list says.
+- A file that is named and cannot be read SHALL refuse the check: `revoked_keys_unreadable`
+  when it is missing or unreadable, `revoked_keys_empty` for a list that names no key or a KRL with no section,
+  `revoked_keys_invalid` for a list with a line that is not a public key, and
+  `revoked_keys_krl_invalid` for a KRL that is truncated, has bytes left over, or has a
+  version or a section the command does not know.
+- A KRL has no section count and no end marker, so a KRL cut at a section boundary cannot
+  be told from a whole one. The receiver compares the SHA-256 the report states for the file
+  with the one its source gives.
+- The report SHALL say below an approval whether revocation was checked, and that it was
+  not when the request names no file or the tag has no SSH signature.
+
 
 ## Behavior
 
@@ -161,8 +225,12 @@ own contracts.
 | FR-114-AC-16 | The report states the tool version, the time and, for each check, what the outputs define, with the digests of the supplied files. A line break or control character in a request or artifact value adds no line to the report. | Test |
 | FR-114-AC-17 | An SSH-signed tag is `approved` only when `approval-verify` with Git and OpenSSH also approves it: valid, changed, for another record, by an expired key, for another namespace, and with a message that can be read in two ways. | Test |
 | FR-114-AC-18 | With a temporary folder that does not exist, is not a folder or cannot be written, an `approval-tag` and a `release-attestation` check are each refused `temporary_folder_unwritable` with exit status 1, the other routes keep their results, a damaged allowed-signers file is `allowed_signers_invalid`, and the same checks with a usable temporary folder are positive. | Test |
+| FR-114-AC-19 | For an `approved` approval tag, also of a release that is not released, the report states the approver, every meaning as written and in order, whatever the meaning says, the claimed time with its source, and the trusted time with its source or that the claimed time is not attested; a tag with no readable tagger date is reported with no claimed time and why. An approver or meaning with line separators, control characters, text-direction marks, zero-width or tag characters, or a very long one, stays on its own line with those characters written as escapes. | Test |
+| FR-114-AC-20 | A `verified` or `verified_failed` receipt and a `verified` release report the approvals behind the verdict, a release its tag's approval and, when approvals are retained, its statements' approvals; a signed response graded `approved` reports what was signed and that it states no signing time; a refused check reports no approval. | Test |
 | FR-114-AC-21 | For a receipt note with a refused group the report names the group by summary digest, claimed time and status, and for a set refused with `release_tests_not_passed` it states the signed result and the failed tests. A line break or control character in a test name adds no line, and a long name or list is cut at the bounds of FR-068. | Test |
 | FR-114-AC-22 | A release set verified over a receipt whose signed test result is `WARNED` is `verified`, its result holds that test result as `test_results`, and the report names the receipt's test result and warned tests. Over a receipt with a clean `PASSED` it has no `test_results` and no such line. | Test |
+| FR-114-AC-23 | The report of a `verified` receipt and release states the signed test results, as Report lines defines, with each warned test; a receipt whose signed result is `WARNED` stays `verified`, and its JSON result and report name the result and the warned tests. | Test |
+| FR-114-AC-24 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid or unknown file, and a KRL truncated inside a header or a section, refuse the check with their codes. | Test |
 
 ## Dependencies
 

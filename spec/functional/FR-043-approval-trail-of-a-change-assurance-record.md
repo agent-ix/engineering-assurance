@@ -49,7 +49,8 @@ FR-041 uses and verifies only the tags that name the record. One rule covers eve
 annotated tag whose trailers cannot be read, for any reason (the message holds a NUL
 byte or is not valid UTF-8, git cannot parse it, a git run times out or exceeds the
 output bound, the ref cannot be resolved or its object read, or the ref name is not
-valid UTF-8): such a tag cannot be known to name the record, so it is never counted
+valid UTF-8), and to every ref under `refs/tags` that git skips because it is damaged,
+such as a ref file left empty by a power loss: such a tag cannot be known to name the record, so it is never counted
 anonymously and never dropped. It is listed by name in the `unreadable` array with
 the reason, and the result is not `complete`.
 
@@ -123,10 +124,12 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
     `tag_escaped` is true) and `reason`, one of the FR-036 and FR-041 reasons for
     an unreadable tag (`trailer_unreadable`, `output_exceeded`, `timeout`,
     `revision_unresolved`, `git_not_started`, `unrecognized_output`) or
-    `tag_name_not_utf8`;
+    `tag_name_not_utf8`, or `tag_ref_broken` for a ref that git skips as damaged.
+    The refs git skips follow the listed ones;
   - `considered`, the number of refs under `refs/tags` reached, in listing order,
     before the command stopped: all examined refs when the trail ran to the end or
-    to the tag limit, and only the refs before the stop after a `time_limit`;
+    to the tag limit, and only the refs before the stop after a `time_limit`. The
+    refs that git skipped are counted too;
     `truncated`, a boolean; and, only when `truncated` is true, `truncation`, one of
     `tag_limit` or `time_limit`;
   - `complete`, true only when `truncated` is false, `unreadable` is empty, receipt checking is enabled and `tag_receipts.checked` is true (or the request's receipt policy omits `tag_receipts`), no entry has the status `missing_tag` or `invalid_receipt`, and no entry for a tag whose name starts with a policy prefix has `tag_receipt` `none` unless an `accepted_tags` entry accepts it. Accepted entries do not count against `complete`. A
@@ -153,7 +156,7 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
   `TRUSTED_AT_SOURCE`, `TRUSTED_AT_MISSING` (`-` for an absent value; multiple
   meanings joined by `; `; every control character and every Unicode format or
   line-separator character, such as the bidirectional controls U+202A to U+202E and
-  U+2066 to U+2069, replaced by `?`), and a final line
+  U+2066 to U+2069, replaced by `?`), a line `tag receipts checked yes|no`, and a final line
   `considered N, unreadable N, truncated yes|no, complete yes|no`. The table is for
   people and is not a machine contract.
 - A request that yields no result writes the `engineering-assurance.error/v1` machine
@@ -193,6 +196,16 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
   including tags naming a different record.
 - The command SHALL list in `unreadable` every annotated tag whose trailers cannot
   be read, and SHALL NOT report such a tag only as a count or omit it.
+- The command SHALL list in `unreadable`, with the reason `tag_ref_broken`, every ref
+  under `refs/tags` that git names as skipped when it lists the refs, and every symbolic
+  ref there whose target does not exist, which git leaves out without a message. The
+  command SHALL find the second kind from the loose ref files, and SHALL treat a notes
+  ref of this kind as a skipped notes ref. A repository with the `reftable` ref format
+  has no loose ref files, so there such a ref is not noticed.
+- If git writes any other message while it lists the refs or the receipt notes, or
+  skips the notes ref as damaged, then the command SHALL refuse with
+  `approval_trail_repository_unavailable` and a message that says which ref to
+  restore. A damaged notes ref is not an absent one.
 - The command SHALL list entries of every status.
 - The command SHALL NOT omit, merge or collapse an entry because a later tag
   supersedes it or carries a revoking meaning.
@@ -227,6 +240,7 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
 - With receipt checking enabled, the command SHALL read an absent notes ref as an empty receipt set with `checked` true.
 - The command SHALL report a finding that an `accepted_tags` entry matches with the status `accepted`, `finding` naming the replaced status, `accepted_by` and `accepted_reason`.
 - The command SHALL NOT count a finding that an `accepted_tags` entry matches against `complete`.
+- If the receipt policy breaks its closed schema (FR-075), then the command SHALL refuse with `approval_trail_request_invalid` and name the fault. Only a valid policy that leaves `tag_receipts` out switches receipt checking off.
 - The command SHALL NOT decide whether an absent or changed tag was legitimate.
 - The command SHALL NOT write to the repository, create a log, or record a digest of
   the trail.
@@ -288,6 +302,10 @@ throwaway keys generated in the test.
 | FR-043-AC-33 | An `invalid_receipt` trail entry carries its note commit and reason. | Test |
 | FR-043-AC-34 | An `invalid_receipt` trail entry omits the untrusted ref and tag name. | Test |
 | FR-043-AC-35 | A trail for approved SSH tags with valid and substituted RFC 3161 evidence includes the matching verified time and `rfc3161` source, or `rfc3161_unverified`, in both JSON and the human table. Its `trust.timestamp_trusted_root_sha256` equals the digest of the root captured once for the run. Each entry retains its immutable object ID for retrieving the detached response. | Test |
+| FR-043-AC-36 | A record has an approving tag and a later revoking tag. When the ref file of the second is empty, holds text that is no object id or names a ref that does not exist, the trail lists it in `unreadable` by name with `tag_ref_broken`, counts it in `considered`, and `complete` is false; the table shows the same. The control with both refs intact lists both. | Test |
+| FR-043-AC-37 | With receipt checking enabled and the notes ref damaged, also as a symbolic ref to nothing, the command refuses with `approval_trail_repository_unavailable` and names the ref. With the notes ref absent it answers as before. | Test |
+| FR-043-AC-38 | A receipt policy with `tag_reciepts`, with `tag-receipts` and no protocol, and with another protocol are each refused with `approval_trail_request_invalid`; the message names the unknown member or the protocol. The same policy spelled right gives a trail that is not complete. A workflow identity file with a misspelled member is refused too. | Test |
+| FR-043-AC-39 | The table says `tag receipts checked no` for a request without `tag_receipts` and for a policy that leaves the member out, and `tag receipts checked yes` when receipts were read. | Test |
 
 ## Dependencies
 

@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::approval_verify::one_line;
 use crate::assurance_package::request::{SignerPolicy, VerifyPayload};
 use crate::attestation_signing::SourceWorkflowPolicy;
 use crate::generated_schema::{generated_schemas, violation};
@@ -129,6 +130,8 @@ pub struct ApprovalTagTrust {
     pub record_digest: String,
     /// Allowed-signers file.
     pub allowed_signers_path: String,
+    /// Revoked-keys file, as `gpg.ssh.revocationFile` names one.
+    pub revoked_keys_path: Option<String>,
     /// Inputs for a tag signed with gitsign.
     pub gitsign: Option<GitsignInput>,
 }
@@ -267,6 +270,8 @@ pub struct ReleaseAttestationTrust {
     pub record_path: String,
     /// Allowed-signers file for the release tag.
     pub allowed_signers_path: String,
+    /// Revoked-keys file for the release tag.
+    pub revoked_keys_path: Option<String>,
     /// Inputs for a release tag signed with gitsign.
     pub gitsign: Option<GitsignInput>,
     /// Sigstore trusted root file.
@@ -396,6 +401,7 @@ impl Check {
         match &self.input {
             RouteInput::ApprovalTag(trust) => {
                 files.push((ALLOWED_SIGNERS, trust.allowed_signers_path.clone()));
+                files.extend(revoked_keys_file(trust.revoked_keys_path.as_ref()));
                 gitsign_files(trust.gitsign.as_ref(), &mut files);
             }
             RouteInput::SignedResponse(trust) => {
@@ -411,6 +417,7 @@ impl Check {
             RouteInput::Receipt(trust) => receipt_files(trust, &mut files),
             RouteInput::ReleaseAttestation(trust) => {
                 files.push((ALLOWED_SIGNERS, trust.allowed_signers_path.clone()));
+                files.extend(revoked_keys_file(trust.revoked_keys_path.as_ref()));
                 gitsign_files(trust.gitsign.as_ref(), &mut files);
                 files.push(("trusted root", trust.trusted_root_path.clone()));
                 files.push(("sink configuration", trust.sink_config_path.clone()));
@@ -453,6 +460,10 @@ fn statement_files(
 ) {
     files.push((payload, statement.payload_path.clone()));
     files.push((bundle, statement.bundle_path.clone()));
+}
+
+fn revoked_keys_file(path: Option<&String>) -> Option<(&'static str, String)> {
+    path.map(|path| ("revoked keys", path.clone()))
 }
 
 fn gitsign_files(gitsign: Option<&GitsignInput>, files: &mut Files) {
@@ -498,6 +509,10 @@ pub struct CheckResult {
     /// What was checked, for the report.
     #[serde(skip)]
     pub facts: Vec<Fact>,
+    /// What the verdict rests on, for the report: who approved, what they
+    /// wrote and when. Written only below a domain result.
+    #[serde(skip)]
+    pub basis: Vec<Fact>,
 }
 
 /// What a route reported.
@@ -572,7 +587,12 @@ impl CheckResult {
         write!(report, "{} [{}] ", one_line(&self.id), self.route.as_str())?;
         match &self.outcome {
             Outcome::Refused { code } => writeln!(report, "refused: {code}")?,
-            Outcome::Domain { result } => self.write_domain(result, report)?,
+            Outcome::Domain { result } => {
+                self.write_domain(result, report)?;
+                for Fact { label, value } in &self.basis {
+                    writeln!(report, "  {label}: {}", one_line(value))?;
+                }
+            }
         }
         for Fact { label, value } in &self.facts {
             writeln!(report, "  {label}: {}", one_line(value))?;
@@ -615,29 +635,6 @@ impl CheckResult {
         }
         Ok(())
     }
-}
-
-/// A value on one line of the report: a control character, a line or paragraph
-/// separator, a mark that changes the text direction and a backslash are
-/// written as escapes.
-#[implements("FR-114-AC-16")]
-fn one_line(value: &str) -> String {
-    let mut line = String::with_capacity(value.len());
-    for character in value.chars() {
-        let hidden = character.is_control()
-            || matches!(
-                character,
-                '\u{61c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-            );
-        if hidden {
-            line.extend(character.escape_unicode());
-        } else if character == '\\' {
-            line.push_str("\\\\");
-        } else {
-            line.push(character);
-        }
-    }
-    line
 }
 
 fn text<'a>(value: &'a Value, member: &str) -> Option<&'a str> {

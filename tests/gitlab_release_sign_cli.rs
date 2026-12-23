@@ -35,6 +35,37 @@ const SIGNER: &str = "provider:42:501:7001";
 const TAG: &str = "v1.2.3";
 const RECORD: &str = "release.md";
 const SBOM: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#;
+/// The meaning of the release tag, unless a test gives another one.
+const TAG_MEANING: &str = "approved for release";
+/// The time every role approval claims.
+const ROLE_TIME: &str = "2026-12-20T00:00:00Z";
+
+/// What one signing run is given besides the tagged release.
+struct Inputs {
+    role_meaning: &'static str,
+    /// The predicate of the test evidence.
+    tests: Value,
+    /// The receiver's `approving_meanings`; `None` leaves the member out.
+    approving: Option<Value>,
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Self {
+            role_meaning: "approved",
+            tests: json!({
+                "result": "PASSED", "configuration": [], "passedTests": ["fixture"],
+                "warnedTests": [], "failedTests": [],
+            }),
+            approving: Some(approving(TAG_MEANING, "approved")),
+        }
+    }
+}
+
+/// An `approving_meanings` with one meaning for the tag and one for the role.
+fn approving(tag: &str, role: &str) -> Value {
+    json!({"release_tag": [tag], "roles": {"reviewer": [role]}})
+}
 
 /// Runs `program`, which must succeed, with `input` as its standard input.
 fn run(program: &str, directory: &Path, arguments: &[&str], input: &[u8]) -> String {
@@ -88,6 +119,11 @@ impl Release {
 
     /// A release whose tag claims `date`.
     fn tagged_at(date: Option<&str>) -> Self {
+        Self::tagged(date, TAG_MEANING)
+    }
+
+    /// A release whose tag claims `date` and states `meaning`.
+    fn tagged(date: Option<&str>, meaning: &str) -> Self {
         let root = tempfile::tempdir().expect("fixture directory");
         for key in [OWNER, APPROVER, TEST_JOB, SIGNER] {
             let arguments = ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", key];
@@ -118,7 +154,7 @@ impl Release {
         let blob = release.git(&["rev-parse", &format!("HEAD:{RECORD}")]);
         let message = format!(
             "Release one\n\nApproved-Record-Id: REL-1\nApproved-Record-Digest: git-blob:{blob}\n\
-             Signed-off-meaning: approved for release"
+             Signed-off-meaning: {meaning}"
         );
         let key = format!("user.signingkey={}", release.path(OWNER).display());
         let sign = ["-c", "gpg.format=ssh", "-c", &key, "tag", "-s", "-m"];
@@ -212,30 +248,27 @@ impl Release {
         record
     }
 
-    /// The approval record of the job `jti`, signed by the approver.
-    fn role_evidence(&self, jti: &str) -> Value {
+    /// The approval record of the job `jti` with `meaning`, signed by the approver.
+    fn role_evidence(&self, jti: &str, meaning: &str) -> Value {
         const PROTOCOL: &str = "provider-role-evidence/v1";
         let mut approval = json!({
-            "principal": APPROVER, "role": "reviewer", "meaning": "approved",
-            "timestamp": "2026-12-20T00:00:00Z", "change_reference": "example/demo!1",
+            "principal": APPROVER, "role": "reviewer", "meaning": meaning,
+            "timestamp": ROLE_TIME, "change_reference": "example/demo!1",
         });
         let unsigned = self.evidence(jti, PROTOCOL, "approval", approval.clone());
         approval["signature"] = json!(self.sign(APPROVER, "provider-role-approval-v1", &unsigned));
         self.evidence(jti, PROTOCOL, "approvals", json!([approval]))
     }
 
-    /// The test result of the job `jti`, signed by the test job.
-    fn test_evidence(&self, jti: &str) -> Value {
+    /// The test result `predicate` of the job `jti`, signed by the test job.
+    fn test_evidence(&self, jti: &str, predicate: &Value) -> Value {
         let statement = json!({
             "_type": "https://in-toto.io/Statement/v1",
             "predicateType": "https://in-toto.io/attestation/test-result/v0.1",
             "subject": [{
                 "name": "release.zip", "digest": {"sha256": sha256(b"artifact").to_hex()},
             }],
-            "predicate": {
-                "result": "PASSED", "configuration": [], "passedTests": ["fixture"],
-                "warnedTests": [], "failedTests": [],
-            },
+            "predicate": predicate,
         });
         let mut record = self.evidence(jti, "provider-test-evidence/v1", "statement", statement);
         record["principal"] = json!(TEST_JOB);
@@ -244,7 +277,7 @@ impl Release {
         record
     }
 
-    fn receiver(&self) -> Value {
+    fn receiver(&self, approving: Option<&Value>) -> Value {
         // The public key is in PKCS #1 form: for 2048 bits, nine bytes come
         // before the modulus, and the exponent 65537 follows it.
         let modulus = &self.issuer.public_key().as_ref()[9..265];
@@ -252,7 +285,7 @@ impl Release {
             "kty": "RSA", "alg": "RS256", "kid": "issuer", "e": "AQAB",
             "n": URL_SAFE_NO_PAD.encode(modulus),
         }]});
-        json!({
+        let mut receiver = json!({
             "run_policy": {
                 "issuer": GITLAB_ISSUER, "audience": "urn:release", "project_id": "42",
                 "project_path": "example/demo", "protected_ref": format!("refs/tags/{TAG}"),
@@ -272,15 +305,24 @@ impl Release {
                 "allowed_signers_path": self.path("allowed_signers"),
                 "principal": SIGNER, "replay_directory": self.path("replay"),
             },
-        })
+        });
+        if let Some(approving) = approving {
+            receiver["approving_meanings"] = approving.clone();
+        }
+        receiver
     }
 
     /// Runs the command for the job `jti` on a host whose zone is `zone`.
     fn sign_release(&self, jti: &str, zone: &str) -> Output {
+        self.sign_with(jti, zone, &Inputs::default())
+    }
+
+    /// As [`Self::sign_release`], with other evidence or receiver entries.
+    fn sign_with(&self, jti: &str, zone: &str, inputs: &Inputs) -> Output {
         for (name, document) in [
-            ("roles.json", self.role_evidence(jti)),
-            ("tests.json", self.test_evidence(jti)),
-            ("receiver.json", self.receiver()),
+            ("roles.json", self.role_evidence(jti, inputs.role_meaning)),
+            ("tests.json", self.test_evidence(jti, &inputs.tests)),
+            ("receiver.json", self.receiver(inputs.approving.as_ref())),
         ] {
             fs::write(self.path(name), document.to_string()).expect("evidence");
         }
@@ -321,7 +363,10 @@ fn the_zone_of_the_host_does_not_let_an_expired_key_support_a_release() {
                     let envelopes = result["envelopes"].as_array().map(Vec::len);
                     assert_eq!(envelopes, Some(4), "{context}");
                 } else {
-                    assert_eq!(result["code"], "gitlab_release_sign_refused", "{context}");
+                    assert_eq!(
+                        result["code"], "gitlab_release_sign_key_not_current",
+                        "{context}"
+                    );
                 }
             }
         }
@@ -408,5 +453,265 @@ fn a_release_tag_by_an_expired_key_with_an_earlier_date_is_not_signed() {
                 "{result}"
             );
         }
+    }
+}
+
+/// The signed set `output` holds; it must have all four envelopes.
+fn signed(output: &Output) -> Value {
+    let result: Value = serde_json::from_slice(&output.stdout).expect("result JSON");
+    let envelopes = result["envelopes"].as_array().map(Vec::len);
+    assert_eq!(envelopes, Some(4), "{result}");
+    result
+}
+
+/// Asserts that nothing is signed, with `code` and every one of `parts`.
+fn assert_refused(output: &Output, code: &str, parts: &[&str]) {
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+    assert_eq!(error["code"], code, "{error}");
+    assert!(error.get("envelopes").is_none(), "{error}");
+    let message = error.to_string();
+    for part in parts {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+}
+
+#[test]
+#[trace("FR-111-AC-14")]
+fn a_key_that_is_not_valid_now_is_named_with_the_way_out() {
+    let release = Release::new();
+    let (past, ahead) = (hours_from_now(-3), hours_from_now(3));
+    for (limited, advice) in [
+        (APPROVER, "approve again with a key that is valid now"),
+        (TEST_JOB, "run the job again"),
+        (SIGNER, "run the job again"),
+    ] {
+        for limit in [
+            format!("valid-before=\"{past}\""),
+            format!("valid-after=\"{ahead}\""),
+        ] {
+            release.list_signers(limited, &limit);
+            assert_refused(
+                &release.sign_release(&format!("{limited} {limit}"), "UTC0"),
+                "gitlab_release_sign_key_not_current",
+                &[limited, advice],
+            );
+        }
+        release.list_signers(limited, &format!("valid-before=\"{ahead}\""));
+        signed(&release.sign_release(&format!("{limited} current"), "UTC0"));
+    }
+
+    // The entry of the approver has expired, and it lists another key.
+    release.list_signers(APPROVER, &format!("valid-before=\"{past}\""));
+    let list = fs::read_to_string(release.path("allowed_signers")).expect("signer list");
+    let key = |name: &str| {
+        let public = fs::read_to_string(release.path(&format!("{name}.pub"))).expect("key");
+        public.trim_end().to_owned()
+    };
+    let other = list.replace(&key(APPROVER), &key(TEST_JOB));
+    assert_ne!(other, list);
+    fs::write(release.path("allowed_signers"), other).expect("signer list");
+    assert_refused(
+        &release.sign_release("another key", "UTC0"),
+        "gitlab_release_sign_refused",
+        &[],
+    );
+}
+
+#[test]
+#[trace("FR-111-AC-11")]
+fn an_approval_that_says_rejected_is_not_signed() {
+    let release = Release::new();
+    release.list_signers("", "");
+    let rejected = Inputs {
+        role_meaning: "rejected",
+        ..Inputs::default()
+    };
+    assert_refused(
+        &release.sign_with("rejected role", "UTC0", &rejected),
+        "gitlab_release_sign_meaning_not_approving",
+        &[APPROVER, "rejected", "approving_meanings.roles.reviewer"],
+    );
+    signed(&release.sign_release("approved role", "UTC0"));
+
+    let release = Release::tagged(None, "rejected");
+    release.list_signers("", "");
+    assert_refused(
+        &release.sign_release("rejected tag", "UTC0"),
+        "gitlab_release_sign_meaning_not_approving",
+        &["rejected", "approving_meanings.release_tag"],
+    );
+    // The wording alone stops it: a receiver that lists it gets the set.
+    let listed = Inputs {
+        approving: Some(approving("rejected", Inputs::default().role_meaning)),
+        ..Inputs::default()
+    };
+    signed(&release.sign_with("listed tag", "UTC0", &listed));
+}
+
+#[test]
+#[trace("FR-111-AC-11")]
+fn the_receiver_names_the_wording_that_approves() {
+    const TAG_WORDING: &str = "Freigabe erteilt";
+    const ROLE_WORDING: &str = "gesehen und freigegeben";
+    let release = Release::tagged(None, TAG_WORDING);
+    release.list_signers("", "");
+    let with = |approving: Option<Value>| Inputs {
+        role_meaning: ROLE_WORDING,
+        approving,
+        ..Inputs::default()
+    };
+    let missing = "gitlab_release_sign_approving_meanings_missing";
+    let other = "gitlab_release_sign_meaning_not_approving";
+    for (jti, approving, code, part) in [
+        ("no entry", None, missing, "approving_meanings"),
+        (
+            "no list for the role",
+            Some(json!({"release_tag": [TAG_WORDING], "roles": {"author": [ROLE_WORDING]}})),
+            missing,
+            "approving_meanings.roles.reviewer",
+        ),
+        (
+            "other tag wording",
+            Some(approving("freigabe erteilt", ROLE_WORDING)),
+            other,
+            "approving_meanings.release_tag",
+        ),
+        (
+            "other role wording",
+            Some(approving(TAG_WORDING, "gesehen und freigegeben ")),
+            other,
+            "approving_meanings.roles.reviewer",
+        ),
+    ] {
+        assert_refused(
+            &release.sign_with(jti, "UTC0", &with(approving)),
+            code,
+            &[part],
+        );
+    }
+    for (jti, approving) in [
+        (
+            "empty tag list",
+            json!({"release_tag": [], "roles": {"reviewer": [ROLE_WORDING]}}),
+        ),
+        (
+            "empty role list",
+            json!({"release_tag": [TAG_WORDING], "roles": {"reviewer": []}}),
+        ),
+        (
+            "unknown member",
+            json!({"release_tag": [TAG_WORDING], "roles": {}, "tags": []}),
+        ),
+    ] {
+        assert_refused(
+            &release.sign_with(jti, "UTC0", &with(Some(approving))),
+            "gitlab_release_sign_config_invalid",
+            &[],
+        );
+    }
+    signed(&release.sign_with(
+        "own wording",
+        "UTC0",
+        &with(Some(approving(TAG_WORDING, ROLE_WORDING))),
+    ));
+}
+
+#[test]
+#[trace("FR-111-AC-11")]
+fn the_published_schema_needs_a_meaning_in_every_list() {
+    let read = |text: &str| serde_json::from_str::<Value>(text).expect("schema");
+    let list = read(include_str!(
+        "../engineering_assurance/schemas/release-records/ApprovingMeaningList.json"
+    ));
+    let meanings = read(include_str!(
+        "../engineering_assurance/schemas/release-records/ReleaseApprovingMeanings.json"
+    ));
+    let registry = jsonschema::Registry::new()
+        .add(list["$id"].as_str().expect("address"), &list)
+        .expect("list schema")
+        .prepare()
+        .expect("registry");
+    let validator = jsonschema::options()
+        .with_registry(&registry)
+        .build(&meanings)
+        .expect("compiled schema");
+    let valid = |tag: Value, role: Value| {
+        validator.is_valid(&json!({"release_tag": tag, "roles": {"reviewer": role}}))
+    };
+    assert!(valid(json!([TAG_MEANING]), json!(["approved"])));
+    assert!(!valid(json!([TAG_MEANING]), json!([])));
+    assert!(!valid(json!([]), json!(["approved"])));
+}
+
+#[test]
+#[trace("FR-111-AC-12")]
+fn the_signed_set_says_what_the_release_was_admitted_on() {
+    let release = Release::tagged_at(Some("2026-12-19T08:30:00Z"));
+    release.list_signers("", "");
+    let byproducts = |jti: &str, inputs: &Inputs| {
+        let result = signed(&release.sign_with(jti, "UTC0", inputs));
+        result["envelopes"][0]["statement"]["predicate"]["runDetails"]["byproducts"].clone()
+    };
+    let named = byproducts("named tests", &Inputs::default());
+    assert_eq!(
+        named,
+        json!([
+            {"name": "release-tag-approval", "annotations": {
+                "approver": OWNER, "meaning": [TAG_MEANING],
+                "claimed_time": "2026-12-19T08:30:00Z",
+            }},
+            {"name": "role-approval", "annotations": {
+                "approver": APPROVER, "role": "reviewer", "meaning": "approved",
+                "claimed_time": ROLE_TIME, "change_reference": "example/demo!1",
+            }},
+            {"name": "test-evidence", "annotations": {
+                "signer": TEST_JOB, "result": "PASSED", "named_passed_tests": 1,
+            }},
+        ])
+    );
+
+    // The predicate lets a result name no test; the set must then say so.
+    for (jti, tests) in [
+        ("empty list", json!({"result": "PASSED", "passedTests": []})),
+        ("no list", json!({"result": "PASSED"})),
+    ] {
+        let unnamed = byproducts(
+            jti,
+            &Inputs {
+                tests,
+                ..Inputs::default()
+            },
+        );
+        let evidence = &unnamed[2]["annotations"];
+        assert_eq!(evidence["named_passed_tests"], 0, "{jti}: {evidence}");
+        assert_eq!(
+            evidence["note"], "the test evidence names no test",
+            "{jti}: {evidence}"
+        );
+    }
+    for (jti, tests) in [
+        (
+            "failed",
+            json!({"result": "FAILED", "passedTests": ["fixture"]}),
+        ),
+        (
+            "no list of names",
+            json!({"result": "PASSED", "passedTests": "fixture"}),
+        ),
+        (
+            "a number as name",
+            json!({"result": "PASSED", "passedTests": [1]}),
+        ),
+    ] {
+        let inputs = Inputs {
+            tests,
+            ..Inputs::default()
+        };
+        assert_refused(
+            &release.sign_with(jti, "UTC0", &inputs),
+            "gitlab_release_sign_refused",
+            &[],
+        );
     }
 }

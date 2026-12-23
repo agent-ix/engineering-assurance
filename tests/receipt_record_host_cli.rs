@@ -5,7 +5,7 @@
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
@@ -35,18 +35,23 @@ fn git_text(repository: &Path, args: &[&str]) -> String {
         .to_owned()
 }
 
-fn git_policies(repository: &Path) {
+/// A receipt policy with every member of a change receipt.
+fn complete_policy() -> Value {
+    json!({
+        "protocol": "engineering-assurance.receipt-policy/v1",
+        "gates": [{"name": "focused", "argv": ["true"]}],
+        // `project` puts the id of the commit before the policy here.
+        "adopted_at": "set by the project",
+        "grace_minutes": 0
+    })
+}
+
+fn git_policies(repository: &Path, receipt_policy: &Value) {
     let directory = repository.join(".engineering-assurance");
     fs::create_dir_all(&directory).expect("policy directory");
     fs::write(
         directory.join("receipt-policy.json"),
-        json!({
-            "protocol": "engineering-assurance.receipt-policy/v1",
-            "gates": [{"name": "focused", "argv": ["true"]}],
-            "adopted_at": "2026-11-14T00:00:00Z",
-            "grace_minutes": 0
-        })
-        .to_string(),
+        receipt_policy.to_string(),
     )
     .expect("receipt policy");
     fs::write(
@@ -94,9 +99,19 @@ fn git_policies(repository: &Path) {
     }).to_string()).expect("workflow identity policy");
 }
 
-#[trace("FR-075-AC-9")]
-#[test]
-fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signing() {
+/// A project with its policies, its record store and a stand-in for `gh`.
+struct Project {
+    temp: TempDir,
+    source: PathBuf,
+    commit: String,
+    tree: String,
+    remote: PathBuf,
+    git_config: PathBuf,
+    fake_bin: PathBuf,
+    gh_log: PathBuf,
+}
+
+fn project(receipt_policy: &Value) -> Project {
     let temp = TempDir::new().expect("temporary fixture");
     let source = temp.path().join("source");
     fs::create_dir(&source).expect("source repo");
@@ -114,7 +129,12 @@ fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signin
     ] {
         git_text(&source, &["config", key, value]);
     }
-    git_policies(&source);
+    git_text(&source, &["commit", "-qm", "adoption", "--allow-empty"]);
+    let mut receipt_policy = receipt_policy.clone();
+    if let Some(adopted_at) = receipt_policy.get_mut("adopted_at") {
+        *adopted_at = git_text(&source, &["rev-parse", "HEAD"]).into();
+    }
+    git_policies(&source, &receipt_policy);
     fs::write(source.join("tracked.txt"), "receipt fixture\n").expect("tracked file");
     git_text(&source, &["add", "."]);
     git_text(&source, &["commit", "-qm", "fixture"]);
@@ -150,15 +170,24 @@ fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signin
     )).expect("fake gh");
     fs::set_permissions(&fake_gh, fs::Permissions::from_mode(0o755)).expect("executable gh");
 
-    let output = invoke_receipt_record(
-        &temp,
-        &source,
-        &commit,
-        &tree,
-        &git_config,
-        &fake_bin,
-        &gh_log,
-    );
+    Project {
+        temp,
+        source,
+        commit,
+        tree,
+        remote,
+        git_config,
+        fake_bin,
+        gh_log,
+    }
+}
+
+#[trace("FR-075-AC-9")]
+#[test]
+fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signing() {
+    let project = project(&complete_policy());
+    let output = invoke_receipt_record(&project);
+    let gh_calls = || fs::read_to_string(&project.gh_log).unwrap_or_default();
     assert!(
         !output.status.success(),
         "unavailable signing identity fails closed"
@@ -169,13 +198,13 @@ fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signin
         error["code"],
         "receipt_record_request_invalid",
         "{error}; gh calls={}",
-        fs::read_to_string(&gh_log).unwrap_or_default()
+        gh_calls()
     );
 
     let private_file = "records/66696374696f6e616c/70726f6a656374/09090909-0909-4909-8909-090909090909/private.json";
     let retained = Command::new("git")
         .arg("--git-dir")
-        .arg(&remote)
+        .arg(&project.remote)
         .args([
             "show",
             &format!("refs/heads/engineering-assurance-private-records:{private_file}"),
@@ -186,7 +215,7 @@ fn receipt_record_cli_reads_base_policy_and_retains_private_record_before_signin
         retained.status.success(),
         "private input was not retained: {}; CLI={error}; gh calls={}",
         String::from_utf8_lossy(&retained.stderr),
-        fs::read_to_string(&gh_log).unwrap_or_default()
+        gh_calls()
     );
     let retained: Value = serde_json::from_slice(&retained.stdout).expect("private record JSON");
     assert_eq!(
@@ -206,15 +235,14 @@ fn commit_object_sha256(source: &Path, commit: &str) -> String {
     engineering_assurance::attestation_signing::git_object_sha256(&output.stdout)
 }
 
-fn invoke_receipt_record(
-    temp: &TempDir,
-    source: &Path,
-    commit: &str,
-    tree: &str,
-    git_config: &Path,
-    fake_bin: &Path,
-    gh_log: &Path,
-) -> Output {
+fn invoke_receipt_record(project: &Project) -> Output {
+    let Project {
+        temp,
+        source,
+        commit,
+        tree,
+        ..
+    } = project;
     let gates = temp.path().join("gates.json");
     fs::write(
         &gates,
@@ -245,18 +273,77 @@ fn invoke_receipt_record(
         "approval_signer_repository": "fictional/assurance",
         "approval_signer_workflow_path": ".github/workflows/approval-statement.yml", "approval_signer_ref": "refs/heads/main"
     }).to_string();
+    invoke("receipt-record", &request, project)
+}
+
+fn invoke_receipt_missing(project: &Project) -> Output {
+    let request = json!({
+        "protocol": "engineering-assurance.receipt-missing-request/v1",
+        "repository": project.source, "github_repository": "fictional/project", "base_branch": "main",
+        "receipt_signer_repository": "fictional/assurance",
+        "receipt_signer_workflow_path": ".github/workflows/change-receipt.yml", "receipt_signer_ref": "refs/heads/main",
+        "approval_signer_repository": "fictional/assurance",
+        "approval_signer_workflow_path": ".github/workflows/approval-statement.yml", "approval_signer_ref": "refs/heads/main",
+        "merged_pull_requests": {}
+    }).to_string();
+    invoke("receipt-missing", &request, project)
+}
+
+fn invoke(command: &str, request: &str, project: &Project) -> Output {
     let original_path = std::env::var_os("PATH").expect("PATH exists");
     let path = std::env::join_paths(
-        std::iter::once(fake_bin.to_path_buf()).chain(std::env::split_paths(&original_path)),
+        std::iter::once(project.fake_bin.clone()).chain(std::env::split_paths(&original_path)),
     )
     .expect("fixture PATH");
     Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args(["receipt-record", "--request", &request])
+        .args([command, "--request", request])
         .env("PATH", path)
-        .env("GIT_CONFIG_GLOBAL", git_config)
-        .env("FAKE_GH_LOG", gh_log)
+        .env("GIT_CONFIG_GLOBAL", &project.git_config)
+        .env("FAKE_GH_LOG", &project.gh_log)
         .env_remove("ACTIONS_ID_TOKEN_REQUEST_URL")
         .env_remove("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
         .output()
-        .expect("receipt-record command")
+        .expect("the command starts")
+}
+
+#[trace("FR-075-AC-10")]
+#[test]
+fn the_change_receipt_commands_refuse_a_policy_without_a_member_they_need() {
+    let answers = |policy: &Value| {
+        let project = project(policy);
+        [
+            invoke_receipt_record(&project),
+            invoke_receipt_missing(&project),
+        ]
+        .map(|output| -> Value {
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
+        })
+    };
+    let refusals = [
+        "receipt_record_request_invalid",
+        "receipt_missing_request_invalid",
+    ];
+    let without = |members: &[&str]| {
+        let mut policy = complete_policy();
+        let all = policy.as_object_mut().expect("policy");
+        all.retain(|name, _| !members.contains(&name.as_str()));
+        policy
+    };
+    for members in [
+        &["gates", "adopted_at", "grace_minutes"][..],
+        &["gates"],
+        &["adopted_at"],
+        &["grace_minutes"],
+    ] {
+        let codes = answers(&without(members)).map(|answer| answer["code"].clone());
+        assert_eq!(codes, refusals, "without {members:?}");
+    }
+
+    // The complete policy in the same project: the record stops only at the
+    // absent signing identity, and the check gives its result.
+    let [record, missing] = answers(&complete_policy());
+    assert_eq!(record["capability"], "receipt-record", "{record}");
+    assert_ne!(record["code"], refusals[0], "{record}");
+    assert!(missing.get("code").is_none(), "{missing}");
+    assert!(missing["missing"].is_array(), "{missing}");
 }

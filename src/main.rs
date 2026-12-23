@@ -7,6 +7,7 @@
 
 mod agent_evals_host;
 mod agent_evals_provider;
+mod agent_step_report_host;
 mod approval_gate_host;
 #[cfg(feature = "guided-approval")]
 mod approval_guided_host;
@@ -36,6 +37,7 @@ mod offline_evidence;
 mod offline_fixture;
 mod offline_git;
 mod offline_release_host;
+mod offline_revocation;
 mod offline_signet_host;
 mod offline_ssh;
 #[cfg(test)]
@@ -48,6 +50,7 @@ mod package_audit_host;
 mod package_host;
 mod package_install;
 mod package_tree_host;
+mod presentation_host;
 mod process_host;
 mod producer_execute_host;
 mod producer_identity;
@@ -104,6 +107,7 @@ const APPROVAL_TRAIL_CAPABILITY: &str = "approval-trail";
 const ATTESTATION_VERIFY_CAPABILITY: &str = "attestation-verify";
 const AGENT_EVALS_PROVIDER_CAPABILITY: &str = "agent-evals-provider";
 const AGENT_EVALS_CAPABILITY: &str = "agent-evals";
+const AGENT_STEP_REPORT_CAPABILITY: &str = "agent-step-report";
 const ASSURANCE_PACKAGE_CAPABILITY: &str = "assurance-package";
 const CONTENT_RIGHTS_TREE_CAPABILITY: &str = "content-rights-tree";
 const EVALUATION_AGGREGATE_CAPABILITY: &str = "evaluation-aggregate";
@@ -162,6 +166,7 @@ fn command() -> Command {
         .subcommand_required(true)
         .subcommand(agent_evals_provider_command())
         .subcommand(agent_evals_command())
+        .subcommand(agent_step_report_command())
         .subcommand(assurance_package_command())
         .subcommand(
             Command::new(CONTENT_RIGHTS_TREE_CAPABILITY)
@@ -259,6 +264,43 @@ fn command() -> Command {
                         .arg(npm_hook_arg()),
                 ),
         )
+}
+
+fn agent_step_report_command() -> Command {
+    let commit = |name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .value_name("COMMIT")
+            .allow_hyphen_values(true)
+            .help(help)
+            .required(true)
+    };
+    Command::new(AGENT_STEP_REPORT_CAPABILITY)
+        .about("Name what an agent step changed, or refuse a change of signers or workflows")
+        .arg(required_path_arg("repository").help("Repository that holds both commits"))
+        .arg(commit("base", "Commit the agent started from"))
+        .arg(commit("head", "Commit with the agent's change"))
+}
+
+#[implements("FR-104-AC-7")]
+fn run_agent_step_report(arguments: &ArgMatches) -> ExitCode {
+    let required = "the command definition requires this option";
+    let commit = |name| arguments.get_one::<String>(name).expect(required);
+    let repository = arguments.get_one::<PathBuf>("repository").expect(required);
+    match agent_step_report_host::execute(repository, commit("base"), commit("head")) {
+        Ok(report) => match ix_cli_kit::streams::write_primary_stdout(report.as_bytes()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("failed to write the agent step report: {error}");
+                ExitCode::from(2)
+            }
+        },
+        Err(error) => emit_error(
+            AGENT_STEP_REPORT_CAPABILITY,
+            error.code(),
+            &error.to_string(),
+        ),
+    }
 }
 
 fn producer_execute_command() -> Command {
@@ -1010,6 +1052,7 @@ fn main() -> ExitCode {
     match matches.subcommand() {
         Some((AGENT_EVALS_CAPABILITY, arguments)) => run_agent_evals(arguments),
         Some((AGENT_EVALS_PROVIDER_CAPABILITY, arguments)) => run_agent_evals_provider(arguments),
+        Some((AGENT_STEP_REPORT_CAPABILITY, arguments)) => run_agent_step_report(arguments),
         Some((ASSURANCE_PACKAGE_CAPABILITY, arguments)) => run_assurance_package(arguments),
         Some((CONTENT_RIGHTS_TREE_CAPABILITY, arguments)) => run_content_rights_tree(arguments),
         Some((RELEASE_TOOL_RESOLVE_CAPABILITY, arguments)) => run_release_tool_resolve(arguments),
@@ -2277,7 +2320,8 @@ fn run_release_decision(arguments: &ArgMatches) -> ExitCode {
         RELEASE_DECISION_CAPABILITY,
         "release_decision_request_invalid",
         |bytes| {
-            release_decision_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+            release_decision_host::execute(bytes, release_decision_host::ReleaseId::OfTheRequest)
+                .map_err(|error| (error.code(), error.to_string()))
         },
     )
 }
@@ -2320,9 +2364,19 @@ fn run_rating_acceptance(arguments: &ArgMatches) -> ExitCode {
         request.clone().into_bytes()
     };
     match feature_risk_rating_host::execute_acceptance(&bytes) {
-        Ok((line, complete)) => match ix_cli_kit::streams::write_primary_stdout(&line) {
-            Ok(()) if complete => ExitCode::SUCCESS,
-            Ok(()) => ExitCode::from(1),
+        Ok((line, verdict)) => match ix_cli_kit::streams::write_primary_stdout(&line) {
+            Ok(()) => match verdict {
+                feature_risk_rating_host::AcceptanceVerdict::AllAccepted => ExitCode::SUCCESS,
+                feature_risk_rating_host::AcceptanceVerdict::NotAccepted => ExitCode::from(1),
+                feature_risk_rating_host::AcceptanceVerdict::NoRating(folder) => {
+                    eprintln!(
+                        "rating-acceptance found no rating in {}; \
+                         check `repository` in the request",
+                        folder.display()
+                    );
+                    ExitCode::from(1)
+                }
+            },
             Err(error) => {
                 eprintln!("failed to write rating-acceptance output: {error}");
                 ExitCode::from(2)

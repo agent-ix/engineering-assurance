@@ -269,6 +269,29 @@ impl Release {
     }
 
     fn with_sink(required_roles: &[&str], unstaffed: &[&str], sink: &Value) -> Self {
+        Self::build(required_roles, unstaffed, sink, None)
+    }
+
+    /// A release whose protected base has this meanings file.
+    fn with_meanings(required_roles: &[&str], meanings: &Value) -> Self {
+        Self::build(
+            required_roles,
+            &[],
+            &json!({
+                "protocol": "engineering-assurance.sink-config/v1",
+                "sink": "private_store",
+                "private_store": {"destination": "fictional/private-records"}
+            }),
+            Some(meanings),
+        )
+    }
+
+    fn build(
+        required_roles: &[&str],
+        unstaffed: &[&str],
+        sink: &Value,
+        meanings: Option<&Value>,
+    ) -> Self {
         let root = tempfile::tempdir().expect("fixture root");
         let key = root.path().join("key");
         run(
@@ -289,6 +312,13 @@ impl Release {
                 continue;
             }
             fs::write(policy_directory.join(name), bytes).expect("policy file");
+        }
+        if let Some(meanings) = meanings {
+            fs::write(
+                policy_directory.join("release-meanings.json"),
+                meanings.to_string(),
+            )
+            .expect("meanings file");
         }
         fs::write(repository.join("a.md"), "item\n").expect("item");
         git(&repository, &["init", "-q", "-b", "main"]);
@@ -346,10 +376,14 @@ impl Release {
 
     /// Point `v1` at the release commit, signed or merely annotated.
     fn tag(&self, signed: bool) {
+        self.tag_stating(signed, "approved");
+    }
+
+    fn tag_stating(&self, signed: bool, meaning: &str) {
         let repository = self.repository();
         let record = git(&repository, &["rev-parse", "HEAD:record.md"]);
         let message = format!(
-            "R\n\nApproved-Record-Id: REL-1\nApproved-Record-Digest: git-blob:{record}\nSigned-off-meaning: approved"
+            "R\n\nApproved-Record-Id: REL-1\nApproved-Record-Digest: git-blob:{record}\nSigned-off-meaning: {meaning}"
         );
         let key = format!(
             "user.signingkey={}",
@@ -410,6 +444,11 @@ impl Release {
 
     /// Retain one published approval of `role` by the policy's `index`th person.
     fn approve(&self, role: &str, index: u8) {
+        self.approve_stating(role, index, "approve release");
+    }
+
+    /// Retain one published approval that states `meaning`.
+    fn approve_stating(&self, role: &str, index: u8, meaning: &str) {
         let signatures = Signatures;
         let outcomes = Outcomes {
             last: Vec::new().into(),
@@ -440,7 +479,7 @@ impl Release {
                 "approver": format!("github:{}", 1234 + u32::from(index)),
                 "approver_name": "fixture person",
                 "role": role,
-                "meaning": "approve release",
+                "meaning": meaning,
                 "signed_at": "2026-11-14T10:00:00Z",
                 "head_commit": self.commit,
                 "pull_request": format!("{REPOSITORY}#27"),
@@ -503,7 +542,7 @@ impl Release {
     /// The role evaluation's result code, or the satisfied pull request.
     fn roles(&self, pull_requests: Option<Value>) -> Result<String, &'static str> {
         self.outcome(pull_requests).map(|outcome| match outcome {
-            release_roles_host::RoleOutcome::Satisfied(pull_request) => pull_request,
+            release_roles_host::RoleOutcome::Satisfied(found) => found.pull_request,
             release_roles_host::RoleOutcome::NotRetained => "not_retained".to_owned(),
         })
     }
@@ -926,5 +965,114 @@ fn release_roles_name_an_unobtainable_trust_root() {
     assert_eq!(
         outcome.map(|_| ()).map_err(|error| error.code()),
         Err("github_trust_root_unavailable")
+    );
+}
+
+impl Release {
+    /// What `release-roles` prints, or its code and message.
+    fn release_roles(&self) -> Result<Value, (&'static str, String)> {
+        let gh = self.gh(Some(self.merged()));
+        let request = json!({
+            "protocol": release_roles_host::REQUEST_PROTOCOL,
+            "repository": self.repository(),
+            "github_repository": REPOSITORY,
+            "base_branch": "main",
+            "tag": "v1",
+            "commit": self.commit,
+        });
+        release_roles_host::execute_with(request.to_string().as_bytes(), &self.sources(&gh))
+            .map(|line| serde_json::from_slice(&line).expect("result"))
+            .map_err(|error| (error.code(), error.to_string()))
+    }
+}
+
+fn role_meanings(roles: &Value) -> Value {
+    json!({
+        "protocol": "engineering-assurance.release-meanings/v1",
+        "release_tag": ["approved"],
+        "roles": roles
+    })
+}
+
+#[trace("FR-067-AC-20")]
+#[test]
+fn a_role_approval_outside_the_meanings_file_is_refused_by_name() {
+    let listed = role_meanings(&json!({"release_owner": ["approve release"]}));
+    let release = Release::with_meanings(&["release_owner"], &listed);
+    release.approve_stating("release_owner", 0, "rejected");
+    let (code, message) = release.release_roles().expect_err("rejected");
+    assert_eq!(code, "release_roles_meaning_not_approving");
+    for part in ["release_owner", "github:1234", "\"rejected\""] {
+        assert!(message.contains(part), "{message}");
+    }
+    // A second, listed approval of the role does not outvote it.
+    release.approve("release_owner", 1);
+    assert_eq!(
+        release.release_roles().expect_err("still rejected").0,
+        "release_roles_meaning_not_approving"
+    );
+
+    let release = Release::with_meanings(&["release_owner"], &listed);
+    release.approve("release_owner", 0);
+    let result = release.release_roles().expect("a listed meaning");
+    assert_eq!(result["status"], "satisfied");
+    assert_eq!(
+        result["approvals"],
+        json!([{"role": "release_owner", "approver": "github:1234", "meaning": "approve release"}])
+    );
+
+    for (roles, code) in [
+        (
+            json!({"security": ["approve release"]}),
+            "release_roles_approving_meanings_missing",
+        ),
+        (
+            json!({"release_owner": []}),
+            "release_roles_approving_meanings_invalid",
+        ),
+        (Value::Null, "release_roles_approving_meanings_invalid"),
+    ] {
+        let release = Release::with_meanings(&["release_owner"], &role_meanings(&roles));
+        release.approve("release_owner", 0);
+        assert_eq!(
+            release.release_roles().expect_err("refused").0,
+            code,
+            "{roles}"
+        );
+    }
+}
+
+#[trace("FR-067-AC-21")]
+#[test]
+fn without_role_meanings_a_role_approval_is_shown_and_not_judged() {
+    let tag_only = json!({
+        "protocol": "engineering-assurance.release-meanings/v1",
+        "release_tag": ["approved"]
+    });
+    for release in [
+        Release::new(&["release_owner"], &[]),
+        Release::with_meanings(&["release_owner"], &tag_only),
+    ] {
+        release.approve_stating("release_owner", 0, "rejected");
+        let result = release.release_roles().expect("not judged");
+        assert_eq!(result["status"], "satisfied");
+        assert_eq!(result["approvals"][0]["meaning"], "rejected");
+    }
+}
+
+#[trace("FR-068-AC-9")]
+#[test]
+fn a_verified_set_states_what_the_tag_and_the_roles_say() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    release.tag_stating(true, "rejected");
+    let request = release.attestation_set();
+    let result = release.verify_set(&request).expect("verified");
+    assert_eq!(result["status"], "verified");
+    assert_eq!(result["approval"]["meaning"], json!(["rejected"]));
+    assert_eq!(result["approval"]["approver"], OWNER);
+    assert_eq!(
+        result["role_approvals"],
+        json!([{"role": "release_owner", "approver": "github:1234", "meaning": "approve release"}])
     );
 }

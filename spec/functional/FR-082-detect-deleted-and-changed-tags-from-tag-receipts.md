@@ -40,7 +40,8 @@ Each receipt is judged on its own object id, so a tag deleted and pushed again a
 re-signed or re-created differs and is reported as `tag_changed` for the earlier receipt, and a tag with two receipts for
 two objects reports the one that is not current. Every line of a note under `refs/notes/assurance-tag-receipts` is a
 candidate receipt, so a note line that cannot be parsed is an `invalid_receipt` with reason `predicate_invalid`. The
-notes ref being absent is an empty receipt set, not an error.
+notes ref being absent is an empty receipt set, not an error. A notes ref or a tag ref
+that git skips because it is damaged is neither absent nor empty.
 
 There is no push time and no grace period for tags: GitHub keeps no push record for tag refs. A tag whose receipt run
 has not finished appears as `tag_no_receipt` until the run ends; this is expected, and a later run of the command no
@@ -93,6 +94,7 @@ commands (they write nothing; the evidence is the receipt set CI wrote).
 - The tag comparison SHALL NOT judge a receipt that does not verify as missing.
 - The tag comparison SHALL list each current tag that starts with a policy prefix and has no verified receipt for its current object id and digest as `tag_no_receipt`.
 - The tag comparison SHALL read an absent notes ref as an empty receipt set.
+- If git skips a damaged ref under `refs/tags` or the damaged notes ref, or writes any other message while it lists them, then `receipt-missing` SHALL refuse with `tag_receipt_git_failed` and name the refs git skipped, because its findings have no place for a ref that was not read.
 - The tag comparison SHALL be a pure function of the verified receipts, the current tag set, the digests of the live objects the receipts name and the `tag_receipts` policy member, with no I/O.
 - The tag comparison SHALL report a `missing_tag` or `tag_no_receipt` finding that an `accepted_tags` entry matches on `ref` and `tag_object` with the status `accepted`, `finding`, the entry's `accepted_by` and `accepted_reason`.
 - The tag comparison SHALL NOT accept an `invalid_receipt`.
@@ -122,6 +124,7 @@ commands (they write nothing; the evidence is the receipt set CI wrote).
 | FR-082-AC-13 | An `invalid_receipt` tag finding carries the note commit and reason. | Test |
 | FR-082-AC-14 | An `invalid_receipt` tag finding omits `ref` and tag name; verified `missing_tag` and `tag_no_receipt` findings continue to carry their refs. | Test |
 | FR-082-AC-15 | A verified receipt for the live tag object whose `sha256` is not the SHA-256 of that object lists `missing_tag` with reason `tag_changed`; one with the right digest lists nothing. | Test |
+| FR-082-AC-16 | The repository check refuses with `tag_receipt_git_failed` and names the ref when the ref file of a tag or of the notes ref is empty, holds text that is no object id or names a ref that does not exist, and lists its findings when both are intact. | Test |
 
 ## Dependencies
 

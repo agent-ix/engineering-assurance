@@ -644,7 +644,7 @@ fn tc_256_invalid_revisions_are_refused_before_git_starts() {
     let script = shim.join("git");
     fs::write(
         &script,
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode");
@@ -671,6 +671,9 @@ fn tc_256_invalid_revisions_are_refused_before_git_starts() {
         assert_ne!(output.stderr, [] as [u8; 0]);
     }
     assert!(!marker.exists(), "an invalid revision must not start git");
+    let valid = request(&fixture, "HEAD", "commit").to_string();
+    run_with(valid.as_bytes(), Some(&shim));
+    assert!(marker.exists(), "a valid request must start git");
 }
 
 #[test]
@@ -971,7 +974,7 @@ fn tc_266_an_invalid_allowed_signers_file_is_refused_before_git_starts() {
     let script = shim.join("git");
     fs::write(
         &script,
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode");
@@ -1001,6 +1004,9 @@ fn tc_266_an_invalid_allowed_signers_file_is_refused_before_git_starts() {
         assert_ne!(output.stderr, [] as [u8; 0]);
     }
     assert!(!marker.exists(), "an invalid file must not start git");
+    let valid = request(&fixture, "HEAD", "commit").to_string();
+    run_with(valid.as_bytes(), Some(&shim));
+    assert!(marker.exists(), "a valid request must start git");
     // A file of exactly 1 MiB is accepted.
     let limit = fixture.root().join("limit");
     let mut contents = format!("{PRINCIPAL} {}", public_line(&fixture, "a")).into_bytes();
@@ -1384,7 +1390,7 @@ fn trailer_key_requests_are_validated_before_git_and_before_allowed_signers() {
     let script = shim.join("git");
     fs::write(
         &script,
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode");
@@ -1432,6 +1438,9 @@ fn trailer_key_requests_are_validated_before_git_and_before_allowed_signers() {
         assert_eq!(error["code"], "signature_verify_trailer_keys_invalid");
     }
     assert!(!marker.exists(), "invalid trailer keys must not start git");
+    let valid = request(&fixture, "HEAD", "commit").to_string();
+    run_with(valid.as_bytes(), Some(&shim));
+    assert!(marker.exists(), "a valid request must start git");
 
     let revision = signed_commit(&fixture, "a", "valid keys");
     let long = format!("A{}", "b".repeat(63));
@@ -1792,7 +1801,7 @@ fn a_refused_allowed_signers_source_starts_no_verifier() {
         let script = bin.join(program);
         fs::write(
             &script,
-            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+            format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
         )
         .expect("marker");
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode");
@@ -1823,6 +1832,9 @@ fn a_refused_allowed_signers_source_starts_no_verifier() {
         );
     }
     assert!(!marker.exists(), "a refused source started a verifier");
+    let valid = committed_request(&fixture, "v-valid", "tag", "pin:trust/allowed").to_string();
+    run_with(valid.as_bytes(), Some(&bin));
+    assert!(marker.exists(), "a usable source must start a verifier");
 }
 
 #[test]

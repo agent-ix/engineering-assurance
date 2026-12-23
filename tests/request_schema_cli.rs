@@ -172,6 +172,21 @@ fn assert_release_verify_schema(sample: &Value, validator: &jsonschema::Validato
         later["current_signer_for_seconds"] = json!(seconds);
         assert!(!validator.is_valid(&later), "{question}, {seconds}");
     }
+
+    for (approving, valid) in [
+        (json!(["approved for release"]), true),
+        (
+            json!("HEAD:.engineering-assurance/release-meanings.json"),
+            true,
+        ),
+        (json!([]), false),
+        (json!([" "]), false),
+        (json!(null), false),
+    ] {
+        let mut listed = sample.clone();
+        listed["approving_meanings"] = approving.clone();
+        assert_eq!(validator.is_valid(&listed), valid, "{approving}");
+    }
 }
 
 fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Validator) {
@@ -194,6 +209,21 @@ fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Valida
         validator.is_valid(&decision),
         "release-decision decide: {decision}"
     );
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut on_presentation = decision.clone();
+    on_presentation["presentation_sha256"] = json!(digest);
+    assert!(validator.is_valid(&on_presentation), "{on_presentation}");
+    on_presentation["presentation_sha256"] = json!("a".repeat(64));
+    assert!(!validator.is_valid(&on_presentation), "{on_presentation}");
+    let mut without_choice = decision.clone();
+    without_choice["presentation_sha256"] = json!(digest);
+    for member in ["choice", "meaning"] {
+        without_choice
+            .as_object_mut()
+            .expect("request is an object")
+            .remove(member);
+    }
+    assert!(!validator.is_valid(&without_choice), "{without_choice}");
     let mut missing_meaning = decision;
     missing_meaning
         .as_object_mut()

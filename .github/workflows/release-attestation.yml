@@ -221,12 +221,14 @@ jobs:
           base_commit="$(git -C protected-base rev-parse HEAD)"
           git -C source fetch --no-tags --quiet "$GITHUB_WORKSPACE/protected-base" HEAD
           allowed_signers="$base_commit:$ALLOWED_SIGNERS_PATH"
+          meanings_path=.engineering-assurance/release-meanings.json
           request="$(jq -n \
             --arg tag "$INPUT_TAG" \
             --arg repository "$GITHUB_WORKSPACE/source" \
             --arg record_path "$RECORD_PATH" \
             --arg allowed_signers "$allowed_signers" \
-            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers,require_current_signer:true,current_signer_for_seconds:3600}')"
+            --arg approving_meanings "$base_commit:$meanings_path" \
+            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers,require_current_signer:true,current_signer_for_seconds:3600,approving_meanings:$approving_meanings}')"
           reasons="$RUNNER_TEMP/release-verify-reasons.txt"
           if ! result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-verify --request "$request" 2>"$reasons")"; then
             cat "$reasons" >&2
@@ -238,6 +240,9 @@ jobs:
             while IFS= read -r reason; do
               echo "::error::$reason"
             done <"$reasons"
+            if jq -e 'any(.reasons[]?; . == "meaning_not_approving")' <<<"$result" >/dev/null; then
+              echo "::error::meaning_not_approving: the release tag states $(jq -c '.approval.meaning' <<<"$result"), and this repository accepts only $(jq -c '.approving_meanings' <<<"$result"). If the stated words approve a release here, add them exactly as written to release_tag in $meanings_path on the default branch, then run this workflow again. If they do not approve, the release is not approved."
+            fi
             echo "::error::release_verify_status=$status"
             exit 1
           fi
@@ -408,6 +413,10 @@ jobs:
           roles_exit=0
           result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-roles --request "$request")" || roles_exit=$?
           status="$(jq -r '.status // "unknown"' <<<"$result" || true)"
+          if [[ "$roles_exit" -ne 0 ]]; then
+            jq -r '"::error::\(.code): \(.message)"' <<<"$result" || true
+          fi
+          jq -r '.approvals[]? | "release approval: role \(.role | @json), approver \(.approver | @json), meaning \(.meaning | @json)"' <<<"$result" || true
           if [[ "$roles_exit" -eq 0 && "$status" == "not_retained" ]]; then
             : # a sink of none retains no approval statements; the signed tag is the approval
           elif [[ -z "$STORE_TOKEN" ]]; then
@@ -477,17 +486,17 @@ jobs:
           $syft = Join-Path $install "syft.exe"
           $root = Join-Path $env:RUNNER_TEMP "syft-root"
           $out = Join-Path $root "out"
-          $home = Join-Path $out "home"
+          $syftHome = Join-Path $out "home"
           $xdg = Join-Path $out "xdg"
           $tmp = Join-Path $out "tmp"
-          New-Item -ItemType Directory -Force -Path $home, $xdg, $tmp, (Join-Path $root "scan") | Out-Null
+          New-Item -ItemType Directory -Force -Path $syftHome, $xdg, $tmp, (Join-Path $root "scan") | Out-Null
           New-Item -ItemType File -Force -Path (Join-Path $out "empty-config.yaml") | Out-Null
           Copy-Item -Recurse -Force release-artifacts (Join-Path $root "scan/release-artifacts")
           $env:SYFT_CHECK_FOR_APP_UPDATE = "false"
           $env:SYFT_CACHE_DIR = Join-Path $out "cache"
           $env:SYFT_FILE_METADATA_SELECTION = "none"
-          $env:HOME = $home
-          $env:XDG_CONFIG_HOME = $home
+          $env:HOME = $syftHome
+          $env:XDG_CONFIG_HOME = $syftHome
           $env:XDG_CONFIG_DIRS = $xdg
           $env:TMPDIR = $tmp
           $stdout = Join-Path $out "syft.stdout"

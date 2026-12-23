@@ -739,7 +739,7 @@ fn tc_327_invalid_requests_are_machine_errors_and_never_start_git() {
     fs::create_dir(&shim).expect("shim dir");
     fs::write(
         shim.join("git"),
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
@@ -794,6 +794,9 @@ fn tc_327_invalid_requests_are_machine_errors_and_never_start_git() {
     let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
     assert_eq!(error["code"], "approval_verify_allowed_signers_invalid");
     assert!(!marker.exists(), "a refused request must not start git");
+    let valid = request(&fixture, "v-signed").to_string();
+    run_command("approval-verify", valid.as_bytes(), Some(&shim));
+    assert!(marker.exists(), "a valid request must start git");
 }
 
 /// Signs `message` into an annotated tag object by hand (`ssh-keygen -Y sign`,

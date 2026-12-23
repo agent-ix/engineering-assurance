@@ -19,7 +19,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::File,
     io::Read,
@@ -893,6 +893,8 @@ pub(crate) fn git_version(repository: &Path) -> Option<String> {
 pub(crate) struct TagListing {
     /// The refs in git's ref-name (byte) order, at most the limit.
     pub(crate) refs: Vec<ListedRef>,
+    /// The names, without `refs/tags/`, of the refs git skipped as damaged.
+    pub(crate) skipped: Vec<Vec<u8>>,
     /// Whether more than `limit` refs exist.
     pub(crate) truncated: bool,
 }
@@ -905,9 +907,141 @@ pub(crate) struct ListedRef {
     pub(crate) annotated: bool,
 }
 
+/// The refs that git lists at or below a pattern.
+pub(crate) struct RefListing {
+    /// The full ref name and the value of the field asked for, in ref-name order.
+    pub(crate) refs: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The full names of the refs that git skipped because they are damaged. Git
+    /// ends with status 0 all the same, so a caller must not read `refs` as whole.
+    pub(crate) skipped: Vec<Vec<u8>>,
+}
+
+/// What git writes before the name of a ref that it leaves out of a listing.
+const SKIPPED_REF_MESSAGES: [&[u8]; 2] = [
+    b"warning: ignoring broken ref ",
+    b"warning: ignoring ref with broken name ",
+];
+
+/// Lists the refs at or below `pattern` with one `for-each-ref` field, through the
+/// same isolated git as the verification; `count` 0 lists all. `None` when git
+/// fails or says anything besides the names of the refs it skips, or when a ref
+/// file cannot be read.
+#[implements("FR-043-AC-36", "FR-043-AC-37", "FR-082-AC-16", "FR-076-AC-8")]
+pub(crate) fn list_refs(
+    repository: &Path,
+    pattern: &str,
+    field: &str,
+    count: usize,
+) -> Option<RefListing> {
+    let output = run_git(
+        repository,
+        &[
+            "for-each-ref",
+            &format!("--count={count}"),
+            &format!("--format=%(refname)%00%({field})"),
+            pattern,
+        ],
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let lines = |text: &[u8]| -> Vec<Vec<u8>> {
+        text.split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    let refs: Vec<(Vec<u8>, Vec<u8>)> = lines(&output.stdout)
+        .iter()
+        .map(|line| {
+            let end = line.iter().position(|byte| *byte == 0)?;
+            Some((line[..end].to_vec(), line[end + 1..].to_vec()))
+        })
+        .collect::<Option<_>>()?;
+    let mut skipped: Vec<Vec<u8>> = lines(&output.stderr)
+        .iter()
+        .map(|line| {
+            SKIPPED_REF_MESSAGES
+                .iter()
+                .find_map(|message| line.strip_prefix(*message))
+                .map(<[u8]>::to_vec)
+        })
+        .collect::<Option<_>>()?;
+    let listed: BTreeSet<&[u8]> = refs
+        .iter()
+        .map(|(name, _)| name.as_slice())
+        .chain(skipped.iter().map(Vec::as_slice))
+        .collect();
+    let dangling = dangling_refs(repository, pattern, &listed)?;
+    skipped.extend(dangling);
+    skipped.sort();
+    Some(RefListing { refs, skipped })
+}
+
+/// How many folders deep a ref file is looked for; a link to a folder above
+/// ends here.
+const MAX_REF_DEPTH: usize = 32;
+
+/// The symbolic refs at or below `pattern` that name a ref which does not exist.
+/// Git leaves them out of a listing without a message, so they are found from the
+/// loose ref files. `listed` holds the names git did name.
+#[implements("FR-043-AC-36", "FR-043-AC-37", "FR-082-AC-16", "FR-076-AC-8")]
+fn dangling_refs(
+    repository: &Path,
+    pattern: &str,
+    listed: &BTreeSet<&[u8]>,
+) -> Option<Vec<Vec<u8>>> {
+    let output = run_git(repository, &["rev-parse", "--git-common-dir"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let common = String::from_utf8(output.stdout).ok()?;
+    let common = repository.join(common.strip_suffix('\n').unwrap_or(&common));
+    let mut pending = vec![(common.join(pattern), pattern.as_bytes().to_vec(), 0)];
+    let mut dangling = Vec::new();
+    while let Some((path, name, depth)) = pending.pop() {
+        let entry = match std::fs::symlink_metadata(&path) {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        if path.is_dir() {
+            if depth == MAX_REF_DEPTH {
+                return None;
+            }
+            for child in std::fs::read_dir(&path).ok()? {
+                let child = child.ok()?;
+                let mut full = name.clone();
+                full.push(b'/');
+                full.extend_from_slice(child.file_name().as_encoded_bytes());
+                pending.push((child.path(), full, depth + 1));
+            }
+            continue;
+        }
+        // Git takes no ref name that ends so; a lock file is not a ref.
+        if name.ends_with(b".lock") || listed.contains(name.as_slice()) {
+            continue;
+        }
+        if !entry.is_symlink() && !std::fs::read(&path).ok()?.starts_with(b"ref:") {
+            continue;
+        }
+        // A listing cut at its count leaves out refs that exist.
+        let full = String::from_utf8_lossy(&name);
+        let exists = run_git(repository, &["show-ref", "--verify", "--quiet", &full])
+            .ok()?
+            .status
+            .success();
+        if !exists {
+            dangling.push(name);
+        }
+    }
+    Some(dangling)
+}
+
 /// Lists up to `limit` refs under `refs/tags` in ref-name order, with the type
-/// of the object each names, through the same isolated git as the verification.
-/// `None` when the repository cannot be listed.
+/// of the object each names, and names the refs that git skipped. `None` when the
+/// repository cannot be listed.
 pub(crate) fn list_tags(
     repository: &Path,
     allowed_signers: &Path,
@@ -919,34 +1053,29 @@ pub(crate) fn list_tags(
         keygen: None,
     };
     git.require_repository().ok()?;
-    let count = format!("--count={}", limit + 1);
-    let output = git
-        .successful(&[
-            "for-each-ref",
-            &count,
-            "--format=%(refname)%00%(objecttype)",
-            "refs/tags",
-        ])
-        .ok()?;
-    let mut lines: Vec<&[u8]> = output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .collect();
-    let truncated = lines.len() > limit;
-    lines.truncate(limit);
-    let mut refs = Vec::with_capacity(lines.len());
-    for line in lines {
-        let mut parts = line.splitn(2, |byte| *byte == 0);
-        let (Some(name), Some(kind)) = (parts.next(), parts.next()) else {
-            return None;
-        };
-        let name = name.strip_prefix(b"refs/tags/")?;
-        refs.push(ListedRef {
-            name: name.to_vec(),
-            annotated: kind == b"tag",
-        });
-    }
-    Some(TagListing { refs, truncated })
+    let listing = list_refs(repository, "refs/tags", "objecttype", limit + 1)?;
+    let name = |full: &[u8]| full.strip_prefix(b"refs/tags/").map(<[u8]>::to_vec);
+    let refs = listing
+        .refs
+        .iter()
+        .take(limit)
+        .map(|(full, kind)| {
+            Some(ListedRef {
+                name: name(full)?,
+                annotated: kind == b"tag",
+            })
+        })
+        .collect::<Option<_>>()?;
+    let skipped = listing
+        .skipped
+        .iter()
+        .map(|full| name(full))
+        .collect::<Option<_>>()?;
+    Some(TagListing {
+        refs,
+        skipped,
+        truncated: listing.refs.len() > limit,
+    })
 }
 
 /// An annotated tag read but not yet verified.
@@ -1039,6 +1168,51 @@ pub(crate) fn committed_trust_blob(
         keygen: None,
     }
     .read_optional_trust_blob(commit, path)
+}
+
+/// The text of the file that `address` names in its commit, or `None` when that
+/// commit was read and has no entry at the path. Everything else is a failure:
+/// a revision that does not resolve, an entry that is no regular file, and a
+/// parent that is no directory, which git lists as if the path were free.
+#[implements("FR-047-AC-29")]
+pub(crate) fn committed_optional_file(
+    repository: &Path,
+    address: &TrustSourceAddress,
+) -> Result<Option<String>, RegistryFailure> {
+    let git = Git {
+        repository,
+        allowed_signers: PathBuf::from(NULL_DEVICE),
+        keygen: None,
+    };
+    git.require_repository().map_err(RegistryFailure::Git)?;
+    let commit = git
+        .resolve(&format!("{}^{{commit}}", address.revision()))
+        .map_err(RegistryFailure::Git)?;
+    let path = address.path();
+    if let Some(blob) = git.read_optional_trust_blob(&commit, path)? {
+        return Ok(Some(blob.content));
+    }
+    for (end, _) in path.match_indices('/') {
+        let folder = &path[..end];
+        let listing = git
+            .successful(&[
+                "--literal-pathspecs",
+                "ls-tree",
+                "-z",
+                "--full-tree",
+                &commit,
+                "--",
+                folder,
+            ])
+            .map_err(RegistryFailure::Git)?;
+        if listing.is_empty() {
+            break;
+        }
+        if !listing.starts_with(b"040000 tree ") {
+            return Err(RegistryFailure::Invalid);
+        }
+    }
+    Ok(None)
 }
 
 /// Verifies a tag read by [`load_listed_tag`] for the tag name `name`, exactly

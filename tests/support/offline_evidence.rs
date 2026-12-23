@@ -129,6 +129,30 @@ pub fn unclean_tests() -> Vec<(Value, Vec<(&'static str, &'static str)>)> {
     ]
 }
 
+/// What a package says about its evidence and its tests.
+pub struct PackageContent {
+    /// Folder of the package, below the evidence folder.
+    pub folder: &'static str,
+    /// `requiredPopulation` of the evidence set, which holds `provenance` only.
+    pub required: Value,
+    /// `populationCompleteness.state` of the report.
+    pub population: &'static str,
+    /// `testActivities` of the report.
+    pub activities: Value,
+}
+
+impl PackageContent {
+    /// Evidence for the one required name and one passed test.
+    pub fn complete(folder: &'static str) -> Self {
+        Self {
+            folder,
+            required: json!(["provenance"]),
+            population: "complete",
+            activities: json!([{ "record": { "entries": [{ "outcome": "pass" }] } }]),
+        }
+    }
+}
+
 /// A fictional project with everything signed for it.
 pub struct Evidence {
     _directory: tempfile::TempDir,
@@ -140,6 +164,14 @@ pub struct Evidence {
     pub base: String,
     /// The commit that adds the release record.
     pub release: String,
+    /// The meaning a release tag made by [`Evidence::release_tag`] states.
+    pub tag_meaning: String,
+    /// The meaning the approval statement of a receipt states.
+    pub statement_meaning: String,
+    /// The test-result predicate of a receipt.
+    pub receipt_tests: Value,
+    /// The status of the change record of a receipt: `passed` or `failed`.
+    pub receipt_status: &'static str,
     /// Another commit on top of the base.
     pub merged: String,
     allowed_signers: String,
@@ -165,6 +197,10 @@ impl Evidence {
             key: TestKey::ed25519(1),
             base,
             release: String::new(),
+            tag_meaning: "reviewed".to_owned(),
+            statement_meaning: "approve".to_owned(),
+            receipt_tests: passed_tests(),
+            receipt_status: "passed",
             merged,
             allowed_signers: String::new(),
             trusted_root: String::new(),
@@ -412,8 +448,13 @@ impl Evidence {
 
     /// The approval statement of `commit` and the receipt note that covers it.
     fn receipt_note(&self, commit: &str) -> (Vec<u8>, Vec<u8>) {
-        let (approval, bundles) =
-            self.receipt_group(commit, "2026-01-01T00:00:00Z", true, true, &passed_tests());
+        let (approval, bundles) = self.receipt_group(
+            commit,
+            "2026-01-01T00:00:00Z",
+            self.receipt_status == "passed",
+            true,
+            &self.receipt_tests,
+        );
         (approval, bundles.encode_note().expect("receipt note"))
     }
 
@@ -446,7 +487,7 @@ impl Evidence {
                 "approver": "github:123",
                 "approver_name": "alice",
                 "role": "engineer",
-                "meaning": "approve",
+                "meaning": self.statement_meaning,
                 "signed_at": "2026-01-01T00:00:00Z",
                 "head_commit": self.base,
                 "pull_request": PULL_REQUEST,
@@ -525,7 +566,10 @@ impl Evidence {
 
     /// Tags `commit` as Alice's approval of the release record; returns `name`.
     pub fn release_tag<'a>(&self, name: &'a str, commit: &str, record_digest: &str) -> &'a str {
-        let payload = tag_payload(name, commit, "REL-1", record_digest);
+        let payload = tag_payload(name, commit, "REL-1", record_digest).replace(
+            "Signed-off-meaning: reviewed",
+            &format!("Signed-off-meaning: {}", self.tag_meaning),
+        );
         self.repository.tag(name, &self.signed_tag(&payload));
         name
     }
@@ -639,7 +683,7 @@ impl Evidence {
     }
 
     /// The assurance report over `provenance` and the manifest that binds it.
-    fn reports(&self, provenance: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    fn reports(&self, provenance: &[u8], content: &PackageContent) -> (Vec<u8>, Vec<u8>) {
         let report = json!({
             "protocol": "quoin.assurance-report/v1",
             "schemaVersion": 1,
@@ -652,8 +696,8 @@ impl Evidence {
                 "sha256": sha256(ARTIFACT),
                 "sourceRevision": self.release
             }],
-            "populationCompleteness": { "state": "complete" },
-            "testActivities": [{ "record": { "entries": [{ "outcome": "pass" }] } }],
+            "populationCompleteness": { "state": content.population },
+            "testActivities": content.activities,
             "sources": [{ "id": "provenance", "sha256": sha256(provenance) }]
         })
         .to_string()
@@ -677,7 +721,7 @@ impl Evidence {
     }
 
     /// The members of the assurance package and its evidence set digest.
-    fn package_members(&self) -> (Vec<Member>, String) {
+    fn package_members(&self, content: &PackageContent) -> (Vec<Member>, String) {
         let subject = json!({
             "protocol": "engineering-assurance.software-subject/v1",
             "schemaVersion": 1,
@@ -703,7 +747,7 @@ impl Evidence {
             "subjects": [subject],
             "intendedUse": null,
             "scope": "fictional",
-            "requiredPopulation": ["provenance"],
+            "requiredPopulation": content.required,
             "evidence": [{
                 "evidenceId": "provenance",
                 "location": "evidence/provenance.json",
@@ -723,7 +767,7 @@ impl Evidence {
         let evidence_digest = sha256(
             &serde_json_canonicalizer::to_vec(&evidence_set).expect("canonical evidence set"),
         );
-        let (report, report_manifest) = self.reports(&provenance);
+        let (report, report_manifest) = self.reports(&provenance, content);
         let members = vec![
             (
                 "evidence/evidence-set.json",
@@ -823,8 +867,14 @@ impl Evidence {
 
     /// A sealed assurance package.
     pub fn package(&self) -> Value {
-        let root = self.root.join("package");
-        let (members, evidence_digest) = self.package_members();
+        self.package_with(&PackageContent::complete("package"))
+    }
+
+    /// A sealed assurance package with the given content, signed like
+    /// [`Self::package`].
+    pub fn package_with(&self, content: &PackageContent) -> Value {
+        let root = self.root.join(content.folder);
+        let (members, evidence_digest) = self.package_members(content);
         let manifest_sha256 = self.seal_package(&root, &members, &evidence_digest);
         json!({
             "id": "package",

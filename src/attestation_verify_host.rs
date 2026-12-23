@@ -33,7 +33,7 @@ use crate::{
     github_trust_root_host::TrustRootError,
     process_host::{self, ProcessLimits},
     receipt_host,
-    release_roles_host::{self, ReleaseRolesError, RoleOutcome, RoleSources},
+    release_roles_host::{self, ReleaseRolesError, RoleApproval, RoleOutcome, RoleSources},
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.attestation-verify-request/v1";
@@ -104,6 +104,16 @@ struct ResultLine {
     status: &'static str,
     tag: String,
     commit: String,
+    /// What the release tag states; it is not judged here.
+    approval: TagApproval,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    role_approvals: Vec<RoleApproval>,
+}
+
+#[derive(Serialize)]
+struct TagApproval {
+    approver: serde_json::Value,
+    meaning: serde_json::Value,
 }
 
 #[derive(Debug, Error)]
@@ -167,7 +177,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, AttestationVerifyError> {
     )
 }
 
-#[implements("FR-067-AC-9", "FR-068-AC-1", "FR-068-AC-8")]
+#[implements("FR-067-AC-9", "FR-068-AC-1", "FR-068-AC-8", "FR-068-AC-9")]
 pub(crate) fn execute_with(
     bytes: &[u8],
     sources: &RoleSources<'_>,
@@ -184,15 +194,13 @@ pub(crate) fn execute_with(
         &request.base_branch,
     )?;
     let policies = load_verification_policies(&request, &base_commit)?;
-    let (commit, release_status) = verify_release_tag(&request, &base_commit)?;
-    let release_verified = release_status == "released";
-    if !release_verified {
-        return Err(AttestationVerifyError::Release);
-    }
-    let approval_source = match verify_role_statements(&request, &commit, sources)? {
-        RoleOutcome::Satisfied(_) => ApprovalSource::PerPrStatements,
-        RoleOutcome::NotRetained => ApprovalSource::SignedTag,
-    };
+    let (commit, approval) = verify_release_tag(&request, &base_commit)?;
+    let release_verified = true;
+    let (approval_source, role_approvals) =
+        match verify_role_statements(&request, &commit, sources)? {
+            RoleOutcome::Satisfied(found) => (ApprovalSource::PerPrStatements, found.approvals),
+            RoleOutcome::NotRetained => (ApprovalSource::SignedTag, Vec::new()),
+        };
     let attestations = read_attestations(&request)?;
     let expected = expected_release(
         &request,
@@ -220,7 +228,7 @@ pub(crate) fn execute_with(
         AttestationVerificationError::TestsNotPassed(tests) => AttestationVerifyError::Tests(tests),
         _ => AttestationVerifyError::Statement,
     })?;
-    encode_result(request.tag, commit)
+    encode_result(request.tag, commit, approval, role_approvals)
 }
 
 struct VerificationPolicies {
@@ -303,7 +311,7 @@ fn release_request(request: &Request, base_commit: &str) -> serde_json::Value {
 fn verify_release_tag(
     request: &Request,
     base_commit: &str,
-) -> Result<(String, String), AttestationVerifyError> {
+) -> Result<(String, TagApproval), AttestationVerifyError> {
     let release_request = release_request(request, base_commit);
     let release_output = crate::release_host::execute(release_request.to_string().as_bytes())
         .map_err(|error| match error {
@@ -314,14 +322,26 @@ fn verify_release_tag(
         })?;
     let release_value: serde_json::Value =
         serde_json::from_slice(&release_output).map_err(|_| AttestationVerifyError::Release)?;
-    let status = release_value
+    if release_value
         .get("status")
         .and_then(serde_json::Value::as_str)
-        .ok_or(AttestationVerifyError::Release)?
-        .to_owned();
+        != Some("released")
+    {
+        return Err(AttestationVerifyError::Release);
+    }
+    let member = |name: &str| {
+        release_value
+            .get(name)
+            .cloned()
+            .ok_or(AttestationVerifyError::Release)
+    };
+    let approval = TagApproval {
+        approver: member("approver")?,
+        meaning: member("meaning")?,
+    };
     Ok((
         resolve_tag_commit(&request.repository, &request.tag)?,
-        status,
+        approval,
     ))
 }
 
@@ -405,12 +425,19 @@ impl ReadStatement {
     }
 }
 
-fn encode_result(tag: String, commit: String) -> Result<Vec<u8>, AttestationVerifyError> {
+fn encode_result(
+    tag: String,
+    commit: String,
+    approval: TagApproval,
+    role_approvals: Vec<RoleApproval>,
+) -> Result<Vec<u8>, AttestationVerifyError> {
     let mut result = serde_json::to_vec(&ResultLine {
         protocol: RESULT_PROTOCOL,
         status: "verified",
         tag,
         commit,
+        approval,
+        role_approvals,
     })
     .map_err(|_| AttestationVerifyError::Encoding)?;
     result.push(b'\n');
@@ -868,6 +895,7 @@ mod tests {
         // It issues nothing, so an attested release stays verifiable after the
         // key of its signer has expired.
         assert!(request.get("require_current_signer").is_none(), "{request}");
+        assert!(request.get("approving_meanings").is_none(), "{request}");
     }
 
     #[trace("FR-055-AC-6", "FR-068-AC-1")]
