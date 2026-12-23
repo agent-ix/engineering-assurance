@@ -305,6 +305,7 @@ fn signing_jobs_run_no_agent_or_repository_code() {
         [
             ATTEMPT_STEP,
             "Download trusted Engineering Assurance tooling",
+            "Compare the downloaded files with the verified release",
             "Attest release verification summary"
         ]
     );
@@ -1160,7 +1161,7 @@ fn assert_attest_job(workflow: &Value) {
         })
     );
     let attest_steps = attest["steps"].as_array().expect("attest steps");
-    assert_eq!(attest_steps.len(), 9);
+    assert_eq!(attest_steps.len(), 10);
     for step in attest_steps {
         let Some(reference) = step["uses"].as_str() else {
             continue;
@@ -2176,5 +2177,344 @@ fn powershell_runs_the_windows_sbom_step_to_its_end() {
     assert_eq!(
         fs::read_to_string(workspace.join("sbom.cdx.json")).expect("the SBOM"),
         "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}"
+    );
+}
+
+#[cfg(unix)]
+const CHECK_STEP: &str = "Compare the downloaded files with the verified release";
+
+#[cfg(unix)]
+struct SigningJob {
+    root: tempfile::TempDir,
+    scanned_subjects_sha256: String,
+    built_sbom_sha256: String,
+}
+
+#[cfg(unix)]
+const BUILT_SBOM: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:built","metadata":{"timestamp":"2030-01-02T00:00:00Z"},"components":[{"type":"library","name":"alpha","version":"1.0.0","purl":"pkg:cargo/alpha@1.0.0","bom-ref":"built-a"},{"type":"library","name":"beta","version":"2.0.0","purl":"pkg:cargo/beta@2.0.0"},{"type":"file","name":"/release-artifacts/app.bin"}]}"#;
+
+#[cfg(unix)]
+const RECORD_SBOM: &str = r#"{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "serialNumber": "urn:uuid:approved",
+  "metadata": {"timestamp": "2030-01-01T00:00:00Z"},
+  "components": [
+    {"type": "library", "name": "beta", "version": "2.0.0", "purl": "pkg:cargo/beta@2.0.0"},
+    {"type": "library", "name": "alpha", "version": "1.0.0", "purl": "pkg:cargo/alpha@1.0.0"}
+  ]
+}
+"#;
+
+/// Run a workflow step with only the named host commands reachable.
+#[cfg(unix)]
+fn run_step(script: &str, directory: &Path, environment: &[(&str, &str)]) -> std::process::Output {
+    let bin = tempfile::tempdir().expect("command directory");
+    link_commands(bin.path(), &["bash", "jq", "mkdir", "sha256sum"]);
+    Command::new("/bin/bash")
+        .args(["-euo", "pipefail", "-c", script])
+        .current_dir(directory)
+        .env_clear()
+        .env("PATH", bin.path())
+        .envs(environment.iter().copied())
+        .output()
+        .expect("run the production workflow step")
+}
+
+#[cfg(unix)]
+fn step_output(path: &Path) -> String {
+    fs::read_to_string(path)
+        .expect("step outputs")
+        .trim()
+        .strip_prefix("sha256=")
+        .expect("a digest output")
+        .to_owned()
+}
+
+/// The downloads of the signing job, with the two digests as the steps of the
+/// `windows-sbom` job state them.
+#[cfg(unix)]
+fn signing_job() -> SigningJob {
+    let workflow = reusable_workflow();
+    let root = tempfile::tempdir().expect("workflow fixture root");
+    let at = |path: &str| root.path().join(path);
+    for folder in [
+        "release-artifacts/nested",
+        "attestation-inputs",
+        "built-sbom",
+        "ea-tooling",
+        "ea-tooling-source/target/release",
+    ] {
+        fs::create_dir_all(at(folder)).expect("fixture folder");
+    }
+    for tooling in [
+        "ea-tooling/engineering-assurance",
+        "ea-tooling-source/target/release/engineering-assurance",
+    ] {
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_engineering-assurance"), at(tooling))
+            .expect("tooling");
+    }
+    fs::write(at("release-artifacts/app.bin"), "app").expect("artifact");
+    fs::write(at("release-artifacts/nested/lib.bin"), "lib").expect("artifact");
+    fs::write(at("sbom.cdx.json"), BUILT_SBOM).expect("built SBOM");
+    fs::write(at("built-sbom/sbom.cdx.json"), BUILT_SBOM).expect("built SBOM download");
+    let state = |step: &str| {
+        let output = at("step-output");
+        let _ = fs::remove_file(&output);
+        let ran = run_step(
+            &step_script(&workflow, "windows-sbom", step),
+            root.path(),
+            &[("GITHUB_OUTPUT", output.to_str().expect("path"))],
+        );
+        assert!(ran.status.success(), "{ran:?}");
+        step_output(&output)
+    };
+    let scanned_subjects_sha256 = state("State which files are scanned");
+    let built_sbom_sha256 = state("State the digest of the Windows-generated SBOM");
+    // The `verify` job writes its subject list with the same command.
+    fs::copy(
+        at("scanned-subjects.json"),
+        at("attestation-inputs/release-artifact-subjects.json"),
+    )
+    .expect("verified subjects");
+    SigningJob {
+        root,
+        scanned_subjects_sha256,
+        built_sbom_sha256,
+    }
+}
+
+#[cfg(unix)]
+impl SigningJob {
+    fn path(&self, path: &str) -> std::path::PathBuf {
+        self.root.path().join(path)
+    }
+
+    fn check(&self) -> (bool, String) {
+        let output = run_step(
+            &step_script(&reusable_workflow(), "attest", CHECK_STEP),
+            self.root.path(),
+            &[
+                ("RUNNER_TEMP", self.root.path().to_str().expect("path")),
+                ("SCANNED_SUBJECTS_SHA256", &self.scanned_subjects_sha256),
+                ("BUILT_SBOM_SHA256", &self.built_sbom_sha256),
+            ],
+        );
+        (
+            output.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        )
+    }
+
+    fn signed_sbom(&self) -> Option<Vec<u8>> {
+        fs::read(self.path("attestation-inputs/sbom.cdx.json")).ok()
+    }
+
+    fn refuses(&self, code: &str, named: &str) {
+        let (accepted, said) = self.check();
+        assert!(!accepted, "{said}");
+        assert!(said.contains(&format!("::error::{code}: ")), "{said}");
+        assert!(said.contains(named), "{said}");
+        assert_eq!(self.signed_sbom(), None, "nothing is left to sign");
+    }
+}
+
+#[cfg(unix)]
+#[trace("FR-066-AC-10")]
+#[test]
+fn the_signing_job_compares_the_files_with_the_verified_subjects() {
+    let workflow = reusable_workflow();
+    let attest = workflow["jobs"]["attest"]["steps"]
+        .as_array()
+        .expect("attest steps");
+    let position = |name: &str| {
+        attest
+            .iter()
+            .position(|step| step["name"] == name)
+            .unwrap_or_else(|| panic!("step {name} exists"))
+    };
+    assert!(position(CHECK_STEP) < position("Attest SLSA provenance"));
+    assert!(attest[position(CHECK_STEP)].get("if").is_none());
+    assert_eq!(
+        attest[position(CHECK_STEP)]["env"],
+        serde_json::json!({
+            "SCANNED_SUBJECTS_SHA256":
+                "${{ needs.windows-sbom.outputs.scanned_subjects_sha256 }}",
+            "BUILT_SBOM_SHA256": "${{ needs.windows-sbom.outputs.sbom_sha256 }}",
+        })
+    );
+    assert_eq!(
+        workflow["jobs"]["windows-sbom"]["outputs"],
+        serde_json::json!({
+            "scanned_subjects_sha256": "${{ steps.scanned.outputs.sha256 }}",
+            "sbom_sha256": "${{ steps.built.outputs.sha256 }}",
+        })
+    );
+    // A download into the verified inputs could replace one of them.
+    assert_eq!(
+        attest[position("Download Windows-generated SBOM")]["with"]["path"],
+        "built-sbom"
+    );
+
+    let unchanged = signing_job();
+    let (accepted, said) = unchanged.check();
+    assert!(accepted, "{said}");
+
+    let replaced = signing_job();
+    fs::write(replaced.path("release-artifacts/nested/lib.bin"), "other").expect("replace");
+    replaced.refuses("release_artifacts_changed", "nested/lib.bin");
+
+    let added = signing_job();
+    fs::write(added.path("release-artifacts/extra.bin"), "extra").expect("add");
+    added.refuses("release_artifacts_changed", "extra.bin");
+
+    let removed = signing_job();
+    fs::remove_file(removed.path("release-artifacts/app.bin")).expect("remove");
+    removed.refuses("release_artifacts_changed", "app.bin");
+
+    let other_sbom = signing_job();
+    fs::write(other_sbom.path("built-sbom/sbom.cdx.json"), RECORD_SBOM).expect("replace SBOM");
+    other_sbom.refuses("release_built_sbom_changed", "built SBOM");
+
+    let mut other_scan = signing_job();
+    other_scan.scanned_subjects_sha256 = "0".repeat(64);
+    other_scan.refuses("release_built_sbom_changed", "verified files");
+}
+
+#[cfg(unix)]
+#[trace("FR-066-AC-11", "FR-066-AC-3")]
+#[test]
+fn the_signing_job_signs_the_records_sbom_only_when_it_lists_what_was_built() {
+    let record_path = "attestation-inputs/record-sbom.cdx.json";
+
+    let without = signing_job();
+    let (accepted, said) = without.check();
+    assert!(
+        accepted && said.contains("SBOM to sign: workflow"),
+        "{said}"
+    );
+    assert_eq!(without.signed_sbom(), Some(BUILT_SBOM.as_bytes().to_vec()));
+
+    let named = signing_job();
+    fs::write(named.path(record_path), RECORD_SBOM).expect("record SBOM");
+    let (accepted, said) = named.check();
+    assert!(
+        accepted && said.contains("SBOM to sign: release_record"),
+        "{said}"
+    );
+    assert_eq!(named.signed_sbom(), Some(RECORD_SBOM.as_bytes().to_vec()));
+
+    for (record, code, detail) in [
+        (
+            RECORD_SBOM.replace("alpha@1.0.0", "alpha@9.0.0"),
+            "release_sbom_mismatch",
+            "only in the record [alpha 1.0.0], only in the built files [alpha 1.0.0]",
+        ),
+        (
+            RECORD_SBOM.replace(
+                r#""components": ["#,
+                r#""components": [{"type": "library", "name": "gamma", "version": "3"},"#,
+            ),
+            "release_sbom_mismatch",
+            "only in the record [gamma 3], only in the built files []",
+        ),
+        (
+            r#"{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:x"}"#
+                .to_owned(),
+            "release_sbom_mismatch",
+            "only in the built files [alpha 1.0.0, beta 2.0.0]",
+        ),
+        (
+            RECORD_SBOM.replace("serialNumber", "serial"),
+            "release_sbom_invalid",
+            "SBOM of the release record",
+        ),
+        (
+            "not JSON".to_owned(),
+            "release_sbom_invalid",
+            "SBOM of the release record",
+        ),
+    ] {
+        let job = signing_job();
+        fs::write(job.path(record_path), record).expect("record SBOM");
+        job.refuses(code, detail);
+    }
+}
+
+#[cfg(unix)]
+#[trace("FR-066-AC-11")]
+#[test]
+fn the_verify_job_exports_the_sbom_bytes_of_the_release_commit() {
+    use sha2::{Digest, Sha256};
+
+    let workflow = reusable_workflow();
+    let script = step_script(
+        &workflow,
+        "verify",
+        "Export the SBOM the release record names",
+    );
+    let root = tempfile::tempdir().expect("workflow fixture root");
+    let source = root.path().join("source");
+    fs::create_dir_all(source.join("release")).expect("source");
+    fs::create_dir_all(root.path().join("ea-tooling")).expect("tooling");
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+        root.path().join("ea-tooling/engineering-assurance"),
+    )
+    .expect("tooling");
+    git_in(&source, &["init", "-q", "-b", "main"]);
+    fs::write(source.join("release/sbom.json"), RECORD_SBOM).expect("SBOM");
+    git_in(&source, &["add", "-A"]);
+    git_in(&source, &["commit", "-qm", "release"]);
+    let commit = git_in(&source, &["rev-parse", "HEAD"]);
+    // The working tree is not what was approved.
+    fs::write(source.join("release/sbom.json"), BUILT_SBOM).expect("later edit");
+
+    let exported = root.path().join("attestation-inputs/record-sbom.cdx.json");
+    let run = |release: Value| {
+        fs::write(
+            root.path().join("release-verify-result.json"),
+            serde_json::json!({"status": "released", "release_commit": commit, "release": release})
+                .to_string(),
+        )
+        .expect("result");
+        let directory = root.path().to_str().expect("path");
+        let path = std::env::var("PATH").expect("PATH");
+        Command::new("bash")
+            .args(["-euo", "pipefail", "-c", &script])
+            .current_dir(root.path())
+            .env("PATH", path)
+            .env("RUNNER_TEMP", directory)
+            .env("GITHUB_WORKSPACE", directory)
+            .output()
+            .expect("run the production workflow step")
+    };
+    let binding = |digest: &[u8]| {
+        serde_json::json!({"sbom_artifact": {
+            "artifact_ref": "release/sbom.json",
+            "media_type": "application/vnd.cyclonedx+json",
+            "digest": format!("sha256:{:x}", Sha256::digest(digest)),
+        }})
+    };
+
+    let none = run(serde_json::json!({}));
+    assert!(none.status.success(), "{none:?}");
+    assert!(!exported.exists());
+
+    let other = run(binding(BUILT_SBOM.as_bytes()));
+    assert!(!other.status.success(), "{other:?}");
+    assert!(
+        String::from_utf8_lossy(&other.stdout).contains("::error::release_sbom_unreadable: "),
+        "{other:?}"
+    );
+    assert!(!exported.exists());
+
+    let named = run(binding(RECORD_SBOM.as_bytes()));
+    assert!(named.status.success(), "{named:?}");
+    assert_eq!(
+        fs::read(exported).expect("exported SBOM"),
+        RECORD_SBOM.as_bytes()
     );
 }
