@@ -39,4 +39,4 @@ ignored or compiled only there. Each group has a `make` target whose name ends i
 | --- | --- | --- |
 | FR-121-AC-1 | Each `-integration` target of the `Makefile` other than the two that need a security key is started by `real-tool-test`, and a target that is not is named by the failing check. | Test |
 | FR-121-AC-2 | Each test that `composite-key-integration` and `github-root-integration` name exists in the source. | Test |
-| FR-121-AC-3 | The workflow `real-tool-checks.yml` has `workflow_dispatch` as its only trigger, pins the OpenSSH download by SHA-256, runs both targets and uploads their output. | Test |
+| FR-121-AC-3 | The workflow `real-tool-checks.yml` has `workflow_dispatch` as its only trigger, verifies the OpenSSH download with the pinned release key, runs both targets and uploads their output. | Test |

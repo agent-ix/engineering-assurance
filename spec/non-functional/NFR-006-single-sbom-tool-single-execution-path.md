@@ -39,7 +39,10 @@ exception; the Linux release path continues through this library boundary."
 document on Linux from the executor and on Windows x86-64 "through the bounded runner-native adapter in
 FR-019. No other SBOM tool is invoked."
 
-Engineering Assurance SHALL NOT parse SBOM components in production code.
+Engineering Assurance SHALL NOT parse SBOM components in production code. The release SBOM
+check ([FR-067](../functional/FR-067-release-attestations-bind-to-the-signed-release-tag.md),
+[FR-094](../functional/FR-094-release-command.md)) MAY read a whole document with the CycloneDX
+reader to decide whether it is one, and SHALL NOT use any component of it.
 
 The advisory scanner of [FR-044](../functional/FR-044-osv-scanner-advisory-scan-producer-request.md), OSV-Scanner, SHALL
 read the Syft SBOM retained by the FR-019 executor and no other SBOM.

@@ -427,7 +427,7 @@ fn registered_download_urls_require_the_exact_path_version_and_digest() {
 
 #[test]
 #[trace("FR-091-AC-4")]
-fn openssh_release_material_is_allowed_only_at_the_pinned_attestation_workflow() {
+fn openssh_release_material_is_allowed_only_at_the_pinned_workflows() {
     let urls = [
         [
             "https:",
@@ -446,15 +446,15 @@ fn openssh_release_material_is_allowed_only_at_the_pinned_attestation_workflow()
         .concat(),
     ];
     for url in &urls {
-        assert!(
-            findings(
-                ".github/workflows/release-attestation.yml",
-                url.as_bytes(),
-                &[]
-            )
-            .is_empty(),
-            "the exact OpenSSH release material is allowed in its workflow: {url}"
-        );
+        for workflow in [
+            ".github/workflows/release-attestation.yml",
+            ".github/workflows/real-tool-checks.yml",
+        ] {
+            assert!(
+                findings(workflow, url.as_bytes(), &[]).is_empty(),
+                "the exact OpenSSH release material is allowed in {workflow}: {url}"
+            );
+        }
         assert!(
             findings("tests/unlisted-installer.sh", url.as_bytes(), &[])
                 .iter()

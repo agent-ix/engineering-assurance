@@ -44,6 +44,10 @@ use syn::visit::Visit;
 /// of document. Software SBOMs have no writer here: Syft makes them.
 const DOCUMENT_WRITERS: &[&str] = &["src/change_record/bom.rs"];
 
+/// Production code that reads a document with a BOM document crate only to check
+/// that it is a CycloneDX document: the release SBOM check of FR-067 and FR-094.
+const DOCUMENT_CHECKS: &[&str] = &["src/release_input_host.rs"];
+
 /// Every place that starts Syft, one entry for each start. The one entry is the
 /// Windows x86-64 adapter that FR-019 defines. The FR-019 executor names no
 /// producer: it runs the executable that its request names.
@@ -180,27 +184,27 @@ fn command(words: &[String], powershell: bool) -> Option<(&str, &[String])> {
         } else if powershell && (word == "&" || word == ".") {
             operator = true;
             at += 1;
-        } else if !powershell && is_assignment(word) {
-            at += 1;
-        } else if matches!(
-            word.as_str(),
-            "if" | "then"
-                | "elif"
-                | "else"
-                | "do"
-                | "while"
-                | "until"
-                | "!"
-                | "exec"
-                | "time"
-                | "command"
-                | "sudo"
-                | "nohup"
-                | "env"
-                | "xargs"
-                | "eval"
-                | "timeout"
-        ) || word.starts_with('-')
+        } else if (!powershell && is_assignment(word))
+            || matches!(
+                word.as_str(),
+                "if" | "then"
+                    | "elif"
+                    | "else"
+                    | "do"
+                    | "while"
+                    | "until"
+                    | "!"
+                    | "exec"
+                    | "time"
+                    | "command"
+                    | "sudo"
+                    | "nohup"
+                    | "env"
+                    | "xargs"
+                    | "eval"
+                    | "timeout"
+            )
+            || word.starts_with('-')
             || word.starts_with(|c: char| c.is_ascii_digit())
         {
             at += 1;
@@ -623,8 +627,8 @@ fn sbom_writers_and_syft_starts_are_the_decided_ones() {
     found.starts.sort();
     assert_eq!(
         found.writers.iter().map(String::as_str).collect::<Vec<_>>(),
-        DOCUMENT_WRITERS,
-        "NFR-006-M-1: the SBOM and BOM writers are not the decided ones"
+        [DOCUMENT_WRITERS, DOCUMENT_CHECKS].concat(),
+        "NFR-006-M-1: the SBOM and BOM writers and checks are not the decided ones"
     );
     assert_eq!(
         found.starts, SYFT_STARTS,

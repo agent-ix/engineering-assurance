@@ -106,7 +106,7 @@ fn the_workflow_runs_both_groups_by_hand_and_keeps_the_output() {
         .filter_map(|step| step["run"].as_str())
         .collect();
     for part in [
-        "sha256sum --check",
+        "gpgv --keyring",
         "composite-key-integration",
         "github-root-integration",
         "ssh -V",

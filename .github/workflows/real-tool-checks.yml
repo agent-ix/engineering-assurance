@@ -16,29 +16,45 @@ jobs:
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      OPENSSH: openssh-10.4p1
-      OPENSSH_SHA256: ef6026dd2aea8d56059638d5d3262902c892ceba9f88395835e0d06d3fb63238
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build an ssh-keygen with the post-quantum key type
+      - name: Install verified OpenSSH 10.6p2
+        shell: bash
         run: |
-          cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --remote-name \
-            "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/$OPENSSH.tar.gz"
-          echo "$OPENSSH_SHA256  $OPENSSH.tar.gz" | sha256sum --check
-          tar -xzf "$OPENSSH.tar.gz"
-          cd "$OPENSSH"
-          ./configure --without-zlib
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential gnupg libssl-dev zlib1g-dev
+          openssh_root="$RUNNER_TEMP/openssh-10.6p2"
+          export GNUPGHOME="$openssh_root/gnupg"
+          mkdir -p "$openssh_root/source" "$openssh_root/bin"
+          install -d -m 0700 "$GNUPGHOME"
+          cd "$openssh_root/source"
+          curl --fail --location --silent --show-error --remote-name https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz
+          curl --fail --location --silent --show-error --remote-name https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz.asc
+          curl --fail --location --silent --show-error --output RELEASE_KEY.asc https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/RELEASE_KEY.asc
+          # The upstream bundle contains several keys. Trust only the pinned primary key.
+          gpg --no-options --batch --import RELEASE_KEY.asc
+          gpg --no-options --batch --export '7168B983815A5EEF59A4ADFD2A3F414E736060BA!' > "$openssh_root/pinned-release.gpg"
+          test -s "$openssh_root/pinned-release.gpg"
+          gpgv --keyring "$openssh_root/pinned-release.gpg" openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz
+          tar -xzf openssh-10.6p2.tar.gz
+          cd openssh-10.6p2
+          ./configure --prefix="$openssh_root/install" --without-pam
           make -j4 ssh ssh-keygen
-          mkdir "$RUNNER_TEMP/openssh"
-          cp ssh ssh-keygen "$RUNNER_TEMP/openssh/"
+          version="$(./ssh -V 2>&1)"
+          if [[ "$version" != OpenSSH_10.6p2* ]]; then
+            echo "::error::openssh_version_mismatch: $version"
+            exit 1
+          fi
+          install -m 0755 ssh-keygen "$openssh_root/bin/ssh-keygen"
+          install -m 0755 ssh "$openssh_root/bin/ssh"
+          echo "$openssh_root/bin" >> "$GITHUB_PATH"
+
       - name: Run both groups
         run: |
           set -o pipefail
-          export PATH="$RUNNER_TEMP/openssh:$PATH"
           mkdir "$RUNNER_TEMP/record"
           {
             date -u +%Y-%m-%dT%H:%M:%SZ

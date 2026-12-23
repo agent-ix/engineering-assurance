@@ -32,9 +32,8 @@ You need:
 
 ## Install the program
 
-The releases are at
-<https://github.com/agent-ix/engineering-assurance/releases>. From one release,
-download the Linux program, the file named `engineering-assurance`, and
+The releases are on the Releases page of the `agent-ix/engineering-assurance`
+repository on GitHub. From one release, download the Linux program, the file named `engineering-assurance`, and
 `SHA256SUMS`. In the download folder, check the program, make it executable and
 put it on `PATH`:
 
