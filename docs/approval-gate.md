@@ -159,6 +159,10 @@ not help:
    protected review process that you used for the initial list, and set the
    variable again. Keep a record of who decided this and why.
 
+The release attestation workflow and `gitlab-release-sign` follow the same rule:
+they issue nothing for a release tag whose signer is not valid when they run. See
+[issue a release while its key is valid](how-to-release.md#issue-a-release-while-its-key-is-valid).
+
 A release or approval that was signed before the key expired still verifies with
 `release-verify` and `approval-verify`. They check the key at the date in the
 tag, and report that no independent source confirms this date. Their result does

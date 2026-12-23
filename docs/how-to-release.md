@@ -222,6 +222,33 @@ The steps below do the same work with the individual commands.
    engineering-assurance release-verify --request - < build/verify.json
    ```
 
+## Issue a release while its key is valid
+
+An attestation or a signed release statement is a new action, so the key that
+signed the release tag must be valid when it is issued. The release attestation
+workflow and `gitlab-release-sign` check this at the time of their run, whatever
+date the tag claims. For a `cert-authority` entry, the signer's certificate must
+be valid then too: run them while the certificate is valid, also when you run
+them again.
+
+If the key is outside its validity dates, the workflow fails with
+`signer_not_current`, and `gitlab-release-sign` refuses with
+`gitlab_release_sign_signer_not_current`. Nothing is issued. To continue:
+
+1. If the person has no other listed key that is valid now, add one through
+   [a signer change](approval-gate.md#add-rotate-or-remove-a-release-signer).
+2. Have the same person sign the release tag again with that key, on the same
+   release commit and with the same message (step 6). If your tag rules forbid
+   replacing a tag, use a new tag name. If another person decides now, make a
+   new release, because the release record names the person who decides.
+3. Run the workflow or the job again.
+
+`release-verify` does not ask this question unless the request holds
+`"require_current_signer": true`. Leave the member out to check a release that
+already exists: it stays `released` after its key has expired. Set it when your
+own pipeline issues something on the result. The reason is then
+`signer_not_current`.
+
 ## Verify from another platform
 
 Use a full checkout and the native Engineering Assurance CLI with Git and
