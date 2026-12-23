@@ -15,7 +15,7 @@ use std::{
     fs,
     io::Write,
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output, Stdio},
 };
 
@@ -329,10 +329,6 @@ fn without_generated_at(result: &Value) -> Value {
         }
     }
     result
-}
-
-fn verdict(fixture: &Fixture, tag: &str) -> Value {
-    result_on(&request(fixture, tag), None)
 }
 
 /// Where a repository names the meanings that approve a release.
