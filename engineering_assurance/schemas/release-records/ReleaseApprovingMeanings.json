@@ -4,14 +4,10 @@
     "type": "object",
     "properties": {
         "release_tag": {
-            "type": "array",
-            "items": {
-                "type": "string"
-            },
-            "minItems": 1
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ApprovingMeaningList.json"
         },
         "roles": {
-            "$ref": "#/$defs/RecordArrayString"
+            "$ref": "#/$defs/RecordApprovingMeaningList"
         }
     },
     "required": [
@@ -22,14 +18,11 @@
         "not": {}
     },
     "$defs": {
-        "RecordArrayString": {
+        "RecordApprovingMeaningList": {
             "type": "object",
             "properties": {},
             "unevaluatedProperties": {
-                "type": "array",
-                "items": {
-                    "type": "string"
-                }
+                "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ApprovingMeaningList.json"
             }
         }
     }

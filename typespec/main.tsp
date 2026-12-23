@@ -167,10 +167,12 @@ model OfflineReleaseProductionRequest {
   ...Record<never>;
 }
 
+@minItems(1)
+model ApprovingMeaningList is string[];
+
 model ReleaseApprovingMeanings {
-  @minItems(1)
-  release_tag: string[];
-  roles: Record<string[]>;
+  release_tag: ApprovingMeaningList;
+  roles: Record<ApprovingMeaningList>;
   ...Record<never>;
 }
 
