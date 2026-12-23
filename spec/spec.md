@@ -69,6 +69,8 @@ defines their shared scope and indexes them.
   [FR-117](./functional/FR-117-cedar-symbolic-analysis-producer.md)).
 - A self-test command that runs tests of the normal suite against the installed
   program ([FR-118](./functional/FR-118-run-self-tests-against-the-installed-program.md)).
+- Targets and a hand-started workflow for the checks that need a real tool
+  ([FR-121](./functional/FR-121-run-the-checks-that-need-a-real-tool.md)).
 - A parity-gated Rust port and cutover of this repository's current Python,
   JavaScript, and MJS executable paths.
 
@@ -330,6 +332,8 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-118](./functional/FR-118-run-self-tests-against-the-installed-program.md) — run
   command-level tests of the normal suite against the installed program and retain the
   run record.
+- [FR-121](./functional/FR-121-run-the-checks-that-need-a-real-tool.md) — start the checks
+  that need a real tool.
 
 ### Non-Functional Requirements
 
@@ -345,7 +349,7 @@ same canonical bundle and do not redefine these responsibilities.
   Rust containment, current-stable qualification, unsafe-code, and canonical
   ix-trace-rs test tracing.
 - [NFR-006](./non-functional/NFR-006-single-sbom-tool-single-execution-path.md) — Syft is the only
-  SBOM generator, run only through the FR-019 executor, read only through the Quoin adapter.
+  generator of software SBOMs, started only as FR-019 allows, read only through the Quoin adapter.
 - [NFR-007](./non-functional/NFR-007-no-release-without-a-person.md) — a release is reported only for a verified
   person's signed decision.
 - [NFR-008](./non-functional/NFR-008-closed-schemas.md) — records, configuration, statements and policies use closed schemas.

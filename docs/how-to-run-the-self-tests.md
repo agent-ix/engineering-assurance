@@ -21,13 +21,32 @@ decide what it means for your use.
 
 You need:
 
-- Linux on x86-64, with the released `engineering-assurance` program.
+- Linux on x86-64 with glibc 2.39 or later, for example Ubuntu 24.04. `ldd --version`
+  prints your version. The released program does not start on an older one.
 - Git 2.34 or later, the first version with SSH signatures, and OpenSSH
   (`ssh-keygen`). Put the versions that you use in your work first on `PATH`,
   because the tests use those. OpenSSH 8.9 is the oldest version whose options
   the project tests.
 - A user with an entry in the user database. `ssh-keygen` refuses to run in a
   container under a user id without one.
+
+## Install the program
+
+The releases are on the Releases page of the `agent-ix/engineering-assurance`
+repository on GitHub. From one release, download the Linux program, the file named `engineering-assurance`, and
+`SHA256SUMS`. In the download folder, check the program, make it executable and
+put it on `PATH`:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+mkdir -p "$HOME/.local/bin"
+install -m 755 engineering-assurance "$HOME/.local/bin/engineering-assurance"
+export PATH="$HOME/.local/bin:$PATH"
+engineering-assurance --version
+```
+
+`sha256sum` must print `engineering-assurance: OK`. Do not install a file that
+fails the check. Add the `export` line to your shell profile to keep it.
 
 ## Install the runner files
 
@@ -79,6 +98,12 @@ engineering-assurance selftest --run --out selftest-record.json \
 
 The record then still lists every shipped test in `expectedTests`, so a reader
 sees that the run was partial. Use a full run as your evidence.
+
+The record does not hold the versions of your Git and OpenSSH. Keep them with it:
+
+```sh
+{ git --version; ssh -V; } > selftest-tool-versions.txt 2>&1
+```
 
 ## Read the result
 

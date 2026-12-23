@@ -1,4 +1,4 @@
-.PHONY: real-tool-test selftest-runner syft-preflight syft-integration windows-sbom-step-integration osv-scanner-integration quoin-releases quoin-releases-integration cedar-integration cedar-analysis-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
+.PHONY: real-tool-test github-root-integration selftest-runner syft-preflight syft-integration windows-sbom-step-integration osv-scanner-integration quoin-releases quoin-releases-integration cedar-integration cedar-analysis-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
 
 EVAL_AGENT ?= codex
 EVAL_RUN ?= canary
@@ -18,12 +18,21 @@ CARGO ?= cargo
 LOCKED_BUILD ?=
 real_tool_cargo_test = $(if $(LOCKED_BUILD),$(LOCKED_BUILD) "$(1)") $(CARGO) test --locked --features full,real-tool-tests -j 4
 
-# Every real external-tool lane; each runs even when another fails. A missing
-# tool or input fails its lane. Syft needs EA_TEST_SYFT; OSV-Scanner needs
-# EA_TEST_OSV_SCANNER and EA_TEST_OSV_DB; gitsign needs v0.18.0 on PATH and the
-# FR_040_LIVE_* and FR_041_LIVE_* inputs.
+# FR-121: every real external-tool lane that needs no person; each runs even when
+# another fails. A missing tool or input fails its lane; each target below says
+# what it needs. Syft needs EA_TEST_SYFT; OSV-Scanner needs EA_TEST_OSV_SCANNER
+# and EA_TEST_OSV_DB; gitsign needs v0.18.0 on PATH and the FR_040_LIVE_* and
+# FR_041_LIVE_* inputs.
 real-tool-test:
-	$(MAKE) -k syft-integration osv-scanner-integration gitsign-integration
+	$(MAKE) -k syft-integration osv-scanner-integration gitsign-integration \
+		windows-sbom-step-integration quoin-releases-integration cedar-integration \
+		cedar-analysis-integration composite-key-integration github-root-integration \
+		converter-integration
+
+# FR-101-AC-7. Fetches from tuf-repo.github.com.
+github-root-integration:
+	$(call real_tool_cargo_test,$(CURDIR)/target) --bin engineering-assurance \
+		-- --include-ignored --test-threads=4 the_live_github_root_has_authorities_valid_now
 
 gitsign-integration:
 	$(call real_tool_cargo_test,$(CURDIR)/target) --no-fail-fast \

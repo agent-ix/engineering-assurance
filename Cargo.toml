@@ -253,6 +253,16 @@ path = "tests/selftest_cli.rs"
 required-features = ["full"]
 
 [[test]]
+name = "sbom_start_points"
+path = "tests/sbom_start_points.rs"
+required-features = ["full"]
+
+[[test]]
+name = "real_tool_targets"
+path = "tests/real_tool_targets.rs"
+required-features = ["full"]
+
+[[test]]
 name = "selftest_command"
 path = "tests/selftest_command.rs"
 required-features = ["full"]

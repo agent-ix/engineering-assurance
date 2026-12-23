@@ -1122,8 +1122,10 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         && line.contains("source_url")
         && release_tool_registry_is_valid(RELEASE_TOOL_DOWNLOAD_REGISTRY_JSON.as_bytes())
         && release_registry_contains_url(url);
-    let pinned_openssh_release = path == ".github/workflows/release-attestation.yml"
-        && APPROVED_OPENSSH_RELEASE_URLS.contains(&url);
+    let pinned_openssh_release = matches!(
+        path,
+        ".github/workflows/release-attestation.yml" | ".github/workflows/real-tool-checks.yml"
+    ) && APPROVED_OPENSSH_RELEASE_URLS.contains(&url);
     (source || workflow) && IDENTIFIER_URLS.contains(&url)
         || source && is_fixture_url(url)
         || source && url == "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/"
