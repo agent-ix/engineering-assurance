@@ -477,7 +477,7 @@ fn translation_of(length: usize) -> Value {
     let derived: Value = serde_json::from_str(derived).expect("derived output");
     let mut answer = derived[TRANSLATION].clone();
     let text = answer["stdout"].as_str().expect("translation");
-    answer["stdout"] = json!(format!("{text:<length$}"));
+    answer["stdout"] = json!(format!("{text}{}", " ".repeat(length - text.len())));
     answer
 }
 
