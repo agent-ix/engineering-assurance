@@ -13,6 +13,7 @@ mod temporary_folder;
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -561,4 +562,224 @@ fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
             "rating_acceptance_temporary_folder_unwritable",
         );
     }
+}
+
+const ALICE: &str = "alice@example.test";
+
+/// A stand-in `quire` that lists FR-001 and FR-002 as unrated and finds every
+/// draft valid.
+fn fake_quire(fixture: &Fixture) -> PathBuf {
+    let report = fixture.root.path().join("relations.json");
+    let row = |id: &str| json!({"document": {"id": id, "path": format!("spec/{id}.md")}, "state": "uncovered"});
+    fs::write(
+        &report,
+        json!({"relations": [{"name": "fr-has-risk-rating", "rows": [row("FR-001"), row("FR-002")]}]})
+            .to_string(),
+    )
+    .expect("relation report");
+    let program = fixture.root.path().join("quire");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = validate ] || cat '{}'\n",
+            report.display()
+        ),
+    )
+    .expect("stand-in quire");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("mode");
+    program
+}
+
+fn rating_run(fixture: &Fixture, run: &str) -> Value {
+    json!({
+        "protocol": "engineering-assurance.feature-risk-rating-request/v1",
+        "state_dir": fixture.root.path().join("state"),
+        "skill_root": Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("engineering_assurance/skills/assurance-onboarding"),
+        "ix_flow_executable": "ix-flow",
+        "run_id": run,
+        "decision_owner": ALICE,
+        "repository": fixture.repo(),
+        "repository_id": "example/service",
+        "quire_executable": fake_quire(fixture),
+    })
+}
+
+fn present_rating(fixture: &Fixture, run: &str) -> Value {
+    let mut request = rating_run(fixture, run);
+    let draft = json!({
+        "operation": "present",
+        "allowed_signers": fixture.allowed_signers(),
+        "rating_id": "FRR-001",
+        "rating_path": "spec/validation/FRR-001.md",
+        "rating": "high_process_risk",
+        "rated_by": ALICE,
+        "intended_use": "IU-001",
+        "fr_ids": ["FR-001"],
+        "rationale": "First rationale.",
+        "assurance_activities": "| Activity | Acceptance criterion |\n|---|---|\n| Review | FR-001-AC-1 |",
+    });
+    let members = draft.as_object().expect("object").clone();
+    request.as_object_mut().expect("object").extend(members);
+    request
+}
+
+fn decide_rating(fixture: &Fixture, run: &str) -> Value {
+    let mut request = rating_run(fixture, run);
+    request["operation"] = json!("decide");
+    request["choice"] = json!("accept");
+    request
+}
+
+fn rating_workflow(fixture: &Fixture, request: &Value) -> (Option<i32>, Value) {
+    fs::create_dir_all(fixture.root.path().join("state")).expect("state directory");
+    let file = fixture.root.path().join("workflow-request.json");
+    fs::write(&file, request.to_string()).expect("request");
+    let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["feature-risk-rating", "--request"])
+        .arg(&file)
+        .output()
+        .expect("command starts");
+    let value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("JSON line: {output:?}"));
+    (output.status.code(), value)
+}
+
+fn shown(fixture: &Fixture, request: &Value) -> Value {
+    let (status, value) = rating_workflow(fixture, request);
+    assert_eq!(status, Some(0), "{value}");
+    value
+}
+
+fn refused(fixture: &Fixture, request: &Value, code: &str) -> Value {
+    let (status, value) = rating_workflow(fixture, request);
+    assert_eq!(status, Some(2), "{value}");
+    assert_eq!(value["code"], code, "{value}");
+    value
+}
+
+fn ix_flow(fixture: &Fixture, arguments: &[&str]) -> Value {
+    let output = Command::new("ix-flow")
+        .args(arguments)
+        .arg("--state-dir")
+        .arg(fixture.root.path().join("state"))
+        .arg("--json")
+        .output()
+        .expect("ix-flow starts");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("JSON: {output:?}"))
+}
+
+/// The person's acknowledgement of the gate into `recorded`.
+fn acknowledge(fixture: &Fixture, run: &str) {
+    let gate = ix_flow(fixture, &["advance", run, "recorded"]);
+    let token = gate["open_gates"][0]["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("gate token: {gate}"));
+    let acknowledged = ix_flow(
+        fixture,
+        &[
+            "ack",
+            run,
+            token,
+            "--reviewer",
+            ALICE,
+            "--kind",
+            "decision",
+            "--note",
+            "accept",
+        ],
+    );
+    assert_eq!(acknowledged["ok"], true, "{acknowledged}");
+}
+
+#[test]
+#[trace("FR-090-AC-4")]
+fn a_rating_presented_again_shows_each_changed_draft_member_and_names_it() {
+    let fixture = fixture();
+    let other_activities = "| Activity | Acceptance criterion |\n|---|---|\n| Test | FR-001-AC-1 |";
+    for (member, value) in [
+        ("rating_id", json!("FRR-002")),
+        ("rating_path", json!("spec/validation/FRR-002.md")),
+        ("rating", json!("not_high_process_risk")),
+        ("intended_use", json!("IU-002")),
+        ("fr_ids", json!(["FR-001", "FR-002"])),
+        ("rationale", json!("Second rationale.")),
+        ("assurance_activities", json!(other_activities)),
+    ] {
+        let run = format!("rating-{}", member.replace('_', "-"));
+        let mut request = present_rating(&fixture, &run);
+        let first = shown(&fixture, &request);
+        let same = shown(&fixture, &request);
+        assert!(same.get("replaced").is_none(), "{same}");
+        assert_eq!(same["presentation"], first["presentation"]);
+        assert_eq!(same["presentation_sha256"], first["presentation_sha256"]);
+
+        request[member] = value.clone();
+        let second = shown(&fixture, &request);
+        assert_eq!(second["presentation"]["draft"][member], value, "{second}");
+        assert_eq!(second["replaced"]["inputs"], json!([member]), "{second}");
+        assert_eq!(
+            second["replaced"]["presentation_sha256"],
+            first["presentation_sha256"]
+        );
+        assert_ne!(second["presentation_sha256"], first["presentation_sha256"]);
+    }
+}
+
+#[test]
+#[trace("FR-090-AC-4", "FR-090-AC-5")]
+fn an_accepted_rating_is_the_draft_shown_last_and_stays() {
+    let fixture = fixture();
+    let run = "rating-choice";
+    let mut request = present_rating(&fixture, run);
+    let first = shown(&fixture, &request);
+    request["rationale"] = json!("Second rationale.");
+    let second = shown(&fixture, &request);
+    acknowledge(&fixture, run);
+
+    let mut decide = decide_rating(&fixture, run);
+    refused(
+        &fixture,
+        &decide,
+        "feature_risk_rating_presentation_outdated",
+    );
+    decide["presentation_sha256"] = first["presentation_sha256"].clone();
+    refused(
+        &fixture,
+        &decide,
+        "feature_risk_rating_presentation_outdated",
+    );
+    decide["presentation_sha256"] = second["presentation_sha256"].clone();
+    let decided = shown(&fixture, &decide);
+    assert!(
+        decided["document"]["document"]
+            .as_str()
+            .expect("document")
+            .contains("Second rationale."),
+        "{decided}"
+    );
+
+    assert_eq!(
+        shown(&fixture, &request)["presentation"],
+        second["presentation"]
+    );
+    request["rationale"] = json!("Third rationale.");
+    let refusal = refused(&fixture, &request, "feature_risk_rating_decision_changed");
+    assert!(
+        refusal["message"]
+            .as_str()
+            .expect("message")
+            .contains("rationale;"),
+        "{refusal}"
+    );
+}
+
+#[test]
+#[trace("FR-090-AC-5")]
+fn a_rating_presented_once_is_decided_without_a_digest() {
+    let fixture = fixture();
+    shown(&fixture, &present_rating(&fixture, "rating-once"));
+    acknowledge(&fixture, "rating-once");
+    let decided = shown(&fixture, &decide_rating(&fixture, "rating-once"));
+    assert_eq!(decided["decision"]["choice"], "accept", "{decided}");
 }

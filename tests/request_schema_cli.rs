@@ -194,6 +194,21 @@ fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Valida
         validator.is_valid(&decision),
         "release-decision decide: {decision}"
     );
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut on_presentation = decision.clone();
+    on_presentation["presentation_sha256"] = json!(digest);
+    assert!(validator.is_valid(&on_presentation), "{on_presentation}");
+    on_presentation["presentation_sha256"] = json!("a".repeat(64));
+    assert!(!validator.is_valid(&on_presentation), "{on_presentation}");
+    let mut without_choice = decision.clone();
+    without_choice["presentation_sha256"] = json!(digest);
+    for member in ["choice", "meaning"] {
+        without_choice
+            .as_object_mut()
+            .expect("request is an object")
+            .remove(member);
+    }
+    assert!(!validator.is_valid(&without_choice), "{without_choice}");
     let mut missing_meaning = decision;
     missing_meaning
         .as_object_mut()
