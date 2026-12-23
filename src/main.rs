@@ -137,6 +137,8 @@ const RELEASE_TOOL_INSTALL_CAPABILITY: &str = "release-tool-install";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
 const ARTIFACT_SUBJECTS_CAPABILITY: &str = "artifact-subjects";
 const BLOB_SIGNATURE_VERIFY_CAPABILITY: &str = "blob-signature-verify";
+const RELEASE_RECORD_SBOM_CAPABILITY: &str = "release-record-sbom";
+const RELEASE_ATTEST_INPUTS_CAPABILITY: &str = "release-attest-inputs";
 const RECEIPT_NOTE_CAPABILITY: &str = "receipt-note";
 const RECEIPT_MISSING_CAPABILITY: &str = "receipt-missing";
 const RECEIPT_VERIFY_CAPABILITY: &str = "receipt-verify";
@@ -676,7 +678,7 @@ fn rating_acceptance_command() -> Command {
 }
 
 /// The release commands, the release verification commands and the observation verifier.
-fn release_commands() -> [Command; 11] {
+fn release_commands() -> [Command; 13] {
     [
         release_setup_command(),
         release_cut_command(),
@@ -694,6 +696,14 @@ fn release_commands() -> [Command; 11] {
         request_command(
             BLOB_SIGNATURE_VERIFY_CAPABILITY,
             "Verify a file a GitHub Actions workflow signed",
+        ),
+        request_command(
+            RELEASE_RECORD_SBOM_CAPABILITY,
+            "Write the SBOM that a release record binds, from the release commit",
+        ),
+        request_command(
+            RELEASE_ATTEST_INPUTS_CAPABILITY,
+            "Check the files of a signing job and write the SBOM to sign",
         ),
     ]
 }
@@ -1103,6 +1113,24 @@ fn main() -> ExitCode {
             "blob_signature_request_unreadable",
             |bytes| {
                 release_input_host::blob_signature(bytes)
+                    .map_err(|error| (error.code(), error.to_string()))
+            },
+        ),
+        Some((RELEASE_RECORD_SBOM_CAPABILITY, arguments)) => run_request_line(
+            arguments,
+            RELEASE_RECORD_SBOM_CAPABILITY,
+            "release_record_sbom_request_unreadable",
+            |bytes| {
+                release_input_host::record_sbom(bytes)
+                    .map_err(|error| (error.code(), error.to_string()))
+            },
+        ),
+        Some((RELEASE_ATTEST_INPUTS_CAPABILITY, arguments)) => run_request_line(
+            arguments,
+            RELEASE_ATTEST_INPUTS_CAPABILITY,
+            "release_attest_inputs_request_unreadable",
+            |bytes| {
+                release_input_host::attest_inputs(bytes)
                     .map_err(|error| (error.code(), error.to_string()))
             },
         ),

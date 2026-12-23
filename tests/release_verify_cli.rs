@@ -3127,3 +3127,50 @@ fn the_workflow_step_takes_own_wording_from_the_protected_base_only() {
         }
     }
 }
+
+#[test]
+#[trace("FR-067-AC-22")]
+fn the_workflow_step_retains_the_sbom_that_the_record_binds() {
+    const MALFORMED: &str = "{invalid CycloneDX";
+    for supplied in [None, Some(SHIPPED_BOM), Some(MALFORMED)] {
+        let fixture = fixture();
+        let signers = limited_alice(&fixture, "");
+        let baseline = commit_baseline(&fixture, &[("allowed_signers", &signers)]);
+        let mut release = Release::standard(&baseline);
+        if let Some(content) = supplied {
+            release.declare_sbom(&sbom_binding(SBOM_PATH, content.as_bytes()));
+            release
+                .extra
+                .push((SBOM_PATH.to_owned(), content.to_owned()));
+        }
+        commit_signed_release(&fixture, &release, "v1");
+        let output = run_verify_step(&fixture, &signers, &signers);
+        let retained = fixture
+            .root()
+            .join("workspace/attestation-inputs/release-record-sbom.cdx.json");
+        if supplied == Some(MALFORMED) {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let rendered = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                rendered.contains("::error::release_sbom_invalid: "),
+                "{rendered}"
+            );
+            assert!(!retained.exists());
+            continue;
+        }
+        assert!(output.status.success(), "{output:?}");
+        let outputs =
+            fs::read_to_string(fixture.root().join("github-output")).expect("step outputs");
+        let digest = supplied.map_or_else(String::new, |content| {
+            format!("sha256:{:x}", Sha256::digest(content.as_bytes()))
+        });
+        assert!(
+            outputs.contains(&format!("record_sbom_digest={digest}\n")),
+            "{outputs}"
+        );
+        assert_eq!(
+            fs::read(retained).ok(),
+            supplied.map(|content| content.as_bytes().to_vec())
+        );
+    }
+}

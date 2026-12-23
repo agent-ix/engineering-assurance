@@ -1763,3 +1763,36 @@ fn a_first_release_with_the_same_reports_is_refused_for_the_same_anomaly() {
     let shown = String::from_utf8_lossy(&refusal.stderr);
     assert!(!shown.contains("earlier try"), "{shown}");
 }
+
+#[trace("FR-094-AC-15")]
+#[test]
+fn release_refuses_an_sbom_that_is_not_a_cyclonedx_document_before_signing() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let source = fixture.path("input.json");
+    for content in [
+        "not json",
+        "[]",
+        "{}",
+        r#"{"components":5}"#,
+        r#"{"bomFormat":"SPDX","specVersion":"1.6","version":1}"#,
+        r#"{"bomFormat":"CycloneDX","version":1}"#,
+        r#"{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":5}"#,
+    ] {
+        fs::write(&source, content).expect("SBOM input");
+        let output = release(
+            &fixture,
+            &[
+                "--no-push",
+                "--sbom",
+                source.to_str().expect("source path"),
+                "--sbom-path",
+                SBOM_PATH,
+            ],
+        );
+        refused(&output, "release_sbom_invalid");
+    }
+    assert_eq!(local_tags(&repo), "");
+    assert!(!repo.join(".git/engineering-assurance/release").exists());
+}
