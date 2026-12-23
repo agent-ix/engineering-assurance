@@ -28,6 +28,7 @@ The receipt is also published through the sink interface ([FR-054](./FR-054-reco
 - The receipt workflow SHALL write the three signed bundles of a receipt to a note on the commit under the notes ref `refs/notes/assurance-receipts`.
 - The receipt workflow SHALL write the note as JSON Lines, one bundle per line.
 - The receipt workflow SHALL refuse a note over 1 MiB with `receipt_note_too_large`.
+- A notes ref that is a symbolic ref to a ref that does not exist is damaged, although git reports nothing for it (FR-043).
 - When git reports a damaged notes ref, every command that reads a change receipt or tag receipt note SHALL treat the note as unreadable and never as absent, and SHALL write no note.
 - The receipt workflow SHALL skip a commit that already has a receipt that verifies, `verified` or `verified_failed`, and write no second note.
 - The receipt workflow SHALL fetch and merge the notes ref with the `cat_sort_uniq` strategy before each push.

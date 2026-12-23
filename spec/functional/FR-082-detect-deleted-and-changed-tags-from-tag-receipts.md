@@ -124,7 +124,7 @@ commands (they write nothing; the evidence is the receipt set CI wrote).
 | FR-082-AC-13 | An `invalid_receipt` tag finding carries the note commit and reason. | Test |
 | FR-082-AC-14 | An `invalid_receipt` tag finding omits `ref` and tag name; verified `missing_tag` and `tag_no_receipt` findings continue to carry their refs. | Test |
 | FR-082-AC-15 | A verified receipt for the live tag object whose `sha256` is not the SHA-256 of that object lists `missing_tag` with reason `tag_changed`; one with the right digest lists nothing. | Test |
-| FR-082-AC-16 | The repository check refuses with `tag_receipt_git_failed` and names the ref when the ref file of a tag or of the notes ref is empty or holds text that is no object id, and lists its findings when both are intact. | Test |
+| FR-082-AC-16 | The repository check refuses with `tag_receipt_git_failed` and names the ref when the ref file of a tag or of the notes ref is empty, holds text that is no object id or names a ref that does not exist, and lists its findings when both are intact. | Test |
 
 ## Dependencies
 

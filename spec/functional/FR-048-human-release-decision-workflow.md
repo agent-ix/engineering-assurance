@@ -148,6 +148,9 @@ The person decides about what they were shown, and what they were shown is what 
 - If a choice carries a `presentation_sha256` other than the digest of the retained presentation, or carries none after
   the presentation was replaced, then the workflow SHALL refuse it with `release_presentation_outdated` and change no
   state.
+- A presentation without `release_id` was made by an earlier version, which did not read the files again. While the
+  owner has not made a choice, the workflow SHALL refuse a choice on it with `release_presentation_outdated`, and the
+  next `present` SHALL replace it also when the content is the same.
 - The workflow SHALL leave every transition into a terminal phase at the
   `hitl` gate type, as FR-005 requires.
 - If no named owner supplies a choice, then the workflow SHALL leave the run at
@@ -236,6 +239,7 @@ The person decides about what they were shown, and what they were shown is what 
 | FR-048-AC-24 | After the anomaly report gained an open anomaly and the run was presented again, a `release` that does not name it as accepted is refused with `anomaly_not_accepted`, as in a new run. | Test |
 | FR-048-AC-25 | A choice with the digest of a replaced presentation, and a choice without a digest after a replacement, are refused with `release_presentation_outdated` and change no state; with the current digest the choice is recorded. A run that was presented once takes a choice without the digest. | Test |
 | FR-048-AC-26 | After a choice, `present` with other content is refused with `release_decision_changed` naming the inputs and changes no state, and `present` with the same content returns the retained presentation. An outcome that was stored but not acknowledged is withdrawn when the presentation is replaced, and the generic workflow host cannot then reach `released`. | Test |
+| FR-048-AC-27 | A run without a choice whose presentation has no `release_id` refuses a choice, with and without a digest, with `release_presentation_outdated`; after `present` with the same files a choice with the new digest is recorded. | Test |
 
 ## Dependencies
 

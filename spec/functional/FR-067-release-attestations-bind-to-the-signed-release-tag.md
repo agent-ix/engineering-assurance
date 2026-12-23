@@ -51,7 +51,11 @@ The verification summary names the tag in its resource and the release commit as
 - The release attestation workflow SHALL give `release-verify` the address `<base_commit>:.engineering-assurance/release-meanings.json` as `approving_meanings`, so that the protected base branch says which meanings approve a release. The commit of the tag has no say in it.
 - When `release-verify` reports `meaning_not_approving`, the workflow SHALL print the meaning, the accepted list, the file and what to add to it.
 - When `release-verify` refuses, the workflow SHALL print its code and message.
-- `attestation-verify` SHALL NOT set `approving_meanings`. It issues nothing, and `release-verify` shows the meaning.
+- `release-meanings.json` MAY also hold `roles`, which gives for each role the meanings of an approval that approve. When it does, `release-roles` SHALL judge each retained approval statement of a required role by the list of that role, comparing the whole text. It SHALL refuse with `release_roles_meaning_not_approving`, naming the role, the approver and the meaning, when a meaning is not in the list, also when another approval covers the role; with `release_roles_approving_meanings_missing` when a required role has no list; and with `release_roles_approving_meanings_invalid` when the file cannot be read or used.
+- Without the file or without `roles`, `release-roles` SHALL NOT judge the meaning of a role approval.
+- When the role statements are satisfied, the `release-roles` result SHALL name the role, the approver and the meaning of each retained approval in `approvals`.
+- The release attestation workflow SHALL print these approvals, and the code and message of a refusal.
+- `attestation-verify` SHALL NOT set `approving_meanings` and SHALL NOT judge the meanings of the role approvals. It issues nothing; it states the meanings in its result (FR-068).
 - `attestation-verify` SHALL NOT set `require_current_signer`, because it issues nothing and an attested release stays verifiable after the key of its signer expires.
 - The release attestation workflow SHALL write nothing when `release-verify` reports a status other than `released`.
 - The release attestation workflow SHALL select the statements whose `merged_commit` equals the commit the tag peels to.
@@ -88,6 +92,8 @@ The verification summary names the tag in its resource and the release commit as
 | FR-067-AC-17 | The verification step fails for a tag with the current date by a key that has expired, and its log names `untrusted_signer`, the list and the validity dates. | Test |
 | FR-067-AC-18 | The first step of `attest` and of `package` fails when the verification step ran in another run attempt, or wrote no attempt, and says to re-run all jobs. It succeeds when the attempt is the same. | Test |
 | FR-067-AC-19 | The verification step fails for a tag whose signer's entry ends in 30 minutes, and its log names `signer_expires_soon`. When the entry ends in two hours it succeeds and writes an instant one hour after the check. The first step of `attest` and of `package` fails when the clock is past that instant or when it is missing, and says to re-run all jobs. It succeeds before that instant. | Test |
+| FR-067-AC-20 | With `roles` in the meanings file of the protected base, `release-roles` refuses a retained approval with the meaning `rejected` with `release_roles_meaning_not_approving` and names the role and the meaning, also when a second approval of the role is listed; it refuses a required role without a list and a malformed file, each by its code; with a listed meaning it is `satisfied` and names role, approver and meaning. | Test |
+| FR-067-AC-21 | Without the file, and with a file without `roles`, an approval with the meaning `rejected` satisfies its role and the result shows that meaning. | Test |
 
 ## Dependencies
 

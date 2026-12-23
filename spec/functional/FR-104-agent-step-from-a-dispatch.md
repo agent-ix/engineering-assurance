@@ -66,7 +66,11 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 - The report SHALL name each path that the change adds, changes or removes.
 - For each such `.md` file, the report SHALL name each frontmatter member that differs from the base, with the value
   before and after. It judges no member by its name, so a changed status and an added approver are shown like any other
-  member. A value longer than 200 characters is cut and marked as cut.
+  member. A value longer than 200 characters is cut and marked as cut. A path and a member name are never cut.
+- Before it installs the agent, the workflow SHALL refuse with `agent_step_bad_subject` a `subject` outside
+  `^[A-Za-z0-9][A-Za-z0-9 ._#/:-]{0,127}$`, and with `agent_step_bad_tracker_url` a `tracker_url` that is neither
+  empty nor an `https://` URL without white space, `<`, `>`, `[`, `]`, a backtick or a quote. Both are written into the
+  draft above the report, where a line break or markup could hide it.
 - The report SHALL name a `.md` file whose frontmatter cannot be read on either side, a symbolic link and a submodule as
   not compared.
 - The report SHALL say that it does not read the text below the frontmatter or any other file.
@@ -99,6 +103,8 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 | FR-104-AC-12 | After the agent, the job `agent-step` has only the step that writes the patch and the uploads of the patch and the transcript. No such step has a token, a secret or a path of the tooling, and the patch is written without the Git configuration and hooks of the checkout. The checkout keeps no token. | Test |
 | FR-104-AC-13 | The job `propose` runs only after `agent-step` and installs the tooling with the same script. It refers to no output of `agent-step`, runs no agent, and downloads only the patch. | Test |
 | FR-104-AC-14 | A patch that is missing, a symbolic link, damaged, or names a path outside the repository or inside `.git` is refused with a named reason; nothing is pushed, no draft is opened and no file outside the repository changes. A patch that adds a symbolic link writes no file: the draft names the link as not compared. The change of the agent, with binary files, removed files and file modes, arrives as it was. An empty patch opens no draft, and the run summary says so. | Test |
+| FR-104-AC-15 | A changed path longer than 200 characters is named whole in both lists of the report. | Test |
+| FR-104-AC-16 | A `subject` or `tracker_url` with a line break or with `<!--` fails the check before the install with its code; a record id, a tracker key and an issue URL pass. | Test |
 
 ## Dependencies
 
