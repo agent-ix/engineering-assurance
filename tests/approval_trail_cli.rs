@@ -1685,3 +1685,82 @@ fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
         );
     }
 }
+
+/// Contents a power loss or a bad copy can leave in a ref file.
+const DAMAGED_REFS: [&str; 2] = ["", "garbage\n"];
+
+#[test]
+#[trace("FR-043-AC-36", "FR-043-CON-3")]
+fn a_tag_whose_ref_is_damaged_is_named_and_the_trail_is_not_complete() {
+    let fixture = fixture();
+    let date = |day: u8| format!("2026-05-0{day}T09:00:00+0000");
+    signed_tag(&fixture, "a", "a-approve", &good("approved"), &date(1));
+    signed_tag(&fixture, "a", "b-revoke", &good("revoked"), &date(2));
+    let mut body = request(&fixture);
+    body["tag_receipts"] = tag_receipts_member(&fixture, &["no-such-prefix-"], &json!([]));
+    let intact = trail_of(&body);
+    assert_eq!(tags(&intact), ["a-approve", "b-revoke"]);
+    assert_eq!(intact["complete"], true, "{intact}");
+
+    let revoking = fixture.repo().join(".git/refs/tags/b-revoke");
+    for damage in DAMAGED_REFS {
+        fs::write(&revoking, damage).expect("damaged ref");
+        let result = trail_of(&body);
+        assert_eq!(tags(&result), ["a-approve"], "{damage:?}");
+        assert_eq!(
+            result["unreadable"],
+            json!([{"tag": "b-revoke", "reason": "tag_ref_broken"}]),
+            "{damage:?}"
+        );
+        assert_eq!(result["considered"], 2, "{damage:?}");
+        assert_eq!(result["complete"], false, "{damage:?}");
+
+        let output = run_command(
+            "approval-trail",
+            body.to_string().as_bytes(),
+            &["--format", "table"],
+        );
+        let table = String::from_utf8(output.stdout).expect("utf-8");
+        assert!(
+            table
+                .lines()
+                .any(|line| line.contains("b-revoke") && line.contains("tag_ref_broken")),
+            "{table}"
+        );
+        assert!(
+            table.contains("considered 2, unreadable 1, truncated no, complete no"),
+            "{table}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-043-AC-37")]
+fn a_damaged_receipt_notes_ref_is_refused_and_an_absent_one_is_not() {
+    let fixture = fixture();
+    signed_tag(
+        &fixture,
+        "a",
+        "a-approve",
+        &good("approved"),
+        "2026-05-01T09:00:00+0000",
+    );
+    let mut body = request(&fixture);
+    body["tag_receipts"] = tag_receipts_member(&fixture, &["no-such-prefix-"], &json!([]));
+    assert_eq!(trail_of(&body)["complete"], true);
+    let notes = fixture.repo().join(".git/refs/notes");
+    fs::create_dir_all(&notes).expect("notes folder");
+    for damage in DAMAGED_REFS {
+        fs::write(notes.join("assurance-tag-receipts"), damage).expect("damaged ref");
+        let output = run_command("approval-trail", body.to_string().as_bytes(), &[]);
+        assert_eq!(output.status.code(), Some(2), "{damage:?}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "approval_trail_repository_unavailable");
+        assert!(
+            error
+                .to_string()
+                .contains("refs/notes/assurance-tag-receipts"),
+            "{error}"
+        );
+    }
+}

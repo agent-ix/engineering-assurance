@@ -2425,6 +2425,30 @@ mod tests {
         );
     }
 
+    #[trace("FR-076-AC-8")]
+    #[test]
+    fn a_damaged_notes_ref_is_not_an_absent_note() {
+        let (directory, commit) = fixture_repo();
+        let root = directory.path();
+        let bundles = bundle_value();
+        let read = || execute(&request("read", root, &commit, None));
+        let absent: Value = serde_json::from_slice(&read().expect("no note yet")).expect("result");
+        assert_eq!(absent["status"], "absent");
+        let file = root.join(".git").join(RECEIPT_NOTES_REF);
+        std::fs::create_dir_all(file.parent().expect("notes folder")).expect("notes folder");
+        for damage in ["", "garbage\n"] {
+            std::fs::write(&file, damage).expect("damaged ref");
+            assert!(read().is_err(), "{damage:?}");
+            assert!(
+                execute(&request("store", root, &commit, Some(&bundles))).is_err(),
+                "{damage:?}"
+            );
+            assert_eq!(std::fs::read_to_string(&file).expect("ref file"), damage);
+        }
+        std::fs::remove_file(&file).expect("remove");
+        execute(&request("store", root, &commit, Some(&bundles))).expect("stored");
+    }
+
     #[trace("FR-076-AC-1")]
     #[test]
     fn receipt_note_ref_survives_a_second_default_branch_push() {

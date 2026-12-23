@@ -1233,3 +1233,57 @@ fn an_unobtainable_github_root_is_not_an_invalid_receipt() {
     assert_eq!(error.code(), "github_trust_root_unavailable");
     assert!(error.to_string().contains("fixture outage"), "{error}");
 }
+
+/// Contents a power loss or a bad copy can leave in a ref file.
+const DAMAGED_REFS: [&str; 2] = ["", "garbage\n"];
+
+#[test]
+#[trace("FR-082-AC-16")]
+fn the_repository_check_refuses_a_damaged_tag_or_notes_ref_by_name() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let repo = repository(directory.path());
+    let commit = rev(&repo, "HEAD");
+    tag_message(&repo, "approve-1", "m", None);
+    let object = rev(&repo, "refs/tags/approve-1");
+    write_receipt(&repo, "refs/tags/approve-1", &object, &commit, &[], true);
+    for reference in ["refs/tags/approve-1", TAG_RECEIPT_NOTES_REF] {
+        assert_eq!(findings_of(&repo, &json!([]), &[]), []);
+        let file = repo.join(".git").join(reference);
+        let intact = std::fs::read(&file).expect("ref file");
+        for damage in DAMAGED_REFS {
+            std::fs::write(&file, damage).expect("damaged ref");
+            let error = repository_findings(
+                &repo,
+                &identities(),
+                &policy(&json!([])),
+                &FakeSource(FakeVerifier::default()),
+            )
+            .expect_err("a damaged ref is not an absent one");
+            assert_eq!(error.code(), "tag_receipt_git_failed", "{damage:?}");
+            assert!(error.to_string().contains(reference), "{error}");
+        }
+        std::fs::write(&file, intact).expect("intact ref");
+    }
+}
+
+#[test]
+#[trace("FR-076-AC-8")]
+fn a_damaged_notes_ref_takes_no_tag_receipt() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (remote, clone) = remote_and_clone(directory.path(), "work");
+    let commit = rev(&clone, "HEAD");
+    let bundle = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    let file = clone.join(".git").join(TAG_RECEIPT_NOTES_REF);
+    std::fs::create_dir_all(file.parent().expect("notes folder")).expect("notes folder");
+    for damage in DAMAGED_REFS {
+        std::fs::write(&file, damage).expect("damaged ref");
+        let error = execute_note(&note_request(&clone, &commit, &bundle))
+            .expect_err("earlier receipts may be lost");
+        assert_eq!(error.code(), "tag_receipt_git_failed", "{damage:?}");
+        assert_eq!(std::fs::read_to_string(&file).expect("ref file"), damage);
+        assert!(remote_note(&remote, &commit).is_empty());
+    }
+    std::fs::remove_file(&file).expect("remove");
+    execute_note(&note_request(&clone, &commit, &bundle)).expect("an absent ref is empty");
+    assert_eq!(remote_note(&remote, &commit).len(), 1);
+}

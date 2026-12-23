@@ -783,3 +783,70 @@ fn a_rating_presented_once_is_decided_without_a_digest() {
     let decided = shown(&fixture, &decide_rating(&fixture, "rating-once"));
     assert_eq!(decided["decision"]["choice"], "accept", "{decided}");
 }
+
+#[test]
+#[trace("FR-090-AC-6")]
+fn a_file_that_can_be_a_rating_but_cannot_be_read_is_named_as_not_accepted() {
+    use std::os::unix::fs::symlink;
+
+    const RATING: &str = "---\nid: FRR-002\ntype: FeatureRiskRating\nstatus: proposed\n---\n";
+    let fixture = fixture();
+    rating_file(&fixture);
+    commit_rating(&fixture, true);
+    let folder = fixture.repo().join("spec/validation");
+    fs::write(
+        folder.join("PLAN-001.md"),
+        "---\nid: PLAN-001\ntype: ValidationPlan\n---\n\n# Plan\n",
+    )
+    .expect("another document");
+    let outside = fixture.root.path().join("outside");
+    fs::create_dir(&outside).expect("outside folder");
+    fs::write(outside.join("FRR-002.md"), RATING).expect("outside rating");
+    fs::write(outside.join("figure.png"), "figure").expect("outside figure");
+    symlink(outside.join("figure.png"), folder.join("figure.png")).expect("figure link");
+    let (output, result) = acceptance(&fixture);
+    assert!(output.status.success(), "{result}");
+    assert_eq!(result["results"].as_array().map(Vec::len), Some(1));
+
+    let padded = format!("{RATING}{}", " ".repeat(1024 * 1024));
+    let unreadable: [(&str, &dyn Fn(&Path)); 5] = [
+        ("linked.md", &|path| {
+            symlink(outside.join("FRR-002.md"), path).expect("file link");
+        }),
+        ("linked-folder", &|path| {
+            symlink(&outside, path).expect("folder link");
+        }),
+        ("large.md", &|path| {
+            fs::write(path, &padded).expect("large file");
+        }),
+        ("latin1.md", &|path| {
+            let bytes = [RATING.as_bytes(), b"caf\xe9\n"].concat();
+            fs::write(path, bytes).expect("other encoding");
+        }),
+        ("repeated.md", &|path| {
+            let text = RATING.replace("status:", "status: accepted\nstatus:");
+            fs::write(path, text).expect("repeated member");
+        }),
+    ];
+    for (name, create) in unreadable {
+        let path = folder.join(name);
+        create(&path);
+        let (output, result) = acceptance(&fixture);
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        let listed: Vec<&Value> = result["results"]
+            .as_array()
+            .expect("results")
+            .iter()
+            .filter(|entry| entry["path"] == format!("spec/validation/{name}"))
+            .collect();
+        assert_eq!(listed.len(), 1, "{name}: {result}");
+        assert_eq!(listed[0]["status"], "not_accepted", "{name}");
+        assert_eq!(listed[0]["reason"], "unreadable", "{name}");
+        assert_eq!(
+            result["results"].as_array().map(Vec::len),
+            Some(2),
+            "{name}: {result}"
+        );
+        fs::remove_file(&path).expect("remove");
+    }
+}
