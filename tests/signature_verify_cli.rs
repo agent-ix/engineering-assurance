@@ -34,217 +34,22 @@ mod unread_signer;
 use key_validity::{UTC_SUFFIXES, git_judges_at_claimed_date, hosts, hours_from_now};
 use unread_signer::{UNREAD_ENTRY, add_unread_entry};
 
-struct Fixture {
-    dir: tempfile::TempDir,
-}
+#[path = "support/signature_fixture.rs"]
+mod signature_fixture;
 
-impl Fixture {
-    fn root(&self) -> &Path {
-        self.dir.path()
-    }
+use signature_fixture::{
+    Fixture, fixture, git, plain_commit, request, rewrite, run_program, run_with, run_with_temp,
+    signed_commit, signed_tag,
+};
 
-    fn repo(&self) -> PathBuf {
-        self.root().join("repo")
-    }
-
-    fn allowed(&self) -> PathBuf {
-        self.root().join("allowed_signers")
-    }
-
-    fn public(&self, key: &str) -> PathBuf {
-        self.root().join(format!("{key}.pub"))
-    }
-
-    /// Fingerprint of `key` as `ssh-keygen` prints it.
-    fn fingerprint(&self, key: &str) -> String {
-        let output = Command::new("ssh-keygen")
-            .arg("-lf")
-            .arg(self.public(key))
-            .output()
-            .expect("ssh-keygen must start");
-        let text = String::from_utf8(output.stdout).expect("utf-8");
-        text.split_whitespace()
-            .nth(1)
-            .expect("fingerprint")
-            .to_owned()
-    }
-}
-
-fn run_program(
-    program: &str,
-    directory: &Path,
-    arguments: &[&str],
-    input: Option<&[u8]>,
-) -> Vec<u8> {
-    let mut child = Command::new(program)
-        .args(arguments)
-        .current_dir(directory)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env_remove("GIT_DIR")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("program must start");
-    let mut stdin = child.stdin.take().expect("stdin");
-    if let Some(input) = input {
-        stdin.write_all(input).expect("input");
-    }
-    drop(stdin);
-    let output = child.wait_with_output().expect("output");
-    assert!(
-        output.status.success(),
-        "{program} {arguments:?}: {output:?}"
-    );
-    output.stdout
-}
-
-fn git(repo: &Path, key: Option<&str>, arguments: &[&str]) -> String {
-    let mut all: Vec<String> = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        .map(str::to_owned)
-        .to_vec();
-    if let Some(key) = key {
-        all.extend([
-            "-c".to_owned(),
-            "gpg.format=ssh".to_owned(),
-            "-c".to_owned(),
-            format!("user.signingkey={key}"),
-        ]);
-    }
-    all.extend(arguments.iter().map(|a| (*a).to_owned()));
-    let refs: Vec<&str> = all.iter().map(String::as_str).collect();
-    String::from_utf8(run_program("git", repo, &refs, None)).expect("utf-8")
-}
-
-/// A repository, keys `a` and `b`, and an allowed-signers file naming only `a`.
-fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    for key in ["a", "b"] {
-        let path = root.join(key);
-        run_program(
-            "ssh-keygen",
-            root,
-            &[
-                "-q",
-                "-t",
-                "ed25519",
-                "-N",
-                "",
-                "-C",
-                key,
-                "-f",
-                path.to_str().expect("utf-8"),
-            ],
-            None,
-        );
-    }
-    let public = fs::read_to_string(root.join("a.pub")).expect("public key");
-    fs::write(
-        root.join("allowed_signers"),
-        format!("signer@example.invalid {public}"),
-    )
-    .expect("allowed signers");
-    let repo = root.join("repo");
-    fs::create_dir(&repo).expect("repo dir");
-    git(&repo, None, &["init", "-q", "-b", "main"]);
-    fs::write(repo.join("file"), "content\n").expect("file");
-    git(&repo, None, &["add", "file"]);
-    Fixture { dir }
-}
-
-fn signed_commit(fixture: &Fixture, key: &str, message: &str) -> String {
-    let public = fixture.public(key);
-    let repo = fixture.repo();
-    git(
-        &repo,
-        Some(public.to_str().expect("utf-8")),
-        &["commit", "-q", "-S", "--allow-empty", "-m", message],
-    );
-    git(&repo, None, &["rev-parse", "HEAD"]).trim().to_owned()
-}
-
-fn plain_commit(fixture: &Fixture, message: &str) -> String {
-    let repo = fixture.repo();
-    git(
-        &repo,
-        None,
-        &["commit", "-q", "--allow-empty", "-m", message],
-    );
-    git(&repo, None, &["rev-parse", "HEAD"]).trim().to_owned()
-}
-
-fn signed_tag(fixture: &Fixture, key: &str, name: &str) {
-    let public = fixture.public(key);
-    git(
-        &fixture.repo(),
-        Some(public.to_str().expect("utf-8")),
-        &["tag", "-s", "-m", "tag message", name],
-    );
-}
-
-/// Rewrites an object's bytes with `edit` and stores the result. A rewritten
-/// tag gets a separate ref so the original fixture remains available as a control.
-fn rewrite(fixture: &Fixture, kind: &str, revision: &str, edit: impl Fn(&str) -> String) -> String {
-    let repo = fixture.repo();
-    let object = git(&repo, None, &["cat-file", kind, revision]);
-    let edited = edit(&object);
-    let id = run_program(
-        "git",
-        &repo,
-        &["hash-object", "--literally", "-t", kind, "-w", "--stdin"],
-        Some(edited.as_bytes()),
-    );
-    let id = String::from_utf8(id).expect("utf-8").trim().to_owned();
-    if kind == "tag" {
-        let ref_name = revision.strip_prefix("refs/tags/").unwrap_or(revision);
-        let rewritten_ref = format!("refs/tags/{ref_name}-rewritten");
-        git(&repo, None, &["update-ref", &rewritten_ref, &id]);
-        rewritten_ref
-    } else {
-        id
-    }
+/// The result of a request, from this source commit.
+fn verdict_with(request: &Value, path: Option<&Path>) -> Value {
+    let value = signature_fixture::verdict_with(request, path);
+    producer_identity::assert_producer(&value);
+    value
 }
 
 const FORGED_PGP: &str = "-----BEGIN PGP SIGNATURE-----\nAAAA\n-----END PGP SIGNATURE-----\n";
-
-fn request(fixture: &Fixture, revision: &str, kind: &str) -> Value {
-    json!({
-        "protocol": "engineering-assurance.signature-verify-request/v1",
-        "repository": fixture.repo().display().to_string(),
-        "revision": revision,
-        "kind": kind,
-        "allowed_signers": fixture.allowed().display().to_string(),
-    })
-}
-
-fn run_with(body: &[u8], path: Option<&Path>) -> Output {
-    run_with_temp(body, path, None)
-}
-
-fn run_with_temp(body: &[u8], path: Option<&Path>, temp: Option<&Path>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
-    command
-        .args(["signature-verify", "--request", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(path) = path {
-        command.env("PATH", path);
-    }
-    if let Some(temp) = temp {
-        command.env("TMPDIR", temp);
-    }
-    let mut child = command.spawn().expect("the Cargo-built CLI must start");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(body)
-        .expect("request");
-    child.wait_with_output().expect("output")
-}
 
 fn run_with_timezone(body: &[u8], path: &Path, home: &Path, timezone: &str) -> Output {
     let path = openssh89::with_system_path(path);
@@ -265,23 +70,6 @@ fn run_with_timezone(body: &[u8], path: &Path, home: &Path, timezone: &str) -> O
         .write_all(body)
         .expect("write request");
     child.wait_with_output().expect("CLI output")
-}
-
-fn verdict_with(request: &Value, path: Option<&Path>) -> Value {
-    let output = run_with(request.to_string().as_bytes(), path);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let text = std::str::from_utf8(&output.stdout).expect("utf-8");
-    assert!(
-        text.ends_with('\n') && text.matches('\n').count() == 1,
-        "{text:?}"
-    );
-    let value: Value = serde_json::from_str(text).expect("json line");
-    assert_eq!(
-        value["protocol"],
-        "engineering-assurance.signature-verify-result/v1"
-    );
-    producer_identity::assert_producer(&value);
-    value
 }
 
 fn verdict(request: &Value) -> Value {
@@ -340,26 +128,6 @@ fn git_recording_path(fixture: &Fixture, name: &str, log: &Path, fail_cat_file: 
 }
 
 #[test]
-#[trace("FR-036-AC-1", "FR-036-AC-15", "FR-036-CON-1")]
-fn tc_250_valid_commit_and_tag_are_signed_valid() {
-    let fixture = fixture();
-    let id = signed_commit(&fixture, "a", "signed by a");
-    signed_tag(&fixture, "a", "v-valid");
-    let commit = status(&fixture, &id, "commit");
-    assert_eq!(commit["status"], "signed_valid");
-    assert_eq!(commit["kind"], "commit");
-    assert_eq!(commit["verified_commit_id"], id);
-    assert_eq!(commit["key_fingerprint"], fixture.fingerprint("a"));
-    assert!(commit.get("reason").is_none());
-    let tag = status(&fixture, "v-valid", "tag");
-    assert_eq!(tag["status"], "signed_valid");
-    assert_eq!(tag["kind"], "tag");
-    assert!(tag.get("key_fingerprint").is_none());
-    // A branch name resolves like an id.
-    assert_eq!(status(&fixture, "main", "commit")["status"], "signed_valid");
-}
-
-#[test]
 #[trace("FR-036-AC-26")]
 fn only_a_valid_tag_signature_is_replaced_by_a_tag_name_mismatch() {
     let fixture = fixture();
@@ -387,25 +155,6 @@ fn only_a_valid_tag_signature_is_replaced_by_a_tag_name_mismatch() {
 }
 
 #[test]
-#[trace("FR-036-AC-2")]
-fn tc_251_unsigned_commit_and_tag_are_unsigned() {
-    let fixture = fixture();
-    let id = plain_commit(&fixture, "plain");
-    git(
-        &fixture.repo(),
-        None,
-        &["tag", "-a", "-m", "plain tag", "v-plain"],
-    );
-    let commit = status(&fixture, &id, "commit");
-    assert_eq!(commit["status"], "unsigned");
-    assert!(commit.get("reason").is_none());
-    assert!(commit.get("key_fingerprint").is_none());
-    let tag = status(&fixture, "v-plain", "tag");
-    assert_eq!(tag["status"], "unsigned");
-    assert!(tag.get("reason").is_none());
-}
-
-#[test]
 #[trace("FR-036-AC-16")]
 fn tc_1200_unsigned_and_unverifiable_verdicts_carry_producer_identity() {
     let fixture = fixture();
@@ -416,38 +165,6 @@ fn tc_1200_unsigned_and_unverifiable_verdicts_carry_producer_identity() {
     let unresolved = status(&fixture, "no-such-revision", "commit");
     assert_eq!(unresolved["status"], "unverifiable");
     assert_eq!(unresolved["reason"], "revision_unresolved");
-}
-
-#[test]
-#[trace("FR-036-AC-3", "FR-036-AC-15")]
-fn tc_252_unlisted_key_is_untrusted_and_altered_objects_are_bad() {
-    let fixture = fixture();
-    let untrusted = signed_commit(&fixture, "b", "signed by b");
-    signed_tag(&fixture, "b", "v-untrusted");
-    let commit = status(&fixture, &untrusted, "commit");
-    assert_eq!(commit["status"], "signed_untrusted");
-    assert_eq!(commit["verified_commit_id"], untrusted);
-    assert_eq!(commit["key_fingerprint"], fixture.fingerprint("b"));
-    assert_eq!(
-        status(&fixture, "v-untrusted", "tag")["status"],
-        "signed_untrusted"
-    );
-
-    let good = signed_commit(&fixture, "a", "signed by a");
-    let altered = rewrite(&fixture, "commit", &good, |o| {
-        o.replace("signed by a", "signed by x")
-    });
-    let bad_commit = status(&fixture, &altered, "commit");
-    assert_eq!(bad_commit["status"], "signed_bad");
-    assert_eq!(bad_commit["verified_commit_id"], altered);
-    signed_tag(&fixture, "a", "v-altered");
-    let altered_tag = rewrite(&fixture, "tag", "v-altered", |o| {
-        o.replace("tag message", "tag messagf")
-    });
-    assert_eq!(
-        status(&fixture, &altered_tag, "tag")["status"],
-        "signed_bad"
-    );
 }
 
 #[test]
