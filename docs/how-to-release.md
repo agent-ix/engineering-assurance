@@ -247,6 +247,9 @@ be valid then too: run them while the certificate is valid, also when you run
 them again. The workflow needs one more hour of validity, because it signs after
 the check. A tag with a second signature needs both keys valid at that time.
 
+Call the workflow at a version after v0.20.0: in v0.17.5 to v0.20.0 its job
+`windows-sbom` fails, so these versions attest nothing.
+
 If a check fails, nothing is issued. The workflow log and the message of
 `gitlab-release-sign` give the reason and what it means:
 
