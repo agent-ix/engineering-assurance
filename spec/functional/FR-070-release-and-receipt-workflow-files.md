@@ -45,8 +45,9 @@ The Linux `verify` job validates release, role, signed-tag and test evidence;
 it does not generate an SBOM. The `windows-sbom` job downloads and authenticates
 the pinned Windows Syft asset, invokes it through the bounded runner-native
 process adapter defined in FR-019, validates the output as CycloneDX and uploads
-that one retained SBOM. The common `attest` job downloads and consumes that
-sole SBOM.
+that one retained SBOM. The common `attest` job downloads it and signs one
+SBOM: the bytes the release record binds, when it binds one, and otherwise the
+generated one (FR-067).
 
 The optional package handoff is uploaded by the caller's unprivileged producer
 as one immutable artifact containing only the prepared package tree and the
