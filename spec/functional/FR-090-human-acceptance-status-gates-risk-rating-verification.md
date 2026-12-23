@@ -52,8 +52,8 @@ The person accepts the draft that `present` showed last. The following rules
 are those of [FR-048](./FR-048-human-release-decision-workflow.md) for its
 presentation.
 
-- The command SHALL build and check the draft on every `present`, also when the
-  run holds one.
+- While the gate is not acknowledged, the command SHALL build and check the
+  draft on every `present`, also when the run holds one.
 - While the gate is not acknowledged, when `present` finds another draft or
   another list of unrated features, the command SHALL retain and return the new
   proposal and name the members that differ in `replaced.inputs`.
@@ -72,7 +72,7 @@ presentation.
 | FR-090-AC-1 | A signed, clean rating with status `proposed` and the acceptance meaning trailer yields `not_accepted` with reason `status_proposed`; the same signed record with status `accepted` is accepted. | Test |
 | FR-090-AC-2 | The `feature-risk-rating` decide output is a FeatureRiskRating with `scope: supplier`, `status: accepted`, `rated_by`, a title, exactly one `uses_intended_use` relationship and one `rates_feature` relationship per selected FR, each targeting `ix://<org>/<repo>/<id>`; `present` refuses a draft that `quire validate` refuses. | Test |
 | FR-090-AC-3 | A `rated_by` holding spaces that a quoted allowed-signers principals field names is accepted by `present`, rendered as one YAML string, and accepted by `rating-acceptance` for a commit signed with that line's key; part of such a name is refused. | Test |
-| FR-090-AC-4 | A second `present` of an undecided run with another value of any one draft member returns and retains the new draft and names exactly that member in `replaced.inputs`; with equal values it returns the same proposal and digest. After the gate is acknowledged, another draft is refused with `feature_risk_rating_decision_changed`. | Test |
+| FR-090-AC-4 | A second `present` of an undecided run with another value of any one draft member other than `rated_by`, which the run binding fixes, returns and retains the new draft and names exactly that member in `replaced.inputs`; with equal values it returns the same proposal and digest. After the gate is acknowledged, another draft is refused with `feature_risk_rating_decision_changed`. | Test |
 | FR-090-AC-5 | `decide` with the digest of a replaced proposal, or without a digest after a replacement, is refused with `feature_risk_rating_presentation_outdated`; with the current digest it returns the document of the draft that was shown last. | Test |
 | FR-090-AC-8 | A rating whose signed commit claims a date in 2019, by a key that expired in 2020, is accepted, and its result carries `signed_at` with that date, `signed_at_source` `committer_date` and `trusted_at_missing` `ssh_signature`. With a commit date after the expiry it is not accepted, and a result that is not accepted carries none of the three members. | Test |
 
