@@ -227,6 +227,14 @@ impl Receipts {
     }
 
     fn verdict(&self, groups: &[ReceiptBundleSet]) -> Option<ReceiptStatus> {
+        self.verdict_under(groups, &self.policy)
+    }
+
+    fn verdict_under(
+        &self,
+        groups: &[ReceiptBundleSet],
+        role_policy: &RolePolicy,
+    ) -> Option<ReceiptStatus> {
         let subject = ExpectedReceiptSubject {
             repository: PROJECT.to_owned(),
             commit: COMMIT.to_owned(),
@@ -256,7 +264,7 @@ impl Receipts {
                 receipt_signer: &signer,
                 receipt_source: &source,
                 approval_signer: &signer,
-                role_policy: &self.policy,
+                role_policy,
                 approval_reader: &Retained(&self.approval),
                 private_destination: "fictional/records",
                 verifier: &self.verifier,
@@ -324,6 +332,32 @@ fn groups(damages: &'static [Damage]) -> impl Strategy<Value = Vec<Group>> {
             })
             .collect()
     })
+}
+
+/// The approver of the retained statement holds the role under the policy, or the
+/// receipt of a passed change is not verified.
+#[test]
+#[trace("FR-078-AC-4")]
+fn a_covered_role_is_held_by_its_approver() {
+    let group = RECEIPTS.group(Group {
+        second: 1,
+        passed: true,
+        damage: Damage::None,
+    });
+    let groups = std::slice::from_ref(&group);
+    let under = |id: &str| {
+        let policy = json!({
+            "protocol": "engineering-assurance.approval-policy/v1",
+            "required_roles": ["engineer"],
+            "individuals": { "alice": [{ "source": "github", "id": id }] },
+            "roles": { "engineer": ["alice"] },
+            "agents": []
+        });
+        let policy = parse_policy(policy.to_string().as_bytes()).expect("role policy");
+        RECEIPTS.verdict_under(groups, &policy)
+    };
+    assert_eq!(under("123"), Some(ReceiptStatus::Verified));
+    assert_eq!(under("456"), Some(ReceiptStatus::ApprovalsMismatch));
 }
 
 proptest! {

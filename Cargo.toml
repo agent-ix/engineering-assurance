@@ -381,6 +381,11 @@ path = "tests/signature_verify_cli.rs"
 required-features = ["full"]
 
 [[test]]
+name = "offline_signer_contract"
+path = "tests/offline_signer_contract.rs"
+required-features = ["full"]
+
+[[test]]
 name = "offline_verify_contract"
 path = "tests/offline_verify_contract.rs"
 required-features = ["full"]
@@ -448,6 +453,11 @@ required-features = ["full"]
 [[test]]
 name = "release_attestation_fr067"
 path = "tests/release_attestation_fr067.rs"
+required-features = ["full"]
+
+[[test]]
+name = "release_attestation_properties"
+path = "tests/release_attestation_properties.rs"
 required-features = ["full"]
 
 [[test]]

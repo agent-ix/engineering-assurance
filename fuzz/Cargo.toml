@@ -1,0 +1,74 @@
+# Fuzz targets of the readers of untrusted evidence. Needs cargo-fuzz and a
+# nightly toolchain: `cargo +nightly fuzz run ssh_signature`.
+[package]
+name = "engineering-assurance-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+description = "Fuzz targets of the Engineering Assurance evidence readers"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+base64 = "0.22"
+engineering-assurance = { path = "..", default-features = false, features = ["full"] }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+
+# The dependencies of `src/offline_ssh.rs` and of its fixture keys. The module
+# belongs to the executable, so the `ssh_signature` target includes the file.
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys"] }
+der = "0.7"
+ix-signet = { version = "0.1.0", git = "https://github.com/agent-ix/signet", rev = "f091dbc80ccc1adc5f7419a5aaa5658a55c06049", default-features = false }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3", version = "0.1.3" }
+sha2 = "0.10"
+sigstore-types = { version = "0.16", default-features = false }
+sigstore-verify = { version = "0.16", default-features = false, features = ["aws-lc-rs", "rustls"] }
+ssh-key = { version = "0.6.7", default-features = false, features = ["ecdsa", "std"] }
+time = { version = "0.3", features = ["formatting", "parsing"] }
+
+[[bin]]
+name = "ssh_signature"
+path = "fuzz_targets/ssh_signature.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "statement"
+path = "fuzz_targets/statement.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "receipt_note"
+path = "fuzz_targets/receipt_note.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy"
+path = "fuzz_targets/policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tag_object"
+path = "fuzz_targets/tag_object.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request"
+path = "fuzz_targets/request.rs"
+test = false
+doc = false
+bench = false
