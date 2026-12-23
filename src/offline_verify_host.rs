@@ -16,7 +16,7 @@ use engineering_assurance::offline_verify::{
     Outcome, ReceiptTrust, Request, ResultDocument, RouteInput,
 };
 use engineering_assurance::receipt::{
-    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus, ReceiptVerdict,
+    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptVerdict,
     ReceiptVerificationContext, ReceiptVerifyResult, UnverifiableReason, verify_receipt_groups,
 };
 use engineering_assurance::record_sink::sink::{
