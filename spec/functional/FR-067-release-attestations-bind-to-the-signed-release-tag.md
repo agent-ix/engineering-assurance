@@ -42,6 +42,9 @@ The verification summary names the tag in its resource and the release commit as
 - When the release attestation workflow runs `release-verify`, it SHALL use a verified OpenSSH release at version 10.4 or later, so tags with a supported composite second signature can be verified.
 - The release attestation workflow SHALL read the allowed-signers file from the protected base branch.
 - The release attestation workflow and `attestation-verify` SHALL give `release-verify` the committed trust source `<base_commit>:<allowed_signers_path>`, never a copy of the file, so that the enrollment and the verifier policy beside it are captured under FR-095 and FR-097.
+- The release attestation workflow SHALL set `require_current_signer` to `true` in its `release-verify` request, because an attestation authorizes a new action. The signer's entry then decides at the time of the run, whatever date the tag claims.
+- When `release-verify` reports `signer_not_current`, the workflow SHALL say that the key is outside its validity dates now, and tell the reader to sign the release tag again with a key that is valid now.
+- `attestation-verify` SHALL NOT set `require_current_signer`, because it issues nothing and an attested release stays verifiable after the key of its signer expires.
 - The release attestation workflow SHALL write nothing when `release-verify` reports a status other than `released`.
 - The release attestation workflow SHALL select the statements whose `merged_commit` equals the commit the tag peels to.
 - The release attestation workflow SHALL report `not_retained` and write no failure for a repository whose resolved sink is `none`, without reading the pull request or the private store.
@@ -71,6 +74,7 @@ The verification summary names the tag in its resource and the release commit as
 | FR-067-AC-10 | Static inspection shows no code path of the release module reads an approval statement and that the role step is in the attestation workflow code (FR-065-AC-5). | Inspection |
 | FR-067-AC-12 | A verifier policy committed beside the allowed-signers file at the protected base commit decides the `release-verify` result that `attestation-verify` and the workflow act on; a policy there that is a symlink or a directory is an error and never counts as absent. | Test |
 | FR-067-AC-13 | When running `release-verify`, the release workflow verifies its OpenSSH tool release and uses version 10.4 or later. | Test |
+| FR-067-AC-14 | The verification step of the workflow, run with the real `release-verify`, fails for a correctly signed tag with an earlier date whose signer's entry on the protected base has expired since, and names `signer_not_current` and what to do. It succeeds when that entry is valid now. The request of `attestation-verify` does not carry `require_current_signer`. | Test |
 
 ## Dependencies
 

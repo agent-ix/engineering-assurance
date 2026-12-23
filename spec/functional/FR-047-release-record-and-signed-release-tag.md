@@ -85,8 +85,10 @@ signature.
 - One request document `engineering-assurance.release-verify-request/v1` with
   `protocol`, `repository` (absolute directory), `tag`, `record_path`
   (repository-relative path of the release record), `allowed_signers` (an absolute
-  file or a `<rev>:<path>` trust source, as FR-041) and optionally `gitsign` with its `identity_registry`, with the bounds FR-041 sets for them (the refusals of a `principal` and of an unusable registry use the codes `release_verify_gitsign_principal_refused` and `release_verify_identity_registry_invalid`). Unknown
-  members are rejected.
+  file or a `<rev>:<path>` trust source, as FR-041) and optionally `gitsign` with its `identity_registry`, with the bounds FR-041 sets for them (the refusals of a `principal` and of an unusable registry use the codes `release_verify_gitsign_principal_refused` and `release_verify_identity_registry_invalid`). The optional
+  boolean `require_current_signer` asks whether the signer may authorize
+  something now. A caller that issues on the result sets it to `true`; absent
+  and `false` mean the same. Unknown members are rejected.
 - One Release document with a closed frontmatter schema: `id`, `title`,
   `type: Release`, `name`, `baseline_commit` (a string, the full commit
   hash of the baseline commit), `snapshot_path` (the repository-relative path of the release evidence
@@ -124,6 +126,7 @@ signature.
   `release_commit_not_child_of_baseline`, `release_commit_changes_other_paths`, `release_commit_record_not_added`,
   `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`,
   `decision_owner_mismatch`, `release_tag_object_changed`, `sbom_artifact_invalid`,
+  `signer_not_current` (only when the request asks for it),
   and the FR-103 failure codes (`change_report_missing`,
   `change_report_previous_invalid`, `change_report_mismatch`).
 - Every result with a verdict carries `ea_version`, `ea_source_revision`,
@@ -236,6 +239,21 @@ signature.
 - The command SHALL report every failing check it can evaluate.
 - If the FR-041 `approver` differs from `decision_owner` by any byte, then the
   command SHALL report `decision_owner_mismatch`.
+- When `require_current_signer` is `true` and the FR-041 status is `approved`,
+  the command SHALL also judge the signature of the same tag object, for the
+  same signer and with the same captured allowed-signers bytes, at
+  `generated_at`, with the function that the managed signer gate of
+  [FR-109](./FR-109-manage-signer-policy-through-protected-review.md) uses. If
+  the signer's entry, or the certificate of a signer whose authority the file
+  lists, is not valid then, or the check cannot be completed, the command
+  SHALL report `signer_not_current`.
+- When `require_current_signer` is `true` and the tag is signed with gitsign,
+  the command SHALL report `signer_not_current`, because its signer has no
+  entry in the allowed-signers file.
+- Without `require_current_signer`, the command SHALL judge the signer only at
+  the date the tag claims, so that a release signed before a key expired stays
+  verifiable. The result is then not a current authorization of the signer
+  (FR-037).
 - The command SHALL derive the person only from the FR-041 `approver`.
 - The command SHALL NOT derive a person from the record, the tagger, the
   author or an email.
@@ -274,7 +292,7 @@ signature.
 | FR-047-AC-9 | A signed commit, a merge commit or a note carrying the record trailers yields `not_released` and never `released`. | Test |
 | FR-047-AC-10 | The `approval` member is the `approval-verify` result for the same tag, record id, digest and trust input, graded under the `release` kind (FR-097) instead of `change_approval`. Where the policy gives the two kinds the same rule, the two differ only in `generated_at`, `signature.grading.kind`, `signature.grading.rule` and what the evaluation instant decides (FR-041-AC-21). Where the rules differ, `signature.status` and every member that status decides follow the `release` rule (FR-097-AC-4). The command refuses a request with an unknown member, a relative path or a `-`-leading value with `release_verify_request_invalid` and exit 2 before starting git. | Test |
 | FR-047-AC-11 | Static inspection shows no signature, certificate, trailer-parsing or hash implementation in the release module (CON-2, CON-3, CON-4). | Inspection |
-| FR-047-AC-12 | The release decision for a record without a change report is exercised without any process over combinations of the FR-041 status, record and commit checks, tag-object match and SBOM check. With no declared SBOM or a valid declared SBOM, exactly one combination of the remaining checks is `released`. With an invalid declared SBOM, every combination is `not_released`. FR-103 covers the change report checks. | Property |
+| FR-047-AC-12 | The release decision for a record without a change report is exercised without any process over combinations of the FR-041 status, record and commit checks, tag-object match and SBOM check. With no declared SBOM or a valid declared SBOM, exactly one combination of the remaining checks is `released`. With an invalid declared SBOM, every combination is `not_released`. With a signer who is not current, where the request asks for that, every combination is `not_released`. FR-103 covers the change report checks. | Property |
 | FR-047-AC-14 | A request whose `gitsign` member carries `principal`, and that otherwise validates, yields `release_verify_gitsign_principal_refused`; an `identity_registry` whose source is `invalid` or whose content is unusable yields `release_verify_identity_registry_invalid`; a git that fails while the registry is read yields `release_verify_git_failed`; each exits 2 with no verdict. | Test |
 | FR-047-AC-15 | Every `release-verify` result with a verdict, `released` or `not_released` and including one with no `approval` member, carries a top-level `trust` equal to the `approval.trust` of the same run when `approval` is present, with `allowed_signers_sha256`, `ea_version`, `git_version` and, for a `<rev>:<path>` source, `allowed_signers_commit`; editing the allowed-signers file after signing changes `allowed_signers_sha256` of an absolute-path request but not that of a `<rev>:<path>` request naming the commit in force at signing. | Test |
 | FR-047-AC-16 | A `released` result carries the `signed_at`, `signed_at_source` and `trusted_at` or `trusted_at_missing` members of the FR-041 result of the same run, and `time_skew` when both times are present and differ. | Test |
@@ -289,6 +307,7 @@ signature.
 | FR-047-AC-24 | An approved tag object different from the object that resolved the release commit yields `not_released` with `release_tag_object_changed`, even if both signed tags carry the same release record digest. | Test |
 | FR-047-AC-25 | A signed release with a declared SBOM and matching committed bytes yields `released` with the full release commit ID and the same SBOM reference, media type and digest. This holds for a valid zero-component SBOM and for correctly bound malformed bytes. A release with no declaration yields `released` without `sbom_artifact`. | Test |
 | FR-047-AC-26 | A tag that is `released` when requested by the name inside the tag, as a bare name and as `refs/tags/<name>`, yields `not_released` with the one reason `unverifiable` and with `approval.reason` `tag_name_mismatch` when requested by another ref name in either form. | Test |
+| FR-047-AC-27 | With `require_current_signer` `true`, a correctly signed release tag with an earlier date is `not_released` with the one reason `signer_not_current` when its signer's entry has expired since, or when the certificate of a signer whose authority is listed has. It is `released` when the entry is valid now or has no dates. With the member `false` or absent, the same tag by the expired signer is `released`. A value that is not a boolean is refused with `release_verify_request_invalid`. | Test |
 
 ## Consumer contract
 
