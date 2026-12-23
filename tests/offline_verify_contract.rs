@@ -625,7 +625,7 @@ fn a_mixed_request_keeps_its_order_and_never_replaces_a_report() {
     let text = fs::read_to_string(&report).expect("report");
     let by_tag = format!(
         "  approval source: signed tag\n  approver: alice\n  meaning: reviewed\n\
-         {CLAIMED}\n{UNATTESTED}\n"
+         {CLAIMED}\n{UNATTESTED}\n{NO_REVOKED_FILE}\n"
     );
     let by_statement = format!("{}\n", statement_lines("approve").join("\n"));
     let results = slots_of(&text).0;
@@ -644,16 +644,20 @@ fn a_mixed_request_keeps_its_order_and_never_replaces_a_report() {
     assert_eq!(
         results,
         "release [release-attestation] verified\n\
+         \x20 receipt test result: PASSED\n\
+         \x20 release test result: PASSED\n\
          absent [approval-tag] refused: local_object_unavailable\n\
          package [signed-package] satisfied\n\
          \x20 human_decision: incomplete (decision_invalid)\n\
          \x20 live_status: incomplete (verification_unavailable)\n\
          wrong [approval-tag] wrong_record\n\
          receipt [receipt] verified\n\
+         \x20 receipt test result: PASSED\n\
          bare [receipt] unverifiable\n\
          \x20 reason: note_absent\n\
          closed [signed-response] approved\n\
          \x20 reason: request window closed\n\
+         \x20 revocation: not checked; a signed response takes no revoked-keys file\n\
          other-signer [signed-package] negative_or_incomplete\n\
          \x20 package_signature: failed (trust_untrusted)\n\
          \x20 human_decision: incomplete (decision_invalid)\n\
