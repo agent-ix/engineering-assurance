@@ -415,6 +415,52 @@ fn replayed_grant_the_schema_cannot_express_is_not_seen() {
     a_grant_the_schema_cannot_express_is_not_seen(&Tools::replay());
 }
 
+/// The page for customers knows every verdict and refusal it is about, and shows
+/// the policies that the real tools answer below.
+#[trace("FR-117-AC-14")]
+#[test]
+fn the_page_and_the_help_name_what_the_analysis_does_not_cover() {
+    let page = include_str!("../docs/policy-analysis-limits.md");
+    for verdict in [
+        "holds",
+        "does_not_hold",
+        "analysis_failed",
+        "unrecognized_output",
+        "unavailable",
+        "timed_out",
+    ] {
+        assert!(page.contains(&format!("\n| `{verdict}` |")), "{verdict}");
+    }
+    for code in [
+        "cedar_question_matches_nothing",
+        "cedar_environment_invalid",
+        "tool_version_mismatch",
+        "cedar_analysis_input_invalid",
+        "schema_changed",
+    ] {
+        assert!(page.contains(&format!("`{code}`")), "{code}");
+    }
+    for (policy, statement) in [
+        ("alice-and-template", 0),
+        ("template-written-out", 0),
+        ("approved-checked", 1),
+    ] {
+        let bytes = support::fixture(&format!("policies/{policy}.cedar"));
+        let text = String::from_utf8(bytes).expect("policy text");
+        let line = text.lines().nth(statement).expect("policy line");
+        assert!(page.contains(line.trim_end_matches(';')), "{line}");
+    }
+
+    let help = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["cedar-analysis", "--help"])
+        .output()
+        .expect("help");
+    let help = String::from_utf8(help.stdout).expect("help text");
+    for case in ["policy templates", "`has` check", "analysis_failed"] {
+        assert!(help.contains(case), "{case}: {help}");
+    }
+}
+
 #[trace("FR-117-AC-9")]
 #[test]
 fn replayed_other_version_is_refused() {
@@ -429,7 +475,9 @@ fn replayed_missing_tool_is_unavailable() {
 
 #[cfg(feature = "real-tool-tests")]
 mod real {
-    use super::{Tools, trace};
+    use super::{Bundle, PLAIN, Tools, trace};
+
+    const OPTIONAL: &str = "optional-attribute.cedarschema";
 
     #[trace("FR-117-AC-2", "FR-115-AC-2")]
     #[test]
@@ -460,6 +508,38 @@ mod real {
     #[test]
     fn ignored_templates_are_a_failed_analysis() {
         super::ignored_templates_are_a_failed_analysis(&Tools::real());
+    }
+
+    /// What `docs/policy-analysis-limits.md` tells a customer to write instead.
+    #[trace("FR-117-AC-14")]
+    #[test]
+    fn the_rewritten_policies_of_the_page_are_answered() {
+        let verdict = |policy: &str, schema: &str, question: &str| {
+            let bundle = Bundle::new(policy, schema).never_permits("question", question);
+            bundle.run(&Tools::real()).question()["verdict"].clone()
+        };
+        for (policy, bob, anyone) in [
+            ("alice-and-template", "analysis_failed", "analysis_failed"),
+            ("template-written-out", "holds", "does_not_hold"),
+        ] {
+            assert_eq!(verdict(policy, PLAIN, "bob"), bob, "{policy}");
+            assert_eq!(verdict(policy, PLAIN, "anyone"), anyone, "{policy}");
+        }
+        for (policy, not_approved, checked) in [
+            ("approved", "analysis_failed", "analysis_failed"),
+            ("approved-checked", "holds", "does_not_hold"),
+        ] {
+            assert_eq!(
+                verdict(policy, OPTIONAL, "not-approved"),
+                not_approved,
+                "{policy}"
+            );
+            assert_eq!(
+                verdict(policy, OPTIONAL, "approved-checked"),
+                checked,
+                "{policy}"
+            );
+        }
     }
 
     #[trace("FR-117-AC-5", "FR-117-AC-10")]

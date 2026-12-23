@@ -1,0 +1,2 @@
+permit(principal, action == ClinicApp::Action::"view", resource)
+when { principal has approved && principal.approved == false };
