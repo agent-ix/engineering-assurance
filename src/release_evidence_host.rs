@@ -207,13 +207,18 @@ fn run_git(
     let mut git_arguments = Vec::with_capacity(arguments.len() + 2);
     git_arguments.extend([OsStr::new("-C"), repository.as_os_str()]);
     git_arguments.extend_from_slice(arguments);
-    process_host::run(
-        OsStr::new("git"),
-        &git_arguments,
-        ProcessLimits {
-            timeout: Duration::from_secs(10),
-            max_output_bytes: 8 * 1024,
-        },
+    // Status 1 is the answer of `check-ref-format` about a name.
+    process_host::watched(
+        "git",
+        &[0, 1],
+        process_host::run(
+            OsStr::new("git"),
+            &git_arguments,
+            ProcessLimits {
+                timeout: Duration::from_secs(10),
+                max_output_bytes: 8 * 1024,
+            },
+        ),
     )
 }
 
@@ -764,5 +769,19 @@ mod tests {
             verify(&bundle, &other),
             Err(ProvenanceFailure::UntrustedSigner)
         );
+    }
+
+    #[test]
+    #[trace("FR-120-AC-3")]
+    fn a_failed_git_run_of_release_evidence_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        crate::process_host::broken_repository(directory.path());
+        crate::process_host::take_reports();
+        assert!(!release_tag_points_to_commit(
+            directory.path(),
+            "v1.0.0",
+            &"a".repeat(40)
+        ));
+        assert!(crate::process_host::take_reports().contains("stand-in-git-dir"));
     }
 }

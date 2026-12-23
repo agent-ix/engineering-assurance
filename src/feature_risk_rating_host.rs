@@ -1101,16 +1101,20 @@ fn latest_commit(repository: &Path, path: &Path) -> Result<Option<(String, Strin
     ];
     let environment = [(OsStr::new("PATH"), path_env.as_os_str())];
     let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-    let result = process_host::run_configured(
-        git.as_os_str(),
-        &args,
-        Some(repository),
-        &environment,
-        &removed,
-        ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes: MAX_OUTPUT_BYTES,
-        },
+    let result = process_host::watched(
+        "git log",
+        &[0],
+        process_host::run_configured(
+            git.as_os_str(),
+            &args,
+            Some(repository),
+            &environment,
+            &removed,
+            ProcessLimits {
+                timeout: PROCESS_TIMEOUT,
+                max_output_bytes: MAX_OUTPUT_BYTES,
+            },
+        ),
     )?;
     if !result.status.success() {
         return Err(ProcessError::Observation {
@@ -1135,16 +1139,20 @@ fn path_is_dirty(repository: &Path, path: &Path) -> Result<bool, ProcessError> {
     ];
     let environment = [(OsStr::new("PATH"), path_env.as_os_str())];
     let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-    let result = process_host::run_configured(
-        git.as_os_str(),
-        &args,
-        Some(repository),
-        &environment,
-        &removed,
-        ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes: MAX_OUTPUT_BYTES,
-        },
+    let result = process_host::watched(
+        "git status",
+        &[0],
+        process_host::run_configured(
+            git.as_os_str(),
+            &args,
+            Some(repository),
+            &environment,
+            &removed,
+            ProcessLimits {
+                timeout: PROCESS_TIMEOUT,
+                max_output_bytes: MAX_OUTPUT_BYTES,
+            },
+        ),
     )?;
     if !result.status.success() {
         return Err(ProcessError::Observation {
@@ -1228,17 +1236,21 @@ fn verify_rating_commit_with_executable_and_timeout(
     let path_env = std::env::var_os("PATH").unwrap_or_default();
     let environment = [(OsStr::new("PATH"), path_env.as_os_str())];
     let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-    let Ok(result) = process_host::run_configured_stdin(
-        executable.as_os_str(),
-        &args,
-        Some(repository),
-        &environment,
-        &removed,
-        request_file,
-        ProcessLimits {
-            timeout,
-            max_output_bytes: MAX_OUTPUT_BYTES,
-        },
+    let Ok(result) = process_host::watched(
+        "engineering-assurance signature verification",
+        &[0],
+        process_host::run_configured_stdin(
+            executable.as_os_str(),
+            &args,
+            Some(repository),
+            &environment,
+            &removed,
+            request_file,
+            ProcessLimits {
+                timeout,
+                max_output_bytes: MAX_OUTPUT_BYTES,
+            },
+        ),
     ) else {
         return Some("unverifiable");
     };
@@ -1357,16 +1369,20 @@ fn run_quire(
     let path_env = std::env::var_os("PATH").unwrap_or_default();
     let environment = [(OsStr::new("PATH"), path_env.as_os_str())];
     let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-    process_host::run_configured(
-        quire_executable.as_os_str(),
-        arguments,
-        Some(repository),
-        &environment,
-        &removed,
-        ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes: MAX_OUTPUT_BYTES,
-        },
+    process_host::watched(
+        "quire",
+        &[0],
+        process_host::run_configured(
+            quire_executable.as_os_str(),
+            arguments,
+            Some(repository),
+            &environment,
+            &removed,
+            ProcessLimits {
+                timeout: PROCESS_TIMEOUT,
+                max_output_bytes: MAX_OUTPUT_BYTES,
+            },
+        ),
     )
     .map_err(|error| FeatureRiskRatingError::Validation {
         detail: error.to_string(),
@@ -1989,5 +2005,37 @@ mod tests {
             ),
             Some("unverifiable")
         );
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, failing_program, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_run_of_the_rating_check_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        assert!(latest_commit(directory.path(), Path::new("rating.md")).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
+        assert!(path_is_dirty(directory.path(), Path::new("rating.md")).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
+    }
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_quire_run_of_the_rating_check_shows_quires_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let quire = failing_program(directory.path());
+        assert!(validation_unrated_features(directory.path(), &quire).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
     }
 }

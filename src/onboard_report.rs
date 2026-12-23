@@ -20,7 +20,7 @@ use serde::{
 };
 use serde_json::Value;
 
-use crate::process_host::{self, ProcessLimits};
+use crate::process_host::{self, ProcessError, ProcessLimits};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_OUTPUT: usize = 16 * 1024 * 1024;
@@ -494,7 +494,7 @@ fn run_command(
     repo: &Path,
     command: &str,
     args: &[&OsStr],
-) -> Option<process_host::CompletedProcess> {
+) -> Result<process_host::CompletedProcess, ProcessError> {
     process_host::run_configured(
         OsStr::new(command),
         args,
@@ -506,7 +506,25 @@ fn run_command(
             max_output_bytes: MAX_OUTPUT,
         },
     )
-    .ok()
+}
+
+/// A run whose only expected end is success, such as a version query. The report
+/// states that a program it did not find is not there, so that writes no line.
+#[implements("FR-120-AC-4", "FR-120-AC-7")]
+fn probe(repo: &Path, command: &str, args: &[&OsStr]) -> Option<process_host::CompletedProcess> {
+    let completed = run_command(repo, command, args)
+        .inspect_err(|error| {
+            if !process_host::not_installed(error) {
+                process_host::report_failure(command, Err(error));
+            }
+        })
+        .ok()?;
+    if completed.status.success() {
+        Some(completed)
+    } else {
+        process_host::report_failure(command, Ok(&completed));
+        None
+    }
 }
 
 #[implements("FR-001-AC-9")]
@@ -522,7 +540,11 @@ fn summarize(repo: &Path, module_root: &Path) -> Summary {
                 repo.as_os_str(),
                 relative.as_os_str(),
             ];
-            let validation = if let Some(output) = run_command(repo, "quire", &args) {
+            // Without this run nothing is validated and the command fails, so
+            // every failure of it is explained.
+            let outcome = run_command(repo, "quire", &args)
+                .inspect_err(|error| process_host::report_failure("quire", Err(error)));
+            let validation = if let Ok(output) = outcome {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let marker = format!("{}: [", artifact.name);
                 let findings = stderr
@@ -555,32 +577,28 @@ fn summarize(repo: &Path, module_root: &Path) -> Summary {
             }
         })
         .collect();
-    let quire = run_command(repo, "quire", &[OsStr::new("provenance")])
-        .filter(|v| v.status.success())
+    let quire = probe(repo, "quire", &[OsStr::new("provenance")])
         .and_then(|v| serde_json::from_slice::<Value>(&v.stdout).ok())
         .and_then(|v| {
             v.pointer("/cli/version")
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         });
-    let quoin = run_command(repo, "quoin", &[OsStr::new("--version")])
-        .filter(|v| v.status.success())
-        .and_then(|v| {
-            let stdout = String::from_utf8_lossy(&v.stdout);
-            stdout
-                .split_whitespace()
-                .find(|part| {
-                    part.chars().next().is_some_and(|c| c.is_ascii_digit())
-                        && part.matches('.').count() >= 2
-                })
-                .map(str::to_owned)
-        });
-    let quoin_measurement_verify = run_command(
+    let quoin = probe(repo, "quoin", &[OsStr::new("--version")]).and_then(|v| {
+        let stdout = String::from_utf8_lossy(&v.stdout);
+        stdout
+            .split_whitespace()
+            .find(|part| {
+                part.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    && part.matches('.').count() >= 2
+            })
+            .map(str::to_owned)
+    });
+    let quoin_measurement_verify = probe(
         repo,
         "quoin",
         &[OsStr::new("measurement"), OsStr::new("--help")],
     )
-    .filter(|v| v.status.success())
     .map(|v| quoin_measurement_verify_available(&String::from_utf8_lossy(&v.stdout)));
     Summary {
         target_repo: repo.display().to_string(),
@@ -1482,5 +1500,38 @@ mod tests {
         let help = "Usage: quoin measurement <COMMAND>\n\nCommands:\n  collect  Collect a measurement\n\nUse verify to inspect records from another tool.\n";
 
         assert!(!quoin_measurement_verify_available(help));
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    #[trace("FR-120-AC-7")]
+    #[test]
+    fn a_probe_of_a_program_that_is_not_installed_writes_nothing() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        assert!(probe(directory.path(), "/nonexistent/program", &[]).is_none());
+        assert_eq!(take_reports(), "");
+    }
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_quire_or_quoin_probe_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let program = failing_program(directory.path());
+        let program = program.to_str().expect("UTF-8 path");
+        assert!(probe(directory.path(), program, &[]).is_none());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
+        let unrunnable = directory.path().to_str().expect("UTF-8 path");
+        assert!(probe(directory.path(), unrunnable, &[]).is_none());
+        let reports = take_reports();
+        assert!(reports.contains("could not be run to its end"), "{reports}");
     }
 }

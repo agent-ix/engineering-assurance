@@ -13,14 +13,12 @@ use std::{
     time::Duration,
 };
 
-use engineering_assurance::{
-    policy_analysis::{MAX_INPUT_BYTES, QuestionSet},
-    producer_execution::__private::{ProcessLimits, run_configured},
-};
+use engineering_assurance::policy_analysis::{MAX_INPUT_BYTES, QuestionSet};
 use ix_trace_rs::implements;
 
 use crate::{
     cedar_analysis_host::CedarAnalysisError,
+    process_host::{self, ProcessLimits, run_configured},
     receipt_host::is_full_object_id,
     signature_verify_host::{regular_file_entry, resolve_program},
     verifier_tools::NULL_DEVICE,
@@ -70,7 +68,7 @@ impl Repository {
     }
 
     /// Runs one git command and returns the stdout of a successful run.
-    #[implements("FR-116-AC-9")]
+    #[implements("FR-116-AC-9", "FR-120-AC-3")]
     fn git(&self, arguments: &[&str]) -> Option<Vec<u8>> {
         let environment = [
             ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -88,20 +86,22 @@ impl Repository {
             .filter(|name| environment.iter().all(|(set, _)| set != name))
             .collect();
         let arguments: Vec<_> = arguments.iter().map(OsStr::new).collect();
-        run_configured(
+        let limits = ProcessLimits {
+            timeout: GIT_TIMEOUT,
+            max_output_bytes: usize::try_from(MAX_INPUT_BYTES).ok()?,
+        };
+        let outcome = run_configured(
             self.git.as_os_str(),
             &arguments,
             Some(&self.root),
             &environment,
             &removed,
-            ProcessLimits {
-                timeout: GIT_TIMEOUT,
-                max_output_bytes: usize::try_from(MAX_INPUT_BYTES).ok()?,
-            },
-        )
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| output.stdout)
+            limits,
+        );
+        process_host::watched("git", &[0], outcome)
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| output.stdout)
     }
 
     /// Resolves a caller revision. Every later read uses the returned id.
@@ -253,5 +253,24 @@ mod tests {
             .expect("both sides");
         assert_eq!(sources.from, b"first");
         assert_eq!(sources.to, b"second");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_read_of_the_change_impact_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        broken_repository(directory.path());
+        take_reports();
+        assert!(Repository::open(directory.path()).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
     }
 }

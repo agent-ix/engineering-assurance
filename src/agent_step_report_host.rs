@@ -23,7 +23,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::{
-    process_host::{ProcessError, ProcessLimits, run_configured},
+    process_host::{ProcessError, ProcessLimits, run_configured, watched},
     receipt_host::REMOVED_GIT_ENVIRONMENT,
 };
 
@@ -281,16 +281,20 @@ impl Repository {
     fn git(&self, arguments: &[&str], limit: usize) -> Result<Vec<u8>, AgentStepReportError> {
         let mut all = vec![OsStr::new("-C"), self.0.as_os_str()];
         all.extend(arguments.iter().map(OsStr::new));
-        let output = run_configured(
-            OsStr::new("git"),
-            &all,
-            None,
-            &[],
-            &REMOVED_GIT_ENVIRONMENT.map(OsStr::new),
-            ProcessLimits {
-                timeout: GIT_TIMEOUT,
-                max_output_bytes: limit,
-            },
+        let output = watched(
+            "git",
+            &[0],
+            run_configured(
+                OsStr::new("git"),
+                &all,
+                None,
+                &[],
+                &REMOVED_GIT_ENVIRONMENT.map(OsStr::new),
+                ProcessLimits {
+                    timeout: GIT_TIMEOUT,
+                    max_output_bytes: limit,
+                },
+            ),
         )
         .map_err(|error| match error {
             ProcessError::OutputTooLarge { .. } => {
@@ -372,4 +376,23 @@ fn changed_path(entry: &str, path: &[u8]) -> Option<ChangedPath> {
         before: Side::parse(old_mode, old_id)?,
         after: Side::parse(new_mode, new_id)?,
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[test]
+    #[trace("FR-120-AC-1")]
+    fn a_failed_git_run_of_the_step_report_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        broken_repository(directory.path());
+        take_reports();
+        let repository = Repository(directory.path().to_owned());
+        assert!(repository.commit("HEAD").is_err());
+        assert!(take_reports().contains("stand-in-git-dir"));
+    }
 }

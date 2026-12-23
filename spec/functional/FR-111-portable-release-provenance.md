@@ -38,8 +38,9 @@ and subject digests as the hosted signer result; a verifier SHALL select its
 trust roots explicitly and SHALL fail closed when they are absent.
 
 The Syft release asset SHALL be selected from a closed, reviewed release-tool
-registry by the actual runner operating-system and architecture. The initial
-supported tuples SHALL be Linux x86-64 and Windows x86-64. The release-tool
+registry by the actual runner operating-system and architecture. The
+supported tuples SHALL be Linux x86-64, Windows x86-64, macOS arm64 and macOS
+x86-64 ([FR-119](./FR-119-release-provenance-for-macos-and-slsa-levels.md)). The release-tool
 registry SHALL remain separate from the single-entry test-tool registry in
 FR-091. Each release-tool entry SHALL pin the version, release tag, exact asset
 name and URL, SHA-256 digest, archive member, license, rights owner, and
@@ -157,11 +158,24 @@ complete result is atomically persisted. The generated statements retain the
 predicate contracts defined by FR-066 through FR-070. Signet SHALL NOT be used
 for machine provenance or CI attestations.
 
+The release attestation workflow SHALL name the Syft checksum file and its
+signature bundle after the version that `release-tool-resolve` of the chosen
+tooling release returns, so that a workflow and a tooling release that pin
+different Syft versions still install the version the tooling release pins.
+
+## Checking a signed set
+
+The `gitlab-release-verify` request SHALL name the signed set, the receiver's
+run policy, the allowed-signers file, the signer principal, the source commit
+and the directory of release files. The command SHALL compute the subjects from
+that directory and apply the same envelope, signature, run and content checks
+that the signing transaction applies before it returns a set.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-111-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64 and Windows x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
+| FR-111-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64, Windows x86-64, macOS arm64 and macOS x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
 | FR-111-AC-2 | The installer detects the actual runner tuple, verifies the archive bytes and authenticated exact filename/digest checksum row from the same immutable input, and publishes extraction atomically without reopening a replaceable path. | Test, Inspection |
 | FR-111-AC-3 | The reusable workflow's `windows-sbom` job source-builds the pinned Engineering Assurance CLI, authenticates and installs the pinned Windows Syft asset, invokes it directly through the bounded FR-019 runner-native `Start-Process` adapter, validates and retains its CycloneDX output, and uploads the sole generated SBOM, which `attest` signs when the release record binds none. The Linux `verify` job retains release, role, signed-tag and test gates and does not produce a second SBOM. | Test, Inspection |
 | FR-111-AC-4 | The `gitlab-release-sign` CI entrypoint verifies RS256 tokens against receiver-pinned JWKs and exact issuer, audience, project, protected tag and configuration identity; source commit, pipeline, job and token identity are derived from signed claims. It runs the local signed-tag gate, validates canonical OpenSSH-signed role evidence against receiver-pinned principals and role policy, and verifies a complete OpenSSH-signed Test Result statement bound to the same job and receiver-computed subjects before constructing any signed statement. Missing or mismatched evidence fails closed, as does a bound SBOM that is not a CycloneDX JSON document. | Test |
@@ -176,6 +190,7 @@ for machine provenance or CI attestations.
 | FR-111-AC-13 | The PowerShell steps of the workflows assign no variable that PowerShell keeps read-only or constant. The step that installs Syft and generates the SBOM, run as written in PowerShell with stand-ins for the network and the signed programs, ends with exit status 0 and leaves the CycloneDX document that Syft wrote. A run on a Windows runner is a separate demonstration. | Test; Demonstration |
 | FR-111-AC-14 | When the key of the approver, of the test job or of the release signer expired three hours ago or becomes valid in three hours, `gitlab-release-sign` refuses with `gitlab_release_sign_key_not_current`, no envelope and a message that names that principal and what to do. In the same setup with a limit in three hours it returns all four envelopes. A signature by another key than the listed one is refused with `gitlab_release_sign_refused`, also when the listed entry has expired. | Test |
 | FR-111-AC-15 | For a tag with the current date by a key that expired yesterday, `gitlab-release-sign` refuses with `gitlab_release_sign_not_released` and names `untrusted_signer`, the list and the validity dates. For a signer list that cannot be read it names `release_verify_allowed_signers_invalid`. | Test |
+| FR-111-AC-16 | `gitlab-release-verify` reads a signed set from `gitlab-release-sign` without a token, private key or replay ledger. It reports `verified` for a set signed by the named principal under the receiver's run policy, for the named source commit and the files under the named directory, and refuses the set with `gitlab_release_set_refused` when a file was changed, added or removed, an envelope was changed, or the policy, principal, allowed signers or commit differ. A genuine set whose SBOM is as large as signing admits (64 MiB) is read. | Test |
 
 ## Dependencies
 
@@ -183,5 +198,7 @@ for machine provenance or CI attestations.
 
 ## Change history
 
+- 2026-12-22: EA-308 adds `gitlab-release-verify` (AC-16). AC-9 to AC-15 are
+  held for the approval-block change of PLAT-2617.
 - 2026-12-21: Added for EA-295 to define provider-independent release inputs,
   private signing, and platform-specific pinned Syft downloads.

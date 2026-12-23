@@ -1856,16 +1856,20 @@ fn run_report_renderer(
         OsStr::new("--request"),
         request.as_os_str(),
     ];
-    let output = crate::process_host::run_configured(
-        executable.as_os_str(),
-        &arguments,
-        Some(package_root),
-        &[],
-        &removed_environment,
-        crate::process_host::ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes: PROCESS_OUTPUT_BYTES,
-        },
+    let output = crate::process_host::watched(
+        &executable.display().to_string(),
+        &[0],
+        crate::process_host::run_configured(
+            executable.as_os_str(),
+            &arguments,
+            Some(package_root),
+            &[],
+            &removed_environment,
+            crate::process_host::ProcessLimits {
+                timeout: PROCESS_TIMEOUT,
+                max_output_bytes: PROCESS_OUTPUT_BYTES,
+            },
+        ),
     )
     .map_err(|_| AssurancePackageError::Renderer)?;
     if output.status.success() && output.stdout.len() <= PROCESS_OUTPUT_BYTES {
@@ -4770,5 +4774,25 @@ mod tests {
             state(Transparency::TimestampOnly, &AcceptingVerifier),
             CheckState::Satisfied
         );
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_report_renderer_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let program = failing_program(directory.path());
+        let request = directory.path().join("request.json");
+        assert!(run_report_renderer(&program, &request, directory.path()).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
     }
 }

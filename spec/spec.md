@@ -323,6 +323,8 @@ same canonical bundle and do not redefine these responsibilities.
   Signet responses, receipts, release attestations and sealed packages offline in one
   binary and write a plain report.
 - [FR-117](./functional/FR-117-cedar-symbolic-analysis-producer.md) — invoke one real Cedar symbolic-analysis question through producer-execute.
+- [FR-119](./functional/FR-119-release-provenance-for-macos-and-slsa-levels.md) — release provenance for macOS builds and a stated SLSA build level for each build route.
+- [FR-120](./functional/FR-120-show-why-a-child-program-failed.md) — the reason shown when a started program fails.
 - [FR-115](./functional/FR-115-policy-analysis-result-and-classifier.md) — classify policy-analysis output and write a deterministic result document.
 - [FR-116](./functional/FR-116-policy-change-impact.md) — compare a policy at two git revisions using symbolic analysis.
 - [FR-118](./functional/FR-118-run-self-tests-against-the-installed-program.md) — run

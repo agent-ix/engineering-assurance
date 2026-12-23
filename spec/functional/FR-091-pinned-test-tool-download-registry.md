@@ -45,7 +45,7 @@ executable.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-091-AC-1 | The registry accepts only the reviewed Syft 1.57.1 Linux x86-64 entry with its exact source repository, asset URL, SHA-256 digest, `Apache-2.0` license, `Anchore` rights owner, stated purpose, and consumer path; a syntactically valid change to any reviewed value, an additional entry, missing or unknown field, malformed source URL, invalid version, or non-lowercase SHA-256 digest is rejected. | Test |
+| FR-091-AC-1 | The registry accepts only the reviewed Syft 1.58.0 Linux x86-64 entry with its exact source repository, asset URL, SHA-256 digest, `Apache-2.0` license, `Anchore` rights owner, stated purpose, and consumer path; a syntactically valid change to any reviewed value, an additional entry, missing or unknown field, malformed source URL, invalid version, or non-lowercase SHA-256 digest is rejected. | Test |
 | FR-091-AC-2 | A registered source URL with its registered digest is admitted only at a listed consumer path; a changed URL version, digest, or unlisted path is rejected. | Test |
 | FR-091-AC-3 | The Syft installer reads its version, source URL, and SHA-256 from the registry, checks the archive before extraction, installs only the pinned `syft` executable, and the customer guide documents the install command and destination. | Test |
 | FR-091-AC-4 | The content-rights check admits only the reviewed OpenSSH release archive, detached-signature, and release-key URLs in `.github/workflows/release-attestation.yml`; it rejects other OpenSSH release URLs and paths. | Test |

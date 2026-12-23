@@ -230,7 +230,8 @@ pub(crate) fn evaluate(
         &request.github_repository,
         "git",
     )
-    .map_err(|_| ReleaseRolesError::SourceUnavailable)?;
+    .map_err(|_| ReleaseRolesError::SourceUnavailable)?
+    .report_failures_to(&crate::process_host::report_store_git);
     let merged_commit_sha256 =
         receipt_host::git_object_digest(&request.repository, "commit", &request.commit)
             .map_err(|_| ReleaseRolesError::SourceUnavailable)?;

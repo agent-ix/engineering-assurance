@@ -706,16 +706,16 @@ fn tc_1021_syft_preflight_accepts_only_the_pinned_successful_release() {
     let temp = tempfile::tempdir().expect("temporary directory");
     let executable = temp.path().join("syft");
     let cases = [
-        ("syft 1.57.1\n", 0, true),
-        ("syft 1.57.2\n", 0, false),
+        ("syft 1.58.0\n", 0, true),
+        ("syft 1.58.1\n", 0, false),
         ("no version here\n", 0, false),
         ("", 0, false),
         (
-            "Application: syft\nVersion: 1.57.1\nVersion: 1.57.1\n",
+            "Application: syft\nVersion: 1.58.0\nVersion: 1.58.0\n",
             0,
             false,
         ),
-        ("syft 1.57.1\n", 7, false),
+        ("syft 1.58.0\n", 7, false),
     ];
     for (stdout, exit_code, accepted) in cases {
         let script = format!(
@@ -747,7 +747,7 @@ fn tc_1021_syft_preflight_accepts_only_the_pinned_successful_release() {
             String::from_utf8_lossy(&output.stderr)
         );
         if accepted {
-            assert!(String::from_utf8_lossy(&output.stdout).contains("1.57.1"));
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1.58.0"));
         } else {
             assert!(String::from_utf8_lossy(&output.stderr).contains("EA_TEST_SYFT"));
         }

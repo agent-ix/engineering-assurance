@@ -1738,9 +1738,12 @@ impl Git<'_> {
     /// Whether the configuration `gitsign` will see sets any `gitsign.*` key,
     /// asked as gitsign asks it, `git config --get-regexp .*` with no setting
     /// added, in `gitsign`'s own environment, and read as gitsign reads it.
+    #[implements("FR-120-AC-3")]
     fn repository_sets_gitsign_key(&self) -> Result<bool, Reason> {
         let arguments = ["config", "--get-regexp", ".*"].map(OsStr::new);
-        let output = run_tool("git", &arguments, self.repository, limits())
+        // Status 1 is git's answer that nothing matches.
+        let outcome = run_tool("git", &arguments, self.repository, limits());
+        let output = process_host::watched("git", &[0, 1], outcome)
             .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
         match output.status.code() {
             Some(0) => Ok(config_sets_gitsign_key(&output.stdout)),
@@ -1789,7 +1792,14 @@ impl Git<'_> {
             target,
         ]
         .map(OsStr::new);
-        observed(&run_tool(GITSIGN_PROGRAM, &arguments, repository, limits()))
+        // The exact probe is the verification, so its failure is explained; the
+        // wider probes after it read status 1 as an answer.
+        let expected: &[i32] = match probe {
+            Probe::Exact => &[0],
+            _ => &[0, 1],
+        };
+        let outcome = run_tool(GITSIGN_PROGRAM, &arguments, repository, limits());
+        observed(&process_host::watched(GITSIGN_PROGRAM, expected, outcome))
     }
 
     /// Makes an ordinary, non-bare repository whose sole tag ref,
@@ -2175,6 +2185,7 @@ impl Git<'_> {
                 limits(),
             )
         });
+        let result = process_host::watched("ssh-keygen", &[0, 255], result);
         match result {
             Ok(output) if output.status.success() => Ok(Some(
                 std::str::from_utf8(&output.stdout)
@@ -2325,8 +2336,10 @@ impl Git<'_> {
         stdin: Option<File>,
         isolated: Option<&Path>,
     ) -> Result<CompletedProcess, Reason> {
-        let (git, path) = resolve_program("git")
-            .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
+        let (git, path) = resolve_program("git").map_err(|error| {
+            process_host::report_failure("git", Err(&error));
+            mechanics_reason(&error, Reason::GitNotStarted)
+        })?;
         let mut setting = OsString::from("gpg.ssh.allowedSignersFile=");
         setting.push(self.allowed_signers.as_os_str());
         let mut ssh_setting = OsString::from("gpg.ssh.program=");
@@ -2379,7 +2392,7 @@ impl Git<'_> {
             environment.push((OsStr::new("GIT_CEILING_DIRECTORIES"), parent.as_os_str()));
         }
         let directory = isolated.unwrap_or(self.repository);
-        match stdin {
+        let outcome = match stdin {
             Some(stdin) => process_host::run_configured_stdin(
                 git.as_os_str(),
                 &all,
@@ -2397,8 +2410,10 @@ impl Git<'_> {
                 &removed,
                 limits(),
             ),
-        }
-        .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))
+        };
+        // Status 1 is git's answer that a ref or a signature does not hold.
+        process_host::watched("git", &[0, 1], outcome)
+            .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))
     }
 }
 
@@ -2476,18 +2491,18 @@ fn verify_for_principal(
         signature_path.as_os_str().to_owned(),
     ]);
     let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
-    ssh_program(keygen)
-        .and_then(|(executable, path)| {
-            process_host::run_configured_stdin(
-                executable.as_os_str(),
-                &arguments,
-                Some(directory.path()),
-                &judging_environment(&path),
-                &[],
-                stdin,
-                limits(),
-            )
-        })
+    let outcome = ssh_program(keygen).and_then(|(executable, path)| {
+        process_host::run_configured_stdin(
+            executable.as_os_str(),
+            &arguments,
+            Some(directory.path()),
+            &judging_environment(&path),
+            &[],
+            stdin,
+            limits(),
+        )
+    });
+    process_host::watched("ssh-keygen", &[0], outcome)
         .map_err(|error| mechanics_reason(&error, Reason::SshKeygenNotStarted))
 }
 
@@ -2549,6 +2564,8 @@ fn ssh_check(signature: &[u8], payload: &[u8], keygen: Option<&Path>) -> Result<
             limits(),
         )
     });
+    // Status 255 is the answer that this is no signature over the payload.
+    let result = process_host::watched("ssh-keygen", &[0, 255], result);
     match result {
         Ok(output) if output.status.success() => Ok(SshCheck::Accepted),
         Ok(_) => Ok(SshCheck::Rejected),
@@ -2589,7 +2606,7 @@ fn read_snapshot_keys(
 #[implements("FR-036-AC-22")]
 fn list_key(path: &Path, timeout: Duration, keygen: Option<&Path>) -> Run {
     let arguments = [OsStr::new("-l"), OsStr::new("-f"), path.as_os_str()];
-    observed(&ssh_program(keygen).and_then(|(executable, search)| {
+    let outcome = ssh_program(keygen).and_then(|(executable, search)| {
         process_host::run_configured(
             executable.as_os_str(),
             &arguments,
@@ -2601,7 +2618,9 @@ fn list_key(path: &Path, timeout: Duration, keygen: Option<&Path>) -> Run {
                 max_output_bytes: MAX_OUTPUT_BYTES,
             },
         )
-    }))
+    });
+    // Status 255 says that the line holds no key.
+    observed(&process_host::watched("ssh-keygen", &[0, 255], outcome))
 }
 
 #[cfg(test)]
@@ -2810,6 +2829,30 @@ pub(crate) mod enrollment_tests {
         // A later failed check of the same command starts no read.
         let again = snapshot.trusted_keys(|_, _| panic!("the entries were read twice"));
         assert_eq!(again, answer);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[trace("FR-120-AC-3")]
+    fn a_failed_ssh_keygen_verification_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        let keygen = crate::process_host::failing_program(directory.path());
+        let signers = directory.path().join("allowed");
+        std::fs::write(&signers, "").expect("signers");
+        let signed = SignedBytes {
+            signature: b"signature",
+            payload: b"payload",
+            namespace: "git",
+        };
+        crate::process_host::take_reports();
+        verify_for_principal(&signers, Some(&keygen), &signed, "a", None).expect("ran");
+        assert!(crate::process_host::take_reports().contains("stand-in-program-reason"));
+        assert!(ssh_check(b"signature", b"payload", Some(&keygen)).is_ok());
+        assert!(crate::process_host::take_reports().contains("stand-in-program-reason"));
+
+        crate::process_host::broken_repository(directory.path());
+        assert!(run_git(directory.path(), &["rev-parse", "HEAD"]).is_ok());
+        assert!(crate::process_host::take_reports().contains("stand-in-git-dir"));
     }
 
     #[test]
@@ -3104,5 +3147,29 @@ pub(crate) mod enrollment_tests {
             without(release, &["kind", "rule"]),
             without(approval, &["kind", "rule"])
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod gitsign_config_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_config_run_of_the_gitsign_path_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        broken_repository(directory.path());
+        take_reports();
+        let git = Git {
+            repository: directory.path(),
+            allowed_signers: PathBuf::from(NULL_DEVICE),
+            keygen: None,
+        };
+        assert!(git.repository_sets_gitsign_key().is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
     }
 }
