@@ -55,14 +55,29 @@ jobs:
         env:
           STEP: ${{ inputs.step }}
           REQUEST_ID: ${{ inputs.request_id }}
+          SUBJECT: ${{ inputs.subject }}
+          TRACKER_URL: ${{ inputs.tracker_url }}
         run: |
           set -euo pipefail
+          export LC_ALL=C
           if [[ ! "$STEP" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]; then
             echo "::error::agent_step_bad_step_name"
             exit 1
           fi
           if [[ ! "$REQUEST_ID" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
             echo "::error::agent_step_bad_request_id"
+            exit 1
+          fi
+          # Both are written into the draft above the report: a line break or
+          # markup there could hide it.
+          subject_pattern='^[A-Za-z0-9][A-Za-z0-9 ._#/:-]{0,127}$'
+          if [[ ! "$SUBJECT" =~ $subject_pattern ]]; then
+            echo "::error::agent_step_bad_subject"
+            exit 1
+          fi
+          url_pattern='^(https://[A-Za-z0-9._~:/?#@!$&()*+,;=%-]+)?$'
+          if [[ ! "$TRACKER_URL" =~ $url_pattern ]]; then
+            echo "::error::agent_step_bad_tracker_url"
             exit 1
           fi
           if [[ ! -f ".github/agent-steps/$STEP.md" ]]; then

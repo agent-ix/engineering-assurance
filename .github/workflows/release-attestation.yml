@@ -413,6 +413,10 @@ jobs:
           roles_exit=0
           result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-roles --request "$request")" || roles_exit=$?
           status="$(jq -r '.status // "unknown"' <<<"$result" || true)"
+          if [[ "$roles_exit" -ne 0 ]]; then
+            jq -r '"::error::\(.code): \(.message)"' <<<"$result" || true
+          fi
+          jq -r '.approvals[]? | "release approval: role \(.role | @json), approver \(.approver | @json), meaning \(.meaning | @json)"' <<<"$result" || true
           if [[ "$roles_exit" -eq 0 && "$status" == "not_retained" ]]; then
             : # a sink of none retains no approval statements; the signed tag is the approval
           elif [[ -z "$STORE_TOKEN" ]]; then

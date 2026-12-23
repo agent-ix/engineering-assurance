@@ -542,7 +542,7 @@ impl Release {
     /// The role evaluation's result code, or the satisfied pull request.
     fn roles(&self, pull_requests: Option<Value>) -> Result<String, &'static str> {
         self.outcome(pull_requests).map(|outcome| match outcome {
-            release_roles_host::RoleOutcome::Satisfied(pull_request) => pull_request,
+            release_roles_host::RoleOutcome::Satisfied(found) => found.pull_request,
             release_roles_host::RoleOutcome::NotRetained => "not_retained".to_owned(),
         })
     }

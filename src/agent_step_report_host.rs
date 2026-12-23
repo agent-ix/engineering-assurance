@@ -159,7 +159,7 @@ pub(crate) fn execute(
     let mut members = String::new();
     let mut paths = String::new();
     for change in &changes {
-        let path = code(&Value::from(change.path.as_str()));
+        let path = whole(&Value::from(change.path.as_str()));
         let _ = writeln!(paths, "- {}: {path}", change.verb());
         if let Some(kind) = change.before.special().or_else(|| change.after.special()) {
             let _ = writeln!(members, "- not compared: {path} ({kind})");
@@ -219,7 +219,7 @@ fn write_differences(out: &mut String, path: &str, before: &Members, after: &Mem
         let _ = writeln!(
             out,
             "  - {}: {} → {}",
-            code(&Value::from(name.as_str())),
+            whole(&Value::from(name.as_str())),
             shown(old),
             shown(new)
         );
@@ -244,6 +244,13 @@ fn encoded(value: &Value) -> String {
         }
     }
     out
+}
+
+/// The whole value as a Markdown code span: a path or a member name, which a
+/// reader needs to find what changed.
+#[implements("FR-104-AC-15")]
+fn whole(value: &Value) -> String {
+    format!("`{}`", encoded(value))
 }
 
 /// The value as a Markdown code span, cut when it is long.

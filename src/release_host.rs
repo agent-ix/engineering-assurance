@@ -248,21 +248,38 @@ fn approving_meanings(request: &Request) -> Result<Option<ApprovingMeanings>, Re
         Some(MeaningsSource::Listed(listed)) => return Ok(Some(listed.clone())),
         Some(MeaningsSource::Committed(address)) => address,
     };
-    let source = TrustSourceAddress::parse(address).ok_or(ReleaseVerifyError::Invalid)?;
-    let unusable = || ReleaseVerifyError::ApprovingMeanings {
-        address: address.clone(),
-    };
-    let content = committed_optional_file(&request.repository, &source).map_err(|_| unusable())?;
+    if TrustSourceAddress::parse(address).is_none() {
+        return Err(ReleaseVerifyError::Invalid);
+    }
+    let file = committed_meanings_file(&request.repository, address).map_err(|()| {
+        ReleaseVerifyError::ApprovingMeanings {
+            address: address.clone(),
+        }
+    })?;
+    Ok(Some(
+        file.map_or_else(ApprovingMeanings::without_a_file, |file| file.release_tag),
+    ))
+}
+
+/// The meanings file at the `<rev>:<path>` address; `None` when the commit was
+/// read and has no such file.
+#[implements("FR-047-AC-29", "FR-067-AC-20")]
+pub(crate) fn committed_meanings_file(
+    repository: &Path,
+    address: &str,
+) -> Result<Option<ReleaseMeaningsFile>, ()> {
+    let source = TrustSourceAddress::parse(address).ok_or(())?;
+    let content = committed_optional_file(repository, &source).map_err(|_| ())?;
     let Some(content) = content else {
-        return Ok(Some(ApprovingMeanings::without_a_file()));
+        return Ok(None);
     };
     // Serde also reads a struct from a list of its values.
     if !content.trim_start().starts_with('{') {
-        return Err(unusable());
+        return Err(());
     }
     serde_json::from_str::<ReleaseMeaningsFile>(&content)
-        .map(|file| Some(file.release_tag))
-        .map_err(|_| unusable())
+        .map(Some)
+        .map_err(|_| ())
 }
 
 /// The longest time a caller may ask a signer to stay valid: one day.
@@ -296,7 +313,7 @@ pub(crate) enum ReleaseVerifyError {
     IdentityRegistry,
     /// The committed list of approving meanings cannot be read or used.
     #[error(
-        "release-verify cannot use `{address}`, the file that names the meanings that approve a release; it must be a regular file in a readable commit, a JSON object with exactly the members protocol (`engineering-assurance.release-meanings/v1`) and release_tag, a list of at least one meaning"
+        "release-verify cannot use `{address}`, the file that names the meanings that approve a release; it must be a regular file in a readable commit, a JSON object with exactly the members protocol (`engineering-assurance.release-meanings/v1`) and release_tag, a list of at least one meaning, and optionally roles, a list for each role"
     )]
     ApprovingMeanings {
         /// The address the request gives.

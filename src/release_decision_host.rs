@@ -417,7 +417,7 @@ fn host_request(request: &Request) -> WorkflowHostRequest {
     }
 }
 
-#[implements("FR-048-AC-23", "FR-048-AC-26")]
+#[implements("FR-048-AC-23", "FR-048-AC-26", "FR-048-AC-27")]
 fn present(
     request: &Request,
     mut run: BoundRun,
@@ -446,7 +446,12 @@ fn present(
     if !inputs.is_empty() && choice_made(&run)? {
         return Err(ReleaseDecisionError::InputsChanged { inputs });
     }
-    if retained.is_none() || !inputs.is_empty() {
+    // A presentation of an earlier version is replaced also with equal content.
+    let earlier = match &retained {
+        Some(retained) => of_an_earlier_version(retained) && !choice_made(&run)?,
+        None => false,
+    };
+    if retained.is_none() || !inputs.is_empty() || earlier {
         // The outcome goes first and the presentation last: a run that stops in
         // between shows its old presentation, and the next `present` replaces it.
         withdraw_outcome(&mut run)?;
@@ -466,7 +471,7 @@ fn present(
             run.add_item("release_presentation", &shown)?;
             None
         }
-        Some(_) if inputs.is_empty() => None,
+        Some(_) if inputs.is_empty() && !earlier => None,
         Some(retained) => {
             let digest = presentation_digest(&retained)?;
             run.update_item(
@@ -494,6 +499,13 @@ fn present(
         replaced,
         snapshot: run.snapshot()?,
     })
+}
+
+/// Whether an earlier version made the presentation. It held no `release_id`,
+/// and that version did not read the files again on a second `present`.
+#[implements("FR-048-AC-27")]
+fn of_an_earlier_version(presentation: &Value) -> bool {
+    presentation["release_id"].is_null()
 }
 
 fn presentation_digest(presentation: &Value) -> Result<String, ReleaseDecisionError> {
@@ -790,7 +802,7 @@ fn evidence_criteria(file: &str, document: &Value) -> Result<Vec<Value>, Release
     Ok(criteria)
 }
 
-#[implements("FR-048-AC-25")]
+#[implements("FR-048-AC-25", "FR-048-AC-27")]
 fn decide(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisionError> {
     let Some(choice) = request.choice else {
         return Ok(Output::Waiting {
@@ -802,7 +814,9 @@ fn decide(request: &Request, mut run: BoundRun) -> Result<Output, ReleaseDecisio
         .first()
         .cloned()
         .ok_or(ReleaseDecisionError::PresentationMissing)?;
-    if !presentation_host::is_choice_on(&presentation, request.presentation_sha256.as_deref()) {
+    if (of_an_earlier_version(&presentation) && !choice_made(&run)?)
+        || !presentation_host::is_choice_on(&presentation, request.presentation_sha256.as_deref())
+    {
         return Err(ReleaseDecisionError::PresentationOutdated);
     }
     match choice {

@@ -10,6 +10,8 @@
 //! lists every failed check. The SBOM binding also supplies the byte check
 //! shared by the release writer, verifier and evidence consumers.
 
+use std::collections::BTreeMap;
+
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -85,6 +87,20 @@ pub struct ReleaseMeaningsFile {
     _protocol: MeaningsProtocol,
     /// The meanings of a release tag that approve its release.
     pub release_tag: ApprovingMeanings,
+    /// For each role, the meanings of an approval that approve. Without the
+    /// member the meaning of a role approval is not judged.
+    #[serde(default, deserialize_with = "present_roles")]
+    pub roles: Option<BTreeMap<String, ApprovingMeanings>>,
+}
+
+/// A `roles` member that is there has a value; a `null` is not an absent one.
+fn present_roles<'de, D>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<String, ApprovingMeanings>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    BTreeMap::deserialize(deserializer).map(Some)
 }
 
 /// A signed Release record's identity for a `CycloneDX` JSON artifact.

@@ -255,6 +255,7 @@ fn a_change_of_signers_or_workflows_is_refused_and_not_pushed() {
         "keys/allowed_signers",
         "docs/CODEOWNERS",
         ".gitattributes",
+        "sub/.gitmodules",
     ] {
         let caller = Caller::new();
         caller.write(path, "changed by the agent\n");

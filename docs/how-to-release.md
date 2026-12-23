@@ -184,6 +184,11 @@ The steps below do the same work with the individual commands.
    inputs changed. After a decision, other content is refused: decide in a new
    run with another `run_id`.
 
+   A run that a version before 0.21.0 left open must be presented again before
+   the choice. `release-decision` refuses the choice until then with
+   `release_presentation_outdated`; `feature-risk-rating` does not refuse it, so
+   run its `present` again yourself.
+
 4. Record the decision owner's choice. Name every anomaly the report lists and
    every unreadable path in `accepted_anomalies`. `presentation_sha256` says
    which presentation the choice was made on, and an earlier one is refused:
@@ -402,7 +407,32 @@ with capital letters and spaces, with a list that you keep:
   ```
 
   Without the entry the command refuses with
-  `gitlab_release_sign_approving_meanings_missing`.
+  `gitlab_release_sign_approving_meanings_missing`. An older version refuses the
+  entry, so update the program and the configuration together.
+
+The workflow's `release-meanings.json` can also name, for each role, the meanings of
+an approval that approve:
+
+```json
+{
+  "protocol": "engineering-assurance.release-meanings/v1",
+  "release_tag": ["approved for release"],
+  "roles": { "reviewer": ["approved"] }
+}
+```
+
+With `roles`, `release-roles` judges each retained approval of a required role.
+It refuses with `release_roles_meaning_not_approving` and names the role, the
+approver and the meaning, also when another person approved the same role. Every
+required role needs a list. Without `roles` the meaning of a role approval is not
+judged: a review in state approved that states `Signed-off-meaning: rejected`
+satisfies its role. `release-roles` shows the role, approver and meaning of each
+approval in `approvals`; read them.
+
+`attestation-verify` judges no meaning. It answers `verified` for a release whose
+tag or approvals say otherwise, and states them in `approval` and
+`role_approvals`. For releases attested before this version, run
+`attestation-verify` again and read both.
 
 With another meaning the workflow fails with `meaning_not_approving`, and
 `gitlab-release-sign` refuses with `gitlab_release_sign_meaning_not_approving`.

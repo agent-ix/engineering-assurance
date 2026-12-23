@@ -1839,7 +1839,7 @@ fn as_an_earlier_version_left_it(state: &Path) {
     for (path, bytes) in tree_snapshot(state) {
         if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
             strip(&mut value);
-            fs::write(path, value.to_string()).expect("state file");
+            fs::write(state.join(path), value.to_string()).expect("state file");
         }
     }
 }

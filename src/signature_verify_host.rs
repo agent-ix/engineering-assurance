@@ -19,7 +19,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::File,
     io::Read,
@@ -924,7 +924,8 @@ const SKIPPED_REF_MESSAGES: [&[u8]; 2] = [
 
 /// Lists the refs at or below `pattern` with one `for-each-ref` field, through the
 /// same isolated git as the verification; `count` 0 lists all. `None` when git
-/// fails or says anything besides the names of the refs it skips.
+/// fails or says anything besides the names of the refs it skips, or when a ref
+/// file cannot be read.
 #[implements("FR-043-AC-36", "FR-043-AC-37", "FR-082-AC-16", "FR-076-AC-8")]
 pub(crate) fn list_refs(
     repository: &Path,
@@ -951,14 +952,14 @@ pub(crate) fn list_refs(
             .map(<[u8]>::to_vec)
             .collect()
     };
-    let refs = lines(&output.stdout)
+    let refs: Vec<(Vec<u8>, Vec<u8>)> = lines(&output.stdout)
         .iter()
         .map(|line| {
             let end = line.iter().position(|byte| *byte == 0)?;
             Some((line[..end].to_vec(), line[end + 1..].to_vec()))
         })
         .collect::<Option<_>>()?;
-    let skipped = lines(&output.stderr)
+    let mut skipped: Vec<Vec<u8>> = lines(&output.stderr)
         .iter()
         .map(|line| {
             SKIPPED_REF_MESSAGES
@@ -967,7 +968,75 @@ pub(crate) fn list_refs(
                 .map(<[u8]>::to_vec)
         })
         .collect::<Option<_>>()?;
+    let listed: BTreeSet<&[u8]> = refs
+        .iter()
+        .map(|(name, _)| name.as_slice())
+        .chain(skipped.iter().map(Vec::as_slice))
+        .collect();
+    let dangling = dangling_refs(repository, pattern, &listed)?;
+    skipped.extend(dangling);
+    skipped.sort();
     Some(RefListing { refs, skipped })
+}
+
+/// How many folders deep a ref file is looked for; a link to a folder above
+/// ends here.
+const MAX_REF_DEPTH: usize = 32;
+
+/// The symbolic refs at or below `pattern` that name a ref which does not exist.
+/// Git leaves them out of a listing without a message, so they are found from the
+/// loose ref files. `listed` holds the names git did name.
+#[implements("FR-043-AC-36", "FR-043-AC-37", "FR-082-AC-16", "FR-076-AC-8")]
+fn dangling_refs(
+    repository: &Path,
+    pattern: &str,
+    listed: &BTreeSet<&[u8]>,
+) -> Option<Vec<Vec<u8>>> {
+    let output = run_git(repository, &["rev-parse", "--git-common-dir"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let common = String::from_utf8(output.stdout).ok()?;
+    let common = repository.join(common.strip_suffix('\n').unwrap_or(&common));
+    let mut pending = vec![(common.join(pattern), pattern.as_bytes().to_vec(), 0)];
+    let mut dangling = Vec::new();
+    while let Some((path, name, depth)) = pending.pop() {
+        let entry = match std::fs::symlink_metadata(&path) {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        if path.is_dir() {
+            if depth == MAX_REF_DEPTH {
+                return None;
+            }
+            for child in std::fs::read_dir(&path).ok()? {
+                let child = child.ok()?;
+                let mut full = name.clone();
+                full.push(b'/');
+                full.extend_from_slice(child.file_name().as_encoded_bytes());
+                pending.push((child.path(), full, depth + 1));
+            }
+            continue;
+        }
+        // Git takes no ref name that ends so; a lock file is not a ref.
+        if name.ends_with(b".lock") || listed.contains(name.as_slice()) {
+            continue;
+        }
+        if !entry.is_symlink() && !std::fs::read(&path).ok()?.starts_with(b"ref:") {
+            continue;
+        }
+        // A listing cut at its count leaves out refs that exist.
+        let full = String::from_utf8_lossy(&name);
+        let exists = run_git(repository, &["show-ref", "--verify", "--quiet", &full])
+            .ok()?
+            .status
+            .success();
+        if !exists {
+            dangling.push(name);
+        }
+    }
+    Some(dangling)
 }
 
 /// Lists up to `limit` refs under `refs/tags` in ref-name order, with the type

@@ -112,7 +112,8 @@ sign.
    not noticed. A policy with a typing error is refused, not read as one without
    the member.
 
-   `tag_ref_broken` in the `REASON` column is a tag whose ref git cannot read,
+   `tag_ref_broken` in the `REASON` column is a tag whose ref git cannot read, or
+   whose ref is a symbolic ref to a ref that does not exist,
    for example after a power loss. Fetch the tag again from the remote and
    repeat the command before you rely on the list: the tag can hold a
    revocation.
