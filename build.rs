@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Agent-IX
 
 //! Embeds the source commit used to build Engineering Assurance, the target it
-//! is built for, and the list of its self-test (FR-118).
+//! is built for, and the list and documents of its self-test (FR-118).
 
 mod build_selftest;
 
@@ -79,9 +79,56 @@ fn embed_selftest() -> Result<(), Box<dyn Error>> {
         )?;
     }
     generated.push_str("];\n");
+    for (name, folder) in [
+        ("VALIDATION_INPUTS", "spec/validation"),
+        ("ANOMALIES", "spec/anomalies"),
+    ] {
+        writeln!(
+            generated,
+            "static {name}: Option<&[EmbeddedDocument]> = {};",
+            embedded_documents(&root.join(folder))?
+        )?;
+    }
     fs::write(
         Path::new(&env::var("OUT_DIR")?).join("selftest_embedded.rs"),
         generated,
     )?;
     Ok(())
+}
+
+/// The Markdown files directly in `folder` as a Rust expression, `None` when
+/// the folder does not exist.
+fn embedded_documents(folder: &Path) -> Result<String, Box<dyn Error>> {
+    println!("cargo:rerun-if-changed={}", folder.display());
+    if !folder.is_dir() {
+        return Ok("None".to_owned());
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|name| format!("embedded document name {} is not UTF-8", name.display()))?;
+        if entry.file_type()?.is_file()
+            && Path::new(&name)
+                .extension()
+                .is_some_and(|extension| extension == "md")
+        {
+            names.push(name);
+        }
+    }
+    names.sort();
+    let mut expression = String::from("Some(&[\n");
+    for name in names {
+        let path = folder.join(&name);
+        println!("cargo:rerun-if-changed={}", path.display());
+        writeln!(
+            expression,
+            "EmbeddedDocument {{ path: {name:?}, raw: include_str!({:?}) }},",
+            path.display().to_string()
+        )?;
+    }
+    expression.push_str("])");
+    Ok(expression)
 }

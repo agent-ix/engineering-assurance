@@ -101,3 +101,73 @@ fn tc_320_a_good_signature_by_an_unlisted_key_is_an_untrusted_signer() {
         json!({"record_id": "match", "record_digest": "match"})
     );
 }
+
+/// Installs this test executable as a runner and lets the program run one of
+/// the tests above, as it does for a user.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+#[trace("FR-118-AC-4", "FR-118-AC-13")]
+fn selftest_runs_a_listed_test_of_this_target_against_the_started_program() {
+    use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
+
+    use approval_fixture::installed_program;
+    use serde_json::Value;
+
+    const TEST: &str = "tc_316_a_bound_signed_tag_with_a_meaning_is_approved";
+    let program = installed_program::path();
+    let runner = env::current_exe().expect("this test executable");
+    // Beside the executable, so that a hard link can install it.
+    let folder = tempfile::tempdir_in(runner.parent().expect("folder")).expect("folder");
+    let version = Command::new(&program)
+        .arg("--version")
+        .output()
+        .expect("the program under test starts");
+    let version = String::from_utf8(version.stdout).expect("utf-8");
+    let version = version.strip_suffix('\n').expect("one line");
+    let release = version.rsplit(' ').next().expect("version number");
+    let runners = folder.path().join(format!(
+        "cache/engineering-assurance/selftest/v{release}/x86_64-unknown-linux-gnu"
+    ));
+    fs::create_dir_all(&runners).expect("runner folder");
+    fs::hard_link(&runner, runners.join("approval_verify_command")).expect("install the runner");
+
+    // Another program of the same name is first on PATH.
+    let other = folder.path().join("other");
+    fs::create_dir(&other).expect("folder");
+    let started = folder.path().join("other-program-started");
+    let decoy = other.join("engineering-assurance");
+    fs::write(
+        &decoy,
+        format!("#!/bin/sh\n: > '{}'\nexit 9\n", started.display()),
+    )
+    .expect("other program");
+    fs::set_permissions(&decoy, fs::Permissions::from_mode(0o755)).expect("mode");
+    let search = env::join_paths(
+        [other].into_iter().chain(env::split_paths(
+            &env::var_os("PATH").expect("PATH"),
+        )),
+    )
+    .expect("PATH");
+
+    let record = folder.path().join("record.json");
+    let output = Command::new(&program)
+        .args(["selftest", "--run", "--case", TEST, "--out"])
+        .arg(&record)
+        .current_dir(folder.path())
+        .env("PATH", search)
+        .env("EA_SELFTEST_CACHE_DIR", folder.path().join("cache"))
+        .output()
+        .expect("the program under test starts");
+    let written = fs::read(&record).unwrap_or_else(|error| panic!("{error}: {output:?}"));
+    let record: Value = serde_json::from_slice(&written).expect("record");
+    assert_eq!(output.status.code(), Some(0), "{record}");
+    assert_eq!(record["toolVersion"], version);
+    assert_eq!(record["results"][0]["id"], TEST);
+    assert_eq!(record["results"][0]["status"], "pass", "{record}");
+    assert_eq!(
+        record["results"][0]["criteria"],
+        json!(["FR-041-AC-1", "FR-041-CON-1", "FR-041-AC-11"])
+    );
+    assert_eq!(record["results"].as_array().map(Vec::len), Some(1));
+    assert!(!started.exists(), "another program was tested");
+}
