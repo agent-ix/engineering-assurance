@@ -129,6 +129,30 @@ pub fn unclean_tests() -> Vec<(Value, Vec<(&'static str, &'static str)>)> {
     ]
 }
 
+/// What a package says about its evidence and its tests.
+pub struct PackageContent {
+    /// Folder of the package, below the evidence folder.
+    pub folder: &'static str,
+    /// `requiredPopulation` of the evidence set, which holds `provenance` only.
+    pub required: Value,
+    /// `populationCompleteness.state` of the report.
+    pub population: &'static str,
+    /// `testActivities` of the report.
+    pub activities: Value,
+}
+
+impl PackageContent {
+    /// Evidence for the one required name and one passed test.
+    pub fn complete(folder: &'static str) -> Self {
+        Self {
+            folder,
+            required: json!(["provenance"]),
+            population: "complete",
+            activities: json!([{ "record": { "entries": [{ "outcome": "pass" }] } }]),
+        }
+    }
+}
+
 /// A fictional project with everything signed for it.
 pub struct Evidence {
     _directory: tempfile::TempDir,
@@ -659,7 +683,7 @@ impl Evidence {
     }
 
     /// The assurance report over `provenance` and the manifest that binds it.
-    fn reports(&self, provenance: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    fn reports(&self, provenance: &[u8], content: &PackageContent) -> (Vec<u8>, Vec<u8>) {
         let report = json!({
             "protocol": "quoin.assurance-report/v1",
             "schemaVersion": 1,
@@ -672,8 +696,8 @@ impl Evidence {
                 "sha256": sha256(ARTIFACT),
                 "sourceRevision": self.release
             }],
-            "populationCompleteness": { "state": "complete" },
-            "testActivities": [{ "record": { "entries": [{ "outcome": "pass" }] } }],
+            "populationCompleteness": { "state": content.population },
+            "testActivities": content.activities,
             "sources": [{ "id": "provenance", "sha256": sha256(provenance) }]
         })
         .to_string()
@@ -697,7 +721,7 @@ impl Evidence {
     }
 
     /// The members of the assurance package and its evidence set digest.
-    fn package_members(&self) -> (Vec<Member>, String) {
+    fn package_members(&self, content: &PackageContent) -> (Vec<Member>, String) {
         let subject = json!({
             "protocol": "engineering-assurance.software-subject/v1",
             "schemaVersion": 1,
@@ -723,7 +747,7 @@ impl Evidence {
             "subjects": [subject],
             "intendedUse": null,
             "scope": "fictional",
-            "requiredPopulation": ["provenance"],
+            "requiredPopulation": content.required,
             "evidence": [{
                 "evidenceId": "provenance",
                 "location": "evidence/provenance.json",
@@ -743,7 +767,7 @@ impl Evidence {
         let evidence_digest = sha256(
             &serde_json_canonicalizer::to_vec(&evidence_set).expect("canonical evidence set"),
         );
-        let (report, report_manifest) = self.reports(&provenance);
+        let (report, report_manifest) = self.reports(&provenance, content);
         let members = vec![
             (
                 "evidence/evidence-set.json",
@@ -843,8 +867,14 @@ impl Evidence {
 
     /// A sealed assurance package.
     pub fn package(&self) -> Value {
-        let root = self.root.join("package");
-        let (members, evidence_digest) = self.package_members();
+        self.package_with(&PackageContent::complete("package"))
+    }
+
+    /// A sealed assurance package with the given content, signed like
+    /// [`Self::package`].
+    pub fn package_with(&self, content: &PackageContent) -> Value {
+        let root = self.root.join(content.folder);
+        let (members, evidence_digest) = self.package_members(content);
         let manifest_sha256 = self.seal_package(&root, &members, &evidence_digest);
         json!({
             "id": "package",

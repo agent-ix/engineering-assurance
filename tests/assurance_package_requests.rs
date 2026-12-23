@@ -499,6 +499,52 @@ fn command_accepts_a_prepare_request_built_from_the_public_type() {
 }
 
 #[test]
+#[trace("FR-099-AC-27")]
+fn prepare_refuses_an_evidence_set_that_lacks_required_evidence() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    let request = prepare_workspace(&root);
+    let path = root.join("prepare.json");
+    fs::write(&path, serde_json::to_vec(&request).expect("encode")).expect("request");
+    let set_path = root.join("package/evidence/set.json");
+    let mut set: Value =
+        serde_json::from_slice(&fs::read(&set_path).expect("evidence set")).expect("JSON");
+    set["producers"] = json!([
+        {"producerId": "runner", "name": "runner", "version": "1", "invocationId": "run-1"}
+    ]);
+    set["evidence"] = json!([{
+        "evidenceId": "unit-tests", "location": "evidence/unit-tests.json",
+        "digest": "b".repeat(64), "producerId": "runner", "subjects": []
+    }]);
+    // The control stops later, at the trusted root, which does not parse.
+    for (required, code) in [
+        (
+            json!(["unit-tests", "sbom", "penetration-test"]),
+            "assurance_package_required_evidence_missing",
+        ),
+        (
+            json!(["unit-tests"]),
+            "assurance_package_trust_policy_invalid",
+        ),
+    ] {
+        set["requiredPopulation"] = required.clone();
+        fs::write(&set_path, set.to_string()).expect("evidence set");
+        let output = run("prepare", &path);
+        assert_eq!(error_code(&output), code, "{required}");
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        for name in ["sbom", "penetration-test"] {
+            assert_eq!(
+                text.contains(name),
+                code.ends_with("evidence_missing"),
+                "{text}"
+            );
+        }
+        assert!(!text.contains("unit-tests"), "{text}");
+    }
+}
+
+#[test]
 #[trace("FR-099-AC-9", "FR-099-AC-10", "FR-099-AC-11")]
 fn command_accepts_a_verify_request_built_from_the_public_type() {
     let workspace = tempfile::tempdir().expect("workspace");
