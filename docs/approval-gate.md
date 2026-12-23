@@ -137,8 +137,9 @@ committed policy revision.
 An allowed-signers entry can carry `valid-after` and `valid-before` dates. The
 gate accepts an approval only by a signer whose entry is valid when the gate
 runs. The date in the tag does not change that. With a `cert-authority` entry,
-the signer's certificate must be valid at that time too, so run the gate before a
-short-lived certificate expires.
+the signer's certificate must be valid at that time too. With short-lived
+certificates, the gate must therefore run while the certificate is valid. A later
+run needs a new certificate and a new tag.
 
 Before the `valid-before` date of a key, open a signer change that adds the new
 key. The old key can approve it. Merge the change while the old key is still
