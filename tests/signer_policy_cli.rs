@@ -12,6 +12,7 @@ use std::{
     fs,
     path::PathBuf,
     process::{Command, Output},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use ix_trace_rs::trace;
@@ -56,8 +57,14 @@ impl Repository {
     }
 
     fn git(&self, args: &[&str]) -> String {
+        self.git_at(None, args)
+    }
+
+    /// Runs git, with the committer and tagger date fixed when one is given.
+    fn git_at(&self, date: Option<&str>, args: &[&str]) -> String {
         let output = Command::new("git")
             .args(args)
+            .envs(date.map(|date| ("GIT_COMMITTER_DATE", date)))
             .current_dir(&self.path)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -75,11 +82,21 @@ impl Repository {
     }
 
     fn signers(&self, keys: &[&str]) {
+        self.signers_with(&keys.iter().map(|key| (*key, "")).collect::<Vec<_>>());
+    }
+
+    /// Writes the signer list, each key with the options of its entry.
+    fn signers_with(&self, entries: &[(&str, &str)]) {
         let mut allowed = String::new();
-        for key in keys {
+        for (key, options) in entries {
             let public = fs::read_to_string(self.key(key).with_extension("pub"))
                 .expect("fixture public key");
-            write!(allowed, "{key}@example.invalid {public}").expect("write to a String");
+            writeln!(
+                allowed,
+                "{key}@example.invalid {options} {}",
+                public.trim_end()
+            )
+            .expect("write to a String");
         }
         self.write(SIGNERS, &allowed);
     }
@@ -132,25 +149,45 @@ impl Repository {
         digest: &str,
         signed_by: Option<&str>,
     ) {
+        self.tag_at(None, base, head, target, record_id, digest, signed_by);
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each argument is one thing a tag can bind wrongly"
+    )]
+    fn tag_at(
+        &self,
+        date: Option<&str>,
+        base: &str,
+        head: &str,
+        target: &str,
+        record_id: &str,
+        digest: &str,
+        signed_by: Option<&str>,
+    ) {
         let tag = format!("ea-signer-policy/{base}/{head}");
         let message = format!(
             "Approve signer update\n\nApproved-Record-Id: {record_id}\n\
              Approved-Record-Digest: {digest}\nSigned-off-meaning: authorize the policy change"
         );
         if let Some(key) = signed_by {
-            self.git(&[
-                "-c",
-                "gpg.format=ssh",
-                "-c",
-                &format!("user.signingkey={}", self.key(key).display()),
-                "tag",
-                "-f",
-                "-s",
-                "-m",
-                &message,
-                &tag,
-                target,
-            ]);
+            self.git_at(
+                date,
+                &[
+                    "-c",
+                    "gpg.format=ssh",
+                    "-c",
+                    &format!("user.signingkey={}", self.key(key).display()),
+                    "tag",
+                    "-f",
+                    "-s",
+                    "-m",
+                    &message,
+                    &tag,
+                    target,
+                ],
+            );
         } else {
             self.git(&["tag", "-f", "-a", "-m", &message, &tag, target]);
         }
@@ -199,6 +236,85 @@ impl Repository {
             .args(["--protected-ref", BASE, "--merge-preview", preview]);
         command
     }
+}
+
+/// A signer change waiting for the approval of the key `first`, whose entry in
+/// the protected list carries `options`.
+struct Proposal {
+    repo: Repository,
+    base: String,
+    head: String,
+    preview: String,
+}
+
+impl Proposal {
+    fn new(options: &str) -> Self {
+        let repo = Repository::new();
+        repo.signers_with(&[("first", options)]);
+        let base = repo.commit("limit the first signer");
+        repo.git(&["update-ref", BASE, &base]);
+        repo.git(&["switch", "-q", "-C", "proposal", &base]);
+        repo.signers_with(&[("first", options), ("second", "")]);
+        let head = repo.commit("add the second signer");
+        let preview = repo.preview(&base, &head, &head);
+        Self {
+            repo,
+            base,
+            head,
+            preview,
+        }
+    }
+
+    /// The gate's answer to an approval by `first` whose tag claims `date`.
+    fn approved_at(&self, date: Option<&str>) -> Output {
+        self.repo.tag_at(
+            date,
+            &self.base,
+            &self.head,
+            &self.head,
+            &format!("signer-policy:{}:{}", self.base, self.head),
+            &self.repo.digest(&self.head, false),
+            Some("first"),
+        );
+        self.repo
+            .gate(&self.head, &self.preview, Some((&self.head, "security")))
+    }
+
+    /// The `approval-verify` status of the same tag under the same list.
+    fn evidence_status(&self) -> Value {
+        let request = json!({
+            "protocol": "engineering-assurance.approval-verify-request/v1",
+            "repository": self.repo.path,
+            "tag": format!("ea-signer-policy/{}/{}", self.base, self.head),
+            "record_id": format!("signer-policy:{}:{}", self.base, self.head),
+            "record_digest": self.repo.digest(&self.head, false),
+            "allowed_signers": format!("{}:{SIGNERS}", self.base),
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["approval-verify", "--request", &request.to_string()])
+            .output()
+            .expect("approval-verify launches");
+        status(&output)
+    }
+}
+
+/// Whether the host git judges a key at the claimed tagger date (git 2.35 and
+/// later); an earlier git judges it at the time of the run.
+fn git_judges_at_tagger_date() -> bool {
+    let output = Command::new("git")
+        .arg("--version")
+        .output()
+        .expect("git launches");
+    let text = String::from_utf8(output.stdout).expect("git version");
+    let mut parts = text
+        .trim_start_matches("git version ")
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|part| part.parse::<u32>().expect("version number"));
+    let judges = (parts.next(), parts.next()) >= (Some(2), Some(35));
+    if !judges {
+        eprintln!("skipped: {text:?} judges key validity at the time of the run");
+    }
+    judges
 }
 
 fn roles(role: &str) -> Value {
@@ -456,5 +572,58 @@ fn an_unusable_temporary_folder_is_not_reported_as_invalid_policy_files() {
             &command.output().expect("review-gate launches"),
             "review_gate_signer_policy_temporary_folder_unwritable",
         );
+    }
+}
+
+#[test]
+#[trace("FR-109-AC-10", "FR-109-AC-11")]
+fn an_approval_dated_inside_the_window_of_a_key_that_is_not_valid_now_is_refused() {
+    if !git_judges_at_tagger_date() {
+        return;
+    }
+    for (options, date) in [
+        ("valid-before=\"20200101Z\"", "2019-06-01T12:00:00Z"),
+        ("valid-after=\"20900101Z\"", "2090-06-01T12:00:00Z"),
+    ] {
+        let proposal = Proposal::new(options);
+        assert_refused(
+            &proposal.approved_at(Some(date)),
+            "review_gate_signer_policy_signer_not_current",
+        );
+        // The tag remains evidence of what was signed at the date it claims.
+        assert_eq!(proposal.evidence_status(), "approved", "{options}");
+    }
+}
+
+#[test]
+#[trace("FR-109-AC-10")]
+fn an_approval_dated_outside_the_window_of_its_key_is_refused() {
+    for options in ["valid-before=\"20200101Z\"", "valid-after=\"20900101Z\""] {
+        let proposal = Proposal::new(options);
+        assert_refused(
+            &proposal.approved_at(None),
+            "review_gate_signer_policy_approval_required",
+        );
+        assert_eq!(proposal.evidence_status(), "untrusted_signer", "{options}");
+    }
+}
+
+#[test]
+#[trace("FR-109-AC-11")]
+fn an_approval_by_a_key_that_is_valid_now_is_accepted_when_its_tag_is_days_old() {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after 1970")
+        .as_secs();
+    let days_ago = format!("@{} +0000", now - 5 * 24 * 60 * 60);
+    for options in ["valid-after=\"20200101Z\",valid-before=\"20900101Z\"", ""] {
+        let proposal = Proposal::new(options);
+        for date in [None, Some(days_ago.as_str())] {
+            assert_eq!(
+                status(&proposal.approved_at(date)),
+                "satisfied",
+                "{options} {date:?}"
+            );
+        }
     }
 }

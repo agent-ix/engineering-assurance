@@ -370,6 +370,34 @@ fn sign(fixture: &Fixture, key: &str, name: &str, commit: &str, message: &str) {
     );
 }
 
+/// A tag signed by alice whose tagger date is `date`.
+fn sign_at(fixture: &Fixture, date: &str, name: &str, commit: &str, message: &str) {
+    let output = Command::new("git")
+        .current_dir(fixture.repo())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_COMMITTER_DATE", date)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &format!("user.signingkey={}", fixture.public("a").display()),
+            "tag",
+            "-s",
+            "-m",
+            message,
+            name,
+            commit,
+        ])
+        .output()
+        .expect("start git tag");
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// Baseline, release commit and a tag signed by alice: the valid release.
 fn standard(fixture: &Fixture) -> (String, String) {
     let baseline = commit_baseline(fixture, &[]);
@@ -2261,30 +2289,13 @@ fn a_removed_signer_cannot_use_a_backdated_claim_against_the_current_policy() {
         .join("\n");
     let current = commit_files(&fixture, &[(POLICY, &remaining)], "remove earlier signer");
     let next = Release::standard(&current).commit(&fixture);
-    let output = Command::new("git")
-        .current_dir(fixture.repo())
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
-        .args([
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "gpg.format=ssh",
-            "-c",
-            &format!("user.signingkey={}", fixture.public("a").display()),
-            "tag",
-            "-s",
-            "-m",
-            &message(&digest_at(&fixture, &next)),
-            "later",
-            &next,
-        ])
-        .output()
-        .expect("start git tag");
-    assert!(output.status.success(), "{output:?}");
+    sign_at(
+        &fixture,
+        "2000-01-01T00:00:00Z",
+        "later",
+        &next,
+        &message(&digest_at(&fixture, &next)),
+    );
 
     let mut live = request(&fixture, "later");
     live["allowed_signers"] = json!(format!("{current}:{POLICY}"));
@@ -2301,6 +2312,36 @@ fn a_removed_signer_cannot_use_a_backdated_claim_against_the_current_policy() {
     let replayed = result_on(&historical, None);
     assert_eq!(replayed["status"], "released", "{replayed}");
     assert_eq!(replayed["trust"]["allowed_signers_commit"], earlier);
+}
+
+#[test]
+#[trace("FR-109-AC-11")]
+fn an_earlier_release_stays_verifiable_after_its_signer_has_expired() {
+    let version = String::from_utf8(run_program("git", Path::new("."), &["--version"], None))
+        .expect("git version");
+    let mut parts = version
+        .trim_start_matches("git version ")
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|part| part.parse::<u32>().expect("version number"));
+    if (parts.next(), parts.next()) < (Some(2), Some(35)) {
+        eprintln!("skipped: {version:?} judges key validity at the time of the run");
+        return;
+    }
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let release = Release::standard(&baseline).commit(&fixture);
+    let decision = message(&digest_at(&fixture, &release));
+    sign_at(&fixture, "2019-06-01T12:00:00Z", "v1", &release, &decision);
+    let public = fs::read_to_string(fixture.public("a")).expect("key");
+    fs::write(
+        fixture.allowed(),
+        format!("{ALICE} valid-before=\"20200101Z\" {public}"),
+    )
+    .expect("expired mapping");
+    let verified = result_on(&request(&fixture, "v1"), None);
+    assert_eq!(verified["status"], "released", "{verified}");
+    assert_eq!(verified["signed_at"], "2019-06-01T12:00:00Z", "{verified}");
+    assert_eq!(verified["trusted_at_missing"], "ssh_signature");
 }
 
 #[test]
