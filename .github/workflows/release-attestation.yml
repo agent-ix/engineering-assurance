@@ -482,17 +482,17 @@ jobs:
           $syft = Join-Path $install "syft.exe"
           $root = Join-Path $env:RUNNER_TEMP "syft-root"
           $out = Join-Path $root "out"
-          $home = Join-Path $out "home"
+          $syftHome = Join-Path $out "home"
           $xdg = Join-Path $out "xdg"
           $tmp = Join-Path $out "tmp"
-          New-Item -ItemType Directory -Force -Path $home, $xdg, $tmp, (Join-Path $root "scan") | Out-Null
+          New-Item -ItemType Directory -Force -Path $syftHome, $xdg, $tmp, (Join-Path $root "scan") | Out-Null
           New-Item -ItemType File -Force -Path (Join-Path $out "empty-config.yaml") | Out-Null
           Copy-Item -Recurse -Force release-artifacts (Join-Path $root "scan/release-artifacts")
           $env:SYFT_CHECK_FOR_APP_UPDATE = "false"
           $env:SYFT_CACHE_DIR = Join-Path $out "cache"
           $env:SYFT_FILE_METADATA_SELECTION = "none"
-          $env:HOME = $home
-          $env:XDG_CONFIG_HOME = $home
+          $env:HOME = $syftHome
+          $env:XDG_CONFIG_HOME = $syftHome
           $env:XDG_CONFIG_DIRS = $xdg
           $env:TMPDIR = $tmp
           $stdout = Join-Path $out "syft.stdout"
