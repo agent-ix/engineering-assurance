@@ -172,6 +172,21 @@ fn assert_release_verify_schema(sample: &Value, validator: &jsonschema::Validato
         later["current_signer_for_seconds"] = json!(seconds);
         assert!(!validator.is_valid(&later), "{question}, {seconds}");
     }
+
+    for (approving, valid) in [
+        (json!(["approved for release"]), true),
+        (
+            json!("HEAD:.engineering-assurance/release-meanings.json"),
+            true,
+        ),
+        (json!([]), false),
+        (json!([" "]), false),
+        (json!(null), false),
+    ] {
+        let mut listed = sample.clone();
+        listed["approving_meanings"] = approving.clone();
+        assert_eq!(validator.is_valid(&listed), valid, "{approving}");
+    }
 }
 
 fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Validator) {

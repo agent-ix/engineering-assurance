@@ -868,6 +868,7 @@ mod tests {
         // It issues nothing, so an attested release stays verifiable after the
         // key of its signer has expired.
         assert!(request.get("require_current_signer").is_none(), "{request}");
+        assert!(request.get("approving_meanings").is_none(), "{request}");
     }
 
     #[trace("FR-055-AC-6", "FR-068-AC-1")]

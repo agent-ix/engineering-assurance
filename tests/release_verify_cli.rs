@@ -623,6 +623,9 @@ fn assert_not_released(result: &Value, expected: &[&str]) {
     }
 }
 
+/// Where a repository names the meanings that approve a release.
+const MEANINGS_PATH: &str = ".engineering-assurance/release-meanings.json";
+
 const VERIFY_STEP: &str = "Verify the signed release tag against protected policy";
 
 fn release_attestation_workflow() -> Value {
@@ -1970,6 +1973,14 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
             "seconds without the signer question",
             json!({"current_signer_for_seconds": 3600}),
         ),
+        ("no meanings", json!({"approving_meanings": null})),
+        ("empty meanings", json!({"approving_meanings": []})),
+        ("blank meaning", json!({"approving_meanings": [" "]})),
+        ("other meanings", json!({"approving_meanings": {"a": 1}})),
+        (
+            "meanings outside a commit",
+            json!({"approving_meanings": "/release-meanings.json"}),
+        ),
     ];
     for (label, mutation) in mutations {
         let mut body = request(&fixture, "v1");
@@ -3038,6 +3049,17 @@ fn verify_step_with_real_verifier(base_key: &str, tagged_key: &str) -> Output {
 /// tree lists `tagged_signers`. The commit of the protected base lists
 /// `base_signers`; its uncommitted working tree lists `tagged_signers`.
 fn run_verify_step(fixture: &Fixture, base_signers: &str, tagged_signers: &str) -> Output {
+    run_verify_step_with(fixture, base_signers, tagged_signers, None)
+}
+
+/// As [`run_verify_step`], with `meanings` as the meanings file of the commit of
+/// the protected base.
+fn run_verify_step_with(
+    fixture: &Fixture,
+    base_signers: &str,
+    tagged_signers: &str,
+    meanings: Option<&str>,
+) -> Output {
     let workspace = fixture.root().join("workspace");
     let base = workspace.join("protected-base");
     fs::create_dir_all(&base).expect("protected base");
@@ -3045,6 +3067,11 @@ fn run_verify_step(fixture: &Fixture, base_signers: &str, tagged_signers: &str) 
     git(&base, None, &["init", "-q", "-b", "main"]);
     fs::write(base.join("allowed_signers"), base_signers).expect("base signers");
     git(&base, None, &["add", "allowed_signers"]);
+    if let Some(meanings) = meanings {
+        fs::create_dir(base.join(".engineering-assurance")).expect("policy folder");
+        fs::write(base.join(MEANINGS_PATH), meanings).expect("meanings");
+        git(&base, None, &["add", MEANINGS_PATH]);
+    }
     git(&base, None, &["commit", "-qm", "protected policy"]);
     fs::write(base.join("allowed_signers"), tagged_signers).expect("base working tree");
     assert_eq!(
@@ -3235,5 +3262,240 @@ fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
             &output,
             "release_verify_temporary_folder_unwritable",
         );
+    }
+}
+
+/// Signs `tag` on a new standard release, with one `Signed-off-meaning` for each
+/// of `meanings`.
+fn signed_with_meanings(fixture: &Fixture, release: &str, tag: &str, meanings: &[&str]) {
+    let lines = meanings
+        .iter()
+        .map(|meaning| format!("Signed-off-meaning: {meaning}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let text = message(&digest_at(fixture, release))
+        .replace("Signed-off-meaning: approved for release", &lines);
+    sign(fixture, "a", tag, release, &text);
+}
+
+/// A meanings file that lists `meanings`.
+fn meanings_file(meanings: &[&str]) -> String {
+    json!({
+        "protocol": "engineering-assurance.release-meanings/v1", "release_tag": meanings,
+    })
+    .to_string()
+}
+
+/// Meanings files that say nothing usable, with what is wrong with each.
+fn unusable_meanings_files() -> [(&'static str, String); 8] {
+    let protocol = "engineering-assurance.release-meanings/v1";
+    let approved = "approved for release";
+    [
+        ("empty file", String::new()),
+        ("not JSON", "approved for release\n".to_owned()),
+        ("a bare list", json!([approved]).to_string()),
+        (
+            "unknown member",
+            json!({"protocol": protocol, "release_tag": [approved], "release_tags": []})
+                .to_string(),
+        ),
+        ("missing member", json!({"protocol": protocol}).to_string()),
+        (
+            "other protocol",
+            json!({"protocol": "other/v1", "release_tag": [approved]}).to_string(),
+        ),
+        ("empty list", meanings_file(&[])),
+        ("blank meaning", meanings_file(&[approved, " "])),
+    ]
+}
+
+#[test]
+#[trace("FR-047-AC-28")]
+fn a_meaning_that_the_caller_does_not_list_does_not_approve_a_release() {
+    const APPROVED: &str = "approved for release";
+    let fixture = fixture();
+    let (_, release) = standard(&fixture);
+    for (index, meanings) in [
+        &["rejected: do not release"][..],
+        &["Approved for release"],
+        &["approved  for release"],
+        &[APPROVED, "rejected"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tag = format!("other-{index}");
+        signed_with_meanings(&fixture, &release, &tag, meanings);
+        let mut asked = request(&fixture, &tag);
+        let plain = result_on(&asked, None);
+        assert_eq!(plain["status"], "released", "{meanings:?}: {plain}");
+        assert_eq!(plain["meaning"], json!(meanings), "{plain}");
+        assert!(plain.get("approving_meanings").is_none(), "{plain}");
+
+        asked["approving_meanings"] = json!([APPROVED]);
+        let result = result_on(&asked, None);
+        assert_not_released(&result, &["meaning_not_approving"]);
+        assert_eq!(result["approval"]["meaning"], json!(meanings), "{result}");
+        assert_eq!(result["approving_meanings"], json!([APPROVED]), "{result}");
+
+        asked["approving_meanings"] = json!([&[APPROVED], meanings].concat());
+        assert_eq!(result_on(&asked, None)["status"], "released");
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-29")]
+fn a_committed_file_names_the_meanings_and_only_its_absence_means_the_default() {
+    const OWN: &str = "Freigabe erteilt";
+    let fixture = fixture();
+    let (_, release) = standard(&fixture);
+    signed_with_meanings(&fixture, &release, "own", &[OWN]);
+    let repo = fixture.repo();
+    let folder = repo.join(".engineering-assurance");
+    let judged = |tag: &str, address: &str| {
+        let mut asked = request(&fixture, tag);
+        asked["approving_meanings"] = json!(address);
+        run_command("release-verify", asked.to_string().as_bytes(), None)
+    };
+    let result = |tag: &str, address: &str| -> Value {
+        let output = judged(tag, address);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("result")
+    };
+    let refused = |address: &str, label: &str| {
+        let output = judged("v1", address);
+        assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(
+            error["code"], "release_verify_approving_meanings_invalid",
+            "{label}"
+        );
+        assert!(
+            error.to_string().contains(MEANINGS_PATH),
+            "{label}: {error}"
+        );
+    };
+    let commit = |label: &str| {
+        git(&repo, None, &["add", "-A"]);
+        git(&repo, None, &["commit", "-qm", label]);
+        format!("{}:{MEANINGS_PATH}", head(&fixture))
+    };
+
+    let absent = format!("{release}:{MEANINGS_PATH}");
+    assert_eq!(result("v1", &absent)["status"], "released");
+    let without = result("own", &absent);
+    assert_not_released(&without, &["meaning_not_approving"]);
+    assert_eq!(
+        without["approving_meanings"],
+        json!(["approved for release"])
+    );
+
+    fs::create_dir(&folder).expect("policy folder");
+    fs::write(folder.join("other.json"), "{}").expect("other file");
+    let folder_only = commit("folder without the file");
+    assert_eq!(result("v1", &folder_only)["status"], "released");
+
+    fs::write(repo.join(MEANINGS_PATH), meanings_file(&[OWN])).expect("meanings");
+    let own = commit("own wording");
+    assert_eq!(result("own", &own)["status"], "released");
+    // The file replaces the default.
+    assert_not_released(&result("v1", &own), &["meaning_not_approving"]);
+
+    refused(&format!("no-such-branch:{MEANINGS_PATH}"), "no revision");
+    for (label, content) in unusable_meanings_files() {
+        fs::write(repo.join(MEANINGS_PATH), content).expect("meanings");
+        refused(&commit(label), label);
+    }
+
+    // The listing still names the file, but its content cannot be read.
+    let content = meanings_file(&["approved for release", "unreadable"]);
+    fs::write(repo.join(MEANINGS_PATH), content).expect("meanings");
+    let unreadable = commit("content that git loses");
+    let object = git(&repo, None, &["rev-parse", &unreadable]);
+    let object = object.trim();
+    fs::remove_file(
+        repo.join(".git/objects")
+            .join(&object[..2])
+            .join(&object[2..]),
+    )
+    .expect("loose object");
+    refused(&unreadable, "unreadable blob");
+    // Staging again must not look for the lost object.
+    fs::write(repo.join(MEANINGS_PATH), meanings_file(&[OWN])).expect("meanings");
+
+    fs::rename(repo.join(MEANINGS_PATH), folder.join("elsewhere.json")).expect("move");
+    std::os::unix::fs::symlink("elsewhere.json", repo.join(MEANINGS_PATH)).expect("symlink");
+    refused(&commit("symbolic link"), "symbolic link");
+    fs::remove_file(repo.join(MEANINGS_PATH)).expect("remove link");
+    fs::create_dir(repo.join(MEANINGS_PATH)).expect("directory");
+    fs::write(repo.join(MEANINGS_PATH).join("inner"), "{}").expect("inner");
+    refused(&commit("directory"), "directory");
+    fs::rename(&folder, repo.join("policy")).expect("move folder");
+    std::os::unix::fs::symlink("policy", &folder).expect("folder link");
+    refused(&commit("linked folder"), "linked folder");
+}
+
+/// The workflow step on a release of alice whose tag states `meaning`, with
+/// `tagged` as the meanings file of the tagged tree and `base` as that of the
+/// protected base.
+fn verify_step_on_meaning(meaning: &str, tagged: Option<&str>, base: Option<&str>) -> Output {
+    let fixture = fixture();
+    let signers = limited_alice(&fixture, "");
+    let mut files = vec![("allowed_signers", signers.as_str())];
+    if let Some(tagged) = tagged {
+        files.push((MEANINGS_PATH, tagged));
+    }
+    let baseline = commit_baseline(&fixture, &files);
+    let release = Release::standard(&baseline).commit(&fixture);
+    signed_with_meanings(&fixture, &release, "v1", &[meaning]);
+    run_verify_step_with(&fixture, &signers, &signers, base)
+}
+
+#[test]
+#[trace("FR-067-AC-15")]
+fn the_workflow_step_attests_no_release_whose_tag_says_rejected() {
+    let rejected = verify_step_on_meaning("rejected: do not release", None, None);
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let rendered = String::from_utf8_lossy(&rejected.stdout);
+    for part in [
+        "::error::meaning_not_approving:",
+        "rejected: do not release",
+        "approved for release",
+        MEANINGS_PATH,
+        "release_tag",
+        "::error::release_verify_status=not_released",
+    ] {
+        assert!(rendered.contains(part), "{part}: {rendered}");
+    }
+    let approved = verify_step_on_meaning("approved for release", None, None);
+    assert!(approved.status.success(), "{approved:?}");
+}
+
+#[test]
+#[trace("FR-067-AC-16")]
+fn the_workflow_step_takes_own_wording_from_the_protected_base_only() {
+    const OWN: &str = "Freigabe erteilt";
+    let own = meanings_file(&[OWN]);
+    for tagged in [None, Some(own.as_str())] {
+        let output = verify_step_on_meaning(OWN, tagged, None);
+        assert_eq!(output.status.code(), Some(1), "{tagged:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("::error::meaning_not_approving:"),
+            "{tagged:?}: {output:?}"
+        );
+    }
+    let listed = verify_step_on_meaning(OWN, None, Some(&own));
+    assert!(listed.status.success(), "{listed:?}");
+
+    for (label, content) in unusable_meanings_files() {
+        let output = verify_step_on_meaning("approved for release", None, Some(&content));
+        assert!(!output.status.success(), "{label}: {output:?}");
+        let rendered = String::from_utf8_lossy(&output.stdout);
+        for part in [
+            "::error::release_verify_approving_meanings_invalid:",
+            MEANINGS_PATH,
+        ] {
+            assert!(rendered.contains(part), "{label}, {part}: {rendered}");
+        }
     }
 }
