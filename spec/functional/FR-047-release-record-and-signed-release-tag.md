@@ -126,7 +126,9 @@ signature.
   `release_commit_not_child_of_baseline`, `release_commit_changes_other_paths`, `release_commit_record_not_added`,
   `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`,
   `decision_owner_mismatch`, `release_tag_object_changed`, `sbom_artifact_invalid`,
-  `signer_not_current` (only when the request asks for it),
+  `signer_not_current`, `signer_check_incomplete` and
+  `gitsign_signer_not_accepted` (these three only when the request asks for a
+  current signer),
   and the FR-103 failure codes (`change_report_missing`,
   `change_report_previous_invalid`, `change_report_mismatch`).
 - Every result with a verdict carries `ea_version`, `ea_source_revision`,
@@ -243,13 +245,24 @@ signature.
   the command SHALL also judge the signature of the same tag object, for the
   same signer and with the same captured allowed-signers bytes, at
   `generated_at`, with the function that the managed signer gate of
-  [FR-109](./FR-109-manage-signer-policy-through-protected-review.md) uses. If
-  the signer's entry, or the certificate of a signer whose authority the file
-  lists, is not valid then, or the check cannot be completed, the command
-  SHALL report `signer_not_current`.
+  [FR-109](./FR-109-manage-signer-policy-through-protected-review.md) uses. It
+  SHALL judge the tag signature and, when the tag carries one, the second
+  signature of FR-098.
+- If the entry of either signature, or the certificate of a signer whose
+  authority the file lists, is not valid then, the command SHALL report
+  `signer_not_current`.
+- If that check cannot be prepared or completed, the command SHALL report
+  `signer_check_incomplete` and not `signer_not_current`, because it says
+  nothing about the key and another run can succeed.
 - When `require_current_signer` is `true` and the tag is signed with gitsign,
-  the command SHALL report `signer_not_current`, because its signer has no
-  entry in the allowed-signers file.
+  the command SHALL report `gitsign_signer_not_accepted`, because its signer has
+  no entry in the allowed-signers file whose dates could be judged.
+- When the status is `not_released`, the command SHALL write one line for each
+  reason to standard error: the reason, and for a reason about the signer what
+  it means and what the reader can do. For `untrusted_signer` the line SHALL
+  name both causes: the file does not list the key, or the key was outside its
+  validity dates at the date the tag claims. The JSON line and the exit status
+  do not change.
 - Without `require_current_signer`, the command SHALL judge the signer only at
   the date the tag claims, so that a release signed before a key expired stays
   verifiable. The result is then not a current authorization of the signer
@@ -308,6 +321,9 @@ signature.
 | FR-047-AC-25 | A signed release with a declared SBOM and matching committed bytes yields `released` with the full release commit ID and the same SBOM reference, media type and digest. This holds for a valid zero-component SBOM and for correctly bound malformed bytes. A release with no declaration yields `released` without `sbom_artifact`. | Test |
 | FR-047-AC-26 | A tag that is `released` when requested by the name inside the tag, as a bare name and as `refs/tags/<name>`, yields `not_released` with the one reason `unverifiable` and with `approval.reason` `tag_name_mismatch` when requested by another ref name in either form. | Test |
 | FR-047-AC-27 | With `require_current_signer` `true`, a correctly signed release tag with an earlier date is `not_released` with the one reason `signer_not_current` when its signer's entry has expired since, or when the certificate of a signer whose authority is listed has. It is `released` when the entry is valid now or has no dates. With the member `false` or absent, the same tag by the expired signer is `released`. A value that is not a boolean is refused with `release_verify_request_invalid`. | Test |
+| FR-047-AC-30 | A release tag with a second signature, both dated 2019, whose second key expired in 2020 is `released` without `require_current_signer`. With the member `true` it is `not_released` with the one reason `signer_not_current`, and `released` when the entry of the second key is valid now. | Test |
+| FR-047-AC-31 | With `require_current_signer` `true`, a run whose `ssh-keygen` cannot complete the check at the time of the run yields the one reason `signer_check_incomplete`, and a gitsign tag yields `gitsign_signer_not_accepted`. The same `ssh-keygen` without the fault yields `released`. | Test |
+| FR-047-AC-32 | A tag with the current date by a key that expired yesterday is `not_released` with `untrusted_signer`, and standard error names the reason, the list and the validity dates. A `released` result writes nothing to standard error. | Test |
 
 ## Consumer contract
 

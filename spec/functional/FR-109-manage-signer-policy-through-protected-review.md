@@ -7,6 +7,8 @@ relationships:
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-041"
     type: "requires"
+  - target: "ix://agent-ix/engineering-assurance/FR-047"
+    type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-060"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-061"
@@ -85,14 +87,18 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
   time is the one host-clock sample of the run. The request carries no time.
   For a `cert-authority` entry, the certificate of the signer must also be valid
   at that time. An entry and a certificate without dates have no time limit.
+  When the tag carries a second signature (FR-098), the entry of its key must
+  also be valid at that time.
 - The gate SHALL delegate that second judgment to `ssh-keygen -Y verify`, run
-  on the same tag object, signer and captured list with the time of the gate
-  run as `verify-time`.
+  for each of these signatures on the same tag object, signer and captured list
+  with the time of the gate run as `verify-time`.
 - The gate SHALL read a validity time without a zone as UTC (FR-037), so the
   zone of the runner does not change the answer.
-- If the entry is not valid at the time of the gate run, or the run cannot show
-  that it is, then the gate SHALL refuse with
-  `review_gate_signer_policy_signer_not_current`. This code differs from
+- If that check cannot be prepared or completed, then the gate SHALL refuse with
+  `review_gate_signer_policy_signer_check_incomplete` and tell the reader to run
+  the gate again, because the check says nothing about the key.
+- If the entry is not valid at the time of the gate run, then the gate SHALL
+  refuse with `review_gate_signer_policy_signer_not_current`. This code differs from
   `review_gate_signer_policy_approval_required` because a new tag by the same
   key does not help.
 - When the temporary folder cannot hold the private copy of a captured signer
@@ -127,6 +133,7 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
 | FR-109-AC-10 | On git 2.35 or later, a correctly bound approval tag whose date lies inside the validity window of its signer's entry is refused with `review_gate_signer_policy_signer_not_current` when the gate runs outside that window: after `valid-before` with an earlier tag date, and before `valid-after` with a later tag date. With a tag date outside the window the change is refused with `review_gate_signer_policy_approval_required`. The CLI test reads the git version first and is skipped, not passed, on an older git. A test with a fixed evaluation time covers both ends of the window. The same holds for the validity dates of a certificate whose authority the list names. | Test |
 | FR-109-AC-11 | A tag by a signer whose entry is valid when the gate runs is accepted with the current date and with a date some days earlier inside the window, and a tag by a signer whose entry has no dates is accepted. `approval-verify` and `release-verify` still accept, at its claimed date, a tag whose signer's entry has expired since. | Test |
 | FR-109-AC-12 | An approval with the current date by a key whose `valid-before` passed an hour ago is refused, and one by a key whose `valid-before` is an hour ahead is accepted, with the zone of the gate set to UTC, west and east of it, with and without the suffix `Z`. | Test |
+| FR-109-AC-13 | An approval whose second signature is by a key that expired after the tag date is refused with `review_gate_signer_policy_signer_not_current`, and accepted when that key is valid now. A gate run whose `ssh-keygen` cannot complete the check at the time of the run is refused with `review_gate_signer_policy_signer_check_incomplete`. | Test |
 
 ## Dependencies
 

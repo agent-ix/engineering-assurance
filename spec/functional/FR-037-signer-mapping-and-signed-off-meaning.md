@@ -179,7 +179,8 @@ answer (`git_failed`).
   in the local zone of the host, which would give one signature different
   verdicts on different hosts.
 - Every `git` and `ssh-keygen` run that judges a signature against an
-  allowed-signers file SHALL have `TZ` set to `UTC` and `LC_ALL` set to `C`,
+  allowed-signers file SHALL have `TZ` set to `UTC0`, a rule that needs no zone
+  file, `TZDIR` set to a path that holds no zone file, and `LC_ALL` set to `C`,
   whatever the environment of the command holds. This applies to every
   capability that judges such a signature, not only to `signature-verify`.
 - The command SHALL NOT take a `principal` from a request, for any signature
@@ -261,7 +262,7 @@ answer (`git_failed`).
 | FR-037-AC-16 | A `Formal-rule:` line in the message body outside the trailer block is not returned in `trailers`. | Test |
 | FR-037-AC-26 | The path parser accepts native absolute paths with spaces and still accepts `<rev>:<path>` committed addresses. On Windows, drive-qualified and UNC absolute paths use file mode, and drive-relative and root-relative paths are refused. | Test |
 | FR-037-AC-27 | With a temporary folder that does not exist, is not a folder or cannot be written, a usable allowed-signers file is refused with the temporary-folder code of the command, never with its `allowed_signers_invalid` code, and no signature verifier starts; a damaged file keeps `allowed_signers_invalid`. | Test |
-| FR-037-AC-28 | A signed commit and an annotated tag, each dated 2026-06-01T12:00:00Z, get the same verdict with the zone of the command set to UTC, eight hours west and nine and more hours east of it: `signed_untrusted` for a `valid-before` some hours earlier or a `valid-after` some hours later, and `signed_valid` for a `valid-before` some hours later or a `valid-after` some hours earlier. Each limit is tested with and without the suffix `Z`. The test reads the git version first and is skipped, not passed, on a git older than 2.35, which judges at the time of the run. | Test |
+| FR-037-AC-28 | A signed commit and an annotated tag, each dated 2026-06-01T12:00:00Z, get the same verdict with the zone of the command set to UTC, eight hours west and nine and more hours east of it: `signed_untrusted` for a `valid-before` some hours earlier or a `valid-after` some hours later, and `signed_valid` for a `valid-before` some hours later or a `valid-after` some hours earlier. Each limit is tested with and without the suffix `Z`. The verdicts are also the same when `TZDIR` names a folder whose files `UTC` and `UTC0` hold another zone. The test reads the git version first and is skipped, not passed, on a git older than 2.35, which judges at the time of the run. | Test |
 
 ## Dependencies
 
