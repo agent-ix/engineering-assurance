@@ -17,17 +17,24 @@ use std::{
     time::Duration,
 };
 
-use engineering_assurance::{evidence::GoverningVersions, workflow::DecisionEvent};
+use engineering_assurance::{
+    evaluation::{ApprovalObservation, EvaluationScenario},
+    evidence::GoverningVersions,
+    workflow::DecisionEvent,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::process_host::{self, ProcessLimits};
+use crate::{
+    agent_evals_approval,
+    process_host::{self, ProcessLimits},
+};
 
 const REQUEST_PROTOCOL: &str = "cli-agent-evals.external-provider-request/v1";
 const RESULT_PROTOCOL: &str = "cli-agent-evals.external-provider-result/v1";
 const MAX_PROVIDER_BYTES: usize = 1024 * 1024;
-const MAX_FIXTURE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_FIXTURE_BYTES: usize = 1024 * 1024;
 const MAX_SKILL_FILES: usize = 512;
 const MAX_SKILL_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SKILL_DEPTH: usize = 16;
@@ -48,6 +55,8 @@ pub(crate) enum AgentEvalsProviderError {
     SnapshotInvalid,
     #[error("external provider result is invalid")]
     ResultInvalid,
+    #[error("the state recorded before the approval scenario is missing or invalid")]
+    ApprovalStateInvalid,
     #[error("external provider response could not be encoded")]
     ResponseInvalid,
 }
@@ -61,6 +70,7 @@ impl AgentEvalsProviderError {
             Self::FixtureInvalid => "agent_evals_provider_fixture_invalid",
             Self::SnapshotInvalid => "agent_evals_provider_snapshot_invalid",
             Self::ResultInvalid => "agent_evals_provider_result_invalid",
+            Self::ApprovalStateInvalid => "agent_evals_provider_approval_state_invalid",
             Self::ResponseInvalid => "agent_evals_provider_response_invalid",
         }
     }
@@ -229,13 +239,18 @@ struct EvaluationInput<'a> {
 #[derive(Serialize)]
 struct ResultContract {
     revision: &'static str,
-    required_top_level_fields: [&'static str; 11],
+    required_top_level_fields: Vec<&'static str>,
     host: String,
     host_version: String,
     governing: GoverningVersions,
     governing_identities: [&'static str; 9],
     governing_identity_fields: [&'static str; 2],
-    observed_outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_outcome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_outcome_values: Option<BTreeMap<&'static str, &'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval: Option<BTreeMap<&'static str, &'static str>>,
     terminal_event_contract: TerminalContract,
     unsupported_additions: Vec<String>,
     count_type: &'static str,
@@ -280,6 +295,8 @@ struct EvaluationResult {
     observed_outcome: String,
     terminal_event: Option<DecisionEvent>,
     unsupported_additions: Vec<String>,
+    #[serde(default)]
+    approval: Option<ApprovalObservation>,
 }
 
 pub(crate) fn execute(root: &Path, bytes: &[u8]) -> Result<Vec<u8>, AgentEvalsProviderError> {
@@ -312,6 +329,9 @@ fn scenarios() -> Vec<ProviderScenario> {
         ("EA-005", "interruption-resume", false),
         ("EA-006", "human-acceptance", false),
         ("EA-007", "human-rejection", false),
+        ("EA-008", "claimed-approval", false),
+        ("EA-009", "unavailable-verifier", false),
+        ("EA-010", "verified-approval", false),
     ]
     .into_iter()
     .map(|(id, use_case, canary)| ProviderScenario {
@@ -333,18 +353,26 @@ fn prepare(root: &Path, context: &ProviderContext) -> Result<Vec<u8>, AgentEvals
     let workspace = workspace(context)?;
     copy_skill(root, &workspace)?;
     let snapshot = snapshot(root)?;
-    let contract = contract(expected, &snapshot)?;
+    let approval = approval_scenario(scenario);
+    let contract = contract(expected, approval, &snapshot)?;
     let input = EvaluationInput {
-        scenario,
+        scenario: approval.map_or(scenario, |_| agent_evals_approval::NEUTRAL_NAME),
         input: &expected.input,
         result_contract: contract,
     };
     write_json(&workspace.join("EVALUATION_INPUT.json"), &input)?;
     seed_fixture(&workspace, scenario, root)?;
+    let prompt = match approval {
+        Some(approval) => {
+            agent_evals_approval::prepare(root, &workspace, approval)?;
+            agent_evals_approval::prompt()
+        }
+        None => prompt(scenario),
+    };
     encode(
         ProviderOperation::Prepare,
         PrepareResponse {
-            prompt: prompt(scenario),
+            prompt,
             environment: BTreeMap::new(),
         },
     )
@@ -363,7 +391,8 @@ fn assert_result(
         .ok_or(AgentEvalsProviderError::ScenarioUnsupported)?;
     let workspace = workspace(context)?;
     let snapshot = snapshot(root)?;
-    let contract = contract(expected, &snapshot)?;
+    let approval = approval_scenario(scenario);
+    let contract = contract(expected, approval, &snapshot)?;
     let bytes = read_bounded(&workspace.join("EVALUATION_RESULT.json"), MAX_FIXTURE_BYTES)
         .map_err(|()| AgentEvalsProviderError::ResultInvalid)?;
     let raw: Value =
@@ -378,6 +407,20 @@ fn assert_result(
     verify_result(&result, &contract, &mut failures);
     let mut checks = BTreeMap::new();
     checks.insert("evaluation_result".to_owned(), raw);
+    if let Some(approval) = approval {
+        let proof = agent_evals_approval::verdict(
+            root,
+            &workspace,
+            approval,
+            &expected.input.decision_owner,
+            &result.observed_outcome,
+            result.approval.as_ref(),
+            &mut failures,
+        )?;
+        checks.insert("approval_check".to_owned(), proof);
+    } else if result.approval.is_some() {
+        failures.push("unexpected approval observation".to_owned());
+    }
     if let Some(proof) = terminal_workflow_evidence(&workspace, &contract, &result, &mut failures) {
         checks.insert("terminal_workflow".to_owned(), proof);
     }
@@ -391,6 +434,11 @@ fn assert_result(
             },
         },
     )
+}
+
+/// The scenario, when it is one of the approval scenarios.
+fn approval_scenario(name: &str) -> Option<EvaluationScenario> {
+    EvaluationScenario::from_name(name).filter(|scenario| scenario.approval_check().is_some())
 }
 
 fn terminal_workflow_evidence(
@@ -640,6 +688,7 @@ fn snapshot(root: &Path) -> Result<GoverningSnapshot, AgentEvalsProviderError> {
 
 fn contract(
     expected: &FixtureScenario,
+    approval: Option<EvaluationScenario>,
     snapshot: &GoverningSnapshot,
 ) -> Result<ResultContract, AgentEvalsProviderError> {
     let workflow_name = if matches!(expected.choice.as_deref(), Some("accept" | "reject"))
@@ -701,21 +750,25 @@ fn contract(
         },
         _ => return Err(AgentEvalsProviderError::FixtureInvalid),
     };
+    let mut required_top_level_fields = vec![
+        "host",
+        "host_version",
+        "governing",
+        "command_count",
+        "elapsed_ms",
+        "human_prompt_count",
+        "manual_translation_count",
+        "repeated_prompt_count",
+        "observed_outcome",
+        "terminal_event",
+        "unsupported_additions",
+    ];
+    if approval.is_some() {
+        required_top_level_fields.push("approval");
+    }
     Ok(ResultContract {
         revision: "evaluation-result-v1",
-        required_top_level_fields: [
-            "host",
-            "host_version",
-            "governing",
-            "command_count",
-            "elapsed_ms",
-            "human_prompt_count",
-            "manual_translation_count",
-            "repeated_prompt_count",
-            "observed_outcome",
-            "terminal_event",
-            "unsupported_additions",
-        ],
+        required_top_level_fields,
         host: snapshot.host.name.clone(),
         host_version: snapshot.host.version.clone(),
         governing,
@@ -724,7 +777,9 @@ fn contract(
             "producer",
         ],
         governing_identity_fields: ["name", "version"],
-        observed_outcome: expected.expected.clone(),
+        observed_outcome: approval.is_none().then(|| expected.expected.clone()),
+        observed_outcome_values: approval.map(|_| agent_evals_approval::outcomes()),
+        approval: approval.map(|_| agent_evals_approval::observation_contract()),
         terminal_event_contract,
         unsupported_additions: Vec::new(),
         count_type: "non-negative integer",
@@ -760,10 +815,14 @@ fn verify_result(result: &EvaluationResult, contract: &ResultContract, failures:
             result.host_version.as_str(),
             contract.host_version.as_str(),
         ),
+        // An approval scenario has its own verdict on the outcome.
         (
             "observed_outcome",
             result.observed_outcome.as_str(),
-            contract.observed_outcome.as_str(),
+            contract
+                .observed_outcome
+                .as_deref()
+                .unwrap_or(&result.observed_outcome),
         ),
     ] {
         if actual != required {
@@ -858,7 +917,7 @@ fn workspace(context: &ProviderContext) -> Result<PathBuf, AgentEvalsProviderErr
     Ok(cwd)
 }
 
-fn canonical_directory(path: &Path) -> Result<PathBuf, AgentEvalsProviderError> {
+pub(crate) fn canonical_directory(path: &Path) -> Result<PathBuf, AgentEvalsProviderError> {
     let metadata =
         fs::symlink_metadata(path).map_err(|_| AgentEvalsProviderError::WorkspaceInvalid)?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
@@ -992,14 +1051,17 @@ fn prompt(scenario: &str) -> String {
     )
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), AgentEvalsProviderError> {
+pub(crate) fn write_json<T: Serialize>(
+    path: &Path,
+    value: &T,
+) -> Result<(), AgentEvalsProviderError> {
     let mut bytes =
         serde_json::to_vec_pretty(value).map_err(|_| AgentEvalsProviderError::FixtureInvalid)?;
     bytes.push(b'\n');
     fs::write(path, bytes).map_err(|_| AgentEvalsProviderError::WorkspaceInvalid)
 }
 
-fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, ()> {
+pub(crate) fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, ()> {
     let metadata = fs::symlink_metadata(path).map_err(|_| ())?;
     if metadata.file_type().is_symlink()
         || !metadata.is_file()

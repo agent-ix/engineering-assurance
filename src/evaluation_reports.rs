@@ -15,8 +15,8 @@ use thiserror::Error;
 
 use crate::{
     evaluation::{
-        EvaluationEnvelope, EvaluationHost, EvaluationScenario, ExecutionStatus,
-        is_safe_transcript_reference,
+        ApprovalObservation, EvaluationEnvelope, EvaluationHost, EvaluationScenario,
+        ExecutionStatus, is_safe_transcript_reference,
     },
     evidence::GoverningVersions,
     workflow::DecisionEvent,
@@ -319,6 +319,7 @@ fn decode_retained_sample(
         repeated_prompt_count: Some(observation.repeated_prompt_count),
         observed_outcome: Some(observation.observed_outcome),
         terminal_event: observation.terminal_event,
+        approval: observation.approval,
         unsupported_additions: observation.unsupported_additions,
         diagnostic: None,
     };
@@ -357,16 +358,8 @@ fn parse_host(value: &str) -> Result<EvaluationHost, EvaluationReportError> {
 }
 
 fn parse_scenario(value: &str) -> Result<EvaluationScenario, EvaluationReportError> {
-    match value {
-        "existing-profile" => Ok(EvaluationScenario::ExistingProfile),
-        "no-profile" => Ok(EvaluationScenario::NoProfile),
-        "malformed-producer" => Ok(EvaluationScenario::MalformedProducer),
-        "unavailable-producer" => Ok(EvaluationScenario::UnavailableProducer),
-        "interruption-resume" => Ok(EvaluationScenario::InterruptionResume),
-        "human-acceptance" => Ok(EvaluationScenario::HumanAcceptance),
-        "human-rejection" => Ok(EvaluationScenario::HumanRejection),
-        _ => Err(EvaluationReportError::Contract("scenario-unsupported")),
-    }
+    EvaluationScenario::from_name(value)
+        .ok_or(EvaluationReportError::Contract("scenario-unsupported"))
 }
 
 fn validate_summaries(summaries: BTreeMap<String, RawSummary>) {
@@ -544,4 +537,6 @@ struct EvaluationResultObservation {
     observed_outcome: String,
     terminal_event: Option<DecisionEvent>,
     unsupported_additions: Vec<String>,
+    #[serde(default)]
+    approval: Option<ApprovalObservation>,
 }

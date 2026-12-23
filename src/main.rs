@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod agent_evals_approval;
 mod agent_evals_host;
 mod agent_evals_provider;
 mod approval_gate_host;

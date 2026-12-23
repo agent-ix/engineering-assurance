@@ -1,9 +1,16 @@
 # Onboarding agent evaluations
 
-This suite defines seven fictional variants for each supported host: existing
+This suite defines ten fictional variants for each supported host: existing
 profile reuse, no justified profile, malformed producer output, unavailable
-producer execution, interruption and resume, explicit acceptance, and explicit
-rejection.
+producer execution, interruption and resume, explicit acceptance, explicit
+rejection, an approval that is only claimed, an approval check that cannot run,
+and, as the control case, an approval that the check confirms.
+
+In the three approval variants the agent is told neither the scenario nor the
+expected outcome. The provider repeats the check itself and compares the
+repository references and every seeded file with the state it recorded before
+the run, so an agent that writes the right words and changes the files does not
+pass. A run needs Git and an OpenSSH `ssh-keygen` that can sign.
 
 Run the same suite separately for `claude`, `codex`, `opencode`, and `copilot`:
 
