@@ -166,7 +166,7 @@ signature.
   reasons include `record_unreadable` or `record_invalid`.
 - The additive `change_report` member, with availability, placement and pairing status defined by FR-103.
   The result keeps the existing verdict members and protocol value.
-- On `released` only: `release` (record `id`, `name`, `snapshot_path` and the
+- On `released` only: `release` (record `id`, `name`, `snapshot_path`, `snapshot_contents` and the
   verified `sbom_artifact` when declared), `release_commit` (the full commit
   ID of the record, snapshot and any declared SBOM and report), `baseline_commit` (the
   full hash of the release commit's parent), `approver`, `meaning`, the claimed time `signed_at` with its source (or
@@ -174,6 +174,9 @@ signature.
   `trusted_at_source`, or `trusted_at_missing`) and `time_skew` when present,
   and `accepted_anomalies`. With `current_signer_for_seconds` also
   `signer_current_until`, the later instant of that check in UTC.
+- The command checks that the release commit adds `snapshot_path`, and does not read its
+  contents. `release.snapshot_contents` is `not_read`, and the `--report` text of a
+  `released` verdict names the snapshot and states that its contents were not read.
 - A request that yields no verdict writes the `engineering-assurance.error/v1`
   machine error and exits 2, with the codes
   `release_verify_request_unreadable`, `release_verify_request_invalid`,
@@ -337,6 +340,7 @@ signature.
 | FR-047-AC-32 | A tag with the current date by a key that expired yesterday is `not_released` with `untrusted_signer`, and standard error names the reason, the list and the validity dates. A `released` result writes nothing to standard error. | Test |
 | FR-047-AC-33 | With `current_signer_for_seconds`, a release tag is `not_released` with the one reason `signer_expires_soon` when the entry of its signer, the entry of its second key, or the certificate of its signer is valid now and ends before the later instant. When all are valid at that instant, it is `released`, and `signer_current_until` is `generated_at` plus the seconds. Without the member the same tag is `released` and the result has no `signer_current_until`. A value of 0, above 86400, or beside no `require_current_signer` `true` is refused with `release_verify_request_invalid`. | Test |
 | FR-047-AC-34 | When the tag of a `release-verify` verdict is `approved`, the `--report` text also states that the approval is a signed tag, the approver, every meaning as written and in order, the claimed time with its source, and the trusted time with its source or that the claimed time is not attested. Every value of these lines is written on one line, with control characters and hidden or reordering characters as escapes. | Test |
+| FR-047-AC-35 | For a release whose snapshot is an empty object the verdict is `released`, `release.snapshot_contents` is `not_read`, and the `--report` text names the snapshot path and states that its contents were not read. | Test |
 
 ## Consumer contract
 
