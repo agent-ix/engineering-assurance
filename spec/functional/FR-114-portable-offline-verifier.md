@@ -129,6 +129,12 @@ own contracts.
   record and the commit. It SHALL take the approval source from the supplied sink
   configuration: the signed tag when the repository retains no approval statements, and
   otherwise a `verified` receipt for the same repository and commit.
+- The `release-attestation` route SHALL refuse a set whose signed Test Result is not a clean
+  pass under [FR-068](./FR-068-verification-summary-signed-by-the-pinned-workflow.md) with
+  `release_tests_not_passed`, whatever the summary states.
+- Below the status the report SHALL name each refused group of a receipt note
+  ([FR-078](./FR-078-receipt-verify.md)), and below the refusal `release_tests_not_passed`
+  the signed result and the failed tests.
 
 ## Acceptance Criteria
 
@@ -140,7 +146,7 @@ own contracts.
 | FR-114-AC-4 | A gitsign tag is `approved` with the expected identity and trusted root. A changed payload, another identity, another issuer, another trusted root and a missing log entry are not, also when the identity registry names the other identity and issuer. | Test |
 | FR-114-AC-5 | A Signet response is graded `approved` for the enrolled key and expected context. A changed response, another subject, another enrolled key and a closed window are not positive. | Test |
 | FR-114-AC-6 | A receipt is `verified` for its commit. Altered statements, another signer identity, another trusted root, another commit and an absent note are not. | Test |
-| FR-114-AC-7 | A release attestation set is `verified` for its tag, commit and artifacts. An altered artifact, another signer identity, another trusted root, a tag object that names another tag, a tag that is not a release and a receipt for another commit are not. | Test |
+| FR-114-AC-7 | A release attestation set is `verified` for its tag, commit and artifacts. An altered artifact, another signer identity, another trusted root, a tag object that names another tag, a tag that is not a release, a receipt for another commit and a signed test result that is not a clean pass are not. | Test |
 | FR-114-AC-8 | A sealed package is `satisfied` with the expected identity, digests and trusted root. An altered member, another signer identity and another trusted root are not. | Test |
 | FR-114-AC-9 | A mixed request keeps every slot in request order in the result and in the report, with exact statuses and refusal codes. An existing report file is not replaced. | Test |
 | FR-114-AC-10 | The exit status is 0, 1 or 2 as the outputs define. | Test |
@@ -152,6 +158,7 @@ own contracts.
 | FR-114-AC-16 | The report states the tool version, the time and, for each check, what the outputs define, with the digests of the supplied files. A line break or control character in a request or artifact value adds no line to the report. | Test |
 | FR-114-AC-17 | An SSH-signed tag is `approved` only when `approval-verify` with Git and OpenSSH also approves it: valid, changed, for another record, by an expired key, for another namespace, and with a message that can be read in two ways. | Test |
 | FR-114-AC-18 | With a temporary folder that does not exist, is not a folder or cannot be written, an `approval-tag` and a `release-attestation` check are each refused `temporary_folder_unwritable` with exit status 1, the other routes keep their results, a damaged allowed-signers file is `allowed_signers_invalid`, and the same checks with a usable temporary folder are positive. | Test |
+| FR-114-AC-21 | For a receipt note with a refused group the report names the group by summary digest, claimed time and status, and for a set refused with `release_tests_not_passed` it states the signed result and the failed tests. A line break or control character in a test name adds no line, and a long name or list is cut at the bounds of FR-068. | Test |
 
 ## Dependencies
 
