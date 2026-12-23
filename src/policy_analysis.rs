@@ -21,10 +21,11 @@ use crate::policy_change_impact::{
 };
 use crate::producer_execution::{
     ArgumentBinding, CancellationBinding, ContainmentBinding, ContractBinding, ExecutionBudget,
-    ExecutionProcedure, ExitCodeBinding, InputBinding, PROCESS_EVIDENCE_ADAPTER_KIND,
-    PROCESS_EVIDENCE_PROTOCOL_KIND, PROCESS_EVIDENCE_VERSION, PRODUCER_EXECUTION_REQUEST_PROTOCOL,
-    ProcessEvidence, ProducerDescriptor, ProducerExecutionRequest, ProducerExecutionState,
-    ResponseBinding, StdinBinding, TerminalStatus,
+    ExecutionProcedure, ExitCodeBinding, InputBinding, MAX_STREAM_BYTES,
+    PROCESS_EVIDENCE_ADAPTER_KIND, PROCESS_EVIDENCE_PROTOCOL_KIND, PROCESS_EVIDENCE_VERSION,
+    PRODUCER_EXECUTION_REQUEST_PROTOCOL, ProcessEvidence, ProducerDescriptor,
+    ProducerExecutionRequest, ProducerExecutionState, ResponseBinding, StdinBinding,
+    TerminalStatus,
 };
 
 /// Protocol identifier of the result document.
@@ -575,7 +576,10 @@ impl RequestProfile<'_> {
             artifact("schema"),
         ];
         let inputs = vec![("schema", schema.to_owned())];
-        self.request(Tool::Cedar, arguments, inputs, &[0, 1])
+        let mut request = self.request(Tool::Cedar, arguments, inputs, &[0, 1]);
+        // The indented JSON is several times longer than the Cedar text.
+        request.budget.max_stdout_bytes = MAX_STREAM_BYTES;
+        request
     }
 
     /// Runs one symbolic-analysis primitive in one environment.
@@ -860,12 +864,18 @@ pub fn environment_guard<T>(
 ///
 /// # Errors
 ///
-/// An observation with the failure category of the run.
+/// An observation with the failure category of the run. When the output was cut
+/// off, it names the limit and not the part of the schema that was printed.
 #[implements("FR-116-AC-15")]
 pub fn translated_schema<'p, T>(
     state: &ProducerExecutionState<T>,
     process: Option<&'p ProcessEvidence>,
 ) -> Result<&'p [u8], Observation> {
+    if process.is_some_and(|process| process.stdout.truncated) {
+        return Err(not_analysed(&format!(
+            "the schema that Cedar translated to JSON is larger than {MAX_STREAM_BYTES} bytes"
+        )));
+    }
     match (completed_exit(state, process), process) {
         (Ok(0), Some(process)) => Ok(&process.stdout.bytes),
         (Ok(_), _) => Err(not_run(Verdict::AnalysisFailed, process)),

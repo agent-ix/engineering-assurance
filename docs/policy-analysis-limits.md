@@ -78,6 +78,11 @@ who lacks the attribute.
 resource type that your schema allows, also one that the question set does not
 list. It names each of these on stderr and gives it a question of its own.
 
+For this, Cedar translates a `.cedarschema` to JSON, which is several times longer.
+When every listed question is `analysis_failed` and `stderr_excerpt` says that the
+translated schema is larger than 8388608 bytes, nothing was compared. Split the
+schema by application.
+
 ## Refusals
 
 In these cases the command does not answer any question and writes no result
