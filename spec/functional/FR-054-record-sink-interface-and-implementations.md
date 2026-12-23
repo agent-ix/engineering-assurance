@@ -130,6 +130,8 @@ publishing role of [FR-065](./FR-065-workflow-roles-and-relation-to-signed-relea
   with `private_store_write_failed` and preserve the existing files.
 - When `outcome.json` is missing, malformed, has an invalid signature, or has an untrusted signer for a retained record, the approval reader SHALL fail the lookup as
   unreadable instead of treating the record as published or refused.
+- When a record directory holds `public.json` or `outcome.json` but no `private.json`, the approval reader SHALL fail the
+  lookup as unreadable instead of leaving the record out: the private form is written first, so it was lost.
 - When a file with the same record ID already contains identical bytes, the Git private store SHALL treat the write as
   successful without changing the stored file.
 - When a file with the same record ID contains different bytes, the Git private store SHALL return
@@ -175,6 +177,7 @@ publishing role of [FR-065](./FR-065-workflow-roles-and-relation-to-signed-relea
 | FR-054-AC-16 | A prior private form without a valid signed terminal outcome, private bytes conflicting with the proposed form, or a public-form file inconsistent with the verified stored sink/outcome fails closed before the selected sink is invoked. A fresh record ID is required for a new publish attempt. | Test |
 | FR-054-AC-17 | An outcome marker with a changed outcome field or signature bundle, or a valid signature from an identity other than the configured `record_publisher`, makes the private-store lookup fail with `input_unreadable`; no public-log call is made to sign or verify the marker. | Test |
 | FR-054-AC-18 | When two same-ID preparations race, at most one returns `NewRecord`; the other observes the winner and returns its valid terminal outcome or fails closed if the marker is incomplete, and the selected sink is invoked at most once. | Test |
+| FR-054-AC-19 | After the `private.json` of a completed record is deleted while its `outcome.json` remains, the approval lookup fails instead of returning the remaining approvals or an empty list. | Test |
 
 ## Dependencies
 
