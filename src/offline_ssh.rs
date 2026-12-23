@@ -313,6 +313,14 @@ fn signer_time(value: &str) -> Option<i64> {
     (seconds > 0).then_some(seconds)
 }
 
+#[cfg(kani)]
+#[path = "offline_ssh/proofs.rs"]
+mod proofs;
+
+#[cfg(test)]
+#[path = "offline_ssh/properties.rs"]
+mod properties;
+
 #[cfg(test)]
 #[path = "../tests/support/offline_ssh_key.rs"]
 #[allow(
