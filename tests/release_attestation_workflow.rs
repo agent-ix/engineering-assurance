@@ -9,10 +9,13 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 mod common;
+#[path = "support/openssh_release.rs"]
+mod openssh_release;
 #[path = "common/release_workflow.rs"]
 mod release_workflow;
 
 use common::is_structural_action_reference;
+use openssh_release::assert_openssh_release_is_authenticated;
 use release_workflow::assert_action_references_and_checkouts;
 
 fn repository_root() -> &'static Path {
@@ -1129,22 +1132,9 @@ fn release_verification_uses_authenticated_openssh_10_6p2() {
         .iter()
         .find(|step| step["name"] == "Install verified OpenSSH 10.6p2")
         .expect("OpenSSH install step");
-    let mut script = install["run"].as_str().expect("OpenSSH install script");
-    for required in [
-        "export GNUPGHOME=\"$openssh_root/gnupg\"",
-        "gpg --no-options --batch --import RELEASE_KEY.asc",
-        "gpg --no-options --batch --export '7168B983815A5EEF59A4ADFD2A3F414E736060BA!' > \"$openssh_root/pinned-release.gpg\"",
-        "test -s \"$openssh_root/pinned-release.gpg\"",
-        "gpgv --keyring \"$openssh_root/pinned-release.gpg\" openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz",
-        "tar -xzf openssh-10.6p2.tar.gz",
-        "OpenSSH_10.6p2",
-        "$GITHUB_PATH",
-    ] {
-        let (_, remainder) = script
-            .split_once(required)
-            .unwrap_or_else(|| panic!("OpenSSH install script omits or misorders {required}"));
-        script = remainder;
-    }
+    assert_openssh_release_is_authenticated(
+        install["run"].as_str().expect("OpenSSH install script"),
+    );
 }
 
 fn assert_attest_job(workflow: &Value) {

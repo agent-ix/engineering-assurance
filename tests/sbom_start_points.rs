@@ -9,11 +9,13 @@
 //! and Rust items under `#[cfg(test)]` or `#[test]` are skipped.
 //!
 //! An SBOM or agent BOM writer is:
-//! - Rust that names a BOM document crate, builds a `bom_format` or
+//! - Rust that calls a BOM serialiser (`output_as_*`), builds a `bom_format` or
 //!   `spdx_version` field, writes a `bomFormat` or `spdxVersion` member in a
 //!   macro, an `insert` call or a text literal, or runs another SBOM tool;
 //! - a workflow step that runs another SBOM tool, uses an SBOM or scanner
 //!   action, or asks an image build for an SBOM.
+//!
+//! Rust that names a BOM document crate is listed apart, as a reader or check.
 //!
 //! A Syft start is:
 //! - in a workflow, a `run` script that has Syft as the program of a command:
@@ -44,9 +46,9 @@ use syn::visit::Visit;
 /// of document. Software SBOMs have no writer here: Syft makes them.
 const DOCUMENT_WRITERS: &[&str] = &["src/change_record/bom.rs"];
 
-/// Production code that reads a document with a BOM document crate only to check
-/// that it is a `CycloneDX` document: the release SBOM check of FR-067 and FR-094.
-const DOCUMENT_CHECKS: &[&str] = &["src/release_input_host.rs"];
+/// Production code that names a BOM document crate, to read a document or check it:
+/// the agent BOM validation, and the release SBOM check of FR-067 and FR-094.
+const DOCUMENT_CHECKS: &[&str] = &["src/change_record/bom.rs", "src/release_input_host.rs"];
 
 /// Every place that starts Syft, one entry for each start. The one entry is the
 /// Windows x86-64 adapter that FR-019 defines. The FR-019 executor names no
@@ -88,6 +90,7 @@ const OTHER_SBOM_TOOLS: &[&str] = &[
 #[derive(Debug, Default)]
 struct Found {
     writers: BTreeSet<String>,
+    checks: BTreeSet<String>,
     starts: Vec<String>,
 }
 
@@ -415,13 +418,14 @@ impl<'ast> Visit<'ast> for Mentions {
 #[derive(Default)]
 struct RustScan {
     writes: bool,
+    reads: bool,
     starts: usize,
 }
 
 impl RustScan {
     fn name(&mut self, ident: &syn::Ident) {
         if BOM_CRATES.iter().any(|name| ident == name) {
-            self.writes = true;
+            self.reads = true;
         }
     }
 }
@@ -467,6 +471,10 @@ impl<'ast> Visit<'ast> for RustScan {
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        // The serialisers of the BOM document crates.
+        if call.method.to_string().starts_with("output_as_") {
+            self.writes = true;
+        }
         if call.method == "insert" {
             let mut mentions = Mentions::default();
             if let Some(key) = call.args.first() {
@@ -540,6 +548,9 @@ fn scan_rust(file: &str, text: &str, found: &mut Found) {
     }
     let mut scan = RustScan::default();
     scan.visit_file(&parsed);
+    if scan.reads {
+        found.checks.insert(file.to_owned());
+    }
     if scan.writes {
         found.writers.insert(file.to_owned());
     }
@@ -627,8 +638,13 @@ fn sbom_writers_and_syft_starts_are_the_decided_ones() {
     found.starts.sort();
     assert_eq!(
         found.writers.iter().map(String::as_str).collect::<Vec<_>>(),
-        [DOCUMENT_WRITERS, DOCUMENT_CHECKS].concat(),
-        "NFR-006-M-1: the SBOM and BOM writers and checks are not the decided ones"
+        DOCUMENT_WRITERS,
+        "NFR-006-M-1: the SBOM and BOM writers are not the decided ones"
+    );
+    assert_eq!(
+        found.checks.iter().map(String::as_str).collect::<Vec<_>>(),
+        DOCUMENT_CHECKS,
+        "NFR-006-M-1: the SBOM and BOM readers and checks are not the decided ones"
     );
     assert_eq!(
         found.starts, SYFT_STARTS,
@@ -691,19 +707,23 @@ fn the_scan_tells_a_start_from_a_mention() {
     let rust = |text: &str| {
         let mut found = Found::default();
         scan_rust("f.rs", text, &mut found);
-        (found.writers.len(), found.starts.len())
+        (found.writers.len(), found.checks.len(), found.starts.len())
     };
-    assert_eq!(rust("fn f() { Command::new(\"/opt/syft\"); }"), (0, 1));
-    assert_eq!(rust("fn f() { Command::new(syft_path); }"), (0, 1));
+    assert_eq!(rust("fn f() { Command::new(\"/opt/syft\"); }"), (0, 0, 1));
+    assert_eq!(rust("fn f() { Command::new(syft_path); }"), (0, 0, 1));
     assert_eq!(
         rust("fn f() { json!({\"bomFormat\": \"CycloneDX\"}); }"),
-        (1, 0)
+        (1, 0, 0)
     );
-    assert_eq!(rust("use cyclonedx_bom::models::bom::Bom;"), (1, 0));
-    assert_eq!(rust("fn f() { Command::new(\"cdxgen\"); }"), (1, 0));
-    assert_eq!(rust("fn f(v: &Value) { v.get(\"bomFormat\"); }"), (0, 0));
+    assert_eq!(rust("use cyclonedx_bom::models::bom::Bom;"), (0, 1, 0));
+    assert_eq!(
+        rust("fn f(b: Doc, out: W) { b.output_as_json_v1_5(out); }"),
+        (1, 0, 0)
+    );
+    assert_eq!(rust("fn f() { Command::new(\"cdxgen\"); }"), (1, 0, 0));
+    assert_eq!(rust("fn f(v: &Value) { v.get(\"bomFormat\"); }"), (0, 0, 0));
     assert_eq!(
         rust("#[cfg(test)]\nmod tests { fn f() { Command::new(\"syft\"); } }"),
-        (0, 0)
+        (0, 0, 0)
     );
 }

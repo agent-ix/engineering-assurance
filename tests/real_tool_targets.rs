@@ -8,6 +8,11 @@ use std::{fs, path::Path};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
+#[path = "support/openssh_release.rs"]
+mod openssh_release;
+
+use openssh_release::assert_openssh_release_is_authenticated;
+
 /// The targets that only a person with a security key can run.
 const NEEDS_A_PERSON: [&str; 2] = ["fido-integration", "fido-approval-integration"];
 
@@ -101,12 +106,18 @@ fn the_workflow_runs_both_groups_by_hand_and_keeps_the_output() {
     let steps = workflow["jobs"]["checks"]["steps"]
         .as_array()
         .expect("steps");
+    let install = steps
+        .iter()
+        .find(|step| step["name"] == "Install verified OpenSSH 10.6p2")
+        .expect("OpenSSH install step");
+    assert_openssh_release_is_authenticated(
+        install["run"].as_str().expect("OpenSSH install script"),
+    );
     let scripts: String = steps
         .iter()
         .filter_map(|step| step["run"].as_str())
         .collect();
     for part in [
-        "gpgv --keyring",
         "composite-key-integration",
         "github-root-integration",
         "ssh -V",
