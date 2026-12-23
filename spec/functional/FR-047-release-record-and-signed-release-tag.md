@@ -88,7 +88,10 @@ signature.
   file or a `<rev>:<path>` trust source, as FR-041) and optionally `gitsign` with its `identity_registry`, with the bounds FR-041 sets for them (the refusals of a `principal` and of an unusable registry use the codes `release_verify_gitsign_principal_refused` and `release_verify_identity_registry_invalid`). The optional
   boolean `require_current_signer` asks whether the signer may authorize
   something now. A caller that issues on the result sets it to `true`; absent
-  and `false` mean the same. Unknown members are rejected.
+  and `false` mean the same. The optional integer `current_signer_for_seconds`,
+  from 1 to 86400 and only beside `require_current_signer` `true`, asks whether
+  the signer is still valid that long after `generated_at`. A caller sets it
+  when another step issues later on the result. Unknown members are rejected.
 - One Release document with a closed frontmatter schema: `id`, `title`,
   `type: Release`, `name`, `baseline_commit` (a string, the full commit
   hash of the baseline commit), `snapshot_path` (the repository-relative path of the release evidence
@@ -126,8 +129,8 @@ signature.
   `release_commit_not_child_of_baseline`, `release_commit_changes_other_paths`, `release_commit_record_not_added`,
   `release_commit_snapshot_not_added`, `snapshot_path_present_at_baseline`,
   `decision_owner_mismatch`, `release_tag_object_changed`, `sbom_artifact_invalid`,
-  `signer_not_current`, `signer_check_incomplete` and
-  `gitsign_signer_not_accepted` (these three only when the request asks for a
+  `signer_not_current`, `signer_expires_soon`, `signer_check_incomplete` and
+  `gitsign_signer_not_accepted` (these four only when the request asks for a
   current signer),
   and the FR-103 failure codes (`change_report_missing`,
   `change_report_previous_invalid`, `change_report_mismatch`).
@@ -167,7 +170,8 @@ signature.
   full hash of the release commit's parent), `approver`, `meaning`, the claimed time `signed_at` with its source (or
   `signed_at_missing`), the trusted time of FR-041 (`trusted_at` with
   `trusted_at_source`, or `trusted_at_missing`) and `time_skew` when present,
-  and `accepted_anomalies`.
+  and `accepted_anomalies`. With `current_signer_for_seconds` also
+  `signer_current_until`, the later instant of that check in UTC.
 - A request that yields no verdict writes the `engineering-assurance.error/v1`
   machine error and exits 2, with the codes
   `release_verify_request_unreadable`, `release_verify_request_invalid`,
@@ -251,7 +255,12 @@ signature.
 - If the entry of either signature, or the certificate of a signer whose
   authority the file lists, is not valid then, the command SHALL report
   `signer_not_current`.
-- If that check cannot be prepared or completed, the command SHALL report
+- When the request holds `current_signer_for_seconds` and both signatures are
+  valid at `generated_at`, the command SHALL judge them once more, in the same
+  way, at that many seconds after `generated_at`. If one is not valid then, it
+  SHALL report `signer_expires_soon`. Otherwise a `released` result SHALL name
+  that instant in `signer_current_until`.
+- If either check cannot be prepared or completed, the command SHALL report
   `signer_check_incomplete` and not `signer_not_current`, because it says
   nothing about the key and another run can succeed.
 - When `require_current_signer` is `true` and the tag is signed with gitsign,
@@ -324,6 +333,7 @@ signature.
 | FR-047-AC-30 | A release tag with a second signature, both dated 2019, whose second key expired in 2020 is `released` without `require_current_signer`. With the member `true` it is `not_released` with the one reason `signer_not_current`, and `released` when the entry of the second key is valid now. | Test |
 | FR-047-AC-31 | With `require_current_signer` `true`, a run whose `ssh-keygen` cannot complete the check at the time of the run yields the one reason `signer_check_incomplete`, and a gitsign tag yields `gitsign_signer_not_accepted`. The same `ssh-keygen` without the fault yields `released`. | Test |
 | FR-047-AC-32 | A tag with the current date by a key that expired yesterday is `not_released` with `untrusted_signer`, and standard error names the reason, the list and the validity dates. A `released` result writes nothing to standard error. | Test |
+| FR-047-AC-33 | With `current_signer_for_seconds`, a release tag is `not_released` with the one reason `signer_expires_soon` when the entry of its signer, the entry of its second key, or the certificate of its signer is valid now and ends before the later instant. When all are valid at that instant, it is `released`, and `signer_current_until` is `generated_at` plus the seconds. Without the member the same tag is `released` and the result has no `signer_current_until`. A value of 0, above 86400, or beside no `require_current_signer` `true` is refused with `release_verify_request_invalid`. | Test |
 
 ## Consumer contract
 
