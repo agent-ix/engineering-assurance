@@ -1072,6 +1072,36 @@ fn an_approved_replacement_tag_cannot_authenticate_another_release_commit() {
 }
 
 #[test]
+#[trace("FR-047-AC-27")]
+fn a_release_report_names_the_approver_the_meaning_and_the_times() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let release = Release::standard(&baseline).commit(&fixture);
+    let digest = digest_at(&fixture, &release);
+    let rejecting = message(&digest).replace(
+        "Signed-off-meaning: approved for release",
+        "Signed-off-meaning: rejected\u{202e}",
+    );
+    sign(&fixture, "a", "v1", &release, &rejecting);
+    let report = fixture.root().join("report.txt");
+    let output = run_release_command_with_report(&request(&fixture, "v1"), &report);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let verdict: Value = serde_json::from_slice(&output.stdout).expect("machine verdict");
+    assert_eq!(verdict["status"], "released", "{verdict}");
+    let text = fs::read_to_string(report).expect("plain-text report");
+    let approver = verdict["approval"]["approver"].as_str().expect("approver");
+    let claimed = verdict["approval"]["signed_at"].as_str().expect("claimed time");
+    let lines = format!(
+        "\nApproval source: signed tag\n\
+         Approver: {approver}\n\
+         Meaning: rejected\\u{{202e}}\n\
+         Claimed time: {claimed} (tagger date, the signer's claim)\n\
+         Trusted time: none (ssh_signature); the claimed time is not attested\n"
+    );
+    assert!(text.contains(&lines), "{text}");
+}
+
+#[test]
 #[trace("FR-047-AC-20")]
 fn release_verify_writes_a_plain_report_of_the_machine_verdict() {
     let fixture = fixture();

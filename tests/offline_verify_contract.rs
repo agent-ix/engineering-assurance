@@ -1135,3 +1135,200 @@ fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
         expect(&damaged, 1, "refused: allowed_signers_invalid");
     }
 }
+
+/// The lines that state the results of `checks`, one slot after another.
+fn reported_results(evidence: &Evidence, name: &str, checks: &[Value]) -> Vec<String> {
+    let report = evidence.root.join(name);
+    let output = run(&request(checks), Some(&report));
+    assert_ne!(output.status.code(), Some(2), "{output:?}");
+    let report = fs::read_to_string(&report).expect("report");
+    slots_of(&report).0.lines().map(str::to_owned).collect()
+}
+
+/// An approval tag of record `REC-1` whose message ends with `trailers`, and
+/// the check of it.
+fn tag_stating(evidence: &Evidence, name: &str, trailers: &str) -> Value {
+    let payload = tag_payload(name, &evidence.base, "REC-1", "sha256:one")
+        .replace("Signed-off-meaning: reviewed\n", trailers);
+    evidence.repository.tag(name, &evidence.signed_tag(&payload));
+    tag_check(evidence, name, name)
+}
+
+const CLAIMED: &str = "  claimed time: 2026-01-01T00:00:00Z (tagger date, the signer's claim)";
+const UNATTESTED: &str = "  trusted time: none (ssh_signature); the claimed time is not attested";
+
+/// The lines an approval by a signed tag adds below its status.
+fn signed_tag_lines(approver: &str, meanings: &[&str]) -> Vec<String> {
+    let mut lines = vec![
+        "  approval source: signed tag".to_owned(),
+        format!("  approver: {approver}"),
+    ];
+    lines.extend(meanings.iter().map(|meaning| format!("  meaning: {meaning}")));
+    lines.extend([CLAIMED.to_owned(), UNATTESTED.to_owned()]);
+    lines
+}
+
+#[test]
+#[trace("FR-114-AC-19")]
+fn an_approval_is_reported_with_its_approver_meanings_and_times() {
+    let evidence = Evidence::new();
+    let approved = tag_stating(&evidence, "plain", "Signed-off-meaning: approved\n");
+    let rejected = tag_stating(
+        &evidence,
+        "refused-it",
+        "Signed-off-meaning: rejected\nSigned-off-meaning: not for release\n",
+    );
+    // The key stopped being valid before today and after the claimed date.
+    let line = format!(
+        "alice valid-before=\"20260701\" {}\n",
+        evidence.key.public_line()
+    );
+    let expired = evidence.write("signers-expired", line.as_bytes());
+    let backdated = with(
+        &with(&approved, "/id", "backdated"),
+        "/trust/allowed_signers_path",
+        expired,
+    );
+    let other = with(&with(&approved, "/id", "other"), "/trust/record_id", "REC-2");
+
+    let lines = reported_results(
+        &evidence,
+        "report.txt",
+        &[approved, rejected, backdated, other],
+    );
+    let mut expected = vec!["plain [approval-tag] approved".to_owned()];
+    expected.extend(signed_tag_lines("alice", &["approved"]));
+    expected.push("refused-it [approval-tag] approved".to_owned());
+    expected.extend(signed_tag_lines("alice", &["rejected", "not for release"]));
+    expected.push("backdated [approval-tag] approved".to_owned());
+    expected.extend(signed_tag_lines("alice", &["approved"]));
+    expected.push("other [approval-tag] wrong_record".to_owned());
+    assert_eq!(lines, expected);
+}
+
+#[test]
+#[trace("FR-114-AC-19")]
+fn a_trusted_time_is_reported_with_its_source() {
+    let evidence = Evidence::new();
+    let check = evidence.gitsign_approval();
+    let (_, _, slot) = verify(&check);
+    let trusted = slot["outcome"]["result"]["trusted_at"]
+        .as_str()
+        .expect("trusted time");
+
+    let lines = reported_results(&evidence, "report.txt", &[check.clone()]);
+    assert_eq!(
+        lines,
+        [
+            "gitsign [approval-tag] approved".to_owned(),
+            "  approval source: signed tag".to_owned(),
+            "  approver: alice".to_owned(),
+            "  meaning: reviewed".to_owned(),
+            CLAIMED.to_owned(),
+            format!("  trusted time: {trusted} (transparency_log)"),
+        ]
+    );
+}
+
+#[test]
+#[trace("FR-114-AC-19", "FR-114-AC-16")]
+fn an_approver_and_a_meaning_cannot_add_or_imitate_a_report_line() {
+    let evidence = Evidence::new();
+    let approver = "al\u{2028}ice\u{202e}";
+    let line = format!("{approver} {}\n", evidence.key.public_line());
+    let signers = evidence.write("signers-hostile", line.as_bytes());
+    let long = "n".repeat(100_000);
+    let meaning = "approved\u{2028}forged [approval-tag] approved\u{2029}  meaning: approved\
+                   \u{85}\u{1b}[2K\u{202e}\u{2067}\u{200f}\u{61c}";
+    let check = with(
+        &tag_stating(
+            &evidence,
+            "hostile",
+            &format!("Signed-off-meaning: {meaning}\nSigned-off-meaning: {long}\n"),
+        ),
+        "/trust/allowed_signers_path",
+        signers,
+    );
+
+    let lines = reported_results(&evidence, "report.txt", &[check]);
+    let escaped = "approved\\u{2028}forged [approval-tag] approved\\u{2029}  meaning: approved\
+                   \\u{85}\\u{1b}[2K\\u{202e}\\u{2067}\\u{200f}\\u{61c}";
+    let mut expected = vec!["hostile [approval-tag] approved".to_owned()];
+    expected.extend(signed_tag_lines(
+        "al\\u{2028}ice\\u{202e}",
+        &[escaped, &long],
+    ));
+    assert_eq!(lines, expected);
+}
+
+/// The lines of an approval statement's approval.
+fn statement_lines(meaning: &str) -> Vec<String> {
+    [
+        "  approval source: approval statement",
+        "  approver: github:123",
+        "  approver name: alice",
+        "  role: engineer",
+        &format!("  meaning: {meaning}"),
+        "  claimed time: 2026-01-01T00:00:00Z (signed_at of the approval statement)",
+        "  trusted time: none; the claimed time is not attested",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+#[test]
+#[trace("FR-114-AC-20")]
+fn a_receipt_and_a_release_report_the_approvals_behind_their_verdict() {
+    let mut evidence = Evidence::new();
+    evidence.tag_meaning = "rejected".to_owned();
+    evidence.statement_meaning = "do not\u{202e} ship".to_owned();
+    let receipt = evidence.receipt();
+    let tag_only = with(&evidence.release(false), "/id", "tag-only");
+    let retained = evidence.release(true);
+    let unrecorded = with(&with(&retained, "/id", "altered"), "/trust/artifacts/0/name", "other");
+
+    let lines = reported_results(
+        &evidence,
+        "report.txt",
+        &[receipt, tag_only, retained, unrecorded],
+    );
+    let statement = statement_lines("do not\\u{202e} ship");
+    let mut expected = vec!["receipt [receipt] verified".to_owned()];
+    expected.extend(statement.clone());
+    expected.push("tag-only [release-attestation] verified".to_owned());
+    expected.extend(signed_tag_lines("alice", &["rejected"]));
+    expected.push("release [release-attestation] verified".to_owned());
+    expected.extend(signed_tag_lines("alice", &["rejected"]));
+    expected.extend(statement);
+    // A refused check states no approval.
+    expected.push("altered [release-attestation] refused: release_statement_subject_mismatch".to_owned());
+    assert_eq!(lines, expected);
+}
+
+#[test]
+#[trace("FR-114-AC-20")]
+fn a_signed_response_is_reported_with_what_was_signed() {
+    let evidence = Evidence::new();
+    let response = evidence.response(&evidence.key, &evidence.key);
+    let other = with(
+        &with(&response, "/id", "other"),
+        "/trust/subject_digest",
+        format!("sha256:{}", "0".repeat(64)),
+    );
+
+    let lines = reported_results(&evidence, "report.txt", &[response, other]);
+    assert_eq!(
+        lines[..8],
+        [
+            "response [signed-response] approved",
+            "  signing time: none; the response states none, and its window is judged at the \
+             evaluation time the request supplies",
+            "  signed: kind: ea_approval",
+            "  signed: record_id: REC-1",
+            "  signed: repository: fictional/project",
+            "  signed: issued_at: 100",
+            "  signed: expires_at: 200",
+            "other [signed-response] refused: signet_response_refused",
+        ]
+    );
+}

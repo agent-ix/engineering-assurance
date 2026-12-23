@@ -78,6 +78,10 @@ pub struct Evidence {
     pub base: String,
     /// The commit that adds the release record.
     pub release: String,
+    /// The meaning a release tag made by [`Evidence::release_tag`] states.
+    pub tag_meaning: String,
+    /// The meaning the approval statement of a receipt states.
+    pub statement_meaning: String,
     /// Another commit on top of the base.
     merged: String,
     allowed_signers: String,
@@ -103,6 +107,8 @@ impl Evidence {
             key: TestKey::ed25519(1),
             base,
             release: String::new(),
+            tag_meaning: "reviewed".to_owned(),
+            statement_meaning: "approve".to_owned(),
             merged,
             allowed_signers: String::new(),
             trusted_root: String::new(),
@@ -331,7 +337,7 @@ impl Evidence {
                 "approver": "github:123",
                 "approver_name": "alice",
                 "role": "engineer",
-                "meaning": "approve",
+                "meaning": self.statement_meaning,
                 "signed_at": "2026-01-01T00:00:00Z",
                 "head_commit": self.base,
                 "pull_request": PULL_REQUEST,
@@ -405,7 +411,10 @@ impl Evidence {
 
     /// Tags `commit` as Alice's approval of the release record; returns `name`.
     pub fn release_tag<'a>(&self, name: &'a str, commit: &str, record_digest: &str) -> &'a str {
-        let payload = tag_payload(name, commit, "REL-1", record_digest);
+        let payload = tag_payload(name, commit, "REL-1", record_digest).replace(
+            "Signed-off-meaning: reviewed",
+            &format!("Signed-off-meaning: {}", self.tag_meaning),
+        );
         self.repository.tag(name, &self.signed_tag(&payload));
         name
     }
