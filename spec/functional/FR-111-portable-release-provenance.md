@@ -98,6 +98,11 @@ complete result is atomically persisted. The generated statements retain the
 predicate contracts defined by FR-066 through FR-070. Signet SHALL NOT be used
 for machine provenance or CI attestations.
 
+The release attestation workflow SHALL name the Syft checksum file and its
+signature bundle after the version that `release-tool-resolve` of the chosen
+tooling release returns, so that a workflow and a tooling release that pin
+different Syft versions still install the version the tooling release pins.
+
 ## Checking a signed set
 
 The `gitlab-release-verify` request SHALL name the signed set, the receiver's

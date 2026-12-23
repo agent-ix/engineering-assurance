@@ -15,26 +15,26 @@ const REGISTRY_JSON: &str = include_str!("../spec/release-tool-downloads.json");
 const REGISTRY_PROTOCOL: &str = "engineering-assurance.release-tool-download-registry/v1";
 const LINUX_URL: &str = concat!(
     "https:",
-    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz"
 );
 const WINDOWS_URL: &str = concat!(
     "https:",
-    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_windows_amd64.zip"
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_windows_amd64.zip"
 );
 const MACOS_ARM64_URL: &str = concat!(
     "https:",
-    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_darwin_arm64.tar.gz"
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_darwin_arm64.tar.gz"
 );
 const MACOS_X86_64_URL: &str = concat!(
     "https:",
-    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_darwin_amd64.tar.gz"
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_darwin_amd64.tar.gz"
 );
-const LINUX_SHA256: &str = "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c";
-const WINDOWS_SHA256: &str = "3a01fe865076bb548352195b77e88fa4649277861ea458efe165c3a810b6dcc7";
+const LINUX_SHA256: &str = "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8";
+const WINDOWS_SHA256: &str = "ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f";
 
-const MACOS_ARM64_SHA256: &str = "e0a74a5d2688d1254b4e17b71f068a83215e3625f846265bf6614c7ba06f3a96";
+const MACOS_ARM64_SHA256: &str = "24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053";
 const MACOS_X86_64_SHA256: &str =
-    "2355758c1142982a67b309604c5d75effdbe638a57c771979ea8fd1a16656abc";
+    "2c9a9b71cc4437e3cf32a4f1ff05867cb4afc8a8f7fa93ee1dc4dcd6de632cc4";
 /// The repository file that uses the Linux and Windows entries.
 const WORKFLOW_CONSUMER: &str = ".github/workflows/release-attestation.yml";
 /// The repository file that uses the macOS entries: no workflow runs on a Mac,
@@ -124,28 +124,28 @@ pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolErr
     let expected = [
         expected_entry(
             ("linux", "x86_64"),
-            "syft_1.57.1_linux_amd64.tar.gz",
+            "syft_1.58.0_linux_amd64.tar.gz",
             LINUX_URL,
             LINUX_SHA256,
             WORKFLOW_CONSUMER,
         ),
         expected_entry(
             ("windows", "x86_64"),
-            "syft_1.57.1_windows_amd64.zip",
+            "syft_1.58.0_windows_amd64.zip",
             WINDOWS_URL,
             WINDOWS_SHA256,
             WORKFLOW_CONSUMER,
         ),
         expected_entry(
             ("macos", "aarch64"),
-            "syft_1.57.1_darwin_arm64.tar.gz",
+            "syft_1.58.0_darwin_arm64.tar.gz",
             MACOS_ARM64_URL,
             MACOS_ARM64_SHA256,
             INSTALLER_CONSUMER,
         ),
         expected_entry(
             ("macos", "x86_64"),
-            "syft_1.57.1_darwin_amd64.tar.gz",
+            "syft_1.58.0_darwin_amd64.tar.gz",
             MACOS_X86_64_URL,
             MACOS_X86_64_SHA256,
             INSTALLER_CONSUMER,
@@ -193,8 +193,8 @@ fn expected_entry(
         os: os.to_owned(),
         architecture: architecture.to_owned(),
         source_repository: "anchore/syft".to_owned(),
-        version: "1.57.1".to_owned(),
-        release_tag: "v1.57.1".to_owned(),
+        version: "1.58.0".to_owned(),
+        release_tag: "v1.58.0".to_owned(),
         asset_name: asset_name.to_owned(),
         source_url: source_url.to_owned(),
         artifact_sha256: artifact_sha256.to_owned(),
@@ -225,13 +225,13 @@ mod tests {
         for (architecture, asset, digest) in [
             (
                 "aarch64",
-                "syft_1.57.1_darwin_arm64.tar.gz",
-                "e0a74a5d2688d1254b4e17b71f068a83215e3625f846265bf6614c7ba06f3a96",
+                "syft_1.58.0_darwin_arm64.tar.gz",
+                "24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053",
             ),
             (
                 "x86_64",
-                "syft_1.57.1_darwin_amd64.tar.gz",
-                "2355758c1142982a67b309604c5d75effdbe638a57c771979ea8fd1a16656abc",
+                "syft_1.58.0_darwin_amd64.tar.gz",
+                "2c9a9b71cc4437e3cf32a4f1ff05867cb4afc8a8f7fa93ee1dc4dcd6de632cc4",
             ),
         ] {
             let entry = resolve_release_tool("macos", architecture).unwrap();
@@ -244,19 +244,19 @@ mod tests {
             Err(ReleaseToolError::UnsupportedTuple)
         ));
         for (old, changed) in [
-            ("1.57.1", "1.57.2"),
-            ("v1.57.1", "v1.57.2"),
+            ("1.58.0", "1.58.1"),
+            ("v1.58.0", "v1.58.1"),
             ("x86_64", "arm64"),
-            ("syft_1.57.1_linux_amd64.tar.gz", "syft_changed.tar.gz"),
+            ("syft_1.58.0_linux_amd64.tar.gz", "syft_changed.tar.gz"),
             (
                 concat!(
                     "https:",
-                    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"
+                    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz"
                 ),
                 "https://example.invalid/changed",
             ),
             (
-                "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c",
+                "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8",
                 "a",
             ),
             (

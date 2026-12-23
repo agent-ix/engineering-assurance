@@ -1742,16 +1742,18 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
                 .expect("fixture shell");
             assert!(status.success(), "{script}");
         };
+        // A fictional version: the step takes every file name from what the
+        // tooling release resolves, not from its own text.
         // The checksum file is written over the listed content, so a different
         // listing stands for a tarball that was replaced after signing.
-        shell("tar -czf syft_1.57.1_linux_amd64.tar.gz syft");
+        shell("tar -czf syft_0.0.7_linux_amd64.tar.gz syft");
         shell(&format!(
-            "printf '%s  syft_1.57.1_linux_amd64.tar.gz\\n' \"$({listed_content} | shasum -a 256 | cut -d' ' -f1)\" > syft_1.57.1_checksums.txt"
+            "printf '%s  syft_0.0.7_linux_amd64.tar.gz\\n' \"$({listed_content} | shasum -a 256 | cut -d' ' -f1)\" > syft_0.0.7_checksums.txt"
         ));
         write_executable(
             &bin.join("gh"),
             &format!(
-                "#!/bin/sh\ncp '{0}'/syft_1.57.1_linux_amd64.tar.gz '{0}'/syft_1.57.1_checksums.txt \"$RUNNER_TEMP/syft/\"\n",
+                "#!/bin/sh\ncp '{0}'/syft_0.0.7_linux_amd64.tar.gz '{0}'/syft_0.0.7_checksums.txt \"$RUNNER_TEMP/syft/\"\n",
                 published.display()
             ),
         );
@@ -1761,7 +1763,7 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
                 concat!(
                     "#!/bin/sh\n",
                     "case \"$1\" in\n",
-                    "  release-tool-resolve) printf '%s\\n' '{{\"asset_name\":\"syft_1.57.1_linux_amd64.tar.gz\",\"release_tag\":\"v1.57.1\"}}' ;;\n",
+                    "  release-tool-resolve) printf '%s\\n' '{{\"asset_name\":\"syft_0.0.7_linux_amd64.tar.gz\",\"release_tag\":\"v0.0.7\",\"version\":\"0.0.7\"}}' ;;\n",
                     "  blob-signature-verify) printf '%s\\n' '{{\"status\":\"{}\"}}' ;;\n",
                     "  release-tool-install)\n",
                     "    shift; archive= checksums= destination=\n",
@@ -1798,7 +1800,7 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
         (status.success(), runner_temp.join("syft/syft").exists())
     };
 
-    let tarball = "cat syft_1.57.1_linux_amd64.tar.gz";
+    let tarball = "cat syft_0.0.7_linux_amd64.tar.gz";
     assert_eq!(run("verified", tarball), (true, true));
     assert_eq!(run("verified", "echo other"), (false, false));
     assert_eq!(run("refused", tarball), (false, false));

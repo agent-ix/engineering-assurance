@@ -176,7 +176,7 @@ mod tests {
         let directory = PathBuf::from(
             std::env::var_os("EA_SYFT_CHECKSUMS_DIR").expect("EA_SYFT_CHECKSUMS_DIR"),
         );
-        let checksums = fs::read(directory.join("syft_1.57.1_checksums.txt")).unwrap();
+        let checksums = fs::read(directory.join("syft_1.58.0_checksums.txt")).unwrap();
         // The CPU types of a 64-bit Mach-O header.
         for (architecture, cpu_type) in [("aarch64", 0x0100_000c_u32), ("x86_64", 0x0100_0007)] {
             let entry = resolve_release_tool("macos", architecture).unwrap();

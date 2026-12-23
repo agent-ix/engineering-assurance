@@ -75,13 +75,13 @@ const TEST_TOOL_DOWNLOAD_REGISTRY_PROTOCOL: &str =
     "engineering-assurance.test-tool-download-registry/v1";
 const APPROVED_SYFT_ID: &str = "syft-linux-amd64";
 const APPROVED_SYFT_REPOSITORY: &str = "anchore/syft";
-const APPROVED_SYFT_VERSION: &str = "1.57.1";
+const APPROVED_SYFT_VERSION: &str = "1.58.0";
 const APPROVED_SYFT_URL: &str = concat!(
     "https:",
-    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz"
 );
 const APPROVED_SYFT_SHA256: &str =
-    "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c";
+    "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8";
 const APPROVED_SYFT_LICENSE: &str = "Apache-2.0";
 const APPROVED_SYFT_RIGHTS_OWNER: &str = "Anchore";
 const APPROVED_SYFT_PURPOSE: &str =
@@ -1189,7 +1189,7 @@ fn release_tool_registry_is_valid(bytes: &[u8]) -> bool {
     // This independently reviewed digest is the minimal-feature classifier's
     // source of truth; comparing a file to its own include would accept a
     // modified registry after rebuilding the scanner from that tree.
-    let expected = "390406d8fea852fe0aca4dbb0500fa218cae1027a3f61b7b5d2d5c292c2ade1a";
+    let expected = "e4242ef041fdfc32aff1f70986b6dfde9df5dfe3d2577d9f022a606f5d074e9b";
     let mut actual = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
         let _ = write!(actual, "{byte:02x}");

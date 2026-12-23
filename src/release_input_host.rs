@@ -285,8 +285,8 @@ mod tests {
         let directory = PathBuf::from(
             std::env::var_os("EA_SYFT_CHECKSUMS_DIR").expect("EA_SYFT_CHECKSUMS_DIR"),
         );
-        let checksums = directory.join("syft_1.57.1_checksums.txt");
-        let bundle = directory.join("syft_1.57.1_checksums.txt.sigstore.json");
+        let checksums = directory.join("syft_1.58.0_checksums.txt");
+        let bundle = directory.join("syft_1.58.0_checksums.txt.sigstore.json");
         let verify = |file: &Path, workflow_path: &str| {
             let request = json!({
                 "protocol": SIGNATURE_REQUEST_PROTOCOL,
