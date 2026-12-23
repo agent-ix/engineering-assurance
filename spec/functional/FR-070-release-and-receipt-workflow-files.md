@@ -23,8 +23,8 @@ Tracked by Linear EA-97. This requirement describes the Engineering Assurance re
 
 | File | Trigger | Job | Permissions | Runs |
 | --- | --- | --- | --- | --- |
-| `.github/workflows/release-attestation.yml` | `workflow_call`, required inputs `tag`, `ea_tooling_tag`, `quoin_tooling_tag`, `record_path`, `allowed_signers_path`; inputs `artifact_name` (default `release-artifacts`), `evidence_artifact` (default `release-evidence`), optional `assurance_package_artifact` and `assurance_package_policy_path`; optional secret `private_store_read_token`; output `assurance_package_artifact` | `verify` | `contents: read` | Engineering Assurance tooling and the Quoin test-result export only: `release-verify` using `record_path` and `allowed_signers_path`, authenticated role step ([FR-067](./FR-067-release-attestations-bind-to-the-signed-release-tag.md)), the digests of the artifact files, source-signed provenance verification and unchanged handoff to Quoin, and the export of [FR-069](./FR-069-test-result-export-is-consumed-as-data.md) from the evidence store in `evidence_artifact`; when requested, validates the immutable assurance-package handoff and the verify policy from the protected base branch |
-| same | same | `attest` | `contents: read`, `id-token: write`, `attestations: write` | The attestation actions for provenance, SBOM and Test Result, then the downloaded Engineering Assurance tooling for `release-summary` and the upload of its bundle; no repository code |
+| `.github/workflows/release-attestation.yml` | `workflow_call`, required inputs `tag`, `ea_tooling_tag`, `quoin_tooling_tag`, `record_path`, `allowed_signers_path`; inputs `artifact_name` (default `release-artifacts`), `evidence_artifact` (default `release-evidence`), optional `assurance_package_artifact` and `assurance_package_policy_path`; optional secret `private_store_read_token`; output `assurance_package_artifact` | `verify` | `contents: read` | Engineering Assurance tooling and the Quoin test-result export only: `release-verify` using `record_path` and `allowed_signers_path`, `release-sbom-export` of the SBOM the record names, authenticated role step ([FR-067](./FR-067-release-attestations-bind-to-the-signed-release-tag.md)), the digests of the artifact files, source-signed provenance verification and unchanged handoff to Quoin, and the export of [FR-069](./FR-069-test-result-export-is-consumed-as-data.md) from the evidence store in `evidence_artifact`; when requested, validates the immutable assurance-package handoff and the verify policy from the protected base branch |
+| same | same | `attest` | `contents: read`, `id-token: write`, `attestations: write` | The downloaded Engineering Assurance tooling for `release-inputs-check`, the attestation actions for provenance, SBOM and Test Result, then the same tooling for `release-summary` and the upload of its bundle; no repository code |
 | same | same | `package` | `contents: read`, `id-token: write` | Downloads only the verified handoff and trusted Engineering Assurance tooling; invokes the Rust `assurance-package release-seal` operation without repository code, which runs the existing `assurance-package seal` and `verify` operations and returns the sealed package, manifest, detached signature, verification receipt, release-context binding, and release-context signature as an artifact for caller publication |
 | `.github/workflows/change-receipt.yml` | `workflow_call`, input `commit` (string) | `gates` | `contents: read` | The repository's gates from the receipt policy ([FR-075](./FR-075-push-to-main-receipt-workflow.md)); nothing else |
 | same | same | `record` | `contents: read`, `id-token: write` | Engineering Assurance tooling only; no repository code |
@@ -45,8 +45,10 @@ The Linux `verify` job validates release, role, signed-tag and test evidence;
 it does not generate an SBOM. The `windows-sbom` job downloads and authenticates
 the pinned Windows Syft asset, invokes it through the bounded runner-native
 process adapter defined in FR-019, validates the output as CycloneDX and uploads
-that one retained SBOM. The common `attest` job downloads and consumes that
-sole SBOM.
+that one built SBOM. Before it scans, it states the digest of the subject list of
+the files it downloaded. The common `attest` job downloads that sole built SBOM
+and applies the checks of [FR-066](./FR-066-release-attestation-set-and-subjects.md)
+before its first statement.
 
 The optional package handoff is uploaded by the caller's unprivileged producer
 as one immutable artifact containing only the prepared package tree and the

@@ -47,9 +47,11 @@ consumer. Unsupported platform tuples SHALL fail before download or
 attestation. Every downloaded asset SHALL be digest-checked before extraction
 or execution.
 
-One release attempt SHALL contain exactly one SBOM. The producing runner SHALL
-be selected from the closed Syft registry, and that SBOM SHALL be the
-CycloneDX statement input included in the summary's three-input digest list.
+One release attempt SHALL contain exactly one signed SBOM. The producing runner
+SHALL be selected from the closed Syft registry. The CycloneDX statement input
+included in the summary's three-input digest list SHALL be that runner's SBOM,
+or the SBOM the Release record names when [FR-066](./FR-066-release-attestation-set-and-subjects.md)
+selects it.
 Its subjects SHALL equal receiver-computed release artifact names and SHA-256
 values. Each supported archive SHALL match both its reviewed digest and an
 exact filename/digest row in the authenticated upstream checksum file before
@@ -161,7 +163,7 @@ for machine provenance or CI attestations.
 | --- | --- | --- |
 | FR-111-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64 and Windows x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
 | FR-111-AC-2 | The installer detects the actual runner tuple, verifies the archive bytes and authenticated exact filename/digest checksum row from the same immutable input, and publishes extraction atomically without reopening a replaceable path. | Test, Inspection |
-| FR-111-AC-3 | The reusable workflow's `windows-sbom` job source-builds the pinned Engineering Assurance CLI, authenticates and installs the pinned Windows Syft asset, invokes it directly through the bounded FR-019 runner-native `Start-Process` adapter, validates and retains its CycloneDX output, and uploads the sole SBOM consumed by `attest`. The Linux `verify` job retains release, role, signed-tag and test gates and does not produce a second SBOM. | Test, Inspection |
+| FR-111-AC-3 | The reusable workflow's `windows-sbom` job source-builds the pinned Engineering Assurance CLI, authenticates and installs the pinned Windows Syft asset, invokes it directly through the bounded FR-019 runner-native `Start-Process` adapter, validates and retains its CycloneDX output, and uploads the sole built SBOM that `attest` reads. The Linux `verify` job retains release, role, signed-tag and test gates and does not produce a second SBOM. | Test, Inspection |
 | FR-111-AC-4 | The `gitlab-release-sign` CI entrypoint verifies RS256 tokens against receiver-pinned JWKs and exact issuer, audience, project, protected tag and configuration identity; source commit, pipeline, job and token identity are derived from signed claims. It runs the local signed-tag gate, validates canonical OpenSSH-signed role evidence against receiver-pinned principals and role policy, and verifies a complete OpenSSH-signed Test Result statement bound to the same job and receiver-computed subjects before constructing any signed statement. Missing or mismatched evidence fails closed. | Test |
 | FR-111-AC-5 | The private transaction runs release, role and retained test-evidence gates inside the signer boundary, recursively inventories every regular file under the receiver-fixed release root, rejects symlinked roots, parents or entries, and requires the caller path set to equal that complete inventory before hashing subjects. It checks all four statements against receiver-held subjects and source commit. Caller booleans or statements cannot create a passing summary; absent trust, gate, signer or subject mismatch fails without a success result. | Test |
 | FR-111-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
