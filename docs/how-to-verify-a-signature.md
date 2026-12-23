@@ -36,6 +36,18 @@ printf 'alice@example.test %s\n' "$(cat "$HOME/.ssh/release.pub")" \
   > build/allowed_signers
 ```
 
+An entry can limit when its key counts, with `valid-after` and `valid-before`
+between the person and the key:
+
+```text
+alice@example.test valid-after="20300101Z",valid-before="20310101120000Z" ssh-ed25519 AAAA...
+```
+
+Engineering Assurance reads a time without a zone as UTC, on every host. OpenSSH
+and Git read it in the local time of the host when you run them yourself. Write
+the `Z`, so that all tools agree. OpenSSH before 9.1 does not know the `Z` and
+ignores an entry that has one; there, omit it and set `TZ=UTC` for your own runs.
+
 This example builds the list from a local key file. A verifier takes the keys
 from a list it trusts: a `<revision>:<path>` whose revision it has reviewed, or
 a file it holds outside the repository being verified. Never name the branch or
