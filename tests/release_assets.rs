@@ -105,6 +105,10 @@ fn the_native_release_workflow_builds_and_hands_over_both_programs() {
             .unwrap_or_else(|| panic!("job {job}"))
             .clone()
     };
+    assert_eq!(
+        workflow["jobs"]["offline"]["strategy"]["matrix"]["platform"],
+        serde_json::json!(["macos-15", "ubuntu-24.04", "windows-2025"])
+    );
     let offline = steps("offline");
     let runs = |job: &[Value], text: &str| {
         job.iter()
@@ -146,6 +150,12 @@ fn the_native_release_workflow_builds_and_hands_over_both_programs() {
         workflow["jobs"]["release-assets"]["needs"].as_str(),
         Some("offline")
     );
+    assert!(packaging.iter().any(|step| {
+        step["uses"]
+            .as_str()
+            .is_some_and(|uses| uses.starts_with("actions/download-artifact@"))
+            && step["with"] == serde_json::json!({ "path": "downloaded" })
+    }));
     assert!(runs(
         &packaging,
         "--example package_release_assets -- --artifacts downloaded --output release-assets"
