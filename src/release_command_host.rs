@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::approval_tag_host::{ApprovalTagError, Git, SecondFailure, SecondSigner, SigningRun};
-use crate::process_host::{self, ProcessLimits};
+use crate::process_host::{self, CompletedProcess, ProcessLimits};
 use crate::quoin_release::{MissingCommand, QuoinCommand};
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::signature_verify_host::AllowedSignersSource;
@@ -38,6 +38,8 @@ const MAX_TAG_BYTES: usize = 100;
 /// The most bytes of the anomaly report kept, as the decision workflow's input limit.
 const MAX_ANOMALY_REPORT_BYTES: usize = release_decision_host::MAX_PRESENTATION_BYTES;
 const ANOMALY_REPORT_TIMEOUT: Duration = Duration::from_secs(300);
+/// The characters kept from each end of a longer reason a tool gave.
+const REASON_END_CHARS: usize = 1_000;
 
 pub(crate) struct Options {
     pub(crate) tag: String,
@@ -406,7 +408,7 @@ fn name_of_url(url: &str) -> Option<String> {
 /// The output of `quoin anomaly report --json` at the clean `HEAD`. Quoin exits
 /// 1 when the report lists an unreadable document and still writes the JSON, so
 /// the output is kept whatever the exit status; it must be one JSON object.
-#[implements("FR-094-AC-6", "FR-094-AC-11")]
+#[implements("FR-094-AC-6", "FR-094-AC-11", "FR-094-AC-15")]
 fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError> {
     let unreadable = |detail: String| ReleaseError::AnomalyReportUnreadable(detail);
     let completed = process_host::run_configured(
@@ -420,7 +422,13 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
             max_output_bytes: MAX_ANOMALY_REPORT_BYTES,
         },
     )
-    .map_err(|error| unreadable(format!("{} did not run: {error}", options.quoin)))?;
+    .map_err(|error| {
+        unreadable(format!(
+            "{} could not be run to its end: {}",
+            options.quoin,
+            one_line(&error.to_string())
+        ))
+    })?;
     let report: Value = serde_json::from_slice(&completed.stdout)
         .ok()
         .filter(Value::is_object)
@@ -429,14 +437,50 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
                 .map_or_else(
                     || {
                         unreadable(format!(
-                            "{} anomaly report --json did not write one JSON object",
-                            options.quoin
+                            "{} anomaly report --json did not write one JSON object; {}",
+                            options.quoin,
+                            reason_of(&completed)
                         ))
                     },
                     ReleaseError::QuoinCommandMissing,
                 )
         })?;
     serde_json::to_vec(&report).map_err(|_| ReleaseError::Encoding)
+}
+
+/// How a run that gave no usable result ended and what it said: its standard
+/// error, else its standard output.
+#[implements("FR-094-AC-15")]
+fn reason_of(completed: &CompletedProcess) -> String {
+    let status = completed.status;
+    let said = [&completed.stderr, &completed.stdout]
+        .into_iter()
+        .map(|stream| one_line(&String::from_utf8_lossy(stream)))
+        .find(|text| !text.is_empty());
+    match said {
+        Some(said) => format!("it ended with {status} and said: {said}"),
+        None => format!("it ended with {status} and wrote nothing"),
+    }
+}
+
+/// `text` as one bounded line: control characters become spaces, and of a longer
+/// text the first and last [`REASON_END_CHARS`] characters are kept.
+#[implements("FR-094-AC-15")]
+fn one_line(text: &str) -> String {
+    let line: Vec<char> = text
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if line.len() <= 2 * REASON_END_CHARS {
+        return line.into_iter().collect();
+    }
+    let head = line.iter().take(REASON_END_CHARS);
+    let tail = line.iter().skip(line.len() - REASON_END_CHARS);
+    let mut kept: String = head.collect();
+    kept.push_str(" [...] ");
+    kept.extend(tail);
+    kept
 }
 
 fn check_tag_name(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
