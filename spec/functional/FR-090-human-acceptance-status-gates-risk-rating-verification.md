@@ -37,7 +37,8 @@ The command looks at every file with the ending `.md` below `spec/validation`. I
 such a file is a symbolic link, is larger than 1 MiB, is not UTF-8 text or has
 frontmatter that cannot be read without ambiguity, then the command SHALL list it
 by path with status `not_accepted` and reason `unreadable`, because it can be a
-rating. The same holds for a symbolic link with another name whose target is not a
+rating. A byte order mark or white space before the opening `---` line, and an
+opening `---` line without a closing one, are such frontmatter. The same holds for a symbolic link with another name whose target is not a
 regular file, because it can be a folder with ratings. A file that can be read and is no FeatureRiskRating is left
 out.
 If `spec/validation` is absent or the command finds no rating and no unreadable file
@@ -85,7 +86,7 @@ presentation.
 | FR-090-AC-3 | A `rated_by` holding spaces that a quoted allowed-signers principals field names is accepted by `present`, rendered as one YAML string, and accepted by `rating-acceptance` for a commit signed with that line's key; part of such a name is refused. | Test |
 | FR-090-AC-4 | A second `present` of an undecided run with another value of any one draft member other than `rated_by`, which the run binding fixes, returns and retains the new draft and names exactly that member in `replaced.inputs`; with equal values it returns the same proposal and digest. After the gate is acknowledged, another draft is refused with `feature_risk_rating_decision_changed`. | Test |
 | FR-090-AC-5 | `decide` with the digest of a replaced proposal, or without a digest after a replacement, is refused with `feature_risk_rating_presentation_outdated`; with the current digest it returns the document of the draft that was shown last. | Test |
-| FR-090-AC-6 | Beside one accepted rating, each of these below `spec/validation` makes `rating-acceptance` incomplete and is listed by path as `not_accepted` with reason `unreadable`: a symbolic link to a rating, a symbolic link to a folder, a rating that is too large, one that is not UTF-8 and one whose frontmatter repeats a member. A readable document of another type is not listed. | Test |
+| FR-090-AC-6 | Beside one accepted rating, each of these below `spec/validation` makes `rating-acceptance` incomplete and is listed by path as `not_accepted` with reason `unreadable`: a symbolic link to a rating, a symbolic link to a folder, a rating that is too large, one that is not UTF-8, one whose frontmatter repeats a member, one with a byte order mark and one whose frontmatter has no closing line. A readable document of another type is not listed. | Test |
 | FR-090-AC-7 | With no `spec/validation` folder, with an empty one and with one that holds only documents of other types, `rating-acceptance` exits 1, writes a result whose `results` is empty, and writes to standard error that it found no rating and the path of the folder. | Test |
 | FR-090-AC-8 | A rating whose signed commit claims a date in 2019, by a key that expired in 2020, is accepted, and its result carries `signed_at` with that date, `signed_at_source` `committer_date` and `trusted_at_missing` `ssh_signature`. With a commit date after the expiry it is not accepted, and a result that is not accepted carries none of the three members. | Test |
 
