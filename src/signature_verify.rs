@@ -1166,6 +1166,24 @@ impl SignedAt {
     }
 }
 
+/// What a run can say about the signer of a verified tag at another time than
+/// the date the tag claims, such as the time of the run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SignerAuthority {
+    /// Every key that signed the tag may sign for its signer then.
+    Current,
+    /// A key that signed the tag, or its certificate, is not valid then.
+    NotCurrent,
+    /// Every key is valid at the time of the run, and one is not valid at the
+    /// later time that the caller named.
+    ExpiresSoon,
+    /// The signer has no allowed-signers entry, as with a gitsign signature.
+    WithoutEntry,
+    /// The check could not be prepared or completed. This says nothing about a
+    /// key.
+    Unchecked,
+}
+
 /// The time the tag's tagger line claims, as a UTC instant
 /// (`YYYY-MM-DDTHH:MM:SSZ`), read from the header block of a tag object.
 ///

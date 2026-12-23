@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Agent-IX
+
+//! Process-boundary tests for `gitlab-release-sign` (FR-111) on a real
+//! repository, with fictional keys and a fictional project. The test signs the job
+//! token in the name of the only issuer the command admits.
+#![cfg(all(feature = "full", unix))]
+
+#[path = "support/key_validity.rs"]
+mod key_validity;
+
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+use aws_lc_rs::{
+    rand::SystemRandom,
+    rsa::KeySize,
+    signature::{KeyPair as _, RSA_PKCS1_SHA256, RsaKeyPair},
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use engineering_assurance::release_provenance::GITLAB_ISSUER;
+use ix_trace_rs::trace;
+use key_validity::{ZONES, git_judges_at_claimed_date, hours_from_now};
+use serde_json::{Value, json};
+use sigstore_verify::crypto::sha256;
+
+const OWNER: &str = "owner@example.invalid";
+const APPROVER: &str = "approver@example.invalid";
+const TEST_JOB: &str = "tests@example.invalid";
+const SIGNER: &str = "provider:42:501:7001";
+const TAG: &str = "v1.2.3";
+const RECORD: &str = "release.md";
+const SBOM: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#;
+
+/// Runs `program`, which must succeed, with `input` as its standard input.
+fn run(program: &str, directory: &Path, arguments: &[&str], input: &[u8]) -> String {
+    run_at(None, program, directory, arguments, input)
+}
+
+/// As [`run`], with the tagger date of git fixed when one is given.
+fn run_at(
+    date: Option<&str>,
+    program: &str,
+    directory: &Path,
+    arguments: &[&str],
+    input: &[u8],
+) -> String {
+    let mut child = Command::new(program)
+        .args(arguments)
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .envs(date.map(|date| ("GIT_COMMITTER_DATE", date)))
+        .env_remove("SSH_AUTH_SOCK")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("program starts");
+    let mut stdin = child.stdin.take().expect("stdin");
+    if !input.is_empty() {
+        stdin.write_all(input).expect("input");
+    }
+    drop(stdin);
+    let output = child.wait_with_output().expect("output");
+    assert!(
+        output.status.success(),
+        "{program} {arguments:?}: {output:?}"
+    );
+    String::from_utf8(output.stdout).expect("UTF-8 output")
+}
+
+/// A tagged release with its evidence, and a receiver that accepts it.
+struct Release {
+    root: tempfile::TempDir,
+    issuer: RsaKeyPair,
+    commit: String,
+}
+
+impl Release {
+    fn new() -> Self {
+        Self::tagged_at(None)
+    }
+
+    /// A release whose tag claims `date`.
+    fn tagged_at(date: Option<&str>) -> Self {
+        let root = tempfile::tempdir().expect("fixture directory");
+        for key in [OWNER, APPROVER, TEST_JOB, SIGNER] {
+            let arguments = ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", key];
+            run("ssh-keygen", root.path(), &arguments, b"");
+        }
+        let mut release = Self {
+            root,
+            issuer: RsaKeyPair::generate(KeySize::Rsa2048).expect("issuer key"),
+            commit: String::new(),
+        };
+        fs::create_dir_all(release.path("repository/release-artifacts")).expect("repository");
+        release.git(&["init", "-q", "-b", "main"]);
+        release.write("README.md", "Baseline\n");
+        let baseline = release.commit("baseline");
+        let record = json!({
+            "id": "REL-1", "title": "Release one", "type": "Release", "name": "Release one",
+            "baseline_commit": baseline, "snapshot_path": "snapshot.json",
+            "decision_owner": OWNER, "accepted_anomalies": [],
+            "sbom_artifact": {
+                "artifact_ref": "sbom.json", "media_type": "application/vnd.cyclonedx+json",
+                "digest": format!("sha256:{}", sha256(SBOM.as_bytes()).to_hex()),
+            },
+        });
+        release.write(RECORD, &format!("---\n{record}\n---\n"));
+        release.write("snapshot.json", "{}\n");
+        release.write("sbom.json", SBOM);
+        release.commit = release.commit("release");
+        let blob = release.git(&["rev-parse", &format!("HEAD:{RECORD}")]);
+        let message = format!(
+            "Release one\n\nApproved-Record-Id: REL-1\nApproved-Record-Digest: git-blob:{blob}\n\
+             Signed-off-meaning: approved for release"
+        );
+        let key = format!("user.signingkey={}", release.path(OWNER).display());
+        let sign = ["-c", "gpg.format=ssh", "-c", &key, "tag", "-s", "-m"];
+        release.git_at(date, &[&sign[..], &[&message, TAG]].concat());
+        release.write("release-artifacts/release.zip", "artifact");
+        release
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        fs::write(self.path("repository").join(path), text).expect("repository file");
+    }
+
+    fn git(&self, arguments: &[&str]) -> String {
+        self.git_at(None, arguments)
+    }
+
+    fn git_at(&self, date: Option<&str>, arguments: &[&str]) -> String {
+        let identity = [
+            "-c",
+            "user.name=Owner",
+            "-c",
+            "user.email=owner@example.invalid",
+        ];
+        let all = [&identity[..], arguments].concat();
+        run_at(date, "git", &self.path("repository"), &all, b"")
+            .trim_end()
+            .to_owned()
+    }
+
+    fn commit(&self, subject: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", subject]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// An SSH signature by `key` over the canonical form of `record`.
+    fn sign(&self, key: &str, namespace: &str, record: &Value) -> String {
+        let bytes = serde_json_canonicalizer::to_vec(record).expect("canonical record");
+        let arguments = ["-Y", "sign", "-q", "-f", key, "-n", namespace];
+        run("ssh-keygen", self.root.path(), &arguments, &bytes)
+    }
+
+    /// Writes the receiver's signer list, with the option `limit` for `limited`.
+    fn list_signers(&self, limited: &str, limit: &str) {
+        let mut lines = String::new();
+        for name in [OWNER, APPROVER, TEST_JOB, SIGNER] {
+            let public = fs::read_to_string(self.path(&format!("{name}.pub"))).expect("key");
+            let options = if name == limited { limit } else { "" };
+            lines.push_str(&[name, options, public.trim_end()].join(" "));
+            lines.push('\n');
+        }
+        fs::write(self.path("allowed_signers"), lines).expect("signer list");
+    }
+
+    /// The provider's token for the job `jti`, signed by the issuer key.
+    fn token(&self, jti: &str) -> String {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = json!({
+            "iss": GITLAB_ISSUER, "aud": "urn:release", "exp": now + 300, "nbf": now - 5,
+            "iat": now - 5, "jti": jti, "project_id": "42", "project_path": "example/demo",
+            "sha": self.commit, "ref_path": format!("refs/tags/{TAG}"), "ref_protected": "true",
+            "pipeline_id": "501", "job_id": "7001", "ci_config_ref_uri": "ci-config",
+            "ci_config_sha": self.commit,
+        });
+        let header = json!({"alg": "RS256", "kid": "issuer", "typ": "JWT"});
+        let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let signed = format!("{}.{}", encode(&header), encode(&claims));
+        let mut signature = vec![0; self.issuer.public_modulus_len()];
+        self.issuer
+            .sign(
+                &RSA_PKCS1_SHA256,
+                &SystemRandom::new(),
+                signed.as_bytes(),
+                &mut signature,
+            )
+            .expect("token signature");
+        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    /// An evidence record of the job `jti` with the member `name`.
+    fn evidence(&self, jti: &str, protocol: &str, name: &str, value: Value) -> Value {
+        let mut record = json!({
+            "protocol": protocol, "project_id": "42", "project_path": "example/demo",
+            "commit_sha": self.commit, "pipeline_id": "501", "job_id": "7001", "jti": jti,
+        });
+        record[name] = value;
+        record
+    }
+
+    /// The approval record of the job `jti`, signed by the approver.
+    fn role_evidence(&self, jti: &str) -> Value {
+        const PROTOCOL: &str = "provider-role-evidence/v1";
+        let mut approval = json!({
+            "principal": APPROVER, "role": "reviewer", "meaning": "approved",
+            "timestamp": "2026-12-20T00:00:00Z", "change_reference": "example/demo!1",
+        });
+        let unsigned = self.evidence(jti, PROTOCOL, "approval", approval.clone());
+        approval["signature"] = json!(self.sign(APPROVER, "provider-role-approval-v1", &unsigned));
+        self.evidence(jti, PROTOCOL, "approvals", json!([approval]))
+    }
+
+    /// The test result of the job `jti`, signed by the test job.
+    fn test_evidence(&self, jti: &str) -> Value {
+        let statement = json!({
+            "_type": "https://in-toto.io/Statement/v1",
+            "predicateType": "https://in-toto.io/attestation/test-result/v0.1",
+            "subject": [{
+                "name": "release.zip", "digest": {"sha256": sha256(b"artifact").to_hex()},
+            }],
+            "predicate": {
+                "result": "PASSED", "configuration": [], "passedTests": ["fixture"],
+                "warnedTests": [], "failedTests": [],
+            },
+        });
+        let mut record = self.evidence(jti, "provider-test-evidence/v1", "statement", statement);
+        record["principal"] = json!(TEST_JOB);
+        let signature = self.sign(TEST_JOB, "provider-test-evidence-v1", &record);
+        record["signature"] = json!(signature);
+        record
+    }
+
+    fn receiver(&self) -> Value {
+        // The public key is in PKCS #1 form: for 2048 bits, nine bytes come
+        // before the modulus, and the exponent 65537 follows it.
+        let modulus = &self.issuer.public_key().as_ref()[9..265];
+        let keys = json!({"keys": [{
+            "kty": "RSA", "alg": "RS256", "kid": "issuer", "e": "AQAB",
+            "n": URL_SAFE_NO_PAD.encode(modulus),
+        }]});
+        json!({
+            "run_policy": {
+                "issuer": GITLAB_ISSUER, "audience": "urn:release", "project_id": "42",
+                "project_path": "example/demo", "protected_ref": format!("refs/tags/{TAG}"),
+                "config_uri": "ci-config", "config_sha": self.commit,
+                "jwks_json": keys.to_string(),
+            },
+            "role_policy": {
+                "protocol": "engineering-assurance.approval-policy/v1",
+                "required_roles": ["reviewer"],
+                "individuals": {"approver": [{"source": "provider-local", "id": APPROVER}]},
+                "roles": {"reviewer": ["approver"]}, "agents": [],
+            },
+            "test_evidence_principal": TEST_JOB, "base_branch": "main", "record_path": RECORD,
+            "allowed_signers_path": self.path("allowed_signers"), "identity_registry": null,
+            "signer": {
+                "private_key_path": self.path(SIGNER),
+                "allowed_signers_path": self.path("allowed_signers"),
+                "principal": SIGNER, "replay_directory": self.path("replay"),
+            },
+        })
+    }
+
+    /// Runs the command for the job `jti` on a host whose zone is `zone`.
+    fn sign_release(&self, jti: &str, zone: &str) -> Output {
+        for (name, document) in [
+            ("roles.json", self.role_evidence(jti)),
+            ("tests.json", self.test_evidence(jti)),
+            ("receiver.json", self.receiver()),
+        ] {
+            fs::write(self.path(name), document.to_string()).expect("evidence");
+        }
+        let repository = self.path("repository");
+        let request = json!({
+            "protocol": "release-sign-request/v1", "token": self.token(jti),
+            "repository": repository,
+            "artifact_paths": [repository.join("release-artifacts/release.zip")],
+            "sbom_path": repository.join("sbom.json"),
+            "test_result_path": self.path("tests.json"),
+            "role_evidence_path": self.path("roles.json"),
+        });
+        Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["gitlab-release-sign", "--request", &request.to_string()])
+            .env(
+                "EA_GITLAB_RELEASE_RECEIVER_CONFIG",
+                self.path("receiver.json"),
+            )
+            .env("TZ", zone)
+            .output()
+            .expect("gitlab-release-sign launches")
+    }
+}
+
+#[test]
+#[trace("FR-111-AC-9")]
+fn the_zone_of_the_host_does_not_let_an_expired_key_support_a_release() {
+    let release = Release::new();
+    for limited in [APPROVER, TEST_JOB] {
+        for (hours, valid) in [(-3, false), (3, true)] {
+            let limit = format!("valid-before=\"{}\"", hours_from_now(hours));
+            release.list_signers(limited, &limit);
+            for zone in ZONES {
+                let output = release.sign_release(&format!("{limited} {hours} {zone}"), zone);
+                let result: Value = serde_json::from_slice(&output.stdout).expect("result JSON");
+                let context = format!("{limited}, {limit} in {zone}: {result}");
+                if valid {
+                    let envelopes = result["envelopes"].as_array().map(Vec::len);
+                    assert_eq!(envelopes, Some(4), "{context}");
+                } else {
+                    assert_eq!(result["code"], "gitlab_release_sign_refused", "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-111-AC-15")]
+fn a_release_that_is_not_released_is_refused_with_its_reasons() {
+    let release = Release::new();
+    let refusal = |job: &str| -> Value {
+        let output = release.sign_release(job, "UTC0");
+        serde_json::from_slice(&output.stdout).expect("result JSON")
+    };
+    release.list_signers(OWNER, &format!("valid-before=\"{}Z\"", hours_from_now(-24)));
+    let expired = refusal("expired");
+    fs::remove_file(release.path("allowed_signers")).expect("remove the signer list");
+    let unreadable = refusal("unreadable");
+    for (result, parts) in [
+        (
+            &expired,
+            ["untrusted_signer: ", "does not list", "validity dates"].as_slice(),
+        ),
+        (
+            &unreadable,
+            ["release_verify_allowed_signers_invalid"].as_slice(),
+        ),
+    ] {
+        assert_eq!(
+            result["code"], "gitlab_release_sign_not_released",
+            "{result}"
+        );
+        assert!(result.get("envelopes").is_none(), "{result}");
+        for part in parts {
+            assert!(result.to_string().contains(part), "{part}: {result}");
+        }
+    }
+    release.list_signers(OWNER, &format!("valid-before=\"{}Z\"", hours_from_now(24)));
+    let signed = refusal("valid");
+    let envelopes = signed["envelopes"].as_array().map(Vec::len);
+    assert_eq!(envelopes, Some(4), "{signed}");
+}
+
+#[test]
+#[trace("FR-111-AC-10")]
+fn a_release_tag_by_an_expired_key_with_an_earlier_date_is_not_signed() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    let release = Release::tagged_at(Some("2019-06-01T12:00:00Z"));
+    for (limit, current) in [
+        ("valid-before=\"20200101Z\"", false),
+        ("valid-before=\"20900101Z\"", true),
+    ] {
+        release.list_signers(OWNER, limit);
+        let plain = json!({
+            "protocol": "engineering-assurance.release-verify-request/v1",
+            "repository": release.path("repository"), "tag": TAG, "record_path": RECORD,
+            "allowed_signers": release.path("allowed_signers"),
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["release-verify", "--request", &plain.to_string()])
+            .output()
+            .expect("release-verify launches");
+        let verified: Value = serde_json::from_slice(&output.stdout).expect("result JSON");
+        assert_eq!(verified["status"], "released", "{limit}: {verified}");
+
+        let output = release.sign_release(if current { "current" } else { "expired" }, "UTC0");
+        let result: Value = serde_json::from_slice(&output.stdout).expect("result JSON");
+        if current {
+            let envelopes = result["envelopes"].as_array().map(Vec::len);
+            assert_eq!(envelopes, Some(4), "{limit}: {result}");
+        } else {
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert_eq!(
+                result["code"], "gitlab_release_sign_signer_not_current",
+                "{result}"
+            );
+            assert!(result.get("envelopes").is_none(), "{result}");
+            assert!(
+                result
+                    .to_string()
+                    .contains("sign the release tag again with a key that is valid now"),
+                "{result}"
+            );
+        }
+    }
+}

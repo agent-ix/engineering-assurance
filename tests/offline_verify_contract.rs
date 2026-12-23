@@ -22,6 +22,9 @@ use std::{
 };
 
 use engineering_assurance::receipt::RECEIPT_NOTES_REF;
+use engineering_assurance::second_signature::{
+    SECOND_SIGNATURE_NAMESPACE, append_carrier, carrier_value,
+};
 use git2::FileMode;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
@@ -205,6 +208,38 @@ fn an_approval_tag_is_approved_only_as_signed_by_an_allowed_key_for_its_record()
         1,
         "refused: allowed_signers_entry_unsupported",
     );
+}
+
+#[test]
+#[trace("FR-098-AC-17")]
+fn a_second_signature_is_judged_offline_at_the_date_the_tag_claims() {
+    let evidence = Evidence::new();
+    let second = TestKey::ed25519(9);
+    let payload = tag_payload("dual", &evidence.base, "REC-1", "sha256:one");
+    let signature = second.sign(SECOND_SIGNATURE_NAMESPACE, payload.as_bytes());
+    let value = carrier_value(&signature).expect("carrier value");
+    let carried = append_carrier(&payload, &value).expect("carrier");
+    evidence
+        .repository
+        .tag("dual", &evidence.signed_tag(&carried));
+    let check = with(&evidence.approval(), "/trust/tag", "dual");
+    // The tag is dated 2026-01-01, before the clock of every run.
+    for (limit, code, expected) in [
+        ("20260301Z", 0, "approved"),
+        ("20251231Z", 1, "second_signature_bad"),
+    ] {
+        let signers = format!(
+            "alice {}\nalice valid-before=\"{limit}\" {}\n",
+            evidence.key.public_line(),
+            second.public_line()
+        );
+        let path = evidence.write(limit, signers.as_bytes());
+        assert_status(
+            &with(&check, "/trust/allowed_signers_path", path),
+            code,
+            expected,
+        );
+    }
 }
 
 #[test]

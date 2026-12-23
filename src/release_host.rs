@@ -20,7 +20,7 @@ use engineering_assurance::release::{
     is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
-use engineering_assurance::signature_verify::is_plain_revision;
+use engineering_assurance::signature_verify::{SignerAuthority, is_plain_revision};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -208,7 +208,15 @@ struct Request {
     allowed_signers: String,
     gitsign: Option<GitsignRequest>,
     identity_registry: Option<String>,
+    /// Set by a caller that issues on the result.
+    #[serde(default)]
+    require_current_signer: bool,
+    /// How long the signer must stay valid, for a caller whose later steps issue.
+    current_signer_for_seconds: Option<u32>,
 }
+
+/// The longest time a caller may ask a signer to stay valid: one day.
+const MAX_CURRENT_SIGNER_SECONDS: u32 = 86_400;
 
 /// Typed refusal that produces no verdict.
 #[derive(Debug, Error)]
@@ -310,6 +318,9 @@ struct ResultLine<'a> {
     decision: Option<DecisionInfo<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     accepted_anomalies: Option<&'a [String]>,
+    /// The later time at which the signer is valid too, when the caller asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signer_current_until: Option<String>,
 }
 
 impl<'a> ResultLine<'a> {
@@ -332,6 +343,7 @@ impl<'a> ResultLine<'a> {
             baseline_commit: None,
             decision: None,
             accepted_anomalies: None,
+            signer_current_until: None,
         }
     }
 
@@ -369,6 +381,49 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseVerifyError> {
     execute_with_report(bytes).map(|(line, _)| line)
 }
 
+/// What a reason about the signer means and what the reader can do.
+fn explanation(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "untrusted_signer" => {
+            "the signer list does not list the key or identity that signed the release tag, or the key was outside its validity dates at the date the tag claims. Sign the release tag again with a listed key that is valid now."
+        }
+        "second_signature_bad" => {
+            "the second signature of the release tag is malformed, or its key is not listed for the signer, was outside its validity dates at the date the tag claims, or also made the first signature. Sign the release tag again with two listed keys that are valid now."
+        }
+        "signer_not_current" => {
+            "a key that signed the release tag is outside its validity dates now. Sign the release tag again with a key that is valid now."
+        }
+        "signer_expires_soon" => {
+            "a key that signed the release tag is valid now, but it expires before the time until which the caller needs it; the release attestation workflow needs one hour. Sign the release tag again with a key or certificate that is valid for longer."
+        }
+        "signer_check_incomplete" => {
+            "the check of the validity dates did not finish. This says nothing about the key. Run it again; if it does not finish again, check ssh-keygen and the temporary folder."
+        }
+        "gitsign_signer_not_accepted" => {
+            "the release tag is signed with gitsign, whose signer has no entry in the signer list. Sign the release tag again with a listed SSH key that is valid now."
+        }
+        _ => return None,
+    })
+}
+
+/// One line for each reason of a `release-verify` result: the reason and, when it
+/// is about the signer, its explanation.
+#[implements("FR-047-AC-32", "FR-067-AC-17", "FR-111-AC-15")]
+pub(crate) fn refusal_lines(result: &Value) -> Vec<String> {
+    result["reasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|reason| {
+            explanation(reason).map_or_else(
+                || reason.to_owned(),
+                |explanation| format!("{reason}: {explanation}"),
+            )
+        })
+        .collect()
+}
+
 /// Runs one request and returns its machine line and report from the same typed verdict.
 #[implements("FR-047-AC-20")]
 pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), ReleaseVerifyError> {
@@ -381,6 +436,9 @@ pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), Rel
         || !is_plain_revision(&request.tag)
         || !is_repository_path(&request.record_path)
         || request.record_path.starts_with('-')
+        || request.current_signer_for_seconds.is_some_and(|seconds| {
+            !request.require_current_signer || !(1..=MAX_CURRENT_SIGNER_SECONDS).contains(&seconds)
+        })
     {
         return Err(ReleaseVerifyError::Invalid);
     }
@@ -598,7 +656,45 @@ fn sbom_matches(
     Ok(artifact.matches_bytes(path, SBOM_MEDIA_TYPE, &bytes.stdout))
 }
 
-#[implements("FR-047-AC-5", "FR-047-AC-25", "FR-047-AC-22", "FR-047-AC-24")]
+/// What the signatures of the tag say about its signer at the clock sample of
+/// this run, as the managed signer gate asks it, and `for_seconds` later.
+#[implements("FR-047-AC-27", "FR-047-AC-30", "FR-047-AC-31", "FR-047-AC-33")]
+fn signer_authority(
+    repository: &Path,
+    tag_object: &str,
+    reading: TrustReading<'_>,
+    approved: &Approval,
+    unix_seconds: u64,
+    for_seconds: Option<u32>,
+) -> Result<SignerAuthority, GitFailure> {
+    let object = git(repository, &["cat-file", "tag", tag_object])?;
+    if !object.status.success() {
+        return Err(GitFailure);
+    }
+    let authority_at = |unix_seconds| {
+        reading
+            .snapshot
+            .authority_at(&object.stdout, &approved.approver, unix_seconds)
+    };
+    let now = authority_at(unix_seconds);
+    let Some(seconds) = for_seconds.filter(|_| now == SignerAuthority::Current) else {
+        return Ok(now);
+    };
+    Ok(
+        match authority_at(unix_seconds.saturating_add(u64::from(seconds))) {
+            SignerAuthority::NotCurrent => SignerAuthority::ExpiresSoon,
+            later => later,
+        },
+    )
+}
+
+#[implements(
+    "FR-047-AC-5",
+    "FR-047-AC-25",
+    "FR-047-AC-22",
+    "FR-047-AC-24",
+    "FR-047-AC-27"
+)]
 #[allow(
     clippy::too_many_lines,
     reason = "the release checks run in one fixed order over one reading"
@@ -695,6 +791,20 @@ fn verify(
     } else {
         None
     };
+    let signer_authority = approved
+        .as_ref()
+        .filter(|_| request.require_current_signer)
+        .map(|approved| {
+            signer_authority(
+                repository,
+                &tag_object,
+                reading,
+                approved,
+                producer.generated_seconds(),
+                request.current_signer_for_seconds,
+            )
+        })
+        .transpose()?;
     let facts = Facts {
         approval: status,
         approver_is_decision_owner: approved
@@ -705,9 +815,15 @@ fn verify(
         snapshot_present_at_baseline: shape.snapshot_present_at_baseline,
         tag_object_matches: approval.refers_to_object(&tag_object),
         sbom_valid,
+        signer_authority,
     };
     let failed = reasons(&facts);
     let released = failed.is_empty();
+    let signer_current_until = request
+        .current_signer_for_seconds
+        .filter(|_| released)
+        .map(|seconds| producer.time_after(seconds).ok_or(VerifyError::Encoding))
+        .transpose()?;
     let mut result = ResultLine::not_released(tag, trust, failed, producer);
     if released
         && let (Some(approved), Some(baseline_commit)) =
@@ -716,5 +832,6 @@ fn verify(
         result.mark_released(&record, &release_commit, baseline_commit, approved);
     }
     result.approval = Some(approval);
+    result.signer_current_until = signer_current_until;
     encode_with_report(&result)
 }

@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::approval_verify::ApprovalStatus;
+use crate::signature_verify::SignerAuthority;
 
 /// The release verifier's maximum supported SBOM size.
 pub const MAX_SBOM_BYTES: u64 = 8 * 1024 * 1024;
@@ -172,6 +173,16 @@ pub enum Check {
     ReleaseTagObjectChanged,
     /// The bound SBOM does not match the artifact added in the release commit.
     SbomArtifactInvalid,
+    /// A key that signed the tag is outside the validity dates of the trust input
+    /// at the time of the run, and the request asks for a current signer.
+    SignerNotCurrent,
+    /// A key that signed the tag is valid at the time of the run, but not at the
+    /// later time that the request names.
+    SignerExpiresSoon,
+    /// The check of a current signer could not be completed.
+    SignerCheckIncomplete,
+    /// The tag is signed with gitsign, and the request asks for a current signer.
+    GitsignSignerNotAccepted,
 }
 
 /// One reason a release is not a release.
@@ -217,11 +228,22 @@ pub struct Facts {
     /// Whether the declared SBOM matches the added file. `None` means the
     /// signed record has no SBOM binding.
     pub sbom_valid: Option<bool>,
+    /// What the run found about the signer at its own time, not at the date the
+    /// tag claims. `None` means the question was not asked.
+    pub signer_authority: Option<SignerAuthority>,
 }
 
 /// Every failed check, in a fixed order. The release is `released` exactly when
 /// the list is empty.
-#[implements("FR-047-AC-12", "FR-047-AC-22", "FR-047-AC-24", "FR-097-AC-16")]
+#[implements(
+    "FR-047-AC-12",
+    "FR-047-AC-22",
+    "FR-047-AC-24",
+    "FR-047-AC-27",
+    "FR-047-AC-31",
+    "FR-047-AC-33",
+    "FR-097-AC-16"
+)]
 #[must_use]
 pub fn reasons(facts: &Facts) -> Vec<Reason> {
     let mut found = Vec::new();
@@ -267,5 +289,19 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
         Check::ReleaseTagObjectChanged,
     );
     check(facts.sbom_valid == Some(false), Check::SbomArtifactInvalid);
+    for (authority, reason) in [
+        (SignerAuthority::NotCurrent, Check::SignerNotCurrent),
+        (SignerAuthority::ExpiresSoon, Check::SignerExpiresSoon),
+        (SignerAuthority::Unchecked, Check::SignerCheckIncomplete),
+        (
+            SignerAuthority::WithoutEntry,
+            Check::GitsignSignerNotAccepted,
+        ),
+    ] {
+        check(
+            approved && facts.signer_authority == Some(authority),
+            reason,
+        );
+    }
     found
 }
