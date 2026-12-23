@@ -6,6 +6,9 @@
 //! inherits that lease and uses four jobs and four test threads.
 #![cfg(all(feature = "full", feature = "real-tool-tests"))]
 
+#[path = "support/version_table.rs"]
+mod version_table;
+
 use std::{
     env, fs,
     io::Write,
@@ -16,6 +19,10 @@ use std::{
 
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+use version_table::{
+    ENGINEERING_ASSURANCE, GUIDE, IX_FLOW, MODULE, QUIRE, QUOIN, QUOIN_RELEASE, not_installed,
+    table,
+};
 
 const OWNER: &str = "release-owner@example.invalid";
 const BOUNDARY: &str = "The fictional bounded-reading requirement and its local release";
@@ -123,6 +130,28 @@ impl Tools {
 
     fn module(&self, name: &str) -> PathBuf {
         self.config.join("filament/modules").join(name)
+    }
+
+    /// What Quoin recorded when it installed the Engineering Assurance module,
+    /// without the paths of this computer.
+    fn installed_module(&self) -> Value {
+        let registry = self.config.join("filament/registry.json");
+        let registry: Value =
+            serde_json::from_slice(&fs::read(registry).expect("module registry")).expect("JSON");
+        let module = registry["plugins"]
+            .as_array()
+            .and_then(|modules| {
+                modules
+                    .iter()
+                    .find(|module| module["name"] == "engineering-assurance")
+            })
+            .expect("the Engineering Assurance module is not installed");
+        let manifest = self.module("engineering-assurance").join("manifest.yaml");
+        let manifest: Value =
+            yaml_serde::from_str(&fs::read_to_string(manifest).expect("module manifest"))
+                .expect("module manifest YAML");
+        // A module from a local folder has no ref, and its source is a path.
+        json!({"ref": module["ref"], "source": module["source"]["type"], "version": manifest["version"]})
     }
 
     fn command(&self, program: impl AsRef<Path>, repo: &Path, args: &[&str]) -> Command {
@@ -590,7 +619,38 @@ fn onboard_summary(tools: &Tools, repo: &Path, module: &Path, version: &str) {
     );
 }
 
-#[trace("FR-001-AC-2", "FR-047-AC-1", "FR-094-AC-1")]
+/// Retains what each program and the module say of themselves. A run with the
+/// installed command rehearses the releases of the guide, so it fails when one
+/// of them is another release.
+fn retain_installed_tools(tools: &Tools, version: &impl Fn(&Path) -> String) {
+    let module = tools.installed_module();
+    let programs = [
+        (ENGINEERING_ASSURANCE, version(&tools.ea)),
+        (QUOIN, version(&tools.quoin)),
+        (QUOIN_RELEASE, version(&tools.release_quoin)),
+        (QUIRE, version(&tools.quire)),
+        (IX_FLOW, version(&tools.flow)),
+    ];
+    let [ea, quoin, release_quoin, quire, flow] = &programs;
+    tools.retain(
+        "installed-tools.json",
+        &json!({
+            "engineering_assurance": ea.1, "engineering_assurance_module": module,
+            "quoin": quoin.1, "quoin_release_steps": release_quoin.1,
+            "quire": quire.1, "ix_flow": flow.1
+        }),
+    );
+    if env::var_os("EA_TEST_ENGINEERING_ASSURANCE").is_some() {
+        let mut installed: Vec<_> = programs
+            .iter()
+            .map(|(component, output)| (*component, output.as_str()))
+            .collect();
+        installed.push((MODULE, module["ref"].as_str().unwrap_or_default()));
+        assert_eq!(not_installed(&table(GUIDE), &installed), [] as [String; 0]);
+    }
+}
+
+#[trace("FR-001-AC-2", "FR-047-AC-1", "FR-094-AC-1", "FR-108-AC-12")]
 #[test]
 #[ignore = "named EA-296 real-tool rehearsal under an ix-build lease"]
 #[allow(
@@ -608,14 +668,7 @@ fn first_signed_release_and_three_recoveries() {
         let output = tools.run(program, state, &["--version"]);
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     };
-    tools.retain(
-        "installed-tools.json",
-        &json!({
-            "engineering_assurance": version(&tools.ea), "quoin": version(&tools.quoin),
-            "quoin_release_steps": version(&tools.release_quoin),
-            "quire": version(&tools.quire), "ix_flow": version(&tools.flow)
-        }),
-    );
+    retain_installed_tools(&tools, &version);
     tools.retain(
         "signing-toolchain.json",
         &json!({

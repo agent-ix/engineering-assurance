@@ -4,51 +4,23 @@
 //! The first-release guide and the README name one set of tool releases
 //! (FR-108). This compares texts only; it installs and runs nothing.
 
-use std::{collections::BTreeSet, fs, path::Path};
+#[path = "support/version_table.rs"]
+mod version_table;
+
+use std::{fs, path::Path};
 
 use ix_trace_rs::trace;
+use version_table::{
+    COMPONENTS, ENGINEERING_ASSURANCE, GUIDE, IX_FLOW, MODULE, QUIRE, QUOIN, QUOIN_RELEASE,
+    Releases, TABLE_HEADER, is_exact, named, not_installed, table,
+};
 
-const GUIDE: &str = include_str!("../docs/first-signed-release.md");
 const README: &str = include_str!("../README.md");
-const TABLE_HEADER: &str = "| Component | Release | Used for |";
+const RELEASE_PAGE: &str = include_str!("../docs/how-to-release.md");
 const UNCONFIRMED: &str = "to be confirmed by the run";
 const STANDING: &str = "Standing of this table: ";
-
-const ENGINEERING_ASSURANCE: &str = "Engineering Assurance";
-const MODULE: &str = "Engineering Assurance module";
-const QUOIN: &str = "Quoin";
-const QUOIN_RELEASE: &str = "Quoin for the release steps";
-const QUIRE: &str = "Quire";
-const IX_FLOW: &str = "ix-flow";
-const COMPONENTS: [&str; 6] = [
-    ENGINEERING_ASSURANCE,
-    MODULE,
-    QUOIN,
-    QUOIN_RELEASE,
-    QUIRE,
-    IX_FLOW,
-];
-
-/// A component and the release that one place names for it.
-type Releases = BTreeSet<(String, String)>;
-
-fn named(component: &str, release: &str) -> (String, String) {
-    (component.to_owned(), release.to_owned())
-}
-
-/// The rows of the version table.
-fn table(guide: &str) -> Releases {
-    guide
-        .lines()
-        .skip_while(|line| *line != TABLE_HEADER)
-        .skip(2)
-        .take_while(|line| line.starts_with('|'))
-        .filter_map(|line| {
-            let mut cells = line.trim_matches('|').split('|').map(str::trim);
-            Some(named(cells.next()?, cells.next()?))
-        })
-        .collect()
-}
+/// What the guide says of a table that no run has confirmed.
+const NOT_RUN: &str = "No run has gone through this guide";
 
 /// The section of the README that holds the install commands.
 fn install_section(readme: &str) -> &str {
@@ -125,6 +97,41 @@ fn installed(readme: &str) -> Releases {
     releases
 }
 
+/// The releases that the page on how to release names for the same tools: its
+/// install command, and its row for the commands of the current Quoin.
+fn release_page_releases(page: &str) -> Releases {
+    const ROW: &str = "| `module` and `evidence` commands | ";
+    let install = commands(page)
+        .iter()
+        .filter(|command| command.starts_with("npm install "))
+        .flat_map(|command| command.split_whitespace())
+        .filter_map(|word| word.strip_prefix("@agent-ix/quoin"))
+        .map(|release| {
+            named(
+                QUOIN_RELEASE,
+                release.strip_prefix('@').unwrap_or("unversioned"),
+            )
+        })
+        .collect::<Vec<_>>();
+    let row = page
+        .lines()
+        .filter_map(|line| line.strip_prefix(ROW))
+        .map(|cell| named(QUOIN, cell.trim_end_matches([' ', '|'])));
+    install.into_iter().chain(row).collect()
+}
+
+/// Every difference between the version table and the page on how to release.
+fn release_page_differences(guide: &str, page: &str) -> Vec<String> {
+    let listed: Releases = table(guide)
+        .into_iter()
+        .filter(|(component, _)| [QUOIN, QUOIN_RELEASE].contains(&component.as_str()))
+        .collect();
+    listed
+        .symmetric_difference(&release_page_releases(page))
+        .map(|(component, release)| format!("{component} {release}"))
+        .collect()
+}
+
 /// Every difference between the table and the install commands.
 fn differences(guide: &str, readme: &str) -> Vec<String> {
     let (table, installed) = (table(guide), installed(readme));
@@ -132,6 +139,9 @@ fn differences(guide: &str, readme: &str) -> Vec<String> {
         .symmetric_difference(&installed)
         .map(|(component, release)| format!("{component} {release}"))
         .collect();
+    for (component, release) in table.iter().filter(|(_, release)| !is_exact(release)) {
+        differences.push(format!("{component} {release} names no single release"));
+    }
     for component in COMPONENTS {
         if table.iter().filter(|(name, _)| name == component).count() != 1 {
             differences.push(format!("{component} is not one row of the table"));
@@ -194,12 +204,69 @@ fn each_way_the_two_places_can_differ_is_reported() {
             "{reported}: {found:?}"
         );
     }
+    // Both places can agree on a release that is not one.
+    for floating in ["latest", "^2.0.0", "2.0"] {
+        let table = table.replace("| Quoin | 2.0.0 |", &format!("| Quoin | {floating} |"));
+        let readme = readme.replace("quoin@2.0.0", &format!("quoin@{floating}"));
+        assert_eq!(
+            differences(&table, &readme),
+            [format!("Quoin {floating} names no single release")]
+        );
+    }
     let moved = table.replace("| Quoin | 2.0.0 |", "| Quoin | 2.1.0 |");
     assert!(differences(&moved, readme).contains(&"Quoin 2.1.0".to_owned()));
     let removed = table.replace("| ix-flow | 4.0.0 | x |\n", "");
     assert!(
         differences(&removed, readme).contains(&"ix-flow is not one row of the table".to_owned())
     );
+}
+
+#[test]
+#[trace("FR-108-AC-9")]
+fn the_page_on_how_to_release_names_the_same_quoin_releases() {
+    assert_eq!(
+        release_page_differences(GUIDE, RELEASE_PAGE),
+        [] as [String; 0]
+    );
+    let row = "| `module` and `evidence` commands | 0.46.0 or 0.51.0 |";
+    let install = "```sh\nnpm install --prefix x @agent-ix/quoin@0.46.0\n```\n";
+    assert_eq!(
+        release_page_releases(&format!("{install}{row}\n")),
+        Releases::from([
+            named(QUOIN, "0.46.0 or 0.51.0"),
+            named(QUOIN_RELEASE, "0.46.0")
+        ])
+    );
+    let guide = format!(
+        "{TABLE_HEADER}\n| --- | --- | --- |\n| Quoin | 0.53.0 | x |\n\
+         | Quoin for the release steps | 0.46.0 | x |\n"
+    );
+    assert_eq!(
+        release_page_differences(&guide, &format!("{install}{row}\n")),
+        ["Quoin 0.46.0 or 0.51.0", "Quoin 0.53.0"]
+    );
+    assert!(!release_page_differences(&guide, row).is_empty());
+}
+
+#[test]
+#[trace("FR-108-AC-12")]
+fn an_installed_tool_that_is_not_the_listed_release_is_reported() {
+    let table: Releases = [
+        named(QUOIN, "0.53.0"),
+        named(MODULE, "0.20.0"),
+        named(QUIRE, "0.58.0"),
+    ]
+    .into();
+    let given = |quoin, module, quire| {
+        not_installed(&table, &[(QUOIN, quoin), (MODULE, module), (QUIRE, quire)])
+    };
+    assert_eq!(
+        given("0.53.0", "v0.20.0", "quire 0.58.0"),
+        [] as [String; 0]
+    );
+    assert_eq!(given("0.53.01", "main", "").len(), 3);
+    assert_eq!(given("0.53.0", "v0.20.0", "quire 0.57.0").len(), 1);
+    assert_eq!(not_installed(&table, &[(QUOIN, "0.53.0")]).len(), 2);
 }
 
 /// Why the standing of the table is not acceptable, if it is not. `record`
@@ -222,6 +289,9 @@ fn standing_fault(guide: &str, record: impl Fn(&str) -> Option<String>) -> Optio
     let Some(record) = record(page) else {
         return Some(format!("{page} does not exist"));
     };
+    if guide.contains(NOT_RUN) {
+        return Some(format!("the guide still says: {NOT_RUN}"));
+    }
     table(guide)
         .into_iter()
         .find(|(component, release)| {
@@ -249,6 +319,9 @@ fn the_version_table_is_unconfirmed_or_links_a_record_of_the_same_releases() {
     let page = |text: &'static str| move |_: &str| Some(text.to_owned());
     assert_eq!(standing_fault(&linked, page("| Quoin | 2.0.0 |\n")), None);
     assert!(standing_fault(&linked, page("| Quoin | 1.0.0 |\n")).is_some());
+    let stale = format!("{linked}\n{NOT_RUN} with\nthis set yet.\n");
+    assert!(standing_fault(&stale, page("| Quoin | 2.0.0 |\n")).is_some());
+    assert!(GUIDE.contains(NOT_RUN) || !GUIDE.contains(&format!("{STANDING}{UNCONFIRMED}")));
     assert!(standing_fault(&linked, |_| None).is_some());
     assert!(standing_fault(&guide("confirmed."), |_| None).is_some());
     assert!(standing_fault("no standing", |_| None).is_some());

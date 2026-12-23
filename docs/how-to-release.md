@@ -37,7 +37,7 @@ They moved to Dossier in Quoin 0.47.0. Use this Quoin release for each step:
 | `anomaly report` and `release snapshot` | 0.46.0 |
 | [`assurance-package prepare`](how-to-prepare-a-release-assurance-package.md) | 0.46.0, its native executable |
 | [`record-events.yml`](how-to-connect-a-workflow-engine.md) | 0.45.x or 0.46.x, as `quoin-version` |
-| `module` and `evidence` commands | 0.46.0 or 0.51.0 |
+| `module` and `evidence` commands | 0.53.0 |
 
 With a later Quoin, `release` stops with `release_quoin_command_missing` before
 it signs anything. The message gives the install command above and the `--quoin`

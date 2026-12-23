@@ -22,7 +22,8 @@ being rehearsed. Set these variables to absolute paths:
 - `EA_TEST_ENGINEERING_ASSURANCE`: the installed `engineering-assurance`.
   Without it, the test runs the binary that Cargo built from this checkout. Set
   it to rehearse the [releases that the guide
-  names](first-signed-release.md#versions-this-guide-uses).
+  names](first-signed-release.md#versions-this-guide-uses). The run then fails when
+  an installed program or the module is another release than the table lists.
 - `EA_TEST_CONFIG_ROOT`: the selected configuration root (with `filament/modules`).
 - `EA_TEST_REHEARSAL_OUTPUT`: a fresh existing directory for the retained
   synthetic reports and actual local CI output, outside the fixture repository.
@@ -75,7 +76,8 @@ Three independent recovery clones exercise:
 The test retains the sample and candidate matrix, local test results, JUnit
 artifacts, onboarding and evidence reports, release snapshot, refusal reports,
 recovery outputs and standalone verification. `installed-tools.json` records what each
-program gives for `--version`. `rehearsal.json` records elapsed runtime and the simulated human decision steps. Record actual installation time
+program gives for `--version`, and the ref and version of the installed Engineering
+Assurance module. `rehearsal.json` records elapsed runtime and the simulated human decision steps. Record actual installation time
 and any manual interventions separately when running this rehearsal.
 
 The toolchain probe retains the direct `quoin measurement verify --help`

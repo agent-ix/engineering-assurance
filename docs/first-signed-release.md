@@ -35,7 +35,7 @@ The install commands in the README name exactly these releases:
 | Component | Release | Used for |
 | --- | --- | --- |
 | Engineering Assurance | 0.20.0 | the `engineering-assurance` commands |
-| Engineering Assurance module | 0.20.0 | schemas and skeletons; the module of this release calls itself 0.9.0 |
+| Engineering Assurance module | 0.20.0 | schemas and skeletons; the module of release 0.20.0 calls itself 0.9.0, later ones the release |
 | Quoin | 0.53.0 | `quoin module` and `quoin evidence` |
 | Quoin for the release steps | 0.46.0 | `$QUOIN_0_46`: `release snapshot`, and the anomaly report that `release` reads |
 | Quire | 0.58.0 | `quire validate`, `quire matrix` and `quire clauses evaluate` |
