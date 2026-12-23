@@ -40,6 +40,10 @@ by path with status `not_accepted` and reason `unreadable`, because it can be a
 rating. The same holds for a symbolic link with another name whose target is not a
 regular file, because it can be a folder with ratings. A file that can be read and is no FeatureRiskRating is left
 out.
+If `spec/validation` is absent or the command finds no rating and no unreadable file
+below it, then the command SHALL exit 1, keep `results` an empty list and write to
+standard error that it found no rating and in which folder. No rating is not the
+same as every rating accepted: the request can name the wrong folder.
 When the allowed-signers file, its enrollment or its verifier policy is refused
 under FR-095 or FR-097, the command SHALL write the machine error
 `rating_acceptance_allowed_signers_invalid` and exit 2.
@@ -82,6 +86,7 @@ presentation.
 | FR-090-AC-4 | A second `present` of an undecided run with another value of any one draft member other than `rated_by`, which the run binding fixes, returns and retains the new draft and names exactly that member in `replaced.inputs`; with equal values it returns the same proposal and digest. After the gate is acknowledged, another draft is refused with `feature_risk_rating_decision_changed`. | Test |
 | FR-090-AC-5 | `decide` with the digest of a replaced proposal, or without a digest after a replacement, is refused with `feature_risk_rating_presentation_outdated`; with the current digest it returns the document of the draft that was shown last. | Test |
 | FR-090-AC-6 | Beside one accepted rating, each of these below `spec/validation` makes `rating-acceptance` incomplete and is listed by path as `not_accepted` with reason `unreadable`: a symbolic link to a rating, a symbolic link to a folder, a rating that is too large, one that is not UTF-8 and one whose frontmatter repeats a member. A readable document of another type is not listed. | Test |
+| FR-090-AC-7 | With no `spec/validation` folder, with an empty one and with one that holds only documents of other types, `rating-acceptance` exits 1, writes a result whose `results` is empty, and writes to standard error that it found no rating and the path of the folder. | Test |
 | FR-090-AC-8 | A rating whose signed commit claims a date in 2019, by a key that expired in 2020, is accepted, and its result carries `signed_at` with that date, `signed_at_source` `committer_date` and `trusted_at_missing` `ssh_signature`. With a commit date after the expiry it is not accepted, and a result that is not accepted carries none of the three members. | Test |
 
 ## Dependencies
