@@ -34,6 +34,22 @@ contracts.
 
 - The guide SHALL explain how to install Quoin, Quire, Engineering Assurance,
   and the Engineering Assurance module and skill for an existing repository.
+- The guide SHALL hold one version table that names the exact release of
+  Engineering Assurance, its Quire module, Quoin, the Quoin release that the
+  release steps use, Quire and ix-flow. The README install commands the guide
+  links SHALL name exactly those releases, and no other release and no floating
+  one. The commands stay in the README because the content-rights rule admits
+  the repository URL there and not in a guide.
+- The table SHALL state its standing. Until a run has gone through the guide
+  with exactly the listed releases, that standing SHALL be
+  `to be confirmed by the run`. After such a run it SHALL link the recorded
+  result, and that record SHALL name every listed release.
+- One session page SHALL let a person who did not build the product perform the
+  first signed release. It SHALL give the commands in order or link the guide
+  step that owns them, the expected output with the source it was copied from,
+  the questions to answer, a table to fill in, the conditions for stopping and
+  where the notes go. An expected output with no test or recorded result behind
+  it SHALL be marked as open, not supplied.
 - The guide SHALL direct the reader to run the onboarding report before
   authoring and explain where its module, artifact validation, toolchain, and
   required-field information comes from.
@@ -76,6 +92,9 @@ contracts.
 | FR-108-AC-6 | The guide shows how to retain a test result from a selected CI run, include its Quoin run record in the final post-signer release baseline, obtain a clause-binding report from an exact selected module/set/version and declared context, generate and read a snapshot for that exact baseline, and pass those bytes into the signed release; it states how to regenerate after a baseline change and explains the snapshot without treating it as an acceptance verdict. | Inspection |
 | FR-108-AC-7 | The guide states that invoking the one-command release records approval and does not present supplied reports for separate review, links the manual presentation/decision sequence, and shows a standalone verifier request with the record path and trust source plus its `reasons` result. | Inspection |
 | FR-108-AC-8 | The guide includes a valid minimal FR artifact and matching Rust implementation/test trace example with the dependency placement and imports needed for the markers to compile. | Inspection |
+| FR-108-AC-9 | The guide has one version table for the six components, and the README install commands name exactly those releases. A release that differs in either place, a component that only one place names, and an Agent IX package without an exact version are each reported. | Test |
+| FR-108-AC-10 | The table is marked `to be confirmed by the run`, or it links a recorded result that exists in the repository and names every listed release. | Test |
+| FR-108-AC-11 | The session page has the expected output with its source, the questions, the table to fill in, the stopping conditions and the place for the notes. It names no participant and states no result that no test or recorded run holds. | Inspection |
 
 ## Dependencies
 

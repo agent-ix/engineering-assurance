@@ -279,6 +279,7 @@ and are not committed to the repository.
 | FR-117-AC-11 | With real tools and in replay, a `never_permits` question whose policy names another action than `request_env`, and one whose policy uses a role the principal type cannot belong to, are each refused with `cedar_question_matches_nothing` naming the question id, before any primitive of any question and with no result file. | Test |
 | FR-117-AC-12 | With real tools and in replay, an application policy that grants access only through a relation the schema does not allow yields `holds` for `action_closed` and `never_permits`; the command's help text states that limit. | Test |
 | FR-117-AC-13 | An existing `--result` path, a missing tool option and a relative tool path are refused before launch; a written result exits 0 for every verdict. | Test |
+| FR-117-AC-14 | One page explains every verdict of FR-115 and lists what the analysis does not cover, with what the customer should do for each item. The remedies it gives for a template and for an unchecked optional attribute are shown with the real tools: the policy as Cedar cannot analyse it is `analysis_failed`, and the rewritten policy is answered. The help text of the command names both cases. | Test |
 
 ## Dependencies
 
