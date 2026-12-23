@@ -854,7 +854,7 @@ fn a_file_that_can_be_a_rating_but_cannot_be_read_is_named_as_not_accepted() {
     assert_eq!(result["results"].as_array().map(Vec::len), Some(1));
 
     let padded = format!("{RATING}{}", " ".repeat(1024 * 1024));
-    let unreadable: [(&str, &dyn Fn(&Path)); 5] = [
+    let unreadable: [(&str, &dyn Fn(&Path)); 7] = [
         ("linked.md", &|path| {
             symlink(outside.join("FRR-002.md"), path).expect("file link");
         }),
@@ -871,6 +871,13 @@ fn a_file_that_can_be_a_rating_but_cannot_be_read_is_named_as_not_accepted() {
         ("repeated.md", &|path| {
             let text = RATING.replace("status:", "status: accepted\nstatus:");
             fs::write(path, text).expect("repeated member");
+        }),
+        ("mark.md", &|path| {
+            fs::write(path, format!("\u{feff}{RATING}")).expect("byte order mark");
+        }),
+        ("unclosed.md", &|path| {
+            let text = RATING.strip_suffix("---\n").expect("closing line");
+            fs::write(path, text).expect("open frontmatter");
         }),
     ];
     for (name, create) in unreadable {
