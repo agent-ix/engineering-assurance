@@ -898,6 +898,7 @@ fn latest_commit(repository: &Path, path: &Path) -> Result<Option<String>, Proce
     let args = [
         OsStr::new("log"),
         OsStr::new("-1"),
+        OsStr::new("--no-show-signature"),
         OsStr::new("--format=%H"),
         OsStr::new("HEAD"),
         OsStr::new("--"),

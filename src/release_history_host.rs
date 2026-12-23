@@ -319,6 +319,7 @@ fn records_added(
         "--raw",
         "-z",
         "--diff-filter=A",
+        "--no-show-signature",
         "--format=%H",
         "--end-of-options",
         baseline,

@@ -237,6 +237,18 @@ fn signed_rating_is_accepted_and_a_later_worktree_edit_invalidates_it() {
 }
 
 #[test]
+#[trace("FR-090-AC-1")]
+fn a_git_setting_that_shows_signatures_does_not_hide_an_accepted_rating() {
+    let fixture = fixture();
+    rating_file(&fixture);
+    commit_rating(&fixture, true);
+    git(&fixture.repo(), &["config", "log.showSignature", "true"]);
+    let (accepted, result) = acceptance(&fixture);
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(result["results"][0]["status"], "accepted", "{result}");
+}
+
+#[test]
 /// FR-090-AC-1: a valid signer and acceptance trailer cannot accept a proposed rating.
 #[trace("FR-090-AC-1")]
 fn signed_proposed_rating_is_not_accepted() {
