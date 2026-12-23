@@ -1160,7 +1160,7 @@ fn assert_attest_job(workflow: &Value) {
         })
     );
     let attest_steps = attest["steps"].as_array().expect("attest steps");
-    assert_eq!(attest_steps.len(), 9);
+    assert_eq!(attest_steps.len(), 10);
     for step in attest_steps {
         let Some(reference) = step["uses"].as_str() else {
             continue;
@@ -1651,9 +1651,10 @@ fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
         .iter()
         .find(|step| step["name"] == "Attest CycloneDX SBOM")
         .expect("single SBOM statement");
+    assert_eq!(sbom["with"]["predicate-type"], "https://cyclonedx.org/bom");
     assert_eq!(
-        sbom["with"]["sbom-path"],
-        "attestation-inputs/sbom.cdx.json"
+        sbom["with"]["predicate-path"],
+        "attestation-inputs/attested-sbom.cdx.json"
     );
     assert_eq!(
         attest
@@ -1959,7 +1960,7 @@ fn release_verify_step_passes_the_committed_source_of_the_protected_base() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         fs::read_to_string(root.path().join("output")).expect("step outputs"),
-        "status=released\nrun_attempt=3\nsigner_current_until=1893553445\n"
+        "status=released\nrun_attempt=3\nsigner_current_until=1893553445\nrecord_sbom_digest=\n"
     );
     let request: Value =
         serde_json::from_slice(&fs::read(captured).expect("request")).expect("request JSON");
@@ -2177,4 +2178,126 @@ fn powershell_runs_the_windows_sbom_step_to_its_end() {
         fs::read_to_string(workspace.join("sbom.cdx.json")).expect("the SBOM"),
         "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}"
     );
+}
+
+/// Runs the signing job's check as written, over one release file that the
+/// verification listed, with `change` made to the workspace after the listing.
+#[cfg(unix)]
+fn run_attest_check(
+    record_digest: &str,
+    change: impl FnOnce(&Path),
+) -> (std::process::Output, Option<Vec<u8>>) {
+    let root = tempfile::tempdir().expect("workflow fixture root");
+    let workspace = root.path().join("workspace");
+    let artifacts = workspace.join("release-artifacts");
+    let inputs = workspace.join("attestation-inputs");
+    fs::create_dir_all(&artifacts).expect("artifacts");
+    fs::create_dir_all(&inputs).expect("inputs");
+    fs::write(artifacts.join("tool.bin"), b"a").expect("artifact");
+    fs::write(
+        inputs.join("release-artifact-subjects.json"),
+        r#"[{"name":"tool.bin","digest":{"sha256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"}}]"#,
+    )
+    .expect("subject list");
+    fs::write(inputs.join("sbom.cdx.json"), "generated").expect("generated SBOM");
+    fs::write(inputs.join("release-record-sbom.cdx.json"), "a").expect("recorded SBOM");
+    change(&workspace);
+    let output = Command::new("bash")
+        .args([
+            "-euo",
+            "pipefail",
+            "-c",
+            &step_script(
+                &reusable_workflow(),
+                "attest",
+                "Check the files to sign against the verification",
+            ),
+        ])
+        .current_dir(&workspace)
+        .env("EA_TOOLING", env!("CARGO_BIN_EXE_engineering-assurance"))
+        .env("RECORD_SBOM_DIGEST", record_digest)
+        .output()
+        .expect("run the signing job's check");
+    let signed = fs::read(inputs.join("attested-sbom.cdx.json")).ok();
+    (output, signed)
+}
+
+/// The digest of the one byte `a`, the recorded SBOM of the check's fixture.
+#[cfg(unix)]
+const RECORDED_DIGEST: &str =
+    "sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
+
+#[cfg(unix)]
+#[trace("FR-067-AC-23")]
+#[test]
+fn the_signing_job_signs_the_recorded_sbom_when_the_record_binds_one() {
+    for (digest, expected) in [("", "generated"), (RECORDED_DIGEST, "a")] {
+        let (output, signed) = run_attest_check(digest, |_| {});
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(signed.as_deref(), Some(expected.as_bytes()));
+    }
+    for change in [
+        (|workspace: &Path| {
+            fs::remove_file(workspace.join("attestation-inputs/release-record-sbom.cdx.json"))
+                .expect("remove");
+        }) as fn(&Path),
+        |workspace: &Path| {
+            fs::write(
+                workspace.join("attestation-inputs/release-record-sbom.cdx.json"),
+                "b",
+            )
+            .expect("change");
+        },
+    ] {
+        let (output, signed) = run_attest_check(RECORDED_DIGEST, change);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains("::error::release_record_sbom_invalid: "),
+            "{output:?}"
+        );
+        assert_eq!(signed, None);
+    }
+    let workflow = reusable_workflow();
+    let statement = workflow["jobs"]["attest"]["steps"]
+        .as_array()
+        .expect("attest steps")
+        .iter()
+        .find(|step| step["name"] == "Attest CycloneDX SBOM")
+        .expect("SBOM statement");
+    assert_eq!(
+        statement["with"]["predicate-path"],
+        "attestation-inputs/attested-sbom.cdx.json"
+    );
+    assert!(statement["with"].get("sbom-path").is_none());
+}
+
+#[cfg(unix)]
+#[trace("FR-067-AC-24", "FR-066-AC-5")]
+#[test]
+fn the_signing_job_compares_the_files_with_the_verified_subjects() {
+    for change in [
+        (|workspace: &Path| {
+            fs::write(workspace.join("release-artifacts/tool.bin"), b"b").expect("change");
+        }) as fn(&Path),
+        |workspace: &Path| {
+            fs::write(workspace.join("release-artifacts/added.bin"), b"a").expect("add");
+        },
+        |workspace: &Path| {
+            fs::rename(
+                workspace.join("release-artifacts/tool.bin"),
+                workspace.join("release-artifacts/other.bin"),
+            )
+            .expect("rename");
+        },
+    ] {
+        let (output, signed) = run_attest_check("", change);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains("::error::release_artifact_subjects_differ: "),
+            "{output:?}"
+        );
+        assert_eq!(signed, None);
+    }
 }
