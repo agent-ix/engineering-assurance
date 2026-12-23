@@ -451,6 +451,42 @@ Releases of Engineering Assurance up to v0.16.0 read a version 1 policy, and
 later ones read only version 2. Change `ea_tooling_tag`, the workflow reference
 and the policy in one commit. A mismatch is refused by `release-preflight`.
 
+## When `release-seal` refuses
+
+`release-seal` exits 2 with one of these codes and leaves nothing to publish.
+
+| Code | Meaning |
+| --- | --- |
+| `assurance_package_request_invalid` | The prepare result or the release subject list is missing or malformed. |
+| `assurance_package_invalid` | A package file is missing, unlisted, altered or malformed. |
+| `assurance_package_expected_identity_mismatch` | A package, subject or release value does not match. |
+| `assurance_package_trust_policy_invalid` | The verify policy, its signer or the trusted root is not accepted, or the certificate that signed the release files does not match the release. |
+| `assurance_package_signing_unavailable` | Signing failed. |
+| `assurance_package_verification_unsatisfied` | The package was verified and a required check is not satisfied. |
+| `assurance_package_result_encoding_failed` | The result could not be written. |
+
+The message of `assurance_package_verification_unsatisfied` gives the receipt's
+outcome and the code of each unsatisfied required check:
+
+```text
+assurance-package verification did not satisfy the release policy: outcome negative_or_incomplete; unsatisfied required checks: factual_outcomes (facts_failed)
+```
+
+| Check | Code | What to correct |
+| --- | --- | --- |
+| `report_consistency` | `evidence_incomplete` | Supply the evidence that `expectedPopulation` declares. |
+| `factual_outcomes` | `facts_failed` | A test in the report failed, errored or was skipped. |
+| `producer_attestations` | `trust_untrusted` | Another workflow signed a statement, or a public repository signed it without the public log. |
+| `producer_attestations` | `subject_mismatch` | A statement names another subject, predicate type, commit or run. |
+| `producer_attestations` | `package_integrity_failure` | A statement's signature does not verify. |
+| `producer_attestations` | `evidence_incomplete` | `signed_statements` and `required_statement_ids` differ. |
+| `producer_attestations` | `verification_unavailable` | The certificate does not state the commit or run. |
+| `package_signature` | `trust_untrusted` | The release workflow's identity is not the policy's `signer`. |
+| `package_signature` | `package_integrity_failure` | The package signature does not verify against the trusted root. |
+
+Correct the cause and prepare a new package. A changed report or statement needs
+new signed evidence.
+
 ## Verify a sealed package yourself
 
 Write the same verify request with the real expected values and an absolute

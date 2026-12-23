@@ -328,6 +328,17 @@ impl Instance {
     /// The bundle of a statement signed by `workflow` at source commit
     /// `source_commit`, with a signed timestamp and no log entry.
     pub fn bundle(&self, workflow: &Workflow, source_commit: &str, payload: &[u8]) -> String {
+        self.bundle_of_run(workflow, source_commit, RUN, payload)
+    }
+
+    /// [`Self::bundle`] from the workflow run `run`.
+    pub fn bundle_of_run(
+        &self,
+        workflow: &Workflow,
+        source_commit: &str,
+        run: &str,
+        payload: &[u8],
+    ) -> String {
         let source = verifier_id(
             workflow.source_repository,
             workflow.source_path,
@@ -354,7 +365,7 @@ impl Instance {
                 claim(14, workflow.source_reference),
                 claim(18, &source),
                 claim(20, "push"),
-                claim(21, RUN),
+                claim(21, run),
                 claim(22, "private"),
             ],
         );

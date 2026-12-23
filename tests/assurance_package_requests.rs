@@ -525,24 +525,11 @@ fn command_accepts_a_verify_request_built_from_the_public_type() {
     }
 }
 
-#[test]
-#[trace("FR-099-AC-9", "FR-099-AC-11", "FR-099-AC-21")]
-fn release_preflight_accepts_a_policy_built_from_the_public_type() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    let root = workspace.path();
-    let (handoff, base, output) = (root.join("handoff"), root.join("base"), root.join("out"));
-    fs::create_dir_all(handoff.join("package")).expect("package directory");
-    fs::create_dir_all(&base).expect("protected base");
-    fs::write(base.join("trust-root.json"), b"{}").expect("trust root");
-    let policy = verify_request(PathBuf::from("/replaced/by/release-seal"));
-    fs::write(
-        base.join("policy.json"),
-        serde_json::to_vec(&policy).expect("encode"),
-    )
-    .expect("policy");
+/// The prepare result of a package whose one member is the widget archive.
+fn prepare_result(root: &Path) -> Value {
     let evidence_digest = "b".repeat(64);
     let attempt = prepare_request(root).prepare.attempt;
-    let prepare_result = json!({
+    json!({
         "protocol": "engineering-assurance.assurance-package-result/v1",
         "packageId": "widget-1",
         "evidenceSetSha256": evidence_digest,
@@ -563,10 +550,79 @@ fn release_preflight_accepts_a_policy_built_from_the_public_type() {
                 ..attempt
             }
         }
-    });
+    })
+}
+
+#[test]
+#[trace("FR-099-AC-28")]
+fn release_seal_exits_2_for_a_policy_or_trust_root_it_does_not_accept() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path().canonicalize().expect("canonical root");
+    let package = root.join("package");
+    fs::create_dir(&package).expect("package directory");
+    fs::write(
+        root.join("prepare-result.json"),
+        serde_json::to_vec(&prepare_result(&root)).expect("encode"),
+    )
+    .expect("prepare result");
+    let policy = serde_json::to_vec(&verify_request(package.clone())).expect("encode");
+    let seal = |policy: &[u8], expected_sha256: &str, trusted_root: &str| {
+        fs::write(root.join("policy.json"), policy).expect("policy");
+        fs::write(root.join("trusted-root.json"), trusted_root).expect("trusted root");
+        let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .current_dir(&root)
+            .args(["assurance-package", "release-seal"])
+            .arg("--package-root")
+            .arg(&package)
+            .args(["--prepare-result", "prepare-result.json"])
+            .args(["--policy", "policy.json"])
+            .args(["--trusted-root", "trusted-root.json"])
+            .args(["--release-subjects", "absent-subjects.json"])
+            .arg("--output")
+            .arg(root.join("sealed"))
+            .args(["--repository", "example/widget"])
+            .args(["--server-url", "https://git.example.test"])
+            .args(["--tag", "v1.2.3", "--tooling-tag", "v1.2.3"])
+            .args(["--commit", "c0ffee", "--run-id", "41", "--run-attempt", "1"])
+            .args(["--expected-policy-sha256", expected_sha256])
+            .env_remove("GITHUB_OUTPUT")
+            .output()
+            .expect("CLI starts");
+        assert_eq!(fs::read_dir(&package).expect("package").count(), 0);
+        assert!(!root.join("sealed").exists());
+        error_code(&output)
+    };
+    let digest = digest_hex(&policy);
+    let refused = "assurance_package_trust_policy_invalid";
+
+    assert_eq!(seal(b"{", &digest_hex(b"{"), EMPTY_TRUSTED_ROOT), refused);
+    assert_eq!(seal(&policy, &"0".repeat(64), EMPTY_TRUSTED_ROOT), refused);
+    assert_eq!(seal(&policy, &digest, "{"), refused);
+    // With an accepted policy and root, the next input read is the subject list.
+    assert_eq!(
+        seal(&policy, &digest, EMPTY_TRUSTED_ROOT),
+        "assurance_package_request_invalid"
+    );
+}
+
+#[test]
+#[trace("FR-099-AC-9", "FR-099-AC-11", "FR-099-AC-21")]
+fn release_preflight_accepts_a_policy_built_from_the_public_type() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = workspace.path();
+    let (handoff, base, output) = (root.join("handoff"), root.join("base"), root.join("out"));
+    fs::create_dir_all(handoff.join("package")).expect("package directory");
+    fs::create_dir_all(&base).expect("protected base");
+    fs::write(base.join("trust-root.json"), b"{}").expect("trust root");
+    let policy = verify_request(PathBuf::from("/replaced/by/release-seal"));
+    fs::write(
+        base.join("policy.json"),
+        serde_json::to_vec(&policy).expect("encode"),
+    )
+    .expect("policy");
     fs::write(
         handoff.join("prepare-result.json"),
-        serde_json::to_vec(&prepare_result).expect("encode"),
+        serde_json::to_vec(&prepare_result(root)).expect("encode"),
     )
     .expect("prepare result");
 

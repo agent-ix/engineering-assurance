@@ -120,9 +120,9 @@ Otherwise it exits 2 with one of these codes:
 | --- | --- |
 | `assurance_package_request_unreadable` | `--request` is missing, or the file is not a regular file of at most 1 MiB. |
 | `assurance_package_request_invalid` | The file is not the request above. |
-| `assurance_package_invalid` | A file is missing, not regular, too large or malformed. |
-| `assurance_package_expected_identity_mismatch` | A digest or an expected value does not match. |
-| `assurance_package_trust_policy_invalid` | A signature, signer or certificate claim is not accepted. |
+| `assurance_package_invalid` | A file is missing, unreadable, not regular, too large or malformed. |
+| `assurance_package_expected_identity_mismatch` | A digest or an expected value does not match, as for a truncated or altered archive. |
+| `assurance_package_trust_policy_invalid` | The trusted root cannot be used, or a signature, signer or certificate claim is not accepted. |
 
 `verify-release` does not check producer statements or their subject bindings.
 It trusts that the release workflow checked them, as the signed receipt records.
@@ -137,3 +137,7 @@ unpack it into an empty directory and run
 whose `expected_manifest_sha256` is `context.manifest_sha256` from the line that
 `verify-release` printed. That section also says where the other expected values
 come from.
+
+`verify` exits 2 with `assurance_package_invalid` when a package member is missing
+or altered, or a file was added. No Engineering Assurance command downloads or
+unpacks the archive.

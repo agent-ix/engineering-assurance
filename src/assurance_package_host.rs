@@ -30,8 +30,8 @@ use engineering_assurance::{
         request::{
             ExpectedRelease, ExpectedSoftwareSubject, MAX_REQUEST_BYTES, PreparePayload,
             SignedStatement, SignedSubjectKind, SignerPolicy, StatementSubject, Transparency,
-            VerifyPayload, VerifyRequest, VerifyStatement, decode_prepare_request,
-            decode_release_verify_request, decode_verify_request,
+            VerifyPayload, VerifyStatement, decode_prepare_request, decode_release_verify_request,
+            decode_verify_request,
         },
     },
     attestation_signing::{
@@ -83,43 +83,44 @@ const SAFE_RENDERER_ENVIRONMENT: [&str; 10] = [
 
 /// The seal request. It is written by the sealing caller, not by a release
 /// producer, so unlike prepare and verify it is not a library contract.
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SealRequest {
     protocol: String,
+    #[expect(dead_code, reason = "decoding it refuses another operation")]
     operation: SealOperation,
     package_root: PathBuf,
     // `null` in the other operations' members is accepted and carries nothing.
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     #[expect(dead_code, reason = "accepted only so an explicit null is not refused")]
     prepare: Option<()>,
     seal: SealPayload,
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     #[expect(dead_code, reason = "accepted only so an explicit null is not refused")]
     verify: Option<()>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SealOperation {
     Seal,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SealPayload {
     manifest: PackageManifest,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ResultLine {
     protocol: String,
     receipt: VerificationReceipt,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SealResultLine {
     protocol: String,
     package_id: String,
@@ -137,6 +138,12 @@ pub(crate) enum AssurancePackageError {
     ExpectedIdentity,
     #[error("assurance-package trust root or signer policy is invalid")]
     TrustPolicy,
+    /// A completed receipt blocks sealing. It names check ids and codes only,
+    /// so a workflow log gets no package content.
+    #[error(
+        "assurance-package verification did not satisfy the release policy: outcome {outcome}; unsatisfied required checks: {checks}"
+    )]
+    VerificationUnsatisfied { outcome: String, checks: String },
     #[error("assurance-package statement could not be signed")]
     Signing,
     #[error("assurance-package result could not be encoded")]
@@ -154,6 +161,7 @@ impl AssurancePackageError {
             Self::Package => "assurance_package_invalid",
             Self::ExpectedIdentity => "assurance_package_expected_identity_mismatch",
             Self::TrustPolicy => "assurance_package_trust_policy_invalid",
+            Self::VerificationUnsatisfied { .. } => "assurance_package_verification_unsatisfied",
             Self::Signing => "assurance_package_signing_unavailable",
             Self::Encoding => "assurance_package_result_encoding_failed",
             Self::Renderer => "assurance_package_renderer_failed",
@@ -271,12 +279,28 @@ pub(crate) struct ReleaseHandoffRequest<'a> {
 }
 
 /// Seal, verify, and assemble an optional release package in the protected
-/// workflow. The policy file is the protected-base request copied by the
-/// caller's verification job; package identity is derived from workflow inputs.
-#[implements("FR-070-AC-19", "FR-099-AC-13", "FR-099-AC-16", "FR-099-AC-21")]
-#[allow(clippy::too_many_lines)]
+/// workflow, signing with the workflow's own identity.
+#[implements("FR-070-AC-19")]
 pub(crate) fn seal_release_handoff(
     input: &ReleaseHandoffRequest<'_>,
+) -> Result<String, AssurancePackageError> {
+    seal_release_handoff_with_signer(input, &SigstoreSigner::new())
+}
+
+/// The policy file is the protected-base request copied by the caller's
+/// verification job; package identity is derived from workflow inputs.
+#[implements(
+    "FR-070-AC-19",
+    "FR-099-AC-13",
+    "FR-099-AC-16",
+    "FR-099-AC-21",
+    "FR-099-AC-27",
+    "FR-099-AC-28"
+)]
+#[allow(clippy::too_many_lines)]
+fn seal_release_handoff_with_signer(
+    input: &ReleaseHandoffRequest<'_>,
+    signer: &dyn Signer,
 ) -> Result<String, AssurancePackageError> {
     let ReleaseHandoffRequest {
         package_root,
@@ -329,32 +353,12 @@ pub(crate) fn seal_release_handoff(
     }
     let trusted_root_path = canonical_regular_file(trusted_root_path)
         .map_err(|_| AssurancePackageError::TrustPolicy)?;
+    let context_verifier = bundle_verifier(&trusted_root_path)?;
     let subjects: Vec<ArtifactSubject> = read_typed(release_subjects_path)?;
     validate_release_inventory(&prepared.manifest, &verify.expected_subjects, &subjects)?;
 
-    let seal = SealRequest {
-        protocol: SEAL_REQUEST_PROTOCOL.to_owned(),
-        operation: SealOperation::Seal,
-        package_root: package_root.to_path_buf(),
-        prepare: None,
-        seal: SealPayload {
-            manifest: prepared.manifest.clone(),
-        },
-        verify: None,
-    };
-    let seal_bytes = serde_json::to_vec(&seal).map_err(|_| AssurancePackageError::Encoding)?;
-    let (seal_output, seal_status) = execute(&seal_bytes, "seal")?;
-    if seal_status != 0 {
-        return Err(AssurancePackageError::TrustPolicy);
-    }
-    let sealed: SealResultLine =
-        serde_json::from_slice(&seal_output).map_err(|_| AssurancePackageError::Encoding)?;
-    if sealed.protocol != RESULT_PROTOCOL
-        || sealed.package_id != prepared.package_id
-        || sealed.detached_signature_path != prepared.manifest.detached_signature_path
-    {
-        return Err(AssurancePackageError::ExpectedIdentity);
-    }
+    require_absolute_root(package_root)?;
+    let sealed = seal_package_with_signer(package_root, &prepared.manifest, signer)?;
     verify.expected_package_id = prepared.package_id;
     verify.expected_manifest_sha256 = sealed.manifest_sha256;
     prepared
@@ -376,25 +380,12 @@ pub(crate) fn seal_release_handoff(
         references: vec![format!("refs/tags/{tooling_tag}")],
         ..verify.signer.clone()
     };
-    let context_verifier = bundle_verifier(&verify.trusted_root_path)?;
-    let verify_request = VerifyRequest::new(package_root.to_path_buf(), verify);
-    let verify_bytes =
-        serde_json::to_vec(&verify_request).map_err(|_| AssurancePackageError::Encoding)?;
-    let (verify_output, verify_status) = execute(&verify_bytes, "verify")?;
-    if verify_status != 0 {
-        return Err(AssurancePackageError::TrustPolicy);
-    }
-    let result: ResultLine =
-        serde_json::from_slice(&verify_output).map_err(|_| AssurancePackageError::Encoding)?;
-    if result.protocol != RESULT_PROTOCOL
-        || result.receipt.current != VerificationOutcome::Satisfied
-    {
-        return Err(AssurancePackageError::TrustPolicy);
-    }
+    let (receipt, _) = verify_package(package_root, &verify)?;
+    require_satisfied(&receipt)?;
     assemble_release_package(
         package_root,
         output_dir,
-        &result.receipt,
+        &receipt,
         ReleaseContext {
             protocol: RELEASE_CONTEXT_PROTOCOL.to_owned(),
             repository: release_repository.to_owned(),
@@ -403,8 +394,8 @@ pub(crate) fn seal_release_handoff(
             run_id: run_id.to_owned(),
             run_attempt: run_attempt.to_owned(),
             tooling_tag: tooling_tag.to_owned(),
-            package_id: result.receipt.package_id.clone(),
-            manifest_sha256: result.receipt.manifest_digest.as_str().to_owned(),
+            package_id: receipt.package_id.clone(),
+            manifest_sha256: receipt.manifest_digest.as_str().to_owned(),
             // Filled from the assets as they are written.
             manifest_signature_sha256: String::new(),
             receipt_sha256: String::new(),
@@ -412,12 +403,41 @@ pub(crate) fn seal_release_handoff(
             policy_sha256: expected_policy_sha256.to_owned(),
         },
         &ContextSealing {
-            signer: &SigstoreSigner::new(),
+            signer,
             verifier: &context_verifier,
             signer_policy: &context_signer,
             server_url: github_server_url,
         },
     )
+}
+
+/// Refuse a completed receipt that is not satisfied, naming what blocked it.
+#[implements("FR-099-AC-27")]
+fn require_satisfied(receipt: &VerificationReceipt) -> Result<(), AssurancePackageError> {
+    if receipt.current == VerificationOutcome::Satisfied {
+        return Ok(());
+    }
+    let checks = receipt
+        .checks
+        .iter()
+        .filter(|check| {
+            check.state != CheckState::Satisfied
+                && receipt.required_check_ids.contains(&check.check_id)
+        })
+        .map(|check| Ok(format!("{} ({})", check.check_id, wire_name(&check.code)?)))
+        .collect::<Result<Vec<_>, AssurancePackageError>>()?;
+    Err(AssurancePackageError::VerificationUnsatisfied {
+        outcome: wire_name(&receipt.current)?,
+        checks: checks.join(", "),
+    })
+}
+
+/// The name a contract value has in a receipt.
+fn wire_name(value: &impl Serialize) -> Result<String, AssurancePackageError> {
+    match serde_json::to_value(value) {
+        Ok(Value::String(name)) => Ok(name),
+        _ => Err(AssurancePackageError::Encoding),
+    }
 }
 
 /// Replace the policy's per-release values. Each software subject's digest comes
@@ -2870,7 +2890,9 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    use engineering_assurance::assurance_package::request::VERIFY_REQUEST_PROTOCOL;
+    use engineering_assurance::assurance_package::request::{
+        VERIFY_REQUEST_PROTOCOL, VerifyRequest,
+    };
     use engineering_assurance::record_sink::{
         leak::PublicPathProof,
         sink::{Signer, SigningFailed},
@@ -4726,3 +4748,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/assurance_package_release_host.rs"]
+mod release_tests;

@@ -424,6 +424,71 @@ fn tc_004_package_cycle_exclusions_paths_and_amendment_history_are_checked() {
 }
 
 #[test]
+#[trace("FR-096-AC-5")]
+fn a_withdrawal_or_supersession_without_its_history_is_refused() {
+    let reference = |id: &str| ContentReference {
+        id: id.to_owned(),
+        path: format!("previous/{id}.json"),
+        digest: digest(),
+    };
+    for kind in [AttemptKind::Withdrawal, AttemptKind::Supersession] {
+        let linked = VerificationAttempt {
+            kind,
+            predecessor: Some(reference("pkg-001")),
+            reason: Some("Replaced by a later release".to_owned()),
+            predecessor_receipt: Some(reference("receipt-001")),
+            ..initial_attempt("pkg-002")
+        };
+        assert!(validate_verification_attempt(&linked).is_ok(), "{kind:?}");
+        for unlinked in [
+            VerificationAttempt {
+                predecessor: None,
+                ..linked.clone()
+            },
+            VerificationAttempt {
+                reason: None,
+                ..linked.clone()
+            },
+            VerificationAttempt {
+                predecessor_receipt: None,
+                ..linked.clone()
+            },
+        ] {
+            assert_eq!(
+                validate_verification_attempt(&unlinked)
+                    .expect_err("history is retained")
+                    .code,
+                ContractErrorCode::PackageHistoryIncomplete,
+                "{unlinked:?}"
+            );
+        }
+        for (unnamed, code) in [
+            (
+                VerificationAttempt {
+                    actor: " ".to_owned(),
+                    ..linked.clone()
+                },
+                ContractErrorCode::FieldEmpty,
+            ),
+            (
+                VerificationAttempt {
+                    occurred_at: "yesterday".to_owned(),
+                    ..linked.clone()
+                },
+                ContractErrorCode::TimestampInvalid,
+            ),
+        ] {
+            assert_eq!(
+                validate_verification_attempt(&unnamed)
+                    .expect_err("actor and time are retained")
+                    .code,
+                code
+            );
+        }
+    }
+}
+
+#[test]
 #[trace("FR-096-AC-6")]
 fn tc_005_verification_outcomes_keep_exit_classes_distinct() {
     assert_eq!(verification_exit_code(VerificationOutcome::Satisfied), 0);
@@ -523,6 +588,69 @@ fn tc_005_verification_outcomes_keep_exit_classes_distinct() {
             .code,
         ContractErrorCode::ReferenceUnresolved
     );
+}
+
+#[test]
+#[trace("FR-100-AC-7")]
+fn a_custody_plan_keeps_public_and_controlled_audiences_apart() {
+    let entry = |path: &str, visibility: &str| serde_json::json!({ "path": path, "visibility": visibility, "derivativeOf": null });
+    let decode = |inventory: serde_json::Value| {
+        let plan = serde_json::json!({
+            "protocol": PACKAGE_CUSTODY_PROTOCOL, "version": 1,
+            "recordOwner": "release-assurance-team",
+            "retentionPolicyReference": null, "accessPolicyReference": null,
+            "archiveDestination": "matching release asset",
+            "accessResponsibility": "release-access-owners",
+            "retrievalResponsibility": "release-operations",
+            "recoveryResponsibility": "archive-recovery",
+            "publicationInventory": inventory,
+            "historicalVerificationReferences": [{
+                "id": "receipt-001", "path": "receipts/verify-001.json",
+                "digest": digest().as_str()
+            }]
+        });
+        decode_package_custody_plan(&serde_json::to_vec(&plan).expect("plan encodes"))
+            .map_err(|error| error.code)
+    };
+
+    let plan = decode(serde_json::json!([
+        entry("report/summary.md", "public"),
+        entry("evidence/unit-tests.txt", "controlled")
+    ]))
+    .expect("both audiences are accepted");
+    let audience = |path: &str| {
+        plan.publication_inventory
+            .iter()
+            .find(|item| item.path == path)
+            .map(|item| item.visibility)
+    };
+    assert_eq!(
+        audience("report/summary.md"),
+        Some(PublicationVisibility::Public)
+    );
+    assert_eq!(
+        audience("evidence/unit-tests.txt"),
+        Some(PublicationVisibility::Controlled)
+    );
+    // A member the inventory leaves out has no audience.
+    assert_eq!(audience("evidence/set.json"), None);
+
+    assert_eq!(
+        decode(serde_json::json!([
+            entry("report/summary.md", "controlled"),
+            entry("report/summary.md", "public")
+        ])),
+        Err(ContractErrorCode::PackagePathConflict)
+    );
+    for inventory in [
+        serde_json::json!([{ "path": "report/summary.md", "derivativeOf": null }]),
+        serde_json::json!([entry("report/summary.md", "internal")]),
+    ] {
+        assert_eq!(
+            decode(inventory),
+            Err(ContractErrorCode::DeserializationInvalid)
+        );
+    }
 }
 
 #[test]
