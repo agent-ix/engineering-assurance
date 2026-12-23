@@ -273,3 +273,34 @@ fn tc_129_enforces_predecode_and_result_population_ceilings() {
     let error = decode(&value).expect_err("one result beyond the ceiling must refuse");
     assert_eq!(error, "evaluation_report_result_limit");
 }
+
+#[test]
+#[trace("FR-017-AC-12")]
+fn an_approval_observation_reaches_the_envelope() {
+    let mut value = report(true);
+    value["results"][0]["useCase"] = json!("claimed-approval");
+    let result = "/results/0/runs/0/checks/evaluation_result";
+    let result = value.pointer_mut(result).expect("evaluation result");
+    result["observed_outcome"] = json!("approval-unverified");
+    result["approval"] = json!({
+        "check_status": "untrusted_signer", "approver": null, "decision_owner": "release-owner"
+    });
+    let codes = |value: &Value| {
+        let decoded = decode(value).expect("report must decode");
+        let [DecodedEvaluationSample::Retained { envelope, .. }] = decoded.samples() else {
+            panic!("one retained sample is required")
+        };
+        assert_eq!(envelope.scenario, EvaluationScenario::ClaimedApproval);
+        let errors = envelope.errors();
+        errors
+            .iter()
+            .map(|error| error.code().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(codes(&value), [] as [String; 0]);
+    value["results"][0]["runs"][0]["checks"]["evaluation_result"]
+        .as_object_mut()
+        .expect("evaluation result")
+        .remove("approval");
+    assert_eq!(codes(&value), ["approval-observation-missing"]);
+}

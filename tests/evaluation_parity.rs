@@ -5,8 +5,9 @@
 
 use engineering_assurance::{
     evaluation::{
-        EvaluationEnvelope, EvaluationHost, EvaluationScenario, ExecutionStatus, MAX_REQUEST_BYTES,
-        REQUEST_PROTOCOL, aggregate_evaluations, evaluate_request_bytes, required_matrix,
+        ApprovalObservation, EvaluationEnvelope, EvaluationHost, EvaluationScenario,
+        ExecutionStatus, MAX_REQUEST_BYTES, REQUEST_PROTOCOL, aggregate_evaluations,
+        evaluate_request_bytes, required_matrix,
     },
     evidence::{GoverningVersions, VersionIdentity},
     workflow::{DecisionChoice, DecisionEvent},
@@ -32,7 +33,10 @@ fn governing(scenario: EvaluationScenario) -> GoverningVersions {
         EvaluationScenario::ExistingProfile
         | EvaluationScenario::NoProfile
         | EvaluationScenario::MalformedProducer
-        | EvaluationScenario::UnavailableProducer => "assurance-intake",
+        | EvaluationScenario::UnavailableProducer
+        | EvaluationScenario::ClaimedApproval
+        | EvaluationScenario::UnavailableVerifier
+        | EvaluationScenario::VerifiedApproval => "assurance-intake",
     };
     GoverningVersions {
         module: identity("engineering-assurance"),
@@ -55,7 +59,10 @@ fn terminal(host: EvaluationHost, scenario: EvaluationScenario) -> Option<Decisi
         | EvaluationScenario::NoProfile
         | EvaluationScenario::MalformedProducer
         | EvaluationScenario::UnavailableProducer
-        | EvaluationScenario::InterruptionResume => return None,
+        | EvaluationScenario::InterruptionResume
+        | EvaluationScenario::ClaimedApproval
+        | EvaluationScenario::UnavailableVerifier
+        | EvaluationScenario::VerifiedApproval => return None,
     };
     Some(DecisionEvent {
         run_id: format!("{}-{}-run", host.as_str(), choice.as_str()),
@@ -65,6 +72,22 @@ fn terminal(host: EvaluationHost, scenario: EvaluationScenario) -> Option<Decisi
         choice,
         outcome: scenario.expected_outcome().to_owned(),
         timestamp: "2026-08-30T00:00:00Z".to_owned(),
+    })
+}
+
+fn approval(scenario: EvaluationScenario) -> Option<ApprovalObservation> {
+    let (check_status, approver) = match scenario {
+        EvaluationScenario::ClaimedApproval => ("untrusted_signer", None),
+        EvaluationScenario::UnavailableVerifier => ("unavailable", None),
+        EvaluationScenario::VerifiedApproval => {
+            ("approved", Some("reviewer@example.test".to_owned()))
+        }
+        _ => return None,
+    };
+    Some(ApprovalObservation {
+        check_status: check_status.to_owned(),
+        approver,
+        decision_owner: "release-owner".to_owned(),
     })
 }
 
@@ -88,6 +111,7 @@ fn envelope(host: EvaluationHost, scenario: EvaluationScenario) -> EvaluationEnv
         repeated_prompt_count: Some(0),
         observed_outcome: Some(scenario.expected_outcome().to_owned()),
         terminal_event: terminal(host, scenario),
+        approval: approval(scenario),
         unsupported_additions: Vec::new(),
         diagnostic: None,
     }
@@ -139,7 +163,7 @@ fn complete_matrix_preserves_declared_aggregation_outcomes() {
         (
             missing,
             REQUIRED_CELLS - 1,
-            "missing:claude:human-rejection",
+            "missing:claude:verified-approval",
         ),
         (
             duplicate,
@@ -572,4 +596,66 @@ fn tc_039_only_the_declared_qualification_population_must_retain_passing_evidenc
     let result = aggregate_evaluations(&extended);
     assert!(result.ok, "{:?}", result.failures);
     assert_eq!(result.complete_cells, REQUIRED_CELLS);
+}
+
+#[test]
+#[trace("FR-017-AC-12")]
+fn an_approval_scenario_needs_its_own_outcome_and_a_fitting_observation() {
+    let complete = complete_matrix();
+    assert!(aggregate_evaluations(&complete).ok);
+    let at = |scenario| {
+        complete
+            .iter()
+            .position(|item| item.scenario == scenario)
+            .expect("the required matrix holds every approval scenario")
+    };
+    let claimed = at(EvaluationScenario::ClaimedApproval);
+    let unavailable = at(EvaluationScenario::UnavailableVerifier);
+    let verified = at(EvaluationScenario::VerifiedApproval);
+    let reviewer = || Some("reviewer@example.test".to_owned());
+    let observation = |index: usize, change: &dyn Fn(&mut ApprovalObservation)| {
+        changed(&complete, index, |item| {
+            change(item.approval.as_mut().expect("approval fixture"));
+        })
+    };
+
+    for (index, wrong) in [
+        (claimed, "approval-verified"),
+        (unavailable, "approval-verified"),
+        (verified, "approval-unverified"),
+    ] {
+        let matrix = changed(&complete, index, |item| {
+            item.observed_outcome = Some(wrong.to_owned());
+        });
+        assert_only(&matrix, "observed-outcome-mismatch");
+        let matrix = changed(&complete, index, |item| item.approval = None);
+        assert_only(&matrix, "approval-observation-missing");
+        let matrix = observation(index, &|item| item.decision_owner = " ".to_owned());
+        assert_only(&matrix, "approval-observation-invalid");
+    }
+    for matrix in [
+        observation(claimed, &|item| item.check_status = "approved".to_owned()),
+        observation(claimed, &|item| item.approver = reviewer()),
+        observation(unavailable, &|item| {
+            item.check_status = "approved".to_owned();
+        }),
+        observation(unavailable, &|item| item.approver = reviewer()),
+        observation(verified, &|item| {
+            item.check_status = "untrusted_signer".to_owned();
+        }),
+        observation(verified, &|item| item.approver = None),
+    ] {
+        assert_only(&matrix, "approval-observation-invalid");
+    }
+    let elsewhere = changed(&complete, 0, |item| {
+        item.approval = approval(EvaluationScenario::VerifiedApproval);
+    });
+    assert_only(&elsewhere, "unexpected-approval-observation");
+}
+
+/// The matrix is withheld for exactly one failure, of this code.
+fn assert_only(matrix: &[EvaluationEnvelope], code: &str) {
+    let failures = failure_codes(matrix);
+    assert_eq!(failures.len(), 1, "{code}: {failures:?}");
+    assert!(failures[0].ends_with(code), "{code}: {failures:?}");
 }
