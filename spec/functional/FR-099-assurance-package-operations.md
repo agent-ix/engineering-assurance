@@ -75,6 +75,13 @@ contract.
 - `release-seal` SHALL run the `verify-release` check over its own output before it succeeds.
 - If any step fails after `release-seal` creates the output directory, then `release-seal` SHALL remove that directory.
 - If statement signing fails, then the command SHALL report `assurance_package_signing_unavailable`.
+- If the verification that `release-seal` runs over the sealed package completes with an outcome other than `satisfied`, then `release-seal` SHALL refuse with `assurance_package_verification_unsatisfied`.
+- The `assurance_package_verification_unsatisfied` message SHALL give the receipt outcome and, for each required check that is not satisfied, its check id and its stable check code.
+- The `assurance_package_verification_unsatisfied` message SHALL NOT name a satisfied check, an optional check, a package path or package member content.
+- `release-seal` SHALL use `assurance_package_trust_policy_invalid` only for a verify policy, signer policy, trust root or release-asset signature that is not accepted, and never for a completed verification receipt.
+- `release-seal` SHALL refuse a malformed verify policy or trust root before it signs.
+- `release-seal` SHALL exit 2 for every refusal, including a receipt whose own exit class is 1.
+- If `release-seal` refuses, then it SHALL leave no output directory.
 - Preparation SHALL verify the evidence-set digest, required signed statement population, producer identities, and explicit member inventory before rendering.
 - Preparation SHALL invoke only the explicitly selected installed renderer whose executable digest matches the request, with fixed arguments, bounded execution, and release credentials removed.
 - If the renderer exits 2 and reports `dossier assurance-report` as a command that is not found, then preparation SHALL refuse with `assurance_package_renderer_command_missing`. Quoin 0.46.0 is the last Quoin release with the command, which moved to Dossier in Quoin 0.47.0.
@@ -131,6 +138,9 @@ contract.
 | FR-099-AC-24 | A `timestamp_only` producer statement whose certificate claims `public` visibility is untrusted; the same certificate under `public_log`, a `private`, `internal` or absent claim, and the manifest and context signatures are not refused by this rule. | Test |
 | FR-099-AC-25 | `prepare` with the native executable of the published Quoin 0.46.0 renders the report and returns a prepare result. With that of a later published Quoin that has no `dossier assurance-report`, `prepare` yields `assurance_package_renderer_command_missing` with a message that names the command, Quoin 0.46.0, the install line and where that install puts the native executable. A renderer that fails for another reason yields `assurance_package_renderer_failed`. | Test |
 | FR-099-AC-26 | The preparation guide names the Quoin release that `prepare` needs, how to install it and where its native executable is. | Inspection |
+| FR-099-AC-27 | When the sealed package's receipt records a failed factual outcome, a package signature that does not verify or whose signer the policy does not accept, or both, `release-seal` refuses with `assurance_package_verification_unsatisfied`, its message gives the outcome and exactly the unsatisfied required checks with their codes, and no output directory exists. | Test |
+| FR-099-AC-28 | A malformed verify policy, a policy with another digest, and a malformed trust root are refused by `release-seal` as `assurance_package_trust_policy_invalid` before it signs, with exit 2 and no output directory. | Test |
+| FR-099-AC-29 | The preparation guide lists the `release-seal` refusal codes and says how to read the checks named by `assurance_package_verification_unsatisfied`. | Inspection |
 
 ## Dependencies
 

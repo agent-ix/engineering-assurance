@@ -67,6 +67,14 @@ repository-local storage or cleanup wrapper for this publication path.
   artifact for the adopter's publication job.
 - The adopter's publication job SHALL attach those same returned bytes to the
   matching GitHub Release without rebuilding them.
+- The returned package archive SHALL unpack, in an empty directory and with no
+  Engineering Assurance restore command, to exactly the sealed package files.
+- The existing `verify-release` and `verify` operations
+  ([FR-099](./FR-099-assurance-package-operations.md)) SHALL be the check of a
+  restored package: `verify-release` for the downloaded release assets, and
+  `verify` for the unpacked files.
+- A restore check over fixture evidence SHALL NOT be reported as the restore of
+  a published release.
 
 ## Acceptance Criteria
 
@@ -76,6 +84,9 @@ repository-local storage or cleanup wrapper for this publication path.
 | FR-100-AC-2 | Validation rejects missing responsibilities, empty supplied policy references, duplicate or unsafe publication paths, incomplete historical references, unknown fields, and unsupported versions; empty publication inventory means no paths are authorized. | Test |
 | FR-100-AC-3 | A derivative requires an identity distinct from its source, a source digest reference, transformation, actor, valid time, and unique withheld-evidence identities; the contract preserves the source reference unchanged. | Test |
 | FR-100-AC-4 | Documentation identifies the adopter's matching GitHub Release asset as the package archive destination, states that the protected reusable workflow returns the sealed files as an artifact for the adopter's publication job, distinguishes that path from the private record sink's 8 MiB record limit, and makes no unsupported persistence, retrieval, or recovery claim. | Inspection |
+| FR-100-AC-5 | Assets that `release-seal` wrote for a fixture package, copied to another directory, are accepted by `verify-release`; their archive unpacks in an empty directory to the same file set with the exact software, report, evidence, statement, manifest and signature bytes, and `verify` returns a satisfied receipt for the unpacked files. | Test |
+| FR-100-AC-6 | `verify-release` refuses a missing asset and an asset whose read is denied as `assurance_package_invalid`, and a truncated or altered archive as `assurance_package_expected_identity_mismatch`. `verify` refuses unpacked files with a missing or altered member as `assurance_package_invalid`. The same files are accepted once the fault is removed. | Test |
+| FR-100-AC-7 | A custody plan keeps the public or controlled audience of each inventoried path, and an entry without an audience, with another audience, or listing one path for both audiences is refused. | Test |
 
 ## Dependencies
 
