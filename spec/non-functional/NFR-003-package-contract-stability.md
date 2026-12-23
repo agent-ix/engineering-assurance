@@ -45,6 +45,7 @@ silently remove the existing module contract.
 | NFR-003-AC-1 | Neither audited package omits a previously allowlisted module-root member. | Test |
 | NFR-003-AC-2 | Neither audited package emits a member outside its explicit allowlist. | Test |
 | NFR-003-AC-3 | All four existing pilot workflows remain loadable after package installation. | Test |
+| NFR-003-AC-4 | The wheel metadata declares no runtime dependency, because no Python code in it imports one. | Test |
 
 ## Verification
 
