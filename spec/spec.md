@@ -343,7 +343,7 @@ same canonical bundle and do not redefine these responsibilities.
   Rust containment, current-stable qualification, unsafe-code, and canonical
   ix-trace-rs test tracing.
 - [NFR-006](./non-functional/NFR-006-single-sbom-tool-single-execution-path.md) — Syft is the only
-  SBOM generator, run only through the FR-019 executor, read only through the Quoin adapter.
+  generator of software SBOMs, started only as FR-019 allows, read only through the Quoin adapter.
 - [NFR-007](./non-functional/NFR-007-no-release-without-a-person.md) — a release is reported only for a verified
   person's signed decision.
 - [NFR-008](./non-functional/NFR-008-closed-schemas.md) — records, configuration, statements and policies use closed schemas.
