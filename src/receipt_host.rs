@@ -50,6 +50,7 @@ use thiserror::Error;
 use crate::github_trust_root_host::{TrustRootError, fetched_github_root, verifier_from};
 use crate::tag_receipt_host::{
     ProductionVerifiers, TagFindingLine, TagReceiptHostError, repository_findings,
+    require_undamaged,
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.receipt-note-request/v1";
@@ -1986,8 +1987,9 @@ pub(crate) fn git_output(repository: &Path, arguments: &[&str]) -> Result<Vec<u8
     if output.status.success() {
         Ok(output.stdout)
     } else if output.status.code() == Some(1)
-        && arguments.first() == Some(&"notes")
-        && arguments.get(3) == Some(&"show")
+        && let ["notes", _, reference, "show", ..] = arguments
+        // Git also says that there is no note when the notes ref is damaged.
+        && require_undamaged(repository, reference).is_ok()
     {
         Err(GitError::NotFound)
     } else {

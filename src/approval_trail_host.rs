@@ -17,8 +17,8 @@ use std::{
 };
 
 use engineering_assurance::approval_trail::{
-    MAX_TAGS_CONSIDERED, OrderKey, TagNameNotUtf8, UnreadableReason, compare, escape_name, hex,
-    is_unprintable, names_record,
+    MAX_TAGS_CONSIDERED, OrderKey, TagNameNotUtf8, TagRefBroken, UnreadableReason, compare,
+    escape_name, hex, is_unprintable, names_record,
 };
 use engineering_assurance::approval_verify::{
     RECORD_ID_TRAILER, TrailerUnreadable, TrustedTime, UnverifiableReason, is_record_value,
@@ -412,6 +412,14 @@ pub(crate) enum ApprovalTrailError {
     /// The repository cannot be listed.
     #[error("approval-trail repository is not a git repository whose tags can be listed")]
     Repository,
+    /// Git skips a damaged ref that the trail cannot name as an entry.
+    #[error(
+        "approval-trail cannot read the damaged ref {refs}; restore it, for example with `git fetch`, and run the command again"
+    )]
+    DamagedRefs {
+        /// The full ref names.
+        refs: String,
+    },
     /// The `gitsign` member names a person, which only the identity registry may do.
     #[error("approval-trail gitsign member must not carry a principal")]
     GitsignPrincipal,
@@ -437,7 +445,7 @@ impl ApprovalTrailError {
             Self::Invalid => "approval_trail_request_invalid",
             Self::AllowedSigners => "approval_trail_allowed_signers_invalid",
             Self::TemporaryFolder => "approval_trail_temporary_folder_unwritable",
-            Self::Repository => "approval_trail_repository_unavailable",
+            Self::Repository | Self::DamagedRefs { .. } => "approval_trail_repository_unavailable",
             Self::GitsignPrincipal => "approval_trail_gitsign_principal_refused",
             Self::IdentityRegistry => "approval_trail_identity_registry_invalid",
             Self::TimestampTrust(_) => "approval_trail_timestamp_trust_invalid",
@@ -649,9 +657,13 @@ fn tag_section(
     })?;
     let candidates = read_candidates(&request.repository, &trust).map_err(|error| match error {
         TagReceiptHostError::TrustRoot(error) => ApprovalTrailError::TrustRoot(error),
+        TagReceiptHostError::DamagedRefs { refs } => ApprovalTrailError::DamagedRefs { refs },
         _ => ApprovalTrailError::Repository,
     })?;
-    let tags = current_tags(&request.repository).map_err(|_| ApprovalTrailError::Repository)?;
+    // The trail names every ref git skipped here as unreadable already.
+    let tags = current_tags(&request.repository)
+        .map_err(|_| ApprovalTrailError::Repository)?
+        .objects;
     let digests = live_object_digests(&request.repository, &candidates, &tags)
         .map_err(|_| ApprovalTrailError::Repository)?;
     let belonging: Vec<Candidate> = candidates
@@ -712,6 +724,7 @@ fn tag_section(
 }
 
 /// As [`execute_within`], with the verifiers of the tag receipts supplied.
+#[implements("FR-043-AC-36", "FR-043-CON-3")]
 fn execute_with(
     bytes: &[u8],
     format: Format,
@@ -731,7 +744,7 @@ fn execute_with(
     let deadline = Instant::now() + total_time;
     let mut truncation = listing.truncated.then_some(Truncation::TagLimit);
     let mut considered = listing.refs.len();
-    let mut unreadable = Vec::new();
+    let mut unreadable: Vec<Unreadable> = Vec::new();
     let mut entries = Vec::new();
     for (index, listed) in listing.refs.iter().enumerate() {
         if !listed.annotated {
@@ -748,6 +761,13 @@ fn execute_with(
             Examined::Unreadable(item) => unreadable.push(item),
         }
     }
+    considered += listing.skipped.len();
+    unreadable.extend(
+        listing
+            .skipped
+            .iter()
+            .map(|name| Unreadable::new(name, UnreadableReason::Ref(TagRefBroken::TagRefBroken))),
+    );
     let (mut trail, tag_receipts, tags_complete) = match &parsed.tags {
         None => (
             entries

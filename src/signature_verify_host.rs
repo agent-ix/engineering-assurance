@@ -893,6 +893,8 @@ pub(crate) fn git_version(repository: &Path) -> Option<String> {
 pub(crate) struct TagListing {
     /// The refs in git's ref-name (byte) order, at most the limit.
     pub(crate) refs: Vec<ListedRef>,
+    /// The names, without `refs/tags/`, of the refs git skipped as damaged.
+    pub(crate) skipped: Vec<Vec<u8>>,
     /// Whether more than `limit` refs exist.
     pub(crate) truncated: bool,
 }
@@ -905,9 +907,72 @@ pub(crate) struct ListedRef {
     pub(crate) annotated: bool,
 }
 
+/// The refs that git lists at or below a pattern.
+pub(crate) struct RefListing {
+    /// The full ref name and the value of the field asked for, in ref-name order.
+    pub(crate) refs: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The full names of the refs that git skipped because they are damaged. Git
+    /// ends with status 0 all the same, so a caller must not read `refs` as whole.
+    pub(crate) skipped: Vec<Vec<u8>>,
+}
+
+/// What git writes before the name of a ref that it leaves out of a listing.
+const SKIPPED_REF_MESSAGES: [&[u8]; 2] = [
+    b"warning: ignoring broken ref ",
+    b"warning: ignoring ref with broken name ",
+];
+
+/// Lists the refs at or below `pattern` with one `for-each-ref` field, through the
+/// same isolated git as the verification; `count` 0 lists all. `None` when git
+/// fails or says anything besides the names of the refs it skips.
+#[implements("FR-043-AC-36", "FR-043-AC-37", "FR-082-AC-16", "FR-076-AC-8")]
+pub(crate) fn list_refs(
+    repository: &Path,
+    pattern: &str,
+    field: &str,
+    count: usize,
+) -> Option<RefListing> {
+    let output = run_git(
+        repository,
+        &[
+            "for-each-ref",
+            &format!("--count={count}"),
+            &format!("--format=%(refname)%00%({field})"),
+            pattern,
+        ],
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let lines = |text: &[u8]| -> Vec<Vec<u8>> {
+        text.split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    let refs = lines(&output.stdout)
+        .iter()
+        .map(|line| {
+            let end = line.iter().position(|byte| *byte == 0)?;
+            Some((line[..end].to_vec(), line[end + 1..].to_vec()))
+        })
+        .collect::<Option<_>>()?;
+    let skipped = lines(&output.stderr)
+        .iter()
+        .map(|line| {
+            SKIPPED_REF_MESSAGES
+                .iter()
+                .find_map(|message| line.strip_prefix(*message))
+                .map(<[u8]>::to_vec)
+        })
+        .collect::<Option<_>>()?;
+    Some(RefListing { refs, skipped })
+}
+
 /// Lists up to `limit` refs under `refs/tags` in ref-name order, with the type
-/// of the object each names, through the same isolated git as the verification.
-/// `None` when the repository cannot be listed.
+/// of the object each names, and names the refs that git skipped. `None` when the
+/// repository cannot be listed.
 pub(crate) fn list_tags(
     repository: &Path,
     allowed_signers: &Path,
@@ -919,34 +984,29 @@ pub(crate) fn list_tags(
         keygen: None,
     };
     git.require_repository().ok()?;
-    let count = format!("--count={}", limit + 1);
-    let output = git
-        .successful(&[
-            "for-each-ref",
-            &count,
-            "--format=%(refname)%00%(objecttype)",
-            "refs/tags",
-        ])
-        .ok()?;
-    let mut lines: Vec<&[u8]> = output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .collect();
-    let truncated = lines.len() > limit;
-    lines.truncate(limit);
-    let mut refs = Vec::with_capacity(lines.len());
-    for line in lines {
-        let mut parts = line.splitn(2, |byte| *byte == 0);
-        let (Some(name), Some(kind)) = (parts.next(), parts.next()) else {
-            return None;
-        };
-        let name = name.strip_prefix(b"refs/tags/")?;
-        refs.push(ListedRef {
-            name: name.to_vec(),
-            annotated: kind == b"tag",
-        });
-    }
-    Some(TagListing { refs, truncated })
+    let listing = list_refs(repository, "refs/tags", "objecttype", limit + 1)?;
+    let name = |full: &[u8]| full.strip_prefix(b"refs/tags/").map(<[u8]>::to_vec);
+    let refs = listing
+        .refs
+        .iter()
+        .take(limit)
+        .map(|(full, kind)| {
+            Some(ListedRef {
+                name: name(full)?,
+                annotated: kind == b"tag",
+            })
+        })
+        .collect::<Option<_>>()?;
+    let skipped = listing
+        .skipped
+        .iter()
+        .map(|full| name(full))
+        .collect::<Option<_>>()?;
+    Some(TagListing {
+        refs,
+        skipped,
+        truncated: listing.refs.len() > limit,
+    })
 }
 
 /// An annotated tag read but not yet verified.

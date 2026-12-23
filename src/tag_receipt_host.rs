@@ -51,7 +51,7 @@ use crate::receipt_host::{
     git_show_base_file, git_with_input, is_full_object_id, run_host_tool, valid_branch,
     valid_github_repository,
 };
-use crate::signature_verify_host::{load_listed_tag, run_git};
+use crate::signature_verify_host::{list_refs, load_listed_tag, run_git};
 
 const RECORD_REQUEST_PROTOCOL: &str = "engineering-assurance.tag-receipt-record-request/v1";
 const RECORD_RESULT_PROTOCOL: &str = "engineering-assurance.tag-receipt-record-result/v1";
@@ -101,6 +101,14 @@ pub(crate) enum TagReceiptHostError {
     /// Git could not be read or written.
     #[error("git could not be read or written")]
     Git,
+    /// Git skips damaged refs, so what they name cannot be judged.
+    #[error(
+        "git skips the damaged ref {refs}; restore it, for example with `git fetch`, and run the command again"
+    )]
+    DamagedRefs {
+        /// The full ref names.
+        refs: String,
+    },
     /// A result could not be encoded.
     #[error("the result could not be encoded")]
     Encoding,
@@ -122,7 +130,7 @@ impl TagReceiptHostError {
             Self::NoteTooLarge => "tag_receipt_note_too_large",
             Self::NoteConflict => "tag_receipt_note_conflict",
             Self::LeakCheckRefused => "tag_receipt_leak_check_refused",
-            Self::Git => "tag_receipt_git_failed",
+            Self::Git | Self::DamagedRefs { .. } => "tag_receipt_git_failed",
             Self::Encoding => "tag_receipt_result_encoding_failed",
             Self::TrustRoot(error) => error.code(),
         }
@@ -601,6 +609,7 @@ fn git_ok(repository: &Path, arguments: &[&str]) -> bool {
 
 fn store(request: &NoteRequest) -> Result<&'static str, TagReceiptHostError> {
     let repository = request.repository.as_path();
+    require_undamaged(repository, TAG_RECEIPT_NOTES_REF)?;
     let before = ref_value(repository, TAG_RECEIPT_NOTES_REF);
     let outcome = store_attempts(request, repository);
     if outcome.is_err() {
@@ -870,6 +879,31 @@ impl<'a> Trust<'a> {
     }
 }
 
+/// Refuses names of refs that git skipped as damaged.
+fn refuse_skipped(skipped: &[Vec<u8>]) -> Result<(), TagReceiptHostError> {
+    if skipped.is_empty() {
+        return Ok(());
+    }
+    let refs = skipped
+        .iter()
+        .map(|name| engineering_assurance::approval_trail::escape_name(name).0)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(TagReceiptHostError::DamagedRefs { refs })
+}
+
+/// Refuses a `reference` that is damaged. Git reads such a notes ref as if it
+/// were absent.
+#[implements("FR-043-AC-37", "FR-076-AC-8", "FR-082-AC-16")]
+pub(crate) fn require_undamaged(
+    repository: &Path,
+    reference: &str,
+) -> Result<(), TagReceiptHostError> {
+    let listing =
+        list_refs(repository, reference, "objectname", 0).ok_or(TagReceiptHostError::Git)?;
+    refuse_skipped(&listing.skipped)
+}
+
 /// Every line of every note under the tag receipt notes ref, each verified.
 /// An absent notes ref is an empty set.
 #[implements("FR-101-AC-4")]
@@ -877,6 +911,7 @@ pub(crate) fn read_candidates(
     repository: &Path,
     trust: &Trust<'_>,
 ) -> Result<Vec<Candidate>, TagReceiptHostError> {
+    require_undamaged(repository, TAG_RECEIPT_NOTES_REF)?;
     let listing = run_git(
         repository,
         &["notes", "--ref", TAG_RECEIPT_NOTES_REF, "list"],
@@ -915,37 +950,33 @@ pub(crate) fn read_candidates(
     Ok(candidates)
 }
 
-/// The current `refs/tags/*` with the object id each names. A name that is not
-/// UTF-8 can be neither receipted nor match a prefix, so it is left out.
-pub(crate) fn current_tags(
-    repository: &Path,
-) -> Result<BTreeMap<String, String>, TagReceiptHostError> {
-    let output = run_git(
-        repository,
-        &[
-            "for-each-ref",
-            "--format=%(refname)%00%(objectname)",
-            "refs/tags",
-        ],
-    )
-    .map_err(|_| TagReceiptHostError::Git)?;
-    if !output.status.success() {
-        return Err(TagReceiptHostError::Git);
-    }
-    let mut tags = BTreeMap::new();
-    for line in output.stdout.split(|byte| *byte == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let mut parts = line.splitn(2, |byte| *byte == 0);
-        let (Some(name), Some(object)) = (parts.next(), parts.next()) else {
-            return Err(TagReceiptHostError::Git);
-        };
-        if let (Ok(name), Ok(object)) = (std::str::from_utf8(name), std::str::from_utf8(object)) {
-            tags.insert(name.to_owned(), object.to_owned());
-        }
-    }
-    Ok(tags)
+/// The current `refs/tags/*`.
+pub(crate) struct CurrentTags {
+    /// The object id of each ref. A name that is not UTF-8 can be neither
+    /// receipted nor match a prefix, so it is left out.
+    pub(crate) objects: BTreeMap<String, String>,
+    /// The refs that git skipped because they are damaged.
+    skipped: Vec<Vec<u8>>,
+}
+
+/// Reads the current `refs/tags/*`.
+pub(crate) fn current_tags(repository: &Path) -> Result<CurrentTags, TagReceiptHostError> {
+    let listing =
+        list_refs(repository, "refs/tags", "objectname", 0).ok_or(TagReceiptHostError::Git)?;
+    let objects = listing
+        .refs
+        .into_iter()
+        .filter_map(|(name, object)| {
+            Some((
+                String::from_utf8(name).ok()?,
+                String::from_utf8(object).ok()?,
+            ))
+        })
+        .collect();
+    Ok(CurrentTags {
+        objects,
+        skipped: listing.skipped,
+    })
 }
 
 /// The SHA-256 of the raw bytes of every live tag object a verified receipt
@@ -988,8 +1019,9 @@ pub(crate) fn repository_findings(
     let trust = Trust::new(identities, source)?;
     let candidates = read_candidates(repository, &trust)?;
     let tags = current_tags(repository)?;
-    let digests = live_object_digests(repository, &candidates, &tags)?;
-    Ok(compare(&candidates, &tags, &digests, policy))
+    refuse_skipped(&tags.skipped)?;
+    let digests = live_object_digests(repository, &candidates, &tags.objects)?;
+    Ok(compare(&candidates, &tags.objects, &digests, policy))
 }
 
 /// The reason of a tag finding: why a receipted tag is missing, or why a

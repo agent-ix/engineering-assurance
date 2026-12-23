@@ -883,14 +883,46 @@ fn acceptance_results(
     files.sort();
     files
         .into_iter()
-        .map(|path| evaluate_rating_file(&root, &path, &snapshot.path))
+        .map(|file| match file {
+            RatingFile::Rating(path) => evaluate_rating_file(&root, &path, &snapshot.path),
+            RatingFile::Unreadable(path) => Ok(RatingResult {
+                id: "unknown".to_owned(),
+                path: path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .into_owned(),
+                commit: None,
+                status: "not_accepted",
+                reason: Some("unreadable"),
+            }),
+        })
         .collect()
 }
 
+/// A file below `spec/validation` that the acceptance has to answer for.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum RatingFile {
+    /// A readable `FeatureRiskRating`.
+    Rating(PathBuf),
+    /// A file or link that can hold a rating and cannot be read.
+    Unreadable(PathBuf),
+}
+
+/// Whether the document `bytes` is a rating; `None` when that cannot be read.
+fn is_rating(bytes: &[u8]) -> Option<bool> {
+    let Some(frontmatter) = frontmatter(std::str::from_utf8(bytes).ok()?) else {
+        return Some(false);
+    };
+    let data = parse_unambiguous_yaml_json(frontmatter.as_bytes())?;
+    Some(data.get("type").and_then(Value::as_str) == Some("FeatureRiskRating"))
+}
+
+#[implements("FR-090-AC-6")]
 fn collect_rating_files(
     directory: &Path,
     root: &Path,
-    files: &mut Vec<PathBuf>,
+    files: &mut Vec<RatingFile>,
     depth: usize,
 ) -> Result<(), FeatureRiskRatingError> {
     if depth > 12 {
@@ -916,13 +948,16 @@ fn collect_rating_files(
             fs::symlink_metadata(&path).map_err(|error| FeatureRiskRatingError::RatingFile {
                 detail: error.to_string(),
             })?;
+        let named_as_document = path.extension().is_some_and(|extension| extension == "md");
         if metadata.file_type().is_symlink() {
+            if named_as_document || !fs::metadata(&path).is_ok_and(|target| target.is_file()) {
+                files.push(RatingFile::Unreadable(path));
+            }
             continue;
         }
         if metadata.is_dir() {
             collect_rating_files(&path, root, files, depth + 1)?;
-        } else if metadata.is_file() && path.extension().is_some_and(|extension| extension == "md")
-        {
+        } else if metadata.is_file() && named_as_document {
             if !path.starts_with(root) {
                 return Err(FeatureRiskRatingError::RatingFile {
                     detail: "rating file escaped the repository".to_owned(),
@@ -933,17 +968,16 @@ fn collect_rating_files(
                     detail: error.to_string(),
                 })?;
             if metadata.len() > MAX_DOCUMENT_BYTES {
+                files.push(RatingFile::Unreadable(path));
                 continue;
             }
             let bytes = fs::read(&path).map_err(|error| FeatureRiskRatingError::RatingFile {
                 detail: error.to_string(),
             })?;
-            let is_rating = frontmatter(std::str::from_utf8(&bytes).unwrap_or_default())
-                .and_then(|frontmatter| parse_unambiguous_yaml_json(frontmatter.as_bytes()))
-                .and_then(|data| data.get("type").and_then(Value::as_str).map(str::to_owned))
-                .is_some_and(|kind| kind == "FeatureRiskRating");
-            if is_rating {
-                files.push(path);
+            match is_rating(&bytes) {
+                Some(true) => files.push(RatingFile::Rating(path)),
+                Some(false) => {}
+                None => files.push(RatingFile::Unreadable(path)),
             }
         }
     }
