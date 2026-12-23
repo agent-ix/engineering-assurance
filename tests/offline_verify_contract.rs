@@ -961,7 +961,7 @@ fn the_offline_modules_name_no_process_or_network_interface() {
             assert!(!code.contains(runner), "{} names {runner}", path.display());
         }
     }
-    assert_eq!(modules, 6);
+    assert_eq!(modules, 7);
 }
 
 /// The status `approval-verify` gives a tag with Git and OpenSSH.
@@ -1365,7 +1365,7 @@ fn a_signed_response_is_reported_with_what_was_signed() {
 
     let lines = reported_results(&evidence, "report.txt", &[response, other]);
     assert_eq!(
-        lines[..8],
+        lines[..9],
         [
             "response [signed-response] approved",
             "  signing time: none; the response states none, and its window is judged at the \
@@ -1375,6 +1375,7 @@ fn a_signed_response_is_reported_with_what_was_signed() {
             "  signed: repository: fictional/project",
             "  signed: issued_at: 100",
             "  signed: expires_at: 200",
+            "  revocation: not checked; a signed response takes no revoked-keys file",
             "other [signed-response] refused: signet_response_refused",
         ]
     );
@@ -1662,6 +1663,8 @@ fn a_named_revoked_keys_file_that_cannot_be_read_refuses_the_check() {
     for (name, bytes) in cases {
         refused(name, &bytes, "revoked_keys_krl_invalid");
     }
+    // Cut after the header: a list that revokes nothing.
+    refused("no-sections", &krl[..section], "revoked_keys_empty");
 }
 
 #[test]

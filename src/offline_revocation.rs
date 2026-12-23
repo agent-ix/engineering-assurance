@@ -53,7 +53,10 @@ impl RevokedKeys {
         }
         let bytes = read_bounded(path, MAX_TRUST_BYTES).map_err(|_| UNREADABLE)?;
         match bytes.strip_prefix(KRL_MAGIC) {
-            Some(body) => Self::krl(body).ok_or(KRL_INVALID),
+            Some(body) => match Self::krl(body).ok_or(KRL_INVALID)? {
+                (_, 0) => Err(EMPTY),
+                (revoked, _) => Ok(revoked),
+            },
             None => Self::list(&bytes),
         }
     }
@@ -93,9 +96,9 @@ impl RevokedKeys {
         Ok(revoked)
     }
 
-    /// A KRL after its magic. `None` for a version or section this reader does
+    /// A KRL after its magic, and how many sections it has. `None` for a version or section this reader does
     /// not know, a length that does not fit, or bytes left over.
-    fn krl(body: &[u8]) -> Option<Self> {
+    fn krl(body: &[u8]) -> Option<(Self, usize)> {
         let mut body = Reader(body);
         if body.u32()? != KRL_FORMAT_VERSION {
             return None;
@@ -108,7 +111,9 @@ impl RevokedKeys {
         body.string()?;
         body.string()?;
         let mut revoked = Self::default();
+        let mut sections = 0;
         while !body.is_empty() {
+            sections += 1;
             let kind = body.byte()?;
             let mut section = Reader(body.string()?);
             match kind {
@@ -126,7 +131,7 @@ impl RevokedKeys {
                 _ => return None,
             }
         }
-        Some(revoked)
+        Some((revoked, sections))
     }
 }
 

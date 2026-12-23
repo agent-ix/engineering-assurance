@@ -89,9 +89,14 @@ checked.
 | Code | What to do |
 | --- | --- |
 | `revoked_keys_unreadable` | The path is not an absolute path to a readable file. |
-| `revoked_keys_empty` | The list names no key. Leave the input out if no key is revoked. |
+| `revoked_keys_empty` | The list names no key, or the KRL has no section. Leave the input out if no key is revoked. |
 | `revoked_keys_invalid` | A line of the list is not a public key. |
 | `revoked_keys_krl_invalid` | The KRL is truncated or damaged, or uses a section or version the command does not know. |
+
+A KRL cut exactly between two sections cannot be told from a whole one: the
+format has no section count and no end marker. Compare the SHA-256 the report
+states for the file with the one its source gives. A `signed-response` check
+takes no revoked-keys file, and its report says that revocation was not checked.
 
 ## Give it a writable temporary folder
 

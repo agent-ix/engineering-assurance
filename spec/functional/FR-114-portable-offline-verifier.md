@@ -86,17 +86,17 @@ For each approval a check established, the report states, in this order:
 - where the approval is: a signed tag, or an approval statement;
 - the approver, and for a statement also the approver's name and role;
 - every meaning, one line each, in the order written;
-- what was checked about revocation of the signing key, for a signed tag;
 - the claimed time with its source, or that there is none and why;
 - the trusted time with its source, or that there is none and that the claimed time is
-  not attested.
+  not attested;
+- for a signed tag, what was checked about revocation of the signing key.
 
 | Route | What the report states below the status |
 | --- | --- |
 | `approval-tag` | the approval of the tag, when the status is `approved` |
 | `receipt` | the approval of each approval statement, when the status is `verified` or `verified_failed` |
 | `release-attestation` | the approval of the release tag, when that tag is `approved`, and, when the approvals are retained and the status is `verified`, the approval of each statement of the receipt |
-| `signed-response` | when the grade is `approved`: that the response states no signing time, that its window is judged at the evaluation time of the request, and each member of the signed purpose with the issue and expiry times the request inside the response states |
+| `signed-response` | when the grade is `approved`: that the response states no signing time, that its window is judged at the evaluation time of the request, each member of the signed purpose with the issue and expiry times the request inside the response states, and that revocation was not checked |
 | `signed-package` | nothing: a package signature is not a human approval ([FR-099](./FR-099-assurance-package-operations.md)) |
 
 The report also states every signed test result behind a `verified` or `verified_failed`
@@ -124,10 +124,13 @@ sections. A certificate section revokes no plain key.
 - A check whose tag, or second signature, is signed by a key the file names SHALL be
   refused `signing_key_revoked`, whatever the signer list says.
 - A file that is named and cannot be read SHALL refuse the check: `revoked_keys_unreadable`
-  when it is missing or unreadable, `revoked_keys_empty` for a list that names no key,
+  when it is missing or unreadable, `revoked_keys_empty` for a list that names no key or a KRL with no section,
   `revoked_keys_invalid` for a list with a line that is not a public key, and
   `revoked_keys_krl_invalid` for a KRL that is truncated, has bytes left over, or has a
   version or a section the command does not know.
+- A KRL has no section count and no end marker, so a KRL cut at a section boundary cannot
+  be told from a whole one. The receiver compares the SHA-256 the report states for the file
+  with the one its source gives.
 - The report SHALL say below an approval whether revocation was checked, and that it was
   not when the request names no file or the tag has no SSH signature.
 
@@ -214,7 +217,7 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-18 | With a temporary folder that does not exist, is not a folder or cannot be written, an `approval-tag` and a `release-attestation` check are each refused `temporary_folder_unwritable` with exit status 1, the other routes keep their results, a damaged allowed-signers file is `allowed_signers_invalid`, and the same checks with a usable temporary folder are positive. | Test |
 | FR-114-AC-19 | For an `approved` approval tag, also of a release that is not released, the report states the approver, every meaning as written and in order, whatever the meaning says, the claimed time with its source, and the trusted time with its source or that the claimed time is not attested; a tag with no readable tagger date is reported with no claimed time and why. An approver or meaning with line separators, control characters, text-direction marks, zero-width or tag characters, or a very long one, stays on its own line with those characters written as escapes. | Test |
 | FR-114-AC-20 | A `verified` or `verified_failed` receipt and a `verified` release report the approvals behind the verdict, a release its tag's approval and, when approvals are retained, its statements' approvals; a signed response graded `approved` reports what was signed and that it states no signing time; a refused check reports no approval. | Test |
-| FR-114-AC-22 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid, truncated or unknown file refuses the check with its code. | Test |
+| FR-114-AC-22 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid or unknown file, and a KRL truncated inside a header or a section, refuse the check with their codes. | Test |
 | FR-114-AC-23 | The report of a `verified` receipt and release states each signed test result and each warned test; a receipt whose signed result is `WARNED` stays `verified`, and its JSON result and report name the result and the warned tests. | Test |
 
 ## Dependencies

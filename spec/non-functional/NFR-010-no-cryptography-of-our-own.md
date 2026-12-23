@@ -62,7 +62,7 @@ every signature checks the third.
 | --- | --- | --- |
 | NFR-010-AC-1 | On a public-log publish, the sink obtains the public-form signature through its injected `Signer` only after the [FR-057](../functional/FR-057-fail-closed-pre-publish-leak-check.md) check passes; a refused record does not invoke the public signing method. | Test |
 | NFR-010-AC-2 | Source inspection finds no signature, certificate or hash-based signing primitive in the sink modules. | Test |
-| NFR-010-AC-3 | The direct dependencies of the full feature graph hold no signature, certificate, key or message-authentication cryptography other than the named delegates; `sha2` is the one other cryptographic crate admitted, and source inspection finds every reference to it in `src/` to be the `Digest` trait or a `Sha256::new` or `Sha256::digest` content-digest call. | Test |
+| NFR-010-AC-3 | The direct dependencies of the full feature graph hold no signature, certificate, key or message-authentication cryptography other than the named delegates; `sha2` and `sha1` are the other cryptographic crates admitted, and source inspection finds every reference to `sha2` in `src/` to be the `Digest` trait or a `Sha256::new` or `Sha256::digest` content-digest call, and every reference to `sha1` to be in the reader of revoked keys, to match the SHA-1 fingerprints of an OpenSSH key revocation list ([FR-114](../functional/FR-114-portable-offline-verifier.md)). | Test |
 
 The required `ix-trace-rs` dependency is a compile-time procedural macro for
 trace and implements markers; it expands annotated items unchanged and adds no

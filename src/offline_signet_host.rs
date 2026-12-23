@@ -131,6 +131,10 @@ fn signed(fields: &StatementFields) -> Result<Vec<Fact>, &'static str> {
             .expires_at
             .map(|at| Fact::new("signed", format!("expires_at: {at}"))),
     );
+    lines.push(Fact::new(
+        "revocation",
+        "not checked; a signed response takes no revoked-keys file",
+    ));
     Ok(lines)
 }
 
