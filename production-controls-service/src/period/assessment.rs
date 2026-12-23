@@ -239,9 +239,7 @@ fn deployment<'a>(
             .map(|finding| {
                 let source_event = finding.source_event(raw_change, &assessed.deployment);
                 let evidence = if finding.reason == Exception::MissingApproval {
-                    absence
-                        .map(|proof| &proof.evidence)
-                        .unwrap_or(&acquisition.artifact)
+                    absence.map_or(&acquisition.artifact, |proof| &proof.evidence)
                 } else {
                     &acquisition.artifact
                 };

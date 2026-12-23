@@ -646,11 +646,26 @@ fn retain_installed_tools(tools: &Tools, version: &impl Fn(&Path) -> String) {
             .map(|(component, output)| (*component, output.as_str()))
             .collect();
         installed.push((MODULE, module["ref"].as_str().unwrap_or_default()));
-        assert_eq!(not_installed(&table(GUIDE), &installed), [] as [String; 0]);
+        let expected = env::var_os("EA_TEST_VERSION_RECORD").map_or_else(
+            || GUIDE.to_owned(),
+            |record| fs::read_to_string(record).expect("version record of the run"),
+        );
+        let listed = table(&expected);
+        assert!(
+            !listed.is_empty(),
+            "the version record has no version table"
+        );
+        assert_eq!(not_installed(&listed, &installed), [] as [String; 0]);
     }
 }
 
-#[trace("FR-001-AC-2", "FR-047-AC-1", "FR-094-AC-1", "FR-108-AC-12")]
+#[trace(
+    "FR-001-AC-2",
+    "FR-047-AC-1",
+    "FR-094-AC-1",
+    "FR-108-AC-12",
+    "FR-108-AC-14"
+)]
 #[test]
 #[ignore = "named EA-296 real-tool rehearsal under an ix-build lease"]
 #[allow(

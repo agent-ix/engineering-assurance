@@ -14,7 +14,7 @@ use std::{
 };
 
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::policy_analysis::{
@@ -49,7 +49,7 @@ pub enum SchemaEnvironmentsError {
 #[serde(rename_all = "camelCase")]
 struct SchemaNamespace {
     #[serde(default)]
-    entity_types: BTreeMap<String, IgnoredAny>,
+    entity_types: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     actions: BTreeMap<String, SchemaAction>,
 }

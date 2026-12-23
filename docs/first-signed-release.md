@@ -47,6 +47,8 @@ These are the newest releases on 2026-12-22, and Quoin 0.46.0 for the commands
 that later Quoin releases do not have. No run has gone through this guide with
 this set yet. The last [recorded run](first-value-rehearsal-result.md) used
 older releases.
+A run on the current main of the components is not a run of these releases; its
+versions are in [the current-main record](first-release-main-run.md).
 
 Use Git and OpenSSH with SSH signature support on the release and independent
 verification hosts. Check `git --version` and `ssh -V`. Engineering Assurance

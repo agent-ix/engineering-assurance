@@ -101,7 +101,8 @@ cargo install \
   --tag v0.20.0 \
   --locked \
   --features full \
-  --bin engineering-assurance
+  --bin engineering-assurance \
+  engineering-assurance
 ```
 
 `--features full` is required: `cargo install --path .` without it exits 0 but

@@ -59,11 +59,16 @@ fn retained(reference: &str, value: &Value) -> Value {
 }
 
 fn event(kind: &str, stream: &str, id: &str, at: &str, evidence: Value, facts: Value) -> Value {
-    json!({"key": {"kind": kind, "stream": stream, "id": id}, "occurred_at": at, "evidence": evidence, "facts": facts})
+    let mut row = json!({"key": {"kind": kind, "stream": stream, "id": id}, "occurred_at": at});
+    row["evidence"] = evidence;
+    row["facts"] = facts;
+    row
 }
 
 fn stream(id: &str, source: Value, method: &str) -> Value {
-    json!({"id": id, "provider": "fictional collection provider", "source": source, "query": "all native events in the approved scope", "method": method})
+    let mut stream = json!({"id": id, "provider": "fictional collection provider", "query": "all native events in the approved scope", "method": method});
+    stream["source"] = source;
+    stream
 }
 
 fn receipt(stream: &Value, start: &str, end: &str, events: &[Value]) -> Value {
@@ -220,7 +225,7 @@ fn period_run(request: &Value, refused: Option<&str>) -> Value {
     );
     if let Some(code) = refused {
         assert_eq!(output.status.code(), Some(2));
-        assert!(output.stdout.is_empty());
+        assert_eq!(output.stdout, [] as [u8; 0]);
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], code);
         error
@@ -338,7 +343,7 @@ fn period_requires_all_pinned_streams_and_refuses_foreign_or_ambiguous_rows() {
     let valid = period_fixture(deployment());
     let mismatch = period_command(&canonical(&valid), &sha(b"unapproved definition"));
     assert_eq!(mismatch.status.code(), Some(2));
-    assert!(mismatch.stdout.is_empty());
+    assert_eq!(mismatch.stdout, [] as [u8; 0]);
     let error: Value = serde_json::from_slice(&mismatch.stderr).unwrap();
     assert_eq!(error["code"], "controls_period_definition_mismatch");
 
@@ -529,6 +534,10 @@ fn period_confirmed_approval_absence_requires_evidence_and_keys_distinguish_stre
     "FR-110-AC-5",
     "FR-110-AC-6"
 )]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered journey with explicit assertions"
+)]
 fn period_ea297_replays_change_to_sampled_control_journey() {
     let deploy = session_deployment();
     let deployed = run("controls-deploy", &deploy, 0);
@@ -685,18 +694,8 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
             .unwrap()
             .contains(&request["deployments"][0]["artifact"])
     );
-    assert!(
-        !sampled[0]["assessment_evidence"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        !sampled[1]["assessment_evidence"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert_ne!(sampled[0]["assessment_evidence"], json!([]));
+    assert_ne!(sampled[1]["assessment_evidence"], json!([]));
 
     // A current access snapshot covers only its recent read, not the missing history.
     let incomplete = period_run(&unobserved, None);
@@ -869,7 +868,7 @@ fn session(repository: &Path, deploy: Value) -> Session {
         b"current access snapshot only",
     );
     snapshot_read["completion"]["finalized_through"] = json!(SNAPSHOT_END);
-    assert!(snapshot_read["members"].as_array().unwrap().is_empty());
+    assert_eq!(snapshot_read["members"], json!([]));
     assert_eq!(
         snapshot_read["read"]["reference"],
         "fictional current access snapshot read at 2025-02-28"
@@ -1193,6 +1192,10 @@ fn deployment_has_overlap(report: &Value, duty: &str) -> bool {
         })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one explicit fictional access event"
+)]
 fn append_access_event(
     request: &mut Value,
     id: &str,
@@ -1220,10 +1223,11 @@ fn append_access_event(
     );
     let definition_digest = sha(&canonical(&request["definition"]));
     let access_policy = request["definition"]["access_policy"].clone();
-    let acquisition = json!({
+    let mut acquisition = json!({
         "binding":binding(&definition_digest, &row),
-        "occurred_at":at,"facts":access_facts,"policy":access_policy,"decision":decision
+        "occurred_at":at,"facts":access_facts,"policy":access_policy
     });
+    acquisition["decision"] = decision;
     request["receipts"][2]["members"]
         .as_array_mut()
         .unwrap()
@@ -1365,7 +1369,7 @@ fn period_review_corroboration_derives_from_exact_retained_result_and_invocation
 fn period_refuses_oversized_input_and_output_without_partial_report() {
     let too_much = period_command(&vec![b' '; MAX_BYTES + 1], &sha(b"placeholder"));
     assert_eq!(too_much.status.code(), Some(2));
-    assert!(too_much.stdout.is_empty());
+    assert_eq!(too_much.stdout, [] as [u8; 0]);
     let error: Value = serde_json::from_slice(&too_much.stderr).unwrap();
     assert_eq!(error["code"], "controls_period_size_limit");
 

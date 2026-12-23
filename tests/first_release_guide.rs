@@ -245,7 +245,7 @@ fn the_page_on_how_to_release_names_the_same_quoin_releases() {
         release_page_differences(&guide, &format!("{install}{row}\n")),
         ["Quoin 0.46.0 or 0.51.0", "Quoin 0.53.0"]
     );
-    assert!(!release_page_differences(&guide, row).is_empty());
+    assert_ne!(release_page_differences(&guide, row), [] as [String; 0]);
 }
 
 #[test]
@@ -325,4 +325,28 @@ fn the_version_table_is_unconfirmed_or_links_a_record_of_the_same_releases() {
     assert!(standing_fault(&linked, |_| None).is_some());
     assert!(standing_fault(&guide("confirmed."), |_| None).is_some());
     assert!(standing_fault("no standing", |_| None).is_some());
+}
+
+/// The commands of `readme` that install from a repository and name no
+/// package. The repository has more than one package with a binary.
+fn without_package(readme: &str) -> Vec<String> {
+    commands(install_section(readme))
+        .into_iter()
+        .filter(|command| command.starts_with("cargo install ") && command.contains("--git"))
+        .filter(|command| {
+            !command.ends_with(" engineering-assurance")
+                || command.ends_with("--bin engineering-assurance")
+        })
+        .collect()
+}
+
+#[test]
+#[trace("FR-108-AC-13")]
+fn the_install_command_names_the_package() {
+    assert_eq!(without_package(README), [] as [String; 0]);
+    let unnamed = README.replace(
+        "  --bin engineering-assurance \\\n  engineering-assurance\n",
+        "  --bin engineering-assurance\n",
+    );
+    assert_eq!(without_package(&unnamed).len(), 1);
 }
