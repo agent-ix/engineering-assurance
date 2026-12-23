@@ -76,6 +76,10 @@ contract.
 - If any step fails after `release-seal` creates the output directory, then `release-seal` SHALL remove that directory.
 - If statement signing fails, then the command SHALL report `assurance_package_signing_unavailable`.
 - Preparation SHALL verify the evidence-set digest, required signed statement population, producer identities, and explicit member inventory before rendering.
+- A name in `requiredPopulation` SHALL be matched against the `evidenceId` of the evidence items of the same set, as exact text.
+- If a required name has no evidence item, then preparation SHALL refuse with `assurance_package_required_evidence_missing` and name each one, before it reads the statements or runs the renderer.
+- If a required name has no evidence item, then verification SHALL report `report_consistency` as incomplete with `evidence_incomplete` and name each one, whatever the report says.
+- If the report has no test activity, or a test activity has no entry, then verification SHALL report `factual_outcomes` as incomplete with `facts_failed`. A failed or errored outcome in another activity still gives the state failed.
 - Preparation SHALL invoke only the explicitly selected installed renderer whose executable digest matches the request, with fixed arguments, bounded execution, and release credentials removed.
 - If the renderer exits 2 and reports `dossier assurance-report` as a command that is not found, then preparation SHALL refuse with `assurance_package_renderer_command_missing`. Quoin 0.46.0 is the last Quoin release with the command, which moved to Dossier in Quoin 0.47.0.
 - The `assurance_package_renderer_command_missing` message SHALL name the renderer, the missing command, Quoin 0.46.0, the install line `npm install --prefix $HOME/.local/share/quoin-0.46.0 @agent-ix/quoin@0.46.0`, and the native executable under that directory as the value for `rendererExecutable`, with its SHA-256 as `rendererSha256`.
@@ -131,6 +135,8 @@ contract.
 | FR-099-AC-24 | A `timestamp_only` producer statement whose certificate claims `public` visibility is untrusted; the same certificate under `public_log`, a `private`, `internal` or absent claim, and the manifest and context signatures are not refused by this rule. | Test |
 | FR-099-AC-25 | `prepare` with the native executable of the published Quoin 0.46.0 renders the report and returns a prepare result. With that of a later published Quoin that has no `dossier assurance-report`, `prepare` yields `assurance_package_renderer_command_missing` with a message that names the command, Quoin 0.46.0, the install line and where that install puts the native executable. A renderer that fails for another reason yields `assurance_package_renderer_failed`. | Test |
 | FR-099-AC-26 | The preparation guide names the Quoin release that `prepare` needs, how to install it and where its native executable is. | Inspection |
+| FR-099-AC-27 | `prepare` refuses an evidence set whose `requiredPopulation` names no evidence item and names each missing one; the same set with the items gets past that check. | Test |
+| FR-099-AC-28 | A package with valid signatures exits 0 when each required name has an evidence item and the report holds passed tests. It exits 1 with `evidence_incomplete` and the missing names when a required name has none although the report says complete, and when the report says incomplete. It exits 1 with `facts_failed` when the report has no test activity or an activity without an entry. | Test |
 
 ## Dependencies
 
