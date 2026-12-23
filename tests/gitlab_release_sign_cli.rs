@@ -618,6 +618,33 @@ fn the_receiver_names_the_wording_that_approves() {
 }
 
 #[test]
+#[trace("FR-111-AC-11")]
+fn the_published_schema_needs_a_meaning_in_every_list() {
+    let read = |text: &str| serde_json::from_str::<Value>(text).expect("schema");
+    let list = read(include_str!(
+        "../engineering_assurance/schemas/release-records/ApprovingMeaningList.json"
+    ));
+    let meanings = read(include_str!(
+        "../engineering_assurance/schemas/release-records/ReleaseApprovingMeanings.json"
+    ));
+    let registry = jsonschema::Registry::new()
+        .add(list["$id"].as_str().expect("address"), &list)
+        .expect("list schema")
+        .prepare()
+        .expect("registry");
+    let validator = jsonschema::options()
+        .with_registry(&registry)
+        .build(&meanings)
+        .expect("compiled schema");
+    let valid = |tag: Value, role: Value| {
+        validator.is_valid(&json!({"release_tag": tag, "roles": {"reviewer": role}}))
+    };
+    assert!(valid(json!([TAG_MEANING]), json!(["approved"])));
+    assert!(!valid(json!([TAG_MEANING]), json!([])));
+    assert!(!valid(json!([]), json!(["approved"])));
+}
+
+#[test]
 #[trace("FR-111-AC-12")]
 fn the_signed_set_says_what_the_release_was_admitted_on() {
     let release = Release::tagged_at(Some("2026-12-19T08:30:00Z"));
