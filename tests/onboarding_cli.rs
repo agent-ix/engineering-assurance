@@ -424,7 +424,7 @@ fn tc_105_cli_refuses_a_symlink_target_escape() {
     assert!(!outside.path().join("AP-escaped.md").exists());
 }
 
-#[trace("FR-016-AC-1", "FR-016-CON-4", "FR-014-AC-3")]
+#[trace("FR-016-AC-1", "FR-016-CON-4", "FR-014-AC-3", "FR-120-AC-7")]
 #[test]
 fn tc_105_cli_preserves_unavailable_quire_and_rejects_bad_boundaries() {
     let repository = TestDirectory::new("quire-unavailable");
@@ -437,6 +437,7 @@ fn tc_105_cli_preserves_unavailable_quire_and_rejects_bad_boundaries() {
         }),
     ));
     assert!(unavailable.status.success());
+    assert_eq!(String::from_utf8_lossy(&unavailable.stderr), "");
     let unavailable = result(&unavailable);
     assert_eq!(unavailable["status"], "needs-human-selection");
     assert_eq!(
@@ -457,6 +458,10 @@ fn tc_105_cli_preserves_unavailable_quire_and_rejects_bad_boundaries() {
         }),
     ));
     assert_eq!(unavailable.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&unavailable.stderr)
+            .contains("quire validate could not be run to its end")
+    );
     assert_eq!(
         result(&unavailable)["code"],
         "onboarding_publication_failed"

@@ -37,6 +37,10 @@ command can act on it.
 - The line SHALL NOT hold the arguments or the environment of the program.
 - An exit status that a command reads as an answer, such as git saying that a
   ref does not exist, SHALL NOT write a line.
+- A program that a command succeeds without, and that is not installed, SHALL
+  NOT write a line: a version query of the onboarding summary, and a Quire run of
+  the onboarding inventory. The result states that the program is missing. The
+  runs that a command needs keep their line.
 - The companion-key signing run of FR-098 SHALL NOT write a line, because what
   `ssh-keygen` says in it names the key file.
 - A line about a git run of the private record store SHALL NOT hold what git
@@ -56,6 +60,7 @@ command can act on it.
 | FR-120-AC-4 | A failed Quire, Quoin, ix-flow, package tool, evaluation runner or gh run of the evidence, onboarding, workflow, assurance-package, package-audit, agent-evaluation and receipt commands, and a Cedar or cvc5 run that establishes no version, shows the program's reason. | Test |
 | FR-120-AC-5 | A failed git run of the private record store does not show what git wrote on standard output, also when a `git show` of a record ends with status 0 and more output than a record may hold. | Test |
 | FR-120-AC-6 | A write that the private record store or the tag-receipt notes retry writes no line when a later try succeeds, and one line with the last reason when it fails. | Test |
+| FR-120-AC-7 | A successful onboarding summary or inventory writes no line for a Quoin or Quire that is not installed; a validation or publication that needs the missing Quire shows the reason. | Test |
 
 ## Dependencies
 

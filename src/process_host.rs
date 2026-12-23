@@ -251,6 +251,15 @@ fn without_url_user_information(text: &str) -> String {
     masked
 }
 
+/// Whether the run failed because there is no such program. For a program that a
+/// command can succeed without, that is an answer rather than a failure.
+#[implements("FR-120-AC-7")]
+pub(crate) fn not_installed(error: &ProcessError) -> bool {
+    // ENOENT, and `ERROR_FILE_NOT_FOUND` on Windows.
+    let not_found = std::io::Error::from_raw_os_error(2).to_string();
+    matches!(error, ProcessError::Unavailable { detail } if *detail == not_found)
+}
+
 /// Writes why `program` failed to standard error.
 #[implements("FR-120-AC-1")]
 pub(crate) fn report_failure(program: &str, outcome: Result<&CompletedProcess, &ProcessError>) {
