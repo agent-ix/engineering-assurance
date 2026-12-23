@@ -558,6 +558,32 @@ fn a_release_is_verified_only_for_its_artifacts_signer_root_and_tag() {
     );
 }
 
+#[test]
+#[trace("FR-119-AC-1")]
+fn a_release_with_a_macos_build_is_verified_and_refused_when_the_macos_file_changes() {
+    let evidence = Evidence::new();
+    // The first bytes of an ELF and of a 64-bit Mach-O file; the rest is
+    // fictional.
+    let check = evidence.release_of(
+        false,
+        &[
+            ("project-linux-x86_64", b"\x7fELF fictional linux build"),
+            (
+                "project-macos-arm64",
+                b"\xcf\xfa\xed\xfe fictional macos build",
+            ),
+        ],
+    );
+    assert_status(&check, 0, "verified");
+
+    let changed = evidence.write("changed-macos", b"\xcf\xfa\xed\xfe fictional macos builD");
+    assert_status(
+        &with(&check, "/trust/artifacts/1/path", changed),
+        1,
+        "refused: release_statement_subject_mismatch",
+    );
+}
+
 /// The release verdict is derived: an approved tag alone does not make a
 /// release, and neither do statements that say it passed.
 #[test]

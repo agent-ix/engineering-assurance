@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use ix_trace_rs::implements;
 use thiserror::Error;
 
 use crate::{
@@ -108,23 +109,34 @@ pub(crate) fn run(
         (OsStr::new("EA_EVAL_AGENT_BIN"), host.as_os_str()),
     ];
     let refs = args.iter().map(OsString::as_os_str).collect::<Vec<_>>();
-    let result = process_host::run_configured(
-        runner.as_os_str(),
-        &refs,
-        Some(&root),
-        &environment,
+    let result = run_runner(runner.as_os_str(), &refs, &root, &environment)?;
+    Ok((
+        ExitCode::from(u8::try_from(result.status.code().unwrap_or(1)).unwrap_or(1)),
+        result.stdout,
+        result.stderr,
+    ))
+}
+
+#[implements("FR-120-AC-4")]
+fn run_runner(
+    runner: &OsStr,
+    arguments: &[&OsStr],
+    root: &Path,
+    environment: &[(&OsStr, &OsStr)],
+) -> Result<process_host::CompletedProcess, AgentEvalsHostError> {
+    process_host::run_configured(
+        runner,
+        arguments,
+        Some(root),
+        environment,
         &[],
         ProcessLimits {
             timeout: TIMEOUT,
             max_output_bytes: MAX_OUTPUT,
         },
     )
-    .map_err(|_| AgentEvalsHostError::RunnerUnavailable)?;
-    Ok((
-        ExitCode::from(u8::try_from(result.status.code().unwrap_or(1)).unwrap_or(1)),
-        result.stdout,
-        result.stderr,
-    ))
+    .inspect_err(|error| process_host::report_failure("cli-agent-evals", Err(error)))
+    .map_err(|_| AgentEvalsHostError::RunnerUnavailable)
 }
 
 fn selected_path(root: &Path) -> Option<OsString> {
@@ -150,5 +162,27 @@ fn absolute(root: &Path, path: &Path) -> PathBuf {
         path.to_path_buf()
     } else {
         root.join(path)
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::take_reports;
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_runner_that_cannot_be_run_shows_why() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let missing = directory.path().join("no-runner");
+        assert!(run_runner(missing.as_os_str(), &[], directory.path(), &[]).is_err());
+        let reports = take_reports();
+        assert!(
+            reports.contains("cli-agent-evals could not be run to its end"),
+            "{reports}"
+        );
     }
 }

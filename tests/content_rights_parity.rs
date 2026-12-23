@@ -262,7 +262,7 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
 
     let unregistered_url = [concat!(
         "https:",
-        "//github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz"
+        "//github.com/anchore/syft/releases/download/v1.58.1/syft_1.58.1_linux_amd64.tar.gz"
     )]
     .concat();
     let mut malformed_version = original.clone();
@@ -274,7 +274,7 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
         .is_err()
     );
     let mut changed_version = original.clone();
-    changed_version["entries"][0]["version"] = serde_json::json!("1.57.2");
+    changed_version["entries"][0]["version"] = serde_json::json!("1.58.1");
     changed_version["entries"][0]["source_url"] = serde_json::json!(unregistered_url);
     assert!(
         validate_test_tool_download_registry(
@@ -287,7 +287,7 @@ fn pinned_test_tool_registry_is_closed_and_versioned_to_its_release_asset() {
     changed_repository["entries"][0]["source_repository"] = serde_json::json!("other/syft");
     let changed_repository_url = [concat!(
         "https:",
-        "//github.com/other/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"
+        "//github.com/other/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz"
     )]
     .concat();
     changed_repository["entries"][0]["source_url"] = serde_json::json!(changed_repository_url);
@@ -312,7 +312,7 @@ fn release_tool_registry_is_closed_to_the_reviewed_platform_assets() {
         ),
         Vec::new()
     );
-    let changed = RELEASE_TOOL_REGISTRY.replace("syft_1.57.1_windows_amd64.zip", "changed.zip");
+    let changed = RELEASE_TOOL_REGISTRY.replace("syft_1.58.0_windows_amd64.zip", "changed.zip");
     assert_ne!(
         findings("spec/release-tool-downloads.json", changed.as_bytes(), &[]),
         Vec::new()
@@ -333,7 +333,7 @@ fn assert_unreviewed_registry_mutations_are_rejected(original: &serde_json::Valu
         (
             "source_url",
             serde_json::json!([
-                concat!("https:", "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_arm64.tar.gz")
+                concat!("https:", "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_arm64.tar.gz")
             ].concat()),
         ),
         ("artifact_sha256", serde_json::json!("0".repeat(64))),
@@ -385,7 +385,7 @@ fn registered_download_urls_require_the_exact_path_version_and_digest() {
         .any(|finding| finding.category == ContentRightsCategory::UnapprovedExternalUrl),
         "a changed checksum is not admitted"
     );
-    let changed_version = url.replace("1.57.1", "1.57.2");
+    let changed_version = url.replace("1.58.0", "1.58.1");
     let changed_release = format!("download {changed_version} sha256:{digest}");
     assert!(
         findings(

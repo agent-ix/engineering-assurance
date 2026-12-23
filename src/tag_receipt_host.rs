@@ -48,9 +48,9 @@ use thiserror::Error;
 
 use crate::github_trust_root_host::{TrustRootError, fetched_github_root, verifier_from};
 use crate::receipt_host::{
-    GitError, GitHubVisibility, gh_api_json, git_command, git_object_digest, git_output,
-    git_show_base_file, git_with_input, is_full_object_id, run_host_tool, valid_branch,
-    valid_github_repository,
+    GitError, GitHubVisibility, gh_api_json, git_base_file_exists, git_command, git_object_digest,
+    git_output, git_show_base_file, git_show_optional_base_file, git_with_input, is_full_object_id,
+    report_answer_status, valid_branch, valid_github_repository,
 };
 use crate::signature_verify_host::{list_refs, load_listed_tag, run_git};
 
@@ -59,7 +59,6 @@ const RECORD_RESULT_PROTOCOL: &str = "engineering-assurance.tag-receipt-record-r
 const NOTE_REQUEST_PROTOCOL: &str = "engineering-assurance.tag-receipt-note-request/v1";
 const NOTE_RESULT_PROTOCOL: &str = "engineering-assurance.tag-receipt-note-result/v1";
 const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
-const MAX_POLICY_BYTES: usize = 1024 * 1024;
 /// The first push and the five retries FR-081 allows.
 const PUSH_ATTEMPTS: usize = 6;
 /// Most notes one read examines.
@@ -234,45 +233,27 @@ impl Protected {
         } else {
             Visibility::Public
         };
-        let public_linear_teams = git_show_base_file(&request.repository, &base_commit, SINKS_PATH)
-            .ok()
-            .and_then(|bytes| SinkConfig::parse(&bytes).ok())
-            .and_then(|config| {
-                resolve_sink_for_repository(Some(&config), visibility, &request.github_repository)
+        let public_linear_teams =
+            git_show_optional_base_file(&request.repository, &base_commit, SINKS_PATH)
+                .ok()
+                .flatten()
+                .and_then(|bytes| SinkConfig::parse(&bytes).ok())
+                .and_then(|config| {
+                    resolve_sink_for_repository(
+                        Some(&config),
+                        visibility,
+                        &request.github_repository,
+                    )
                     .ok()
-            })
-            .map_or_default(|selection| selection.public_linear_teams);
+                })
+                .map_or_default(|selection| selection.public_linear_teams);
         Self::from_policy_bytes(policy.as_deref(), private, public_linear_teams)
     }
 }
 
-/// Tests whether the protected commit's tree names the policy file. `ls-tree`
-/// exits successfully with empty output for a genuine absence; a missing
-/// commit, unreadable repository or failed Git process remains an error.
+/// Tests whether the protected commit's tree names the policy file.
 fn policy_file_exists(repository: &Path, commit: &str) -> Result<bool, ()> {
-    let output = run_host_tool(
-        std::ffi::OsStr::new("git"),
-        &[
-            std::ffi::OsStr::new("-C"),
-            repository.as_os_str(),
-            std::ffi::OsStr::new("ls-tree"),
-            std::ffi::OsStr::new("-z"),
-            std::ffi::OsStr::new("--name-only"),
-            std::ffi::OsStr::new("--full-tree"),
-            std::ffi::OsStr::new(commit),
-            std::ffi::OsStr::new("--"),
-            std::ffi::OsStr::new(POLICY_PATH),
-        ],
-        None,
-        MAX_POLICY_BYTES,
-    )?;
-    if output.is_empty() {
-        Ok(false)
-    } else if output.strip_suffix(&[0]) == Some(POLICY_PATH.as_bytes()) {
-        Ok(true)
-    } else {
-        Err(())
-    }
+    git_base_file_exists(repository, commit, POLICY_PATH)
 }
 
 /// Whether the repository is private and the commit its protected default
@@ -588,8 +569,10 @@ pub(crate) fn execute_note(bytes: &[u8]) -> Result<Vec<u8>, TagReceiptHostError>
     })
 }
 
+/// The value of `reference`; `None` also when there is no such ref, which git
+/// answers with status 1.
 fn ref_value(repository: &Path, reference: &str) -> Option<String> {
-    git_output(
+    git_command(
         repository,
         &[
             "rev-parse",
@@ -598,21 +581,36 @@ fn ref_value(repository: &Path, reference: &str) -> Option<String> {
             "--end-of-options",
             reference,
         ],
+        None,
     )
     .ok()
-    .and_then(|out| String::from_utf8(out).ok())
+    .filter(|output| output.status.success())
+    .and_then(|output| String::from_utf8(output.stdout).ok())
     .map(|text| text.trim_end().to_owned())
 }
 
+/// Runs a git command that must succeed.
 fn git_ok(repository: &Path, arguments: &[&str]) -> bool {
-    git_command(repository, arguments, None).is_ok_and(|output| output.status.success())
+    git_command(repository, arguments, None).is_ok_and(|output| {
+        if !output.status.success() {
+            report_answer_status(&output);
+        }
+        output.status.success()
+    })
+}
+
+/// Whether the remote may hold `reference`. A remote that cannot be listed
+/// counts as one that does not: git has said why, and the push says it again.
+fn remote_holds(repository: &Path, remote: &str, reference: &str) -> bool {
+    git_command(repository, &["ls-remote", remote, reference], None)
+        .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
 }
 
 fn store(request: &NoteRequest) -> Result<&'static str, TagReceiptHostError> {
     let repository = request.repository.as_path();
     require_undamaged(repository, TAG_RECEIPT_NOTES_REF)?;
     let before = ref_value(repository, TAG_RECEIPT_NOTES_REF);
-    let outcome = store_attempts(request, repository);
+    let outcome = crate::process_host::report_last_try_only(|| store_attempts(request, repository));
     if outcome.is_err() {
         // Leave no partial local note behind after a failure.
         match &before {
@@ -637,10 +635,12 @@ fn store_attempts(
     for _ in 0..PUSH_ATTEMPTS {
         // A remote without the ref is an empty remote set, not an error.
         git_ok(repository, &["update-ref", "-d", REMOTE_NOTES_REF]);
-        git_ok(
-            repository,
-            &["fetch", "--no-tags", &request.remote, &refspec],
-        );
+        if remote_holds(repository, &request.remote, TAG_RECEIPT_NOTES_REF) {
+            git_ok(
+                repository,
+                &["fetch", "--no-tags", &request.remote, &refspec],
+            );
+        }
         if let Some(remote) = ref_value(repository, REMOTE_NOTES_REF) {
             match ref_value(repository, TAG_RECEIPT_NOTES_REF) {
                 None => {
@@ -716,8 +716,10 @@ fn store_attempts(
                 .map_err(|_| TagReceiptHostError::Git)?;
             }
         }
-        if git_ok(repository, &["push", &request.remote, &push]) {
-            return Ok("stored");
+        match git_command(repository, &["push", &request.remote, &push], None) {
+            Ok(output) if output.status.success() => return Ok("stored"),
+            Ok(output) => report_answer_status(&output),
+            Err(_) => {}
         }
     }
     Err(TagReceiptHostError::NoteConflict)

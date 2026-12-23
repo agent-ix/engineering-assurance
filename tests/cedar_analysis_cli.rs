@@ -325,6 +325,28 @@ fn a_missing_tool_is_unavailable(tools: impl Fn() -> Tools) {
     }
 }
 
+#[trace("FR-120-AC-4")]
+#[test]
+fn a_tool_that_fails_its_version_run_shows_why() {
+    let mut tools = Tools::replay();
+    fs::write(
+        &tools.cedar,
+        "#!/bin/sh\necho stand-in-cedar-reason >&2\nexit 3\n",
+    )
+    .expect("failing stand-in");
+    "9.9.9".clone_into(&mut tools.cedar_version);
+    let bundle = Bundle::new("alice", PLAIN).action_closed("closed");
+    let outcome = bundle.run(&tools);
+    outcome.assert_unavailable("cedar", 1);
+    assert!(
+        outcome
+            .stderr
+            .contains("exit status: 3 and said: stand-in-cedar-reason"),
+        "{}",
+        outcome.stderr
+    );
+}
+
 #[trace("FR-117-AC-1", "FR-115-AC-2", "FR-115-AC-6")]
 #[test]
 fn replayed_disjoint_policies_hold() {

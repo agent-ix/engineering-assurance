@@ -22,6 +22,7 @@ use engineering_assurance::{
     evidence::GoverningVersions,
     workflow::DecisionEvent,
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -536,6 +537,7 @@ fn ix_flow_executable() -> Result<PathBuf, ()> {
     fs::canonicalize(path).map_err(|_| ())
 }
 
+#[implements("FR-120-AC-4")]
 fn ix_flow_json(
     executable: &Path,
     operation: &str,
@@ -559,11 +561,14 @@ fn ix_flow_json(
             max_output_bytes: MAX_FIXTURE_BYTES,
         },
     )
-    .map_err(|_| ())?;
-    if !result.status.success() || !result.stderr.is_empty() {
-        return Err(());
-    }
-    serde_json::from_slice(&result.stdout).map_err(|_| ())
+    .map_err(|error| process_host::report_failure("ix-flow", Err(&error)))?;
+    // Only a successful, silent run that wrote JSON is an answer.
+    let answer = if result.status.success() && result.stderr.is_empty() {
+        serde_json::from_slice(&result.stdout).ok()
+    } else {
+        None
+    };
+    answer.ok_or_else(|| process_host::report_failure("ix-flow", Ok(&result)))
 }
 
 fn json_proof(
@@ -1093,4 +1098,27 @@ fn encode<T: Serialize>(
     .map_err(|_| AgentEvalsProviderError::ResponseInvalid)?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_ix_flow_run_shows_why() {
+        let directory = tempfile::tempdir().expect("directory");
+        let program = failing_program(directory.path());
+        take_reports();
+        assert!(ix_flow_json(&program, "history", "run-1", directory.path()).is_err());
+        let reports = take_reports();
+        assert!(
+            reports.contains("ix-flow ended with exit status: 3")
+                && reports.contains("stand-in-program-reason"),
+            "{reports}"
+        );
+    }
 }

@@ -22,6 +22,7 @@ use engineering_assurance::onboarding::{
     OnboardingResult, PublicationPlan, authored_result, frontmatter_type, plan,
     render_from_skeleton,
 };
+use ix_trace_rs::implements;
 use thiserror::Error;
 
 use crate::process_host::{self, ProcessLimits};
@@ -262,6 +263,9 @@ fn inspect_file(
             module_root,
             quire_executable,
             artifact_type,
+            // The inventory is complete without Quire: it states that Quire is
+            // unavailable.
+            MissingQuire::Stated,
         );
         if artifact_type == ArtifactType::MeasurementPlan {
             inventory.measurements.push(validation);
@@ -282,6 +286,14 @@ fn io_error_name(kind: io::ErrorKind) -> &'static str {
     }
 }
 
+/// Whether a Quire that is not installed needs a line on standard error.
+#[derive(Clone, Copy)]
+enum MissingQuire {
+    Stated,
+    Explained,
+}
+
+#[implements("FR-120-AC-4", "FR-120-AC-7")]
 fn validate_artifact(
     root: &Path,
     path: &Path,
@@ -289,6 +301,7 @@ fn validate_artifact(
     module_root: &Path,
     quire_executable: &OsStr,
     artifact_type: ArtifactType,
+    missing_quire: MissingQuire,
 ) -> ArtifactValidation {
     let arguments = [
         OsStr::new("validate"),
@@ -309,15 +322,27 @@ fn validate_artifact(
         },
     );
     let (valid, diagnostics) = match output {
-        Ok(output) => (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stderr)
+        Ok(output) => {
+            let diagnostics: Vec<String> = String::from_utf8_lossy(&output.stderr)
                 .lines()
                 .filter(|line| !line.trim().is_empty())
                 .map(str::to_owned)
-                .collect(),
-        ),
-        Err(_) => (false, vec!["quire-unavailable".to_owned()]),
+                .collect();
+            // The diagnostics hold standard error only; without one the reader
+            // would see no reason.
+            if !output.status.success() && diagnostics.is_empty() {
+                process_host::report_failure("quire validate", Ok(&output));
+            }
+            (output.status.success(), diagnostics)
+        }
+        Err(error) => {
+            if matches!(missing_quire, MissingQuire::Explained)
+                || !process_host::not_installed(&error)
+            {
+                process_host::report_failure("quire validate", Err(&error));
+            }
+            (false, vec!["quire-unavailable".to_owned()])
+        }
     };
     ArtifactValidation {
         path: relative.to_owned(),
@@ -384,6 +409,7 @@ fn publish(
         module_root,
         OsStr::new(quire_executable),
         plan.artifact_type,
+        MissingQuire::Explained,
     );
     if !validation.valid {
         let _ = root_dir.remove_file(&stage);
@@ -443,5 +469,64 @@ fn target_error(source: &io::Error) -> OnboardingHostError {
 fn publication_error(source: &io::Error) -> OnboardingHostError {
     OnboardingHostError::Publication {
         detail: source.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::take_reports;
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_quire_that_fails_without_standard_error_shows_why() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("directory");
+        let quire = directory.path().join("quire");
+        fs::write(&quire, "#!/bin/sh\necho stand-in-stdout-reason\nexit 3\n").expect("stand-in");
+        fs::set_permissions(&quire, fs::Permissions::from_mode(0o755)).expect("executable");
+        take_reports();
+        let validation = validate_artifact(
+            directory.path(),
+            &directory.path().join("plan.md"),
+            "plan.md",
+            directory.path(),
+            quire.as_os_str(),
+            ArtifactType::MeasurementPlan,
+            MissingQuire::Stated,
+        );
+        assert!(!validation.valid);
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-stdout-reason"), "{reports}");
+    }
+
+    #[trace("FR-120-AC-4", "FR-120-AC-7")]
+    #[test]
+    fn a_missing_quire_shows_why_only_where_the_command_needs_it() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let path = directory.path().join("plan.md");
+        let validate = |quire: &OsStr, missing_quire| {
+            let validation = validate_artifact(
+                directory.path(),
+                &path,
+                "plan.md",
+                directory.path(),
+                quire,
+                ArtifactType::MeasurementPlan,
+                missing_quire,
+            );
+            assert!(!validation.valid);
+            take_reports()
+        };
+        let missing = OsStr::new("/nonexistent/quire");
+        assert_eq!(validate(missing, MissingQuire::Stated), "");
+        let line = "quire validate could not be run to its end";
+        assert!(validate(missing, MissingQuire::Explained).contains(line));
+        // A Quire that is there and cannot be run is a failure either way.
+        let unrunnable = directory.path().as_os_str();
+        assert!(validate(unrunnable, MissingQuire::Stated).contains(line));
     }
 }

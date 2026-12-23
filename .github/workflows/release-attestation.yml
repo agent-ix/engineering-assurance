@@ -388,15 +388,16 @@ jobs:
           release_tool="$($EA_TOOLING release-tool-resolve)"
           syft_asset="$(jq -r '.asset_name' <<<"$release_tool")"
           syft_tag="$(jq -r '.release_tag' <<<"$release_tool")"
+          syft_checksums="syft_$(jq -r '.version' <<<"$release_tool")_checksums.txt"
           gh release download "$syft_tag" \
             --repo anchore/syft \
             --pattern "$syft_asset" \
-            --pattern syft_1.57.1_checksums.txt \
-            --pattern syft_1.57.1_checksums.txt.sigstore.json \
+            --pattern "$syft_checksums" \
+            --pattern "$syft_checksums.sigstore.json" \
             --dir "$RUNNER_TEMP/syft"
           request="$(jq -n \
-            --arg file_path "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt" \
-            --arg bundle_path "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt.sigstore.json" \
+            --arg file_path "$RUNNER_TEMP/syft/$syft_checksums" \
+            --arg bundle_path "$RUNNER_TEMP/syft/$syft_checksums.sigstore.json" \
             '{protocol:"engineering-assurance.blob-signature-verify-request/v1",file_path:$file_path,bundle_path:$bundle_path,repository:"anchore/syft",workflow_path:".github/workflows/release.yaml",ref:"refs/heads/main"}')"
           result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" blob-signature-verify --request "$request")"
           if [[ "$(jq -r '.status // "unknown"' <<<"$result")" != "verified" ]]; then
@@ -405,7 +406,7 @@ jobs:
           fi
           "$EA_TOOLING" release-tool-install \
             --archive "$RUNNER_TEMP/syft/$syft_asset" \
-            --checksums "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt" \
+            --checksums "$RUNNER_TEMP/syft/$syft_checksums" \
             --destination "$RUNNER_TEMP/syft"
 
       - name: Verify exact merged-commit approval roles
@@ -490,11 +491,12 @@ jobs:
           $download = Join-Path $env:RUNNER_TEMP "syft-download"
           New-Item -ItemType Directory -Force -Path $download | Out-Null
           gh release download $entry.release_tag --repo $entry.source_repository --pattern $entry.asset_name --dir $download
-          gh release download $entry.release_tag --repo $entry.source_repository --pattern "syft_1.57.1_checksums.txt" --pattern "syft_1.57.1_checksums.txt.sigstore.json" --dir $download
+          $checksumName = "syft_$($entry.version)_checksums.txt"
+          gh release download $entry.release_tag --repo $entry.source_repository --pattern $checksumName --pattern "$checksumName.sigstore.json" --dir $download
           if ($LASTEXITCODE -ne 0) { throw "Pinned Syft download failed" }
           $archive = Join-Path $download $entry.asset_name
-          $checksums = Join-Path $download "syft_1.57.1_checksums.txt"
-          $bundle = Join-Path $download "syft_1.57.1_checksums.txt.sigstore.json"
+          $checksums = Join-Path $download $checksumName
+          $bundle = Join-Path $download "$checksumName.sigstore.json"
           $verifyRequest = @{ protocol = "engineering-assurance.blob-signature-verify-request/v1"; file_path = $checksums; bundle_path = $bundle; repository = "anchore/syft"; workflow_path = ".github/workflows/release.yaml"; ref = "refs/heads/main" } | ConvertTo-Json -Compress
           $verified = (& $ea blob-signature-verify --request $verifyRequest | ConvertFrom-Json)
           if ($LASTEXITCODE -ne 0 -or $verified.status -ne "verified") { throw "Syft checksum signature verification failed" }

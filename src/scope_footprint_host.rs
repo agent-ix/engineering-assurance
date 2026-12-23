@@ -147,7 +147,7 @@ fn observe(repository: &Path, base: &str, candidate: &str) -> Footprint {
         candidate_commit.as_str(),
         "--",
     ];
-    footprint_from(git(repository, &arguments))
+    footprint_from(git(repository, &arguments, &[0]))
 }
 
 /// Maps the diff invocation to a footprint: output over the capture bound is a
@@ -165,6 +165,7 @@ fn footprint_from(result: Result<process_host::CompletedProcess, ProcessError>) 
 
 fn resolve(repository: &Path, revision: &str) -> Option<String> {
     let peeled = format!("{revision}^{{commit}}");
+    // Status 1 says that there is no such revision.
     let output = git(
         repository,
         &[
@@ -174,6 +175,7 @@ fn resolve(repository: &Path, revision: &str) -> Option<String> {
             "--end-of-options",
             &peeled,
         ],
+        &[0, 1],
     )
     .ok()?;
     if !output.status.success() {
@@ -187,6 +189,7 @@ fn resolve(repository: &Path, revision: &str) -> Option<String> {
 fn git(
     repository: &Path,
     arguments: &[&str],
+    expected: &[i32],
 ) -> Result<process_host::CompletedProcess, ProcessError> {
     let arguments: Vec<&OsStr> = arguments.iter().map(OsStr::new).collect();
     let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
@@ -199,7 +202,7 @@ fn git(
         .iter()
         .map(|(key, value)| (key.as_os_str(), value.as_os_str()))
         .collect();
-    process_host::run_configured(
+    let outcome = process_host::run_configured(
         OsStr::new("git"),
         &arguments,
         Some(repository),
@@ -209,7 +212,12 @@ fn git(
             timeout: GIT_TIMEOUT,
             max_output_bytes: MAX_OUTPUT_BYTES,
         },
-    )
+    );
+    match outcome {
+        // A truncated footprint, not a failure.
+        Err(ProcessError::OutputTooLarge { .. }) => outcome,
+        _ => process_host::watched("git", expected, outcome),
+    }
 }
 
 /// Parses NUL-separated `--name-status` records; a rename or copy lists both

@@ -137,6 +137,11 @@ fn release_attestation_uses_one_source_built_windows_syft_sbom_without_linux_exe
     assert!(text.contains("runs-on: windows-2025"));
     assert!(text.contains("$entry = (& $ea release-tool-resolve | ConvertFrom-Json)"));
     assert!(text.contains("--checksums $checksums"));
+    assert!(text.contains("syft_$($entry.version)_checksums.txt"));
+    assert!(
+        !text.contains("syft_1."),
+        "the workflow names no Syft version"
+    );
     assert!(text.contains("WaitForExit(120000)"));
     assert!(text.contains("$process.Kill($true)"));
     assert!(!text.contains("producer-execute --request $request"));

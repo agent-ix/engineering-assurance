@@ -3214,3 +3214,32 @@ fn a_second_signature_is_judged_at_the_date_the_tag_claims() {
     let after = status(&fixture, "after", "tag");
     assert_eq!(after["status"], "second_signature_bad", "{after}");
 }
+
+#[test]
+#[trace("FR-120-AC-1")]
+fn a_verification_whose_programs_answer_writes_no_failure_line() {
+    let fixture = fixture();
+    let plain = plain_commit(&fixture, "unsigned");
+    let signed = signed_commit(&fixture, "a", "signed by a");
+    let repo = fixture.repo();
+    signed_tag(&fixture, "a", "signed");
+    signed_tag(&fixture, "b", "untrusted");
+    git(&repo, None, &["tag", "-a", "-m", "plain tag", "annotated"]);
+    git(&repo, None, &["tag", "light"]);
+    for (revision, kind) in [
+        (plain.as_str(), "commit"),
+        (signed.as_str(), "commit"),
+        ("signed", "tag"),
+        ("untrusted", "tag"),
+        ("annotated", "tag"),
+        ("light", "tag"),
+    ] {
+        let body = request(&fixture, revision, kind).to_string();
+        let output = run_with(body.as_bytes(), None);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "",
+            "{revision} {kind}"
+        );
+    }
+}

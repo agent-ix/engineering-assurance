@@ -36,7 +36,7 @@ use crate::{
 
 const OFFLINE_RELEASE_REQUEST_PROTOCOL: &str = "release-sign-request/v1";
 const ENVELOPE_NAMESPACE: &str = "ea-release-attestation-v1";
-const MAX_SBOM_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_SBOM_BYTES: usize = 64 * 1024 * 1024;
 const RELEASE_TOOL_LIMITS: ProcessLimits = ProcessLimits {
     timeout: Duration::from_secs(120),
     max_output_bytes: 1024 * 1024,
@@ -48,13 +48,17 @@ fn run_tool(
     limits: ProcessLimits,
 ) -> Result<CompletedProcess, OfflineReleaseError> {
     let (executable, search) = resolve_program(name).map_err(|_| OfflineReleaseError)?;
-    process_host::run_configured(
-        executable.as_os_str(),
-        arguments,
-        None,
-        &[(OsStr::new("PATH"), &search)],
-        &[],
-        limits,
+    process_host::watched(
+        name,
+        &[0],
+        process_host::run_configured(
+            executable.as_os_str(),
+            arguments,
+            None,
+            &[(OsStr::new("PATH"), &search)],
+            &[],
+            limits,
+        ),
     )
     .map_err(|_| OfflineReleaseError)
 }
@@ -70,14 +74,18 @@ fn run_with_input(
         .write_all(bytes)
         .and_then(|()| input.rewind())
         .map_err(|_| OfflineReleaseError)?;
-    process_host::run_configured_stdin(
-        executable.as_os_str(),
-        arguments,
-        None,
-        environment,
-        &[],
-        input,
-        RELEASE_TOOL_LIMITS,
+    process_host::watched(
+        &executable.display().to_string(),
+        &[0],
+        process_host::run_configured_stdin(
+            executable.as_os_str(),
+            arguments,
+            None,
+            environment,
+            &[],
+            input,
+            RELEASE_TOOL_LIMITS,
+        ),
     )
     .map_err(|_| OfflineReleaseError)
 }
@@ -829,9 +837,9 @@ fn checked_test_predicate(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct OfflineReleaseExpectations {
     /// Exact release source commit admitted by receiver policy.
-    commit_sha: String,
+    pub(crate) commit_sha: String,
     /// Exact artifact names and SHA-256 digests computed at the receiver.
-    artifact_subjects: Vec<attestation_signing::SubjectV1>,
+    pub(crate) artifact_subjects: Vec<attestation_signing::SubjectV1>,
 }
 
 /// Compute receiver-owned expected subjects directly from regular artifact files.
@@ -2884,5 +2892,134 @@ mod tests {
             .unwrap()
             .is_none()
         );
+    }
+
+    #[test]
+    #[trace("FR-111-AC-16")]
+    fn a_signed_set_is_checked_against_the_files_policy_signer_and_commit() {
+        use crate::release_input_host::{ReleaseInputError, gitlab_release_verify};
+
+        let fixture = Fixture::new();
+        let (signer, ssh_dir) = ssh_signer();
+        let policy = fixture.policy();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_secs();
+        let artifacts = tempfile::tempdir().expect("artifact directory");
+        let root = artifacts.path().canonicalize().expect("artifact root");
+        let binary = root.join("tool-macos");
+        fs::write(&binary, b"release bytes").unwrap();
+        let subjects = release_artifact_subjects(&root).expect("subjects");
+        let mut statements = release_statements();
+        for statement in &mut statements {
+            statement.subject.clone_from(&subjects);
+        }
+        // An SBOM that signing admits and that makes the set larger than 16 MiB.
+        statements[1]
+            .predicate
+            .insert("padding".to_owned(), json!("x".repeat(17 * 1024 * 1024)));
+        let expected = OfflineReleaseExpectations {
+            commit_sha: CONFIG_SHA.to_owned(),
+            artifact_subjects: subjects,
+        };
+        let release_set = sign_offline_release_attempt(
+            &fixture.token(&token_claims(now)),
+            &policy,
+            CONFIG_SHA,
+            &signer,
+            &expected,
+            &summary_facts(),
+            statements,
+        )
+        .expect("signed set");
+        let set_path = ssh_dir.path().join("release-set.json");
+        fs::write(&set_path, serde_json::to_vec(&release_set).unwrap()).unwrap();
+        let request = json!({
+            "protocol": "engineering-assurance.gitlab-release-verify-request/v1",
+            "set_path": set_path,
+            "run_policy": policy,
+            "allowed_signers_path": signer.allowed_signers_path,
+            "principal": signer.principal,
+            "commit_sha": CONFIG_SHA,
+            "artifact_root": root,
+        });
+        let check =
+            |request: &serde_json::Value| gitlab_release_verify(request.to_string().as_bytes());
+        let refused = |request: &serde_json::Value| {
+            assert!(
+                matches!(check(request), Err(ReleaseInputError::ReleaseSet)),
+                "{request}"
+            );
+        };
+
+        let line = check(&request).expect("the signed set verifies");
+        let result: serde_json::Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(result["status"], "verified");
+
+        let empty_signers = ssh_dir.path().join("empty-allowed-signers");
+        fs::write(&empty_signers, "").unwrap();
+        for (field, value) in [
+            ("principal", json!("provider:42:1:1")),
+            (
+                "commit_sha",
+                json!("fedcba9876543210fedcba9876543210fedcba98"),
+            ),
+            ("allowed_signers_path", json!(empty_signers)),
+        ] {
+            let mut other = request.clone();
+            other[field] = value;
+            refused(&other);
+        }
+        let mut other_project = request.clone();
+        other_project["run_policy"]["project_id"] = json!("43");
+        refused(&other_project);
+
+        let mut altered = serde_json::to_value(&release_set).unwrap();
+        altered["envelopes"][0]["statement"]["predicate"] = json!({"altered": true});
+        let altered_path = ssh_dir.path().join("altered-set.json");
+        fs::write(&altered_path, altered.to_string()).unwrap();
+        let mut other = request.clone();
+        other["set_path"] = json!(altered_path);
+        refused(&other);
+
+        fs::write(&binary, b"release byteZ").unwrap();
+        refused(&request);
+        fs::write(&binary, b"release bytes").unwrap();
+        fs::write(root.join("added"), b"x").unwrap();
+        refused(&request);
+        fs::remove_file(root.join("added")).unwrap();
+        check(&request).expect("the restored files verify");
+        fs::remove_file(&binary).unwrap();
+        refused(&request);
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, failing_program, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_tool_of_the_release_attestation_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        let arguments = [
+            OsStr::new("-C"),
+            directory.path().as_os_str(),
+            OsStr::new("status"),
+        ];
+        let status = run_tool("git", &arguments, RELEASE_TOOL_LIMITS);
+        assert!(status.is_ok());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
+        let program = failing_program(directory.path());
+        assert!(run_with_input(&program, &[], &[], b"").is_ok());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
     }
 }

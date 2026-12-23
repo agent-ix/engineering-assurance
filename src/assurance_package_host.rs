@@ -1868,20 +1868,27 @@ fn run_report_renderer(
                 max_output_bytes: PROCESS_OUTPUT_BYTES,
             },
         )
-        .map_err(|_| AssurancePackageError::Renderer)
     };
-    let mut output = run(&["dossier", "assurance-report"])?;
-    if let Some(missing) = MissingCommand::from_output(
-        executable.display().to_string(),
-        QuoinCommand::AssuranceReport,
-        &output,
-    ) {
+    let mut outcome = run(&["dossier", "assurance-report"]);
+    if let Ok(output) = &outcome
+        && let Some(missing) = MissingCommand::from_output(
+            executable.display().to_string(),
+            QuoinCommand::AssuranceReport,
+            output,
+        )
+    {
         let of_dossier = ["assurance-report"];
-        output = run(&of_dossier)?;
-        if reports_missing(&output, &of_dossier) {
+        outcome = run(&of_dossier);
+        if let Ok(output) = &outcome
+            && reports_missing(output, &of_dossier)
+        {
             return Err(AssurancePackageError::RendererCommandMissing(missing));
         }
     }
+    // Only the call that was to render is reported, not the one that looked for
+    // the command.
+    let output = crate::process_host::watched(&executable.display().to_string(), &[0], outcome)
+        .map_err(|_| AssurancePackageError::Renderer)?;
     if output.status.success() && output.stdout.len() <= PROCESS_OUTPUT_BYTES {
         Ok(())
     } else {
@@ -4776,5 +4783,25 @@ mod tests {
             state(Transparency::TimestampOnly, &AcceptingVerifier),
             CheckState::Satisfied
         );
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_report_renderer_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let program = failing_program(directory.path());
+        let request = directory.path().join("request.json");
+        assert!(run_report_renderer(&program, &request, directory.path()).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
     }
 }
