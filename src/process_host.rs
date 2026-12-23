@@ -107,7 +107,7 @@ pub(crate) fn broken_repository(directory: &Path) {
 /// Why a program failed, as one bounded line: why it could not be run, or how
 /// it ended and what it wrote on standard error, else on standard output. No
 /// argument or environment variable of the run is part of it.
-#[implements("FR-094-AC-15", "FR-120-AC-1", "FR-120-AC-2")]
+#[implements("FR-094-AC-16", "FR-120-AC-1", "FR-120-AC-2")]
 pub(crate) fn failure_reason(outcome: Result<&CompletedProcess, &ProcessError>) -> String {
     reason_without(outcome, &secrets())
 }

@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     assurance_package_host::{digest_hex, hex},
     process_host::{self, CompletedProcess, ProcessLimits},
-    release_host,
+    release_host, release_input_host,
     signature_verify_host::judging_environment,
     verifier_tools::resolve_program,
 };
@@ -692,7 +692,7 @@ fn produce_offline_release_attempt_with_gates(
     )
 }
 
-#[implements("FR-111-AC-5")]
+#[implements("FR-111-AC-4", "FR-111-AC-5")]
 fn verify_signed_release_sbom_binding(
     release_result: &serde_json::Value,
     repository: &Path,
@@ -753,7 +753,7 @@ fn verify_signed_release_sbom_binding(
     }
     let sbom: serde_json::Value =
         serde_json::from_slice(supplied_bytes).map_err(|_| OfflineReleaseError)?;
-    if sbom.get("bomFormat").and_then(serde_json::Value::as_str) != Some("CycloneDX") {
+    if !release_input_host::is_cyclonedx_document(supplied_bytes) {
         return Err(OfflineReleaseError);
     }
     Ok(sbom)
@@ -2516,6 +2516,38 @@ mod tests {
             header.kid = Some("gitlab-fixture-key".to_owned());
             encode(&header, claims, &self.signing_key).expect("signed fixture token")
         }
+    }
+
+    #[test]
+    #[trace("FR-111-AC-4")]
+    fn a_bound_sbom_that_is_not_a_cyclonedx_document_is_not_signed() {
+        let root = TempDir::new().unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(root.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "Fixture"]);
+        git(&["config", "user.email", "fixture@example.test"]);
+        let sbom = br#"{"bomFormat":"CycloneDX","specVersion":"1.6","components":5}"#;
+        fs::write(root.path().join("sbom.cdx.json"), sbom).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "release"]);
+        let release = json!({
+            "release_commit": git(&["rev-parse", "HEAD"]),
+            "release": {"sbom_artifact": {
+                "artifact_ref": "sbom.cdx.json",
+                "media_type": "application/vnd.cyclonedx+json",
+                "digest": format!("sha256:{}", digest_hex(sbom)),
+            }},
+        });
+        assert!(verify_signed_release_sbom_binding(&release, root.path(), sbom).is_err());
     }
 
     #[test]

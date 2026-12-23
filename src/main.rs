@@ -138,6 +138,8 @@ const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-ver
 const ARTIFACT_SUBJECTS_CAPABILITY: &str = "artifact-subjects";
 const GITLAB_RELEASE_VERIFY_CAPABILITY: &str = "gitlab-release-verify";
 const BLOB_SIGNATURE_VERIFY_CAPABILITY: &str = "blob-signature-verify";
+const RELEASE_RECORD_SBOM_CAPABILITY: &str = "release-record-sbom";
+const RELEASE_ATTEST_INPUTS_CAPABILITY: &str = "release-attest-inputs";
 const RECEIPT_NOTE_CAPABILITY: &str = "receipt-note";
 const RECEIPT_MISSING_CAPABILITY: &str = "receipt-missing";
 const RECEIPT_VERIFY_CAPABILITY: &str = "receipt-verify";
@@ -677,7 +679,7 @@ fn rating_acceptance_command() -> Command {
 }
 
 /// The release commands, the release verification commands and the observation verifier.
-fn release_commands() -> [Command; 12] {
+fn release_commands() -> [Command; 14] {
     [
         release_setup_command(),
         release_cut_command(),
@@ -699,6 +701,14 @@ fn release_commands() -> [Command; 12] {
         request_command(
             GITLAB_RELEASE_VERIFY_CAPABILITY,
             "Verify a signed GitLab release set against the release files",
+        ),
+        request_command(
+            RELEASE_RECORD_SBOM_CAPABILITY,
+            "Write the SBOM that a release record binds, from the release commit",
+        ),
+        request_command(
+            RELEASE_ATTEST_INPUTS_CAPABILITY,
+            "Check the files of a signing job and write the SBOM to sign",
         ),
     ]
 }
@@ -1093,32 +1103,35 @@ fn main() -> ExitCode {
         Some((EXECUTION_OBSERVATION_VERIFY_CAPABILITY, arguments)) => {
             run_execution_observation_verify(arguments)
         }
-        Some((ARTIFACT_SUBJECTS_CAPABILITY, arguments)) => run_request_line(
+        Some((ARTIFACT_SUBJECTS_CAPABILITY, arguments)) => run_release_input(
             arguments,
             ARTIFACT_SUBJECTS_CAPABILITY,
             "artifact_subjects_request_unreadable",
-            |bytes| {
-                release_input_host::artifact_subjects(bytes)
-                    .map_err(|error| (error.code(), error.to_string()))
-            },
+            release_input_host::artifact_subjects,
         ),
-        Some((BLOB_SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_request_line(
+        Some((BLOB_SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_release_input(
             arguments,
             BLOB_SIGNATURE_VERIFY_CAPABILITY,
             "blob_signature_request_unreadable",
-            |bytes| {
-                release_input_host::blob_signature(bytes)
-                    .map_err(|error| (error.code(), error.to_string()))
-            },
+            release_input_host::blob_signature,
         ),
-        Some((GITLAB_RELEASE_VERIFY_CAPABILITY, arguments)) => run_request_line(
+        Some((GITLAB_RELEASE_VERIFY_CAPABILITY, arguments)) => run_release_input(
             arguments,
             GITLAB_RELEASE_VERIFY_CAPABILITY,
             "gitlab_release_verify_request_unreadable",
-            |bytes| {
-                release_input_host::gitlab_release_verify(bytes)
-                    .map_err(|error| (error.code(), error.to_string()))
-            },
+            release_input_host::gitlab_release_verify,
+        ),
+        Some((RELEASE_RECORD_SBOM_CAPABILITY, arguments)) => run_release_input(
+            arguments,
+            RELEASE_RECORD_SBOM_CAPABILITY,
+            "release_record_sbom_request_unreadable",
+            release_input_host::record_sbom,
+        ),
+        Some((RELEASE_ATTEST_INPUTS_CAPABILITY, arguments)) => run_release_input(
+            arguments,
+            RELEASE_ATTEST_INPUTS_CAPABILITY,
+            "release_attest_inputs_request_unreadable",
+            release_input_host::attest_inputs,
         ),
         Some((RECEIPT_NOTE_CAPABILITY, arguments)) => run_receipt_note(arguments),
         Some((RECEIPT_MISSING_CAPABILITY, arguments)) => run_receipt_missing(arguments),
@@ -2423,6 +2436,17 @@ fn run_approval_trail(arguments: &ArgMatches) -> ExitCode {
 
 /// Reads the `--request` document (inline, or stdin for `-`), runs `execute`
 /// on it and writes the one result line, or the machine error.
+fn run_release_input(
+    arguments: &ArgMatches,
+    capability: &'static str,
+    unreadable_code: &str,
+    execute: fn(&[u8]) -> Result<Vec<u8>, release_input_host::ReleaseInputError>,
+) -> ExitCode {
+    run_request_line(arguments, capability, unreadable_code, |bytes| {
+        execute(bytes).map_err(|error| (error.code(), error.to_string()))
+    })
+}
+
 fn run_request_line(
     arguments: &ArgMatches,
     capability: &'static str,
