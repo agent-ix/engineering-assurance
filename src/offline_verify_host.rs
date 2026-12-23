@@ -642,6 +642,14 @@ fn receipt_status(
         result,
         Ok(ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed)
     ) {
+        for lines in stated {
+            let lines = lines.ok_or("approval_statement_unavailable")?;
+            basis.extend(
+                lines
+                    .into_iter()
+                    .map(|(label, value)| Fact::new(label, value)),
+            );
+        }
         for group in groups {
             let verified = matches!(
                 verify_receipt_groups(std::slice::from_ref(group), &context),
@@ -650,14 +658,6 @@ fn receipt_status(
             if let Some(predicate) = signed_test_result(group).filter(|_| verified) {
                 state_test_result("receipt test result", &predicate, basis, unclean);
             }
-        }
-        for lines in stated {
-            let lines = lines.ok_or("approval_statement_unavailable")?;
-            basis.extend(
-                lines
-                    .into_iter()
-                    .map(|(label, value)| Fact::new(label, value)),
-            );
         }
     }
     Ok(match result {

@@ -82,6 +82,10 @@ pub struct Evidence {
     pub tag_meaning: String,
     /// The meaning the approval statement of a receipt states.
     pub statement_meaning: String,
+    /// The test-result predicate of a receipt.
+    pub receipt_tests: Value,
+    /// The status of the change record of a receipt: `passed` or `failed`.
+    pub receipt_status: &'static str,
     /// Another commit on top of the base.
     merged: String,
     allowed_signers: String,
@@ -109,6 +113,8 @@ impl Evidence {
             release: String::new(),
             tag_meaning: "reviewed".to_owned(),
             statement_meaning: "approve".to_owned(),
+            receipt_tests: passed_tests(),
+            receipt_status: "passed",
             merged,
             allowed_signers: String::new(),
             trusted_root: String::new(),
@@ -344,14 +350,14 @@ impl Evidence {
                 "merged_commit": commit
             }),
         );
-        let test_result = statement(&subject, TEST_RESULT_PREDICATE, &passed_tests());
+        let test_result = statement(&subject, TEST_RESULT_PREDICATE, &self.receipt_tests);
         let zero = format!("sha256:{}", "0".repeat(64));
         let change_record = statement(
             &subject,
             CHANGE_RECORD_PREDICATE,
             &json!({
                 "record_id": "11111111-1111-4111-8111-111111111111",
-                "status": "passed",
+                "status": self.receipt_status,
                 "ticket": { "kind": "linear_issue", "id": "FIC-1" },
                 "criteria": [],
                 "spec_criteria": [],
@@ -364,7 +370,11 @@ impl Evidence {
                 "test_results": statement_digest(&test_result),
                 "agent_bom": zero,
                 "private_form": zero,
-                "failures": []
+                "failures": if self.receipt_status == "passed" {
+                    json!([])
+                } else {
+                    json!(["gate_failed"])
+                }
             }),
         );
         let summary = statement(
@@ -379,7 +389,7 @@ impl Evidence {
                     { "uri": "change", "digest": { "sha256": statement_digest(&change_record) } },
                     { "uri": "test", "digest": { "sha256": statement_digest(&test_result) } }
                 ],
-                "verificationResult": "PASSED",
+                "verificationResult": self.receipt_status.to_uppercase(),
                 "verifiedLevels": []
             }),
         );

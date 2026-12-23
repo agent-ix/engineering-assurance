@@ -31,6 +31,7 @@ approval-1 [approval-tag] approved
   meaning: rejected
   claimed time: 2026-06-01T12:00:00Z (tagger date, the signer's claim)
   trusted time: none (ssh_signature); the claimed time is not attested
+  revocation: not checked; the request names no revoked-keys file
   artifact: /srv/evidence/project
 ```
 
@@ -43,34 +44,54 @@ approval-1 [approval-tag] approved
   signing time: the request window is judged at the `evaluation_time` that your
   request supplies.
 - A `signed-package` check states no approval: a package signature is not one.
+- A `receipt` and a `release-attestation` check state each signed test result,
+  and each warned and failed test. A receipt whose result is `WARNED` is still
+  `verified`; its JSON result holds the test results too, as `test_results`.
+
+The JSON result of a `receipt` or `release-attestation` check does not hold the
+approver, the meaning or a time. Only the report shows them, so ask for one with
+`--report`.
 
 A character that could hide or reorder text, such as a text-direction mark, is
-printed as an escape such as `\u{202e}`.
-
-### A claimed time can be backdated
-
-The claimed time is the tagger date, which the signer's machine writes. A
-`valid-before` on an allowed-signers line does not stop a backdated tag: the
-window is applied at that claimed date, so a tag made today with an earlier date
-is `approved`. What stops it is a trusted time, one that a service other than the
-signer attested, such as the transparency log of a `gitsign` signature. Where the
-report says `the claimed time is not attested`, establish the time by other
-means, and remove a key that must no longer sign from the signer list.
+printed as an escape such as `\u{202e}`: controls, line separators,
+text-direction marks, zero-width and tag characters.
 
 ## What a positive answer leaves open
 
 - **The meaning.** The command does not judge it. An approval that says
   `rejected` is positive.
-- **The date.** A claimed time is the signer's word (see above).
-- **A later revocation.** The command knows only the signer inputs your request
-  names. It does not learn that a key or identity was revoked since you got
-  them. When you remove a key from the signer list, its signatures are no longer
-  accepted, including ones made before.
+- **The date.** A claimed time is the signer's word
+  ([What the signature does not show](#what-the-signature-does-not-show)).
+- **A later revocation.** The command knows only the signer inputs and the
+  revoked-keys file your request names. It does not learn that a key or identity
+  was revoked since you got them.
 - **Failed tests.** An `approval-tag` or `signed-response` check looks at no test
-  result. A `verified` receipt can hold test results with warnings. A
-  `release-attestation` check relies on the verification summary the pinned
-  workflow signed as `PASSED`; it does not judge the test result statement
-  again.
+  result.
+
+## Name the revoked keys
+
+The online checks take revoked keys from the file that git's
+`gpg.ssh.revocationFile` names. `offline-verify` reads no git configuration:
+name the file in the `trust` inputs of an `approval-tag` or
+`release-attestation` check.
+
+```json
+"trust": { "revoked_keys_path": "/srv/evidence/revoked_keys" }
+```
+
+Ask whoever gave you the signer list whether such a file exists, or run
+`git config gpg.ssh.revocationFile` in a clone that verifies these tags. The
+file is a list of public keys, one per line, or a KRL written by
+`ssh-keygen -k`. A check signed by a named key is refused
+`signing_key_revoked`. Without the file, the report says that revocation was not
+checked.
+
+| Code | What to do |
+| --- | --- |
+| `revoked_keys_unreadable` | The path is not an absolute path to a readable file. |
+| `revoked_keys_empty` | The list names no key. Leave the input out if no key is revoked. |
+| `revoked_keys_invalid` | A line of the list is not a public key. |
+| `revoked_keys_krl_invalid` | The KRL is truncated or damaged, or uses a section or version the command does not know. |
 
 ## Give it a writable temporary folder
 
@@ -126,8 +147,9 @@ has the old key can write an earlier time into a new tag, and the result is
 
 When a key is lost, stolen or retired, do one of these:
 
-- Remove the key from the signer list. The tags that the person made with it
-  before are then refused too.
+- Remove the key from the signer list, or name it in the revoked-keys file
+  ([Name the revoked keys](#name-the-revoked-keys)). The tags that the person
+  made with it before are then refused too.
 - Keep the key for the tags made before:
   1. Set `valid-before` in the signer list to a time before the key was lost or
      stolen, or to the time when it was retired. With a later date, or none, a thief

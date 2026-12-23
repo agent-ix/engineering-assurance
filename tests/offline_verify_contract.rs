@@ -22,6 +22,9 @@ use std::{
 };
 
 use engineering_assurance::receipt::RECEIPT_NOTES_REF;
+use engineering_assurance::second_signature::{
+    SECOND_SIGNATURE_NAMESPACE, append_carrier, carrier_value,
+};
 use git2::FileMode;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
@@ -1176,6 +1179,7 @@ fn tag_stating(evidence: &Evidence, name: &str, trailers: &str) -> Value {
 
 const CLAIMED: &str = "  claimed time: 2026-01-01T00:00:00Z (tagger date, the signer's claim)";
 const UNATTESTED: &str = "  trusted time: none (ssh_signature); the claimed time is not attested";
+const NO_REVOKED_FILE: &str = "  revocation: not checked; the request names no revoked-keys file";
 
 /// The lines an approval by a signed tag adds below its status.
 fn signed_tag_lines(approver: &str, meanings: &[&str]) -> Vec<String> {
@@ -1188,7 +1192,7 @@ fn signed_tag_lines(approver: &str, meanings: &[&str]) -> Vec<String> {
             .iter()
             .map(|meaning| format!("  meaning: {meaning}")),
     );
-    lines.extend([CLAIMED.to_owned(), UNATTESTED.to_owned()]);
+    lines.extend([CLAIMED, UNATTESTED, NO_REVOKED_FILE].map(str::to_owned));
     lines
 }
 
@@ -1254,6 +1258,7 @@ fn a_trusted_time_is_reported_with_its_source() {
             "  meaning: reviewed".to_owned(),
             CLAIMED.to_owned(),
             format!("  trusted time: {trusted} (transparency_log)"),
+            NO_REVOKED_FILE.to_owned(),
         ]
     );
 }
@@ -1267,7 +1272,8 @@ fn an_approver_and_a_meaning_cannot_add_or_imitate_a_report_line() {
     let signers = evidence.write("signers-hostile", line.as_bytes());
     let long = "n".repeat(100_000);
     let meaning = "approved\u{2028}forged [approval-tag] approved\u{2029}  meaning: approved\
-                   \u{202e}\u{2067}\u{200f}\u{61c}";
+                   \u{202e}\u{2067}\u{200f}\u{61c}\u{200b}\
+                   \u{2060}\u{feff}\u{ad}\u{e006e}\u{e006f}";
     let check = with(
         &tag_stating(
             &evidence,
@@ -1280,7 +1286,8 @@ fn an_approver_and_a_meaning_cannot_add_or_imitate_a_report_line() {
 
     let lines = reported_results(&evidence, "report.txt", &[check]);
     let escaped = "approved\\u{2028}forged [approval-tag] approved\\u{2029}  meaning: approved\
-                   \\u{202e}\\u{2067}\\u{200f}\\u{61c}";
+                   \\u{202e}\\u{2067}\\u{200f}\\u{61c}\\u{200b}\
+                   \\u{2060}\\u{feff}\\u{ad}\\u{e006e}\\u{e006f}";
     let mut expected = vec!["hostile [approval-tag] approved".to_owned()];
     expected.extend(signed_tag_lines(
         "al\\u{2028}ice\\u{202e}",
@@ -1325,13 +1332,19 @@ fn a_receipt_and_a_release_report_the_approvals_behind_their_verdict() {
         &[receipt, tag_only, retained, unrecorded],
     );
     let statement = statement_lines("do not\\u{202e} ship");
+    let receipt_tests = "  receipt test result: PASSED".to_owned();
+    let release_tests = "  release test result: PASSED".to_owned();
     let mut expected = vec!["receipt [receipt] verified".to_owned()];
     expected.extend(statement.clone());
+    expected.push(receipt_tests.clone());
     expected.push("tag-only [release-attestation] verified".to_owned());
     expected.extend(signed_tag_lines("alice", &["rejected"]));
+    expected.push(release_tests.clone());
     expected.push("release [release-attestation] verified".to_owned());
     expected.extend(signed_tag_lines("alice", &["rejected"]));
     expected.extend(statement);
+    expected.push(receipt_tests);
+    expected.push(release_tests);
     // A refused check states no approval.
     expected.push(
         "altered [release-attestation] refused: release_statement_subject_mismatch".to_owned(),
@@ -1364,5 +1377,322 @@ fn a_signed_response_is_reported_with_what_was_signed() {
             "  signed: expires_at: 200",
             "other [signed-response] refused: signet_response_refused",
         ]
+    );
+}
+
+#[test]
+#[trace("FR-114-AC-20", "FR-114-AC-23")]
+fn a_receipt_reports_its_signed_test_result_and_the_approvals_of_a_failed_one() {
+    let mut evidence = Evidence::new();
+    evidence.receipt_tests = json!({
+        "result": "WARNED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": ["slow\u{2028}start"],
+        "failedTests": []
+    });
+    let warned = evidence.receipt();
+    let (code, status, slot) = verify(&warned);
+    assert_eq!((code, status.as_str()), (0, "verified"), "{slot}");
+    assert_eq!(
+        slot["outcome"]["result"]["test_results"],
+        json!([evidence.receipt_tests])
+    );
+    let lines = reported_results(&evidence, "warned.txt", &[warned]);
+    let mut expected = vec!["receipt [receipt] verified".to_owned()];
+    expected.extend(statement_lines("approve"));
+    expected.push("  receipt test result: WARNED".to_owned());
+    expected.push("  warned test: slow\\u{2028}start".to_owned());
+    assert_eq!(lines, expected);
+
+    let mut evidence = Evidence::new();
+    evidence.receipt_status = "failed";
+    evidence.receipt_tests = json!({
+        "result": "FAILED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": [],
+        "failedTests": ["signature-check"]
+    });
+    let failed = evidence.receipt();
+    let lines = reported_results(&evidence, "failed.txt", &[failed]);
+    let mut expected = vec!["receipt [receipt] verified_failed".to_owned()];
+    expected.extend(statement_lines("approve"));
+    expected.push("  receipt test result: FAILED".to_owned());
+    expected.push("  failed test: signature-check".to_owned());
+    assert_eq!(lines, expected);
+}
+
+#[test]
+#[trace("FR-114-AC-19")]
+fn an_approved_tag_is_reported_when_the_release_is_not_and_when_it_states_no_date() {
+    let evidence = Evidence::new();
+    let line = format!("bob {}\n", evidence.key.public_line());
+    let bob = evidence.write("bob", line.as_bytes());
+    let other_owner = with(&evidence.release(false), "/trust/allowed_signers_path", bob);
+    let lines = reported_results(&evidence, "other-owner.txt", &[other_owner]);
+    let mut expected = vec![
+        "release [release-attestation] not_released".to_owned(),
+        "  reason: decision_owner_mismatch".to_owned(),
+    ];
+    expected.extend(signed_tag_lines("bob", &["reviewed"]));
+    assert_eq!(lines, expected);
+
+    let payload = tag_payload("undated", &evidence.base, "REC-1", "sha256:one")
+        .replacen(" +0000\n", " +00\n", 1);
+    evidence
+        .repository
+        .tag("undated", &evidence.signed_tag(&payload));
+    let check = tag_check(&evidence, "undated", "undated");
+    let lines = reported_results(&evidence, "undated.txt", &[check]);
+    assert!(
+        lines.contains(&"  claimed time: none (tagger_date_unreadable)".to_owned()),
+        "{lines:?}"
+    );
+}
+
+/// The check with a revoked-keys file added to its trust inputs.
+fn revoking(check: &Value, path: &str) -> Value {
+    let mut check = check.clone();
+    check["trust"]["revoked_keys_path"] = json!(path);
+    check
+}
+
+/// Runs a program in the evidence folder and says whether it succeeded.
+fn succeeds(evidence: &Evidence, program: &str, arguments: &[&str]) -> bool {
+    Command::new(program)
+        .args(arguments)
+        .current_dir(&evidence.root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .expect("the program runs")
+        .status
+        .success()
+}
+
+/// A KRL that `ssh-keygen -k` writes from `specification`.
+fn krl(evidence: &Evidence, name: &str, specification: &str, authority: bool) -> String {
+    let specification = evidence.write(&format!("{name}.spec"), specification.as_bytes());
+    let path = evidence.root.join(name).to_string_lossy().into_owned();
+    let mut arguments = vec!["-k", "-f", path.as_str()];
+    let line = format!("{}\n", TestKey::ed25519(9).public_line());
+    let ca = evidence.write("ca.pub", line.as_bytes());
+    if authority {
+        arguments.extend(["-s", ca.as_str()]);
+    }
+    arguments.push(&specification);
+    assert!(succeeds(evidence, "ssh-keygen", &arguments), "{name}");
+    path
+}
+
+/// Whether `git verify-tag`, the online check, accepts the fixture tag with
+/// this revoked-keys file.
+fn git_accepts(evidence: &Evidence, revoked: &str) -> bool {
+    let repository = evidence.repository.path.to_string_lossy().into_owned();
+    let allowed = evidence.approval()["trust"]["allowed_signers_path"]
+        .as_str()
+        .expect("signer list")
+        .to_owned();
+    succeeds(
+        evidence,
+        "git",
+        &[
+            "-C",
+            &repository,
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &format!("gpg.ssh.allowedSignersFile={allowed}"),
+            "-c",
+            &format!("gpg.ssh.revocationFile={revoked}"),
+            "verify-tag",
+            TAG,
+        ],
+    )
+}
+
+#[test]
+#[trace("FR-114-AC-22")]
+fn a_revoked_key_is_refused_as_ssh_keygen_and_git_refuse_it() {
+    let evidence = Evidence::new();
+    let approval = evidence.approval();
+    let release = evidence.release(false);
+    let signer = evidence.key.public_line();
+    let other = TestKey::ed25519(7).public_line();
+    let key_file = evidence.write("signer.pub", format!("{signer}\n").as_bytes());
+    let list = |name: &str, text: String| evidence.write(name, text.as_bytes());
+
+    let cases = [
+        (
+            list("list", format!("# lost\r\n\n  {signer} a comment\n")),
+            true,
+            false,
+        ),
+        (list("list-other", format!("{other}\n")), false, false),
+        (
+            krl(&evidence, "key.krl", &format!("{signer}\n"), false),
+            true,
+            true,
+        ),
+        (
+            krl(&evidence, "sha1.krl", &format!("sha1: {signer}\n"), false),
+            true,
+            true,
+        ),
+        (
+            krl(
+                &evidence,
+                "sha256.krl",
+                &format!("sha256: {signer}\n"),
+                false,
+            ),
+            true,
+            true,
+        ),
+        (
+            krl(
+                &evidence,
+                "other.krl",
+                &format!("{other}\nsha256: {other}\n"),
+                false,
+            ),
+            false,
+            true,
+        ),
+        // A certificate revoked by serial or key id does not revoke a plain key.
+        (
+            krl(
+                &evidence,
+                "certificates.krl",
+                "serial: 1\nserial: 5-9\nid: alice\n",
+                true,
+            ),
+            false,
+            true,
+        ),
+    ];
+    for (path, revoked, is_krl) in &cases {
+        assert_eq!(git_accepts(&evidence, path), !revoked, "git: {path}");
+        if *is_krl {
+            let kept = succeeds(&evidence, "ssh-keygen", &["-Q", "-f", path, &key_file]);
+            assert_eq!(kept, !revoked, "ssh-keygen -Q: {path}");
+        }
+        for (check, positive) in [(&approval, "approved"), (&release, "verified")] {
+            let check = revoking(check, path);
+            if *revoked {
+                assert_status(&check, 1, "refused: signing_key_revoked");
+            } else {
+                assert_status(&check, 0, positive);
+            }
+        }
+    }
+
+    let kept = revoking(&approval, &cases[1].0);
+    let lines = reported_results(&evidence, "kept.txt", &[kept]);
+    assert!(
+        lines.contains(&"  revocation: the signing key is not in the revoked-keys file".to_owned()),
+        "{lines:?}"
+    );
+}
+
+#[test]
+#[trace("FR-114-AC-22")]
+fn a_named_revoked_keys_file_that_cannot_be_read_refuses_the_check() {
+    let evidence = Evidence::new();
+    let approval = evidence.approval();
+    let refused = |name: &str, bytes: &[u8], code: &str| {
+        let path = evidence.write(name, bytes);
+        assert_status(&revoking(&approval, &path), 1, &format!("refused: {code}"));
+    };
+    let missing = evidence.root.join("missing").to_string_lossy().into_owned();
+    let folder = evidence.root.to_string_lossy().into_owned();
+    for path in [missing.as_str(), folder.as_str(), "relative"] {
+        assert_status(
+            &revoking(&approval, path),
+            1,
+            "refused: revoked_keys_unreadable",
+        );
+    }
+    refused("empty", b"", "revoked_keys_empty");
+    refused("comments", b"# none yet\n\n", "revoked_keys_empty");
+    refused("garbage", b"not a key\n", "revoked_keys_invalid");
+    refused("no-key", b"ssh-ed25519\n", "revoked_keys_invalid");
+    let good = TestKey::ed25519(7).public_line();
+    refused(
+        "one-bad-line",
+        format!("{good}\nssh-ed25519 AAAA\n").as_bytes(),
+        "revoked_keys_invalid",
+    );
+
+    let signer = evidence.key.public_line();
+    let krl =
+        fs::read(krl(&evidence, "whole.krl", &format!("{signer}\n"), false)).expect("the KRL");
+    let changed = |offset: usize, byte: u8| {
+        let mut bytes = krl.clone();
+        bytes[offset] = byte;
+        bytes
+    };
+    // Magic, then a 32-bit format version and three 64-bit numbers, two empty
+    // strings, and the first section.
+    let section = 8 + 4 + 24 + 4 + 4;
+    let cases = [
+        ("version", changed(11, 2)),
+        (
+            "unknown-section",
+            [krl.as_slice(), &[9, 0, 0, 0, 0]].concat(),
+        ),
+        (
+            "signature-section",
+            [krl.as_slice(), &[4, 0, 0, 0, 0]].concat(),
+        ),
+        (
+            "extension-section",
+            [krl.as_slice(), &[255, 0, 0, 0, 0]].concat(),
+        ),
+        ("trailing-byte", [krl.as_slice(), &[0]].concat()),
+        ("short-header", krl[..section - 1].to_vec()),
+        ("short-section", krl[..krl.len() - 1].to_vec()),
+        ("long-length", changed(section + 1, 0xff)),
+        (
+            "short-digest",
+            [krl.as_slice(), &[5, 0, 0, 0, 5, 0, 0, 0, 1, 1]].concat(),
+        ),
+    ];
+    for (name, bytes) in cases {
+        refused(name, &bytes, "revoked_keys_krl_invalid");
+    }
+}
+
+#[test]
+#[trace("FR-114-AC-22")]
+fn a_revoked_second_signature_key_refuses_the_tag() {
+    let evidence = Evidence::new();
+    let second = TestKey::ed25519(2);
+    let line = format!(
+        "alice {}\nalice {}\n",
+        evidence.key.public_line(),
+        second.public_line()
+    );
+    let signers = evidence.write("two-keys", line.as_bytes());
+    let payload = tag_payload("dual", &evidence.base, "REC-1", "sha256:one");
+    let signature = second.sign(SECOND_SIGNATURE_NAMESPACE, payload.as_bytes());
+    let value = carrier_value(&signature).expect("carrier value");
+    let payload = append_carrier(&payload, &value).expect("carrier");
+    evidence
+        .repository
+        .tag("dual", &evidence.signed_tag(&payload));
+    let check = with(
+        &tag_check(&evidence, "dual", "dual"),
+        "/trust/allowed_signers_path",
+        signers,
+    );
+    let revoked = evidence.write("second", format!("{}\n", second.public_line()).as_bytes());
+
+    assert_status(&check, 0, "approved");
+    assert_status(
+        &revoking(&check, &revoked),
+        1,
+        "refused: signing_key_revoked",
     );
 }
