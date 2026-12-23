@@ -1050,6 +1050,19 @@ impl TagSnapshot {
     }
 }
 
+/// The environment of every `git` and `ssh-keygen` run that judges a signature
+/// against an allowed-signers file. `ssh-keygen` reads a validity time without a
+/// zone in the zone of the host, so the zone and the locale are fixed here and
+/// not taken from the parent. `search` is the `PATH` of the run.
+#[implements("FR-037-AC-28", "FR-098-AC-16", "FR-109-AC-12", "FR-111-AC-9")]
+pub(crate) fn judging_environment(search: &OsStr) -> [(&OsStr, &OsStr); 3] {
+    [
+        (OsStr::new("PATH"), search),
+        (OsStr::new("TZ"), OsStr::new("UTC")),
+        (OsStr::new("LC_ALL"), OsStr::new("C")),
+    ]
+}
+
 fn ssh_program(selected: Option<&Path>) -> Result<(PathBuf, OsString), ProcessError> {
     match selected {
         Some(path) => Ok((
@@ -1872,13 +1885,7 @@ impl Git<'_> {
             });
         }
         let tagger_time = tagger_signed_at(split.payload);
-        let verify_accepted = if tagger_time.is_some() {
-            self.run_with_utc_timezone(&["verify-tag", id])?
-        } else {
-            self.run(&["verify-tag", id])?
-        }
-        .status
-        .success();
+        let verify_accepted = self.run(&["verify-tag", id])?.status.success();
         let (check, principal) = if verify_accepted {
             (
                 None,
@@ -1946,15 +1953,11 @@ impl Git<'_> {
         ]);
         let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
         let result = ssh_program(self.keygen).and_then(|(executable, path)| {
-            let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
-            if verify_time.is_some() {
-                environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
-            }
             process_host::run_configured(
                 executable.as_os_str(),
                 &arguments,
                 Some(directory.path()),
-                &environment,
+                &judging_environment(&path),
                 &[],
                 limits(),
             )
@@ -2022,7 +2025,7 @@ impl Git<'_> {
                         executable.as_os_str(),
                         &arguments,
                         Some(directory.path()),
-                        &[(OsStr::new("PATH"), path.as_os_str())],
+                        &judging_environment(&path),
                         &[],
                         stdin,
                         limits(),
@@ -2117,31 +2120,16 @@ impl Git<'_> {
         self.run_with_stdin(arguments, None, None)
     }
 
-    /// Verifies an SSH tag with the same UTC clock used by `ssh-keygen` below.
-    fn run_with_utc_timezone(&self, arguments: &[&str]) -> Result<CompletedProcess, Reason> {
-        self.run_with_stdin_and_utc_timezone(arguments, None, None, true)
-    }
-
     /// Runs git with `stdin` as standard input when given. With `isolated`, git
     /// runs in that directory and, with the ceiling on its parent, cannot
     /// discover a repository there or above it (git ignores a ceiling equal to
     /// the working directory itself).
+    #[implements("FR-040-AC-32")]
     fn run_with_stdin(
         &self,
         arguments: &[&str],
         stdin: Option<File>,
         isolated: Option<&Path>,
-    ) -> Result<CompletedProcess, Reason> {
-        self.run_with_stdin_and_utc_timezone(arguments, stdin, isolated, false)
-    }
-
-    #[implements("FR-040-AC-32")]
-    fn run_with_stdin_and_utc_timezone(
-        &self,
-        arguments: &[&str],
-        stdin: Option<File>,
-        isolated: Option<&Path>,
-        utc_timezone: bool,
     ) -> Result<CompletedProcess, Reason> {
         let (git, path) = resolve_program("git")
             .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
@@ -2178,7 +2166,8 @@ impl Git<'_> {
         ]);
         all.extend(arguments.iter().map(OsStr::new));
         let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-        let mut environment: Vec<(&OsStr, &OsStr)> = vec![
+        let mut environment: Vec<(&OsStr, &OsStr)> = judging_environment(&path).to_vec();
+        environment.extend([
             (OsStr::new("GIT_CONFIG_NOSYSTEM"), OsStr::new("1")),
             (OsStr::new("GIT_CONFIG_GLOBAL"), OsStr::new(NULL_DEVICE)),
             (OsStr::new("GIT_OPTIONAL_LOCKS"), OsStr::new("0")),
@@ -2191,15 +2180,11 @@ impl Git<'_> {
                 OsStr::new("GIT_GRAFT_FILE"),
                 OsStr::new("/nonexistent/grafts"),
             ),
-        ];
-        if utc_timezone {
-            environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
-        }
+        ]);
         if let Some(parent) = isolated.and_then(Path::parent) {
             environment.push((OsStr::new("GIT_CEILING_DIRECTORIES"), parent.as_os_str()));
         }
         let directory = isolated.unwrap_or(self.repository);
-        environment.push((OsStr::new("PATH"), path.as_os_str()));
         match stdin {
             Some(stdin) => process_host::run_configured_stdin(
                 git.as_os_str(),
@@ -2232,7 +2217,7 @@ fn ssh_keygen_verify_time(signed_at: &SignedAt) -> Option<OsString> {
     ssh_keygen_time(timestamp)
 }
 
-/// An instant as `ssh-keygen` reads it when its time zone is UTC.
+/// An instant as `ssh-keygen` reads it in the judging environment.
 fn ssh_keygen_time(utc: time::OffsetDateTime) -> Option<OsString> {
     let format =
         time::format_description::parse_borrowed::<3>("[year][month][day][hour][minute][second]")
@@ -2279,15 +2264,11 @@ fn verify_for_principal(
     ]);
     let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
     let (executable, path) = ssh_program(keygen).ok()?;
-    let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
-    if verify_time.is_some() {
-        environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
-    }
     process_host::run_configured_stdin(
         executable.as_os_str(),
         &arguments,
         Some(directory.path()),
-        &environment,
+        &judging_environment(&path),
         &[],
         stdin,
         limits(),
@@ -2347,7 +2328,7 @@ fn ssh_check(signature: &[u8], payload: &[u8], keygen: Option<&Path>) -> Result<
             executable.as_os_str(),
             &arguments,
             Some(directory.path()),
-            &[(OsStr::new("PATH"), path.as_os_str())],
+            &judging_environment(&path),
             &[],
             stdin,
             limits(),
@@ -2398,7 +2379,7 @@ fn list_key(path: &Path, timeout: Duration, keygen: Option<&Path>) -> Run {
             executable.as_os_str(),
             &arguments,
             path.parent(),
-            &[(OsStr::new("PATH"), search.as_os_str())],
+            &judging_environment(&search),
             &[],
             ProcessLimits {
                 timeout,

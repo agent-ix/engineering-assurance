@@ -28,6 +28,7 @@ use crate::{
     assurance_package_host::{digest_hex, hex},
     process_host::{self, CompletedProcess, ProcessLimits},
     release_host,
+    signature_verify_host::judging_environment,
     verifier_tools::resolve_program,
 };
 
@@ -205,7 +206,7 @@ fn verify_ssh_signature_bytes(
     if !run_with_input(
         &executable,
         &arguments,
-        &[(OsStr::new("PATH"), &search)],
+        &judging_environment(&search),
         bytes,
     )?
     .status
