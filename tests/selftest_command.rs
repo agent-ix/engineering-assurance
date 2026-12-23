@@ -40,7 +40,7 @@ fn the_program_under_test_lists_its_shipped_tests() {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| line.split_whitespace().nth(1).expect("test name"))
         .collect::<Vec<_>>();
-    assert!(!shipped.is_empty());
+    assert_ne!(shipped, [] as [&str; 0]);
     assert_eq!(
         output(&["selftest", "--list"]).lines().collect::<Vec<_>>(),
         shipped

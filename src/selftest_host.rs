@@ -743,7 +743,7 @@ mod tests {
         let record = serde_json::to_value(record).expect("record");
         assert_eq!(record["results"], json!([]));
         assert_eq!(record["expectedTests"], json!(expected_tests()));
-        assert!(!expected_tests().is_empty());
+        assert_ne!(expected_tests(), [] as [&str; 0]);
     }
 
     #[test]
