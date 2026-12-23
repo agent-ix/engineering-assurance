@@ -5,12 +5,17 @@
 //!
 //! One equivalence check decides an unchanged policy. When it fails, two
 //! implication checks find the direction. This module owns the order of the
-//! checks, what their verdicts mean together and which traces apply.
+//! checks, what their verdicts mean together, which traces apply and which
+//! environments a schema allows.
 
-use std::fmt::Write as _;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+};
 
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
+use thiserror::Error;
 
 use crate::policy_analysis::{
     ChangeImpactBinding, Observation, Primitive, QuestionInputs, QuestionKind, QuestionResult,
@@ -21,6 +26,120 @@ use crate::policy_analysis::{
 pub const FROM_POLICIES: &str = "inputs/policies-from.cedar";
 /// Staged path of the policy at the later revision.
 pub const TO_POLICIES: &str = "inputs/policies-to.cedar";
+
+/// Greatest number of environments that one comparison covers.
+pub const MAX_ENVIRONMENTS: usize = 4096;
+
+/// Why the environments of a schema are not known.
+#[derive(Debug, Error)]
+pub enum SchemaEnvironmentsError {
+    /// The bytes are no Cedar schema in JSON format.
+    #[error("the schema in JSON format cannot be read: {0}")]
+    Unreadable(serde_json::Error),
+    /// The schema allows more than [`MAX_ENVIRONMENTS`] environments.
+    #[error(
+        "the schema allows more than {} request environments",
+        MAX_ENVIRONMENTS
+    )]
+    TooMany,
+}
+
+/// The parts of one schema namespace that decide its environments.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SchemaNamespace {
+    #[serde(default)]
+    entity_types: BTreeMap<String, IgnoredAny>,
+    #[serde(default)]
+    actions: BTreeMap<String, SchemaAction>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SchemaAction {
+    #[serde(default)]
+    applies_to: Option<AppliesTo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppliesTo {
+    principal_types: Vec<String>,
+    resource_types: Vec<String>,
+}
+
+impl SchemaNamespace {
+    /// The full name of an entity type that an action of this namespace names.
+    /// Cedar looks for an unqualified name in the namespace first.
+    fn full_name(&self, namespace: &str, name: &str) -> String {
+        if namespace.is_empty() || name.contains("::") || !self.entity_types.contains_key(name) {
+            name.to_owned()
+        } else {
+            format!("{namespace}::{name}")
+        }
+    }
+}
+
+/// The entity UID of an action, in Cedar text.
+fn action_uid(namespace: &str, id: &str) -> String {
+    let mut uid = String::from(namespace);
+    if !namespace.is_empty() {
+        uid.push_str("::");
+    }
+    uid.push_str("Action::\"");
+    for character in id.chars() {
+        match character {
+            '"' | '\\' => uid.extend(['\\', character]),
+            _ if character.is_control() => uid.extend(character.escape_unicode()),
+            _ => uid.push(character),
+        }
+    }
+    uid.push('"');
+    uid
+}
+
+/// Every request environment that a Cedar schema in JSON format allows.
+///
+/// # Errors
+///
+/// [`SchemaEnvironmentsError`] when the bytes are no such schema or allow too
+/// many environments.
+#[implements("FR-116-AC-14")]
+pub fn schema_environments(
+    schema: &[u8],
+) -> Result<BTreeSet<RequestEnvironment>, SchemaEnvironmentsError> {
+    let schema: BTreeMap<String, SchemaNamespace> =
+        serde_json::from_slice(schema).map_err(SchemaEnvironmentsError::Unreadable)?;
+    let mut environments = BTreeSet::new();
+    for (name, namespace) in &schema {
+        for (id, action) in &namespace.actions {
+            let Some(applies_to) = &action.applies_to else {
+                continue;
+            };
+            let types = |names: &[String]| -> BTreeSet<String> {
+                names
+                    .iter()
+                    .map(|entity_type| namespace.full_name(name, entity_type))
+                    .collect()
+            };
+            let principals = types(&applies_to.principal_types);
+            let resources = types(&applies_to.resource_types);
+            let added = principals.len().saturating_mul(resources.len());
+            if environments.len().saturating_add(added) > MAX_ENVIRONMENTS {
+                return Err(SchemaEnvironmentsError::TooMany);
+            }
+            let action = action_uid(name, id);
+            for principal_type in principals {
+                environments.extend(resources.iter().map(|resource_type| RequestEnvironment {
+                    principal_type: principal_type.clone(),
+                    action: action.clone(),
+                    resource_type: resource_type.clone(),
+                }));
+            }
+        }
+    }
+    Ok(environments)
+}
 
 /// How access changed from one revision to the other.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
