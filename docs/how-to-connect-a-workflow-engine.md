@@ -2,12 +2,13 @@
 
 A workflow engine such as n8n can learn when records change in your repository and start agent steps that draft work
 for a person to review. Your records, their checks and every signature stay in the repository; the engine only carries
-events in and out. The contract the engine uses is published in quoin at
+events in and out. The contract the engine uses is published in quoin, at tag `v0.46.0`, at
 `spec/integration/workflow-engine/openapi.yaml`.
 
 Two reusable workflows do the repository's side:
 
-- `record-events.yml` (FR-105) posts the records created, changed or removed by each push to the engine's webhook.
+- `record-events.yml` (FR-105) posts the records created, changed or removed by each push to the engine's webhook. It is
+  for Quoin 0.45.x and 0.46.x only.
 - `agent-step.yml` (FR-104) runs one agent step when the engine dispatches it, and opens a draft pull request with
   what the agent wrote.
 
@@ -38,9 +39,12 @@ jobs:
       events_secret: ${{ secrets.WORKFLOW_ENGINE_EVENTS_SECRET }}
 ```
 
-The workflow accepts Quoin 0.45.x and 0.46.x, the only releases with `quoin events`, the command it runs. The command
-moved to Dossier in Quoin 0.47.0. For any other version the workflow stops with
-`record_events_quoin_version_unsupported` before it installs anything.
+The workflow accepts Quoin 0.45.x and 0.46.x, the only releases with `quoin events`, the command it runs. For any other
+version it stops with `record_events_quoin_version_unsupported` before it installs anything.
+
+The command moved to Dossier in Quoin 0.47.0. Later versions use the client sender delivered with the command, not
+this workflow.
+Ask your Agent IX contact for it.
 
 Set the two secrets to the engine's webhook URL and a random shared secret. The engine checks the
 `X-Quoin-Signature` header against the same secret before it trusts a delivery. Nothing is posted when a push changes
