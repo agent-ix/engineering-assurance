@@ -70,6 +70,7 @@ One page SHALL let a control owner or auditor who did not build the product repr
 | FR-110-AC-7 | Equivalent population replays yield deterministic canonical evidence. An oversized request or export is refused without writing a partial report. | Test |
 | FR-110-AC-8 | The generated file contracts accept valid request and retained payload fixtures and the CLI's actual output offline. Unknown alternatives and missing required nullable report members are refused. | Test |
 | FR-110-AC-9 | One command writes the request files of the dated fictional period, the digest of its control-period definition and its signed review to a new directory that a caller names, and refuses a directory that is not empty. The written files hold no private key. Each file, sent to `controls-period-report` with the written digest, gives the completeness and sample verdict that the control-owner session page states for it. | Test |
+| FR-110-AC-10 | The person who reads the control-owner session page takes a sample of their own from the population file: a selection of any of its events, written in any JSON member order and bound to the reported definition and population digests, gives a report with exactly these events and the verdict that the page states. A selection made for another population is refused. The page shows the selection of the prepared sample with its population digest. | Test |
 
 ## Constraints
 

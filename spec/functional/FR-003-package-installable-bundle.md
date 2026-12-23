@@ -40,6 +40,9 @@ existing engineering-assurance module root.
   procedures for each applicable surface.
 - The installed module root SHALL continue to expose `manifest.yaml`, `schemas/`,
   and `skeletons/` at the paths consumed by Quire.
+- The module manifest, the npm package and every agent-plugin manifest SHALL state
+  the release version of the crate. A person or a tool that reads the version of an
+  installed module can then tell which release it came from.
 - The module manifest SHALL export each of its artifact types
   (`AssuranceProfile`, `MeasurementPlan`, `ArchitectureDescription`,
   `ComponentAssuranceContract`, `AssuranceArgument`, `Release`) through its semantic
@@ -77,6 +80,7 @@ existing engineering-assurance module root.
 | FR-003-AC-6 | Install documentation separates module installation from agent-plugin installation and presents local-source and repository-source procedures in distinct sections. | Test |
 | FR-003-AC-7 | Every name in `semantic.exports` is a declared type with a `data_schema`; every exported schema declares 2020-12; each artifact type's `data_schema` is the same file as its `frontmatter_schema_ref`; the artifact schemas use no draft-07 form; and every `format` at any depth is `date-time` and carries the documented pattern. | Test |
 | FR-003-AC-8 | Each artifact schema is a valid schema that accepts its skeleton; and the `review_by` pattern alone gives the verdicts the consumer gave the original `format` check on 40 measured values, and agrees with a format-asserting validator on every calendar day of 1900, 2000, 2023, 2024, 2100 and other boundary years, offsets, fractions, separators and case variants. The two differences from that validator are documented: a leap second (refused, as the consumer refused it) and a space separator (accepted, as the consumer accepted it). | Test |
+| FR-003-AC-9 | `engineering_assurance/manifest.yaml`, `package.json`, `setup.cfg` and the plugin manifests of Claude Code, Codex and GitHub Copilot state the version of `Cargo.toml`; a file that stays behind is reported by its path. | Test |
 
 ## Dependencies
 

@@ -16,8 +16,8 @@ relationships:
 ## Description
 
 Engineering Assurance SHALL compare one authorization policy at two
-caller-supplied git revisions for each mapped request environment and report
-whether access stayed unchanged, widened, narrowed, or changed in both
+caller-supplied git revisions for each request environment that its schema
+allows and report whether access stayed unchanged, widened, narrowed, or changed in both
 directions.
 
 ## Inputs
@@ -33,8 +33,9 @@ directions.
 
 ## Outputs
 
-- One `change_impact` aggregate question for each unique mapped
-  `(principal_type, action, resource_type)` environment. Each child primitive
+- One `change_impact` aggregate question for each environment that the question
+  set lists, in its order, and then for each other environment that the schema
+  allows, sorted. Each child primitive
   request has a caller-owned stable step id and result in FR-115 `steps`; the
   current-operation orchestrator keeps that id beside the FR-019 result. The
   id is not an FR-019 request field or executor result field.
@@ -93,16 +94,36 @@ directions.
   root; retained input snapshots are captured before that root is removed.
   The comparison root is removed after all child requests complete.
 - It uses the already validated, sorted, unique `question-set.environments`
-  list. Each environment is exactly its authored `principal_type`, action UID,
-  and resource type; no Cartesian product substitutes a role EntityUID for a
-  principal type or infers a value from Cedar source.
+  list first. Each listed environment is exactly its authored `principal_type`,
+  action UID, and resource type; no role EntityUID stands in for a principal type.
+- It then compares every other environment that the schema allows, so that a
+  change which widens access in an environment that nobody listed is reported.
+  An action allows each combination of a principal type and a resource type of
+  its own `appliesTo`; an action without `appliesTo` allows none. The names come
+  from the schema in JSON format: the staged file itself for a
+  `.cedarschema.json`, and the output of the FR-117 schema translation for a
+  `.cedarschema`. An unqualified type name is the type of that name in the
+  namespace of the action when that namespace declares it, and otherwise the type
+  without a namespace.
+- The command names each environment that it adds on stderr. Its result has
+  `traces: []` unless a binding matches it exactly.
+- When Cedar does not accept the FR-117 environment guard of an environment that
+  the command added, that question is `analysis_failed` with the diagnostic of
+  the guard, and the other comparisons run. The caller did not write that name and
+  cannot correct it in the question set.
+- When the environments of the schema cannot be established, no comparison runs
+  and every listed question has the verdict of the translation: a result that
+  leaves out an environment must not read as a complete one. This step does not run
+  when the guards already left every listed environment without an answer.
+- A schema that allows more than 4096 environments is refused with
+  `cedar_analysis_too_many_environments`, no comparison and no result file.
 - A change-impact aggregate copies `traces` only from the unique explicit
   `change_impact_binding` whose complete request environment exactly matches
   its environment. No matching binding yields `traces: []`. Bindings for
   never-permits or action-closed questions are not eligible: an unchanged
   policy may still violate a never-permits predicate on the same tuple.
-- The FR-117 environment guard checks every environment before the first
-  comparison.
+- The FR-117 environment guard checks every environment, listed or added, before
+  the first comparison.
 - For each environment, the aggregate runs one `equivalent` FR-117 request
   with caller-owned step id `<question-id>:equivalent`, `policies1=from`, and
   `policies2=to`. If
@@ -156,6 +177,9 @@ directions.
 | FR-116-AC-10 | Two concurrent change-impact comparisons use one unchanged input question-set bundle but create separate private comparison roots and separate child capability roots; each result's retained input snapshots and witnesses match only its own from/to revisions, and neither run overwrites the other's staged files. | Test |
 | FR-116-AC-11 | One environment binding supplies only its exact trace ids and is retained as `trace_binding` beside `traces`; the binding tuple equals `request_env` and its trace ids equal `traces`. A different environment's binding and same-environment never-permits/action-closed question traces are excluded. An environment without an explicit binding has `trace_binding: null` and empty traces. | Test |
 | FR-116-AC-12 | The `to-implies-from` invocation binds `policies1=to` and `policies2=from`; `from-implies-to` binds `policies1=from` and `policies2=to`. Fixtures with opposite inputs produce opposite direction-specific verdicts and witnesses. | Test |
+| FR-116-AC-13 | A `to` revision that widens access only in an environment which the schema allows and the question set does not list yields a second question for that environment with `widened`, the witness, `trace_binding: null` and empty traces, after the unchanged question of the listed one; stderr names the added environment. A set that lists every environment yields no further question. | Test |
+| FR-116-AC-14 | The environments of a JSON schema are read for several namespaces, for qualified and unqualified type names, for an action without `appliesTo`, and for an action id with a quote or a backslash; a schema with more than 4096 environments is refused. With real tools, the translation of each fixture schema allows the environments that the replayed answer gives. | Test |
+| FR-116-AC-15 | When the schema translation does not complete, no comparison runs and every listed question carries its failure category; when the guard refuses an added environment, only that question is `analysis_failed` and carries the diagnostic. | Test |
 
 ## Dependencies
 
