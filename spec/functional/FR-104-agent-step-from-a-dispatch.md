@@ -70,7 +70,7 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 - The report SHALL name a `.md` file whose frontmatter cannot be read on either side, a symbolic link and a submodule as
   not compared.
 - The report SHALL say that it does not read the text below the frontmatter or any other file.
-- If the change touches a path under `.github/` or `.engineering-assurance/`, or a file named `allowed_signers`,
+- If the change touches a path whose first part is `.github` or `.engineering-assurance`, or a file named `allowed_signers`,
   `CODEOWNERS`, `.gitattributes` or `.gitmodules`, compared without regard to case, then the command SHALL refuse with
   `agent_step_protected_path` and name each path. These files decide who signs, who reviews or what runs.
 - If the change has more than 1000 paths, a compared file is larger than 1 MiB or the report is larger than 60000 bytes,
@@ -92,7 +92,7 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 | FR-104-AC-5 | The pull request is created as a draft, and its body names step, subject, tracker URL, request id, agent version, run URL and base commit. | Test |
 | FR-104-AC-6 | The agent's allowed tools are limited to reading and editing files. | Test |
 | FR-104-AC-7 | A change that closes a record and adds `approved_by` and `signed_at` gives a draft whose body names the three members with both values and does not say that nothing was approved or signed. | Test |
-| FR-104-AC-8 | A change under `.github/` or `.engineering-assurance/`, or to a signer list elsewhere, is refused by name with `agent_step_protected_path`; no branch is pushed and no pull request is opened. | Test |
+| FR-104-AC-8 | A change of a path whose first part is `.github` or `.engineering-assurance`, of any kind, or to a signer list elsewhere, is refused by name with `agent_step_protected_path`; no branch is pushed and no pull request is opened. | Test |
 | FR-104-AC-9 | A change of the text below the frontmatter gives a draft that names the path, says that no frontmatter member differs and says what was not read. A new signature file is named by its path. | Test |
 | FR-104-AC-10 | Unreadable frontmatter, a symbolic link and a removed record are named; a change over a limit and an unknown commit are refused; a member name or value cannot end its code span or change the reading direction in the report. | Test |
 | FR-104-AC-11 | The tooling tag and its `agent-step-report` are checked before the agent is installed. The body says that the checks of the pull request wait for a person. | Test |
