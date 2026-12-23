@@ -19,7 +19,7 @@ Engineering Assurance SHALL prepare, seal, and verify a bounded release
 assurance package using the package contracts in [FR-096](./FR-096-release-assurance-package-contracts.md).
 Preparation SHALL validate an explicit package inventory and authenticated
 release evidence before invoking only the caller-selected, digest-pinned,
-installed Quoin report renderer. Sealing SHALL sign the exact canonical
+installed report renderer. Sealing SHALL sign the exact canonical
 manifest bytes and SHALL NOT execute release checkout code. Verification SHALL
 use caller-supplied expected identities and trust policy, and SHALL be usable
 without a release checkout.
@@ -77,7 +77,9 @@ contract.
 - If statement signing fails, then the command SHALL report `assurance_package_signing_unavailable`.
 - Preparation SHALL verify the evidence-set digest, required signed statement population, producer identities, and explicit member inventory before rendering.
 - Preparation SHALL invoke only the explicitly selected installed renderer whose executable digest matches the request, with fixed arguments, bounded execution, and release credentials removed.
-- If the renderer exits 2 and reports `dossier assurance-report` as a command that is not found, then preparation SHALL refuse with `assurance_package_renderer_command_missing`. Quoin 0.46.0 is the last Quoin release with the command, which moved to Dossier in Quoin 0.47.0.
+- The renderer SHALL be a program with one of two commands, and preparation SHALL work with either: `dossier assurance-report`, which Quoin has up to release 0.46.0, or `assurance-report`, which Dossier has since the command moved there in Quoin 0.47.0.
+- Preparation SHALL first run `dossier assurance-report`. Only if the renderer exits 2 and reports that command as not found, preparation SHALL run `assurance-report` with the same request, limits and environment. The answer of the program SHALL decide, and not its file name, path or version.
+- If the renderer exits 2 for both commands and reports each as not found, then preparation SHALL refuse with `assurance_package_renderer_command_missing`.
 - The `assurance_package_renderer_command_missing` message SHALL name the renderer, the missing command, Quoin 0.46.0, the install line `npm install --prefix $HOME/.local/share/quoin-0.46.0 @agent-ix/quoin@0.46.0`, and the native executable under that directory as the value for `rendererExecutable`, with its SHA-256 as `rendererSha256`.
 - Every other renderer failure SHALL keep `assurance_package_renderer_failed`.
 - Preparation SHALL verify that report outputs bind the declared input evidence.
@@ -131,6 +133,7 @@ contract.
 | FR-099-AC-24 | A `timestamp_only` producer statement whose certificate claims `public` visibility is untrusted; the same certificate under `public_log`, a `private`, `internal` or absent claim, and the manifest and context signatures are not refused by this rule. | Test |
 | FR-099-AC-25 | `prepare` with the native executable of the published Quoin 0.46.0 renders the report and returns a prepare result. With that of a later published Quoin that has no `dossier assurance-report`, `prepare` yields `assurance_package_renderer_command_missing` with a message that names the command, Quoin 0.46.0, the install line and where that install puts the native executable. A renderer that fails for another reason yields `assurance_package_renderer_failed`. | Test |
 | FR-099-AC-26 | The preparation guide names the Quoin release that `prepare` needs, how to install it and where its native executable is. | Inspection |
+| FR-099-AC-27 | `prepare` returns a prepare result with a renderer that has only `dossier assurance-report` and with one that has only `assurance-report`, whatever the file is called. The first gets one call. The second gets a second call only after it reported the first command as not found. A renderer that fails in another way at the first call gets no second call and yields `assurance_package_renderer_failed`, as does one that has the second command and fails there. A renderer with neither command yields `assurance_package_renderer_command_missing`. | Test |
 
 ## Dependencies
 
