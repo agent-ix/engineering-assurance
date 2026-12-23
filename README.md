@@ -68,11 +68,15 @@ not resolved here.
 
 ### 1. Install the toolchain
 
+The commands name the releases of the
+[version table](docs/first-signed-release.md#versions-this-guide-uses) in the
+first-release guide.
+
 ```bash
 npm install --global \
-  @agent-ix/quire-cli \
-  @agent-ix/quoin \
-  @agent-ix/ix-flow
+  @agent-ix/quire-cli@0.58.0 \
+  @agent-ix/quoin@0.53.0 \
+  @agent-ix/ix-flow@0.3.5
 ```
 
 The guides for releases, risk records and measurement reports also use Quoin
@@ -93,6 +97,7 @@ Install the native CLI:
 ```bash
 cargo install \
   --git https://github.com/agent-ix/engineering-assurance \
+  --tag v0.20.0 \
   --locked \
   --features full \
   --bin engineering-assurance
@@ -103,12 +108,15 @@ installs nothing, because the binary requires `full`.
 
 ### 2. Install the Quire module
 
-Install the module directory. The `//engineering_assurance`
-suffix selects the module root inside this repository:
+Install the default modules, which hold the requirement types that `quire
+validate` checks, and then the module directory of this repository. The
+`//engineering_assurance` suffix selects the module root and `@v0.20.0` the
+release:
 
 ```bash
+quoin module ensure-defaults
 quoin module install \
-  github:agent-ix/engineering-assurance//engineering_assurance
+  github:agent-ix/engineering-assurance//engineering_assurance@v0.20.0
 ```
 
 The installed module contains `manifest.yaml`, `schemas/`, and `skeletons/`.

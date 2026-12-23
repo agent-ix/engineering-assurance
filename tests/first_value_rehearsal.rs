@@ -45,7 +45,11 @@ title: "Fixture suite registry"
 "#;
 
 struct Tools {
+    /// The command under rehearsal: the installed release or this build.
+    ea: PathBuf,
     quoin: PathBuf,
+    /// The Quoin that has `release snapshot` and `anomaly report`.
+    release_quoin: PathBuf,
     quire: PathBuf,
     flow: PathBuf,
     config: PathBuf,
@@ -103,8 +107,13 @@ impl Tools {
                 .is_none(),
             "rehearsal output directory must be empty"
         );
+        let selected = |name: &str| env::var_os(name).map(|_| required_path(name));
+        let quoin = required_path("EA_TEST_QUOIN");
         Self {
-            quoin: required_path("EA_TEST_QUOIN"),
+            ea: selected("EA_TEST_ENGINEERING_ASSURANCE")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_engineering-assurance").into()),
+            release_quoin: selected("EA_TEST_QUOIN_RELEASE").unwrap_or_else(|| quoin.clone()),
+            quoin,
             quire: required_path("EA_TEST_QUIRE"),
             flow: required_path("EA_TEST_IX_FLOW"),
             config: required_path("EA_TEST_CONFIG_ROOT"),
@@ -186,7 +195,7 @@ impl Tools {
     }
 
     fn ea(&self, repo: &Path, args: &[&str]) -> Output {
-        self.run(env!("CARGO_BIN_EXE_engineering-assurance"), repo, args)
+        self.run(&self.ea, repo, args)
     }
 
     fn request(&self, repo: &Path, subcommand: &str, value: &Value) -> Output {
@@ -196,11 +205,7 @@ impl Tools {
             vec![subcommand, "--request", "-"]
         };
         let mut child = self
-            .command(
-                env!("CARGO_BIN_EXE_engineering-assurance"),
-                repo,
-                &arguments,
-            )
+            .command(&self.ea, repo, &arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -386,7 +391,7 @@ fn snapshot(
     timestamp: &str,
 ) -> Output {
     tools.run(
-        &tools.quoin,
+        &tools.release_quoin,
         repo,
         &[
             "release",
@@ -599,6 +604,18 @@ fn first_signed_release_and_three_recoveries() {
     let state = scratch.path();
     let ssh = success(tools.run("ssh", state, &["-V"]));
     let git_version = stdout(tools.run("git", state, &["--version"]));
+    let version = |program: &Path| {
+        let output = tools.run(program, state, &["--version"]);
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    tools.retain(
+        "installed-tools.json",
+        &json!({
+            "engineering_assurance": version(&tools.ea), "quoin": version(&tools.quoin),
+            "quoin_release_steps": version(&tools.release_quoin),
+            "quire": version(&tools.quire), "ix_flow": version(&tools.flow)
+        }),
+    );
     tools.retain(
         "signing-toolchain.json",
         &json!({
@@ -826,7 +843,7 @@ fn first_signed_release_and_three_recoveries() {
         "--snapshot",
         path_text(&snapshot_path),
         "--quoin",
-        path_text(&tools.quoin),
+        path_text(&tools.release_quoin),
         "--ix-flow",
         path_text(&tools.flow),
         "--skill-root",
