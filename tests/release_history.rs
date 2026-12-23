@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Agent-IX
 
 //! Unit tests for the `release-history` request rules and record path grammar
-//! (FR-052).
+//! (FR-052), and for the reading of git's tree comparison (FR-102).
 
+use engineering_assurance::release_changes::{ChangedPath, ComparisonError, changed_paths};
 use engineering_assurance::release_history::{
     RecordPath, change_requests_of, is_commit_hash, is_jira_site, is_linear_issue,
     is_linear_workspace, is_records_dir, is_tag_name, record_of_path,
@@ -219,4 +220,51 @@ fn tc_520_other_record_members_must_be_unambiguous_json() {
             String::from_utf8_lossy(bad)
         );
     }
+}
+
+#[trace("FR-102-AC-1", "FR-102-AC-4", "FR-102-AC-7")]
+#[test]
+fn the_tree_comparison_is_ordered_bounded_and_refused_when_unreadable() {
+    let output = b"T\0z\0R087\0old\0b\0A\0\xff\0";
+    let modified = ChangedPath::Modified { path: "z".into() };
+    let renamed = ChangedPath::Renamed {
+        path: "b".into(),
+        from: "old".into(),
+    };
+    assert_eq!(changed_paths(b"", 1), Ok((vec![], false)));
+    assert_eq!(
+        changed_paths(b"T\0z\0R087\0old\0b\0", 2),
+        Ok((vec![renamed.clone(), modified.clone()], false))
+    );
+    assert_eq!(
+        changed_paths(output, 2),
+        Ok((vec![renamed, modified.clone()], true)),
+        "a path that is not reported need not be UTF-8"
+    );
+    assert_eq!(
+        changed_paths(output, 3),
+        Err(ComparisonError::PathUnrepresentable)
+    );
+    assert_eq!(
+        changed_paths(b"R100\0\xff\0b\0", 1),
+        Err(ComparisonError::PathUnrepresentable)
+    );
+    for bytes in [
+        &b"A\0a"[..],
+        b"A\0",
+        b"R100\0a\0",
+        b"C100\0a\0b\0",
+        b"X\0a\0",
+        b"\0",
+    ] {
+        assert_eq!(
+            changed_paths(bytes, 1),
+            Err(ComparisonError::Malformed),
+            "{bytes:?}"
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(&modified).expect("JSON"),
+        json!({ "path": "z", "change": "modified" })
+    );
 }

@@ -368,6 +368,11 @@ path = "tests/release_assurance_contracts.rs"
 required-features = ["release-assurance-contracts"]
 
 [[test]]
+name = "release_changes_cli"
+path = "tests/release_changes_cli.rs"
+required-features = ["full"]
+
+[[test]]
 name = "release_history"
 path = "tests/release_history.rs"
 required-features = ["release-history"]
@@ -749,8 +754,9 @@ change-record = [
   "dep:thiserror",
   "dep:uuid",
 ]
-# FR-052: pure request rules, record path grammar and the change_requests
-# grammar of the release history; the git adapter lives in the binary.
+# FR-052, FR-102: pure request rules, record path grammar and the change_requests
+# grammar of the release history, and the release-changes result; the git
+# adapters live in the binary.
 release-history = ["dep:ix-trace-rs", "dep:serde", "dep:serde_json"]
 semantics = [
   "claim-strength",
