@@ -28,6 +28,28 @@ the README describes. The release steps also need Quoin 0.46.0, which the README
 installs beside the current release and names `$QUOIN_0_46`. See
 [versions that work together](how-to-release.md#versions-that-work-together).
 
+### Versions this guide uses
+
+The install commands in the README name exactly these releases:
+
+| Component | Release | Used for |
+| --- | --- | --- |
+| Engineering Assurance | 0.20.0 | the `engineering-assurance` commands |
+| Engineering Assurance module | 0.20.0 | schemas and skeletons; the module of release 0.20.0 calls itself 0.9.0, later ones the release |
+| Quoin | 0.53.0 | `quoin module` and `quoin evidence` |
+| Quoin for the release steps | 0.46.0 | `$QUOIN_0_46`: `release snapshot`, and the anomaly report that `release` reads |
+| Quire | 0.58.0 | `quire validate`, `quire matrix` and `quire clauses evaluate` |
+| ix-flow | 0.3.5 | the release decision that `release` runs |
+
+Standing of this table: to be confirmed by the run.
+
+These are the newest releases on 2026-12-22, and Quoin 0.46.0 for the commands
+that later Quoin releases do not have. No run has gone through this guide with
+this set yet. The last [recorded run](first-value-rehearsal-result.md) used
+older releases.
+A run on the current main of the components is not a run of these releases; its
+record is kept outside this repository.
+
 Use Git and OpenSSH with SSH signature support on the release and independent
 verification hosts. Check `git --version` and `ssh -V`. Engineering Assurance
 passes the signed tag's UTC timestamp to `ssh-keygen` as `verify-time` with a
@@ -384,3 +406,6 @@ repository's authorized records. File the gap with the team that owns the
 affected behavior or specification, and link it to the release or onboarding
 work that exposed it. Do not add operational evidence, private research, or
 workstation paths to this public repository.
+
+To test this guide with a person who did not build the product, use the
+[session page](session-first-signed-release.md).

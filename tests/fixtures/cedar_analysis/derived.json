@@ -1,0 +1,32 @@
+{
+  "cedar translate-schema --direction cedar-to-json-with-resolved-types roles.cedarschema": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "{\"ClinicApp\":{\"entityTypes\":{\"Role\":{},\"User\":{\"memberOfTypes\":[\"ClinicApp::Role\"]},\"Document\":{}},\"actions\":{\"view\":{\"appliesTo\":{\"resourceTypes\":[\"ClinicApp::Document\"],\"principalTypes\":[\"ClinicApp::User\"]}},\"edit\":{\"appliesTo\":{\"resourceTypes\":[\"ClinicApp::Document\"],\"principalTypes\":[\"ClinicApp::User\"]}}}}}\n"
+  },
+  "cedar translate-schema --direction cedar-to-json-with-resolved-types plain.cedarschema": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "{\"ClinicApp\":{\"entityTypes\":{\"User\":{},\"Document\":{}},\"actions\":{\"view\":{\"appliesTo\":{\"resourceTypes\":[\"ClinicApp::Document\"],\"principalTypes\":[\"ClinicApp::User\"]}}}}}\n"
+  },
+  "cedar translate-schema --direction cedar-to-json-with-resolved-types no-user-roles.cedarschema": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "{\"ClinicApp\":{\"entityTypes\":{\"Role\":{},\"Group\":{},\"User\":{\"memberOfTypes\":[\"ClinicApp::Group\"]},\"Staff\":{\"memberOfTypes\":[\"ClinicApp::Role\"]},\"Document\":{}},\"actions\":{\"view\":{\"appliesTo\":{\"resourceTypes\":[\"ClinicApp::Document\"],\"principalTypes\":[\"ClinicApp::User\",\"ClinicApp::Staff\"]}},\"edit\":{\"appliesTo\":{\"resourceTypes\":[\"ClinicApp::Document\"],\"principalTypes\":[\"ClinicApp::User\",\"ClinicApp::Staff\"]}}}}}\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"edit\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent billing.cedar clinician.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are equivalent: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"edit\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician.cedar billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are equivalent: VERIFIED\n"
+  },
+  "cedar symcc solver --principal-type ClinicApp::User --action ClinicApp::Action::\"edit\" --resource-type ClinicApp::Document roles.cedarschema --schema-format cedar --counterexample equivalent clinician-and-billing.cedar billing.cedar": {
+    "exit": 0,
+    "stderr": "",
+    "stdout": "✓ Policy sets are equivalent: VERIFIED\n"
+  }
+}

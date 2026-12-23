@@ -624,6 +624,7 @@ discovery = ["workflow", "dep:serde", "dep:serde_json", "dep:thiserror"]
 evaluation = [
   "evidence",
   "workflow",
+  "dep:ix-trace-rs",
   "dep:serde",
   "dep:serde_json",
   "dep:thiserror",

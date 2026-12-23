@@ -86,6 +86,13 @@ impl Tools {
         cases
     }
 
+    /// Stand-ins that give `answer` to the one call with the name `call`.
+    pub fn with_fault(self, call: &str, answer: &Value) -> Self {
+        let path = self.cedar.with_file_name("faults.json");
+        fs::write(path, json!({ call: answer }).to_string()).expect("fault");
+        self
+    }
+
     /// Replaces one tool by a copy that may be executed but not opened, and
     /// states another release for it.
     pub fn with_unreadable(mut self, name: &str) -> Self {
@@ -138,7 +145,7 @@ impl Tools {
                 Some(at) => words[at + 1..].join(" "),
                 None => words[1..]
                     .iter()
-                    .filter(|word| **word == "validate" || **word == "--version")
+                    .filter(|word| ["validate", "translate-schema", "--version"].contains(*word))
                     .copied()
                     .collect(),
             }
@@ -204,6 +211,17 @@ impl Outcome {
         let questions = document["questions"].as_array().expect("questions");
         assert_eq!(questions.len(), 1, "{document}");
         questions[0].clone()
+    }
+
+    /// The question about [`environment`], which every bundle lists. A
+    /// comparison also answers for the other environments of the schema.
+    pub fn listed_question(&self) -> Value {
+        let document = self.document();
+        let questions = document["questions"].as_array().expect("questions");
+        let listed = questions
+            .iter()
+            .find(|question| question["request_env"] == environment());
+        listed.expect("the listed environment").clone()
     }
 
     /// Asserts a refusal that left no result, and returns its message.

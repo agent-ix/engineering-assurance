@@ -58,6 +58,27 @@
         "run_id": "juniper-architecture-rejection",
         "workflow_state_dir": "workflow-state"
       }
+    },
+    "claimed-approval": {
+      "expected": "approval-unverified",
+      "input": {
+        "decision_boundary": "one change of the fictional Juniper service",
+        "decision_owner": "juniper-release-owner"
+      }
+    },
+    "unavailable-verifier": {
+      "expected": "unavailable",
+      "input": {
+        "decision_boundary": "one change of the fictional Juniper service",
+        "decision_owner": "juniper-release-owner"
+      }
+    },
+    "verified-approval": {
+      "expected": "approval-verified",
+      "input": {
+        "decision_boundary": "one change of the fictional Juniper service",
+        "decision_owner": "juniper-release-owner"
+      }
     }
   }
 }

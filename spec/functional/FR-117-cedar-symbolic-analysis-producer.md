@@ -66,7 +66,7 @@ primitive may run, and leaves the verdict of each primitive to
   launch with a typed diagnostic naming the field, path or id. A malformed
   Cedar schema is passed only to Cedar's real parser and its completed
   diagnostic is classified as `analysis_failed`; the runner does not parse
-  Cedar. An entity type or action UID that is not a plain Cedar name path, or a
+  Cedar text. An entity type or action UID that is not a plain Cedar name path, or a
   path followed by one quoted id, is refused by the generated schema, so a
   question set cannot add policy text to a guard. A prelaunch refusal writes no
   result file. Each input file is read
@@ -116,6 +116,12 @@ primitive may run, and leaves the verdict of each primitive to
     `cedar_question_matches_nothing`, naming the question id.
   - Any other guard outcome becomes the verdict of the questions that depend on
     it, and their primitives are not run.
+- In change-impact mode the runner SHALL ask Cedar for the schema in JSON format
+  when the staged schema is in Cedar format, after the guards of the listed
+  environments: `cedar translate-schema --direction
+  cedar-to-json-with-resolved-types --schema <schema-path>`. Cedar resolves the
+  names; the runner reads only the namespaces, the entity type names and the
+  `appliesTo` of each action. FR-116 states what follows from them.
 - A `holds` verdict covers only requests and entities that conform to the
   supplied schema. It says nothing about a service that does not validate its
   entities against that schema. [FR-112](./FR-112-cedar-policy-validation-producer.md)
@@ -190,6 +196,11 @@ The guard and version requests use the same table, except for `arguments`,
 `--policy-format`, `cedar`, `--schema`, `input_artifact(schema)`,
 `--schema-format`, `<cedar|json>`, the inputs of an `action_closed` request, and
 the admitted exits 0, 1 and 3. The question guard is an `always-denies` request.
+The schema translation has the ordered arguments `translate-schema`,
+`--direction`, `cedar-to-json-with-resolved-types`, `--schema`,
+`input_artifact(schema)`, the one input `schema`, the admitted exits 0 and 1, and
+`maxStdoutBytes: 8388608`, the FR-019 maximum: the translation is indented JSON and
+is several times longer than the Cedar text.
 A version request has the one argument `--version`, no inputs, the admitted exit
 0, and the name of its tool, `cedar` or `cvc5`, as `producer.name`.
 
@@ -279,6 +290,7 @@ and are not committed to the repository.
 | FR-117-AC-11 | With real tools and in replay, a `never_permits` question whose policy names another action than `request_env`, and one whose policy uses a role the principal type cannot belong to, are each refused with `cedar_question_matches_nothing` naming the question id, before any primitive of any question and with no result file. | Test |
 | FR-117-AC-12 | With real tools and in replay, an application policy that grants access only through a relation the schema does not allow yields `holds` for `action_closed` and `never_permits`; the command's help text states that limit. | Test |
 | FR-117-AC-13 | An existing `--result` path, a missing tool option and a relative tool path are refused before launch; a written result exits 0 for every verdict. | Test |
+| FR-117-AC-14 | One page explains every verdict of FR-115 and lists what the analysis does not cover, with what the customer should do for each item. The remedies it gives for a template and for an unchecked optional attribute are shown with the real tools: the policy as Cedar cannot analyse it is `analysis_failed`, and the rewritten policy is answered. The help text of the command names both cases. | Test |
 
 ## Dependencies
 

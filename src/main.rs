@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod agent_evals_approval;
 mod agent_evals_host;
 mod agent_evals_provider;
 mod agent_step_report_host;
@@ -331,7 +332,11 @@ const CEDAR_ANALYSIS_LIMIT: &str = "\
 A holds verdict covers only requests and entities that conform to the supplied
 schema. It says nothing about a service that does not validate its entities
 against that schema. `cedar validate` is the separate check that finds a policy
-which does not fit its schema, and it is not complete either.";
+which does not fit its schema, and it is not complete either.
+
+Cedar leaves policy templates out of the analysis and rejects a policy that reads
+an optional attribute without a `has` check. Both give analysis_failed: write the
+template links out as ordinary policies, and add the check.";
 
 #[implements("FR-117-AC-12", "FR-117-AC-13")]
 fn cedar_analysis_command() -> Command {

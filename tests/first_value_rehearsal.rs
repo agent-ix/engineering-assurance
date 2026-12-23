@@ -6,6 +6,9 @@
 //! inherits that lease and uses four jobs and four test threads.
 #![cfg(all(feature = "full", feature = "real-tool-tests"))]
 
+#[path = "support/version_table.rs"]
+mod version_table;
+
 use std::{
     env, fs,
     io::Write,
@@ -16,6 +19,10 @@ use std::{
 
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
+use version_table::{
+    ENGINEERING_ASSURANCE, GUIDE, IX_FLOW, MODULE, QUIRE, QUOIN, QUOIN_RELEASE, not_installed,
+    record_faults, table,
+};
 
 const OWNER: &str = "release-owner@example.invalid";
 const BOUNDARY: &str = "The fictional bounded-reading requirement and its local release";
@@ -45,7 +52,11 @@ title: "Fixture suite registry"
 "#;
 
 struct Tools {
+    /// The command under rehearsal: the installed release or this build.
+    ea: PathBuf,
     quoin: PathBuf,
+    /// The Quoin that has `release snapshot` and `anomaly report`.
+    release_quoin: PathBuf,
     quire: PathBuf,
     flow: PathBuf,
     config: PathBuf,
@@ -103,8 +114,13 @@ impl Tools {
                 .is_none(),
             "rehearsal output directory must be empty"
         );
+        let selected = |name: &str| env::var_os(name).map(|_| required_path(name));
+        let quoin = required_path("EA_TEST_QUOIN");
         Self {
-            quoin: required_path("EA_TEST_QUOIN"),
+            ea: selected("EA_TEST_ENGINEERING_ASSURANCE")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_engineering-assurance").into()),
+            release_quoin: selected("EA_TEST_QUOIN_RELEASE").unwrap_or_else(|| quoin.clone()),
+            quoin,
             quire: required_path("EA_TEST_QUIRE"),
             flow: required_path("EA_TEST_IX_FLOW"),
             config: required_path("EA_TEST_CONFIG_ROOT"),
@@ -114,6 +130,28 @@ impl Tools {
 
     fn module(&self, name: &str) -> PathBuf {
         self.config.join("filament/modules").join(name)
+    }
+
+    /// What Quoin recorded when it installed the Engineering Assurance module,
+    /// without the paths of this computer.
+    fn installed_module(&self) -> Value {
+        let registry = self.config.join("filament/registry.json");
+        let registry: Value =
+            serde_json::from_slice(&fs::read(registry).expect("module registry")).expect("JSON");
+        let module = registry["plugins"]
+            .as_array()
+            .and_then(|modules| {
+                modules
+                    .iter()
+                    .find(|module| module["name"] == "engineering-assurance")
+            })
+            .expect("the Engineering Assurance module is not installed");
+        let manifest = self.module("engineering-assurance").join("manifest.yaml");
+        let manifest: Value =
+            yaml_serde::from_str(&fs::read_to_string(manifest).expect("module manifest"))
+                .expect("module manifest YAML");
+        // A module from a local folder has no ref, and its source is a path.
+        json!({"ref": module["ref"], "source": module["source"]["type"], "version": manifest["version"]})
     }
 
     fn command(&self, program: impl AsRef<Path>, repo: &Path, args: &[&str]) -> Command {
@@ -186,7 +224,7 @@ impl Tools {
     }
 
     fn ea(&self, repo: &Path, args: &[&str]) -> Output {
-        self.run(env!("CARGO_BIN_EXE_engineering-assurance"), repo, args)
+        self.run(&self.ea, repo, args)
     }
 
     fn request(&self, repo: &Path, subcommand: &str, value: &Value) -> Output {
@@ -196,11 +234,7 @@ impl Tools {
             vec![subcommand, "--request", "-"]
         };
         let mut child = self
-            .command(
-                env!("CARGO_BIN_EXE_engineering-assurance"),
-                repo,
-                &arguments,
-            )
+            .command(&self.ea, repo, &arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -386,7 +420,7 @@ fn snapshot(
     timestamp: &str,
 ) -> Output {
     tools.run(
-        &tools.quoin,
+        &tools.release_quoin,
         repo,
         &[
             "release",
@@ -585,7 +619,55 @@ fn onboard_summary(tools: &Tools, repo: &Path, module: &Path, version: &str) {
     );
 }
 
-#[trace("FR-001-AC-2", "FR-047-AC-1", "FR-094-AC-1")]
+/// Retains what each program and the module say of themselves. A run with the
+/// installed command rehearses the releases of the guide, so it fails when one
+/// of them is another release.
+fn retain_installed_tools(tools: &Tools, version: &impl Fn(&Path) -> String) {
+    let module = tools.installed_module();
+    let programs = [
+        (ENGINEERING_ASSURANCE, version(&tools.ea)),
+        (QUOIN, version(&tools.quoin)),
+        (QUOIN_RELEASE, version(&tools.release_quoin)),
+        (QUIRE, version(&tools.quire)),
+        (IX_FLOW, version(&tools.flow)),
+    ];
+    let [ea, quoin, release_quoin, quire, flow] = &programs;
+    tools.retain(
+        "installed-tools.json",
+        &json!({
+            "engineering_assurance": ea.1, "engineering_assurance_module": module,
+            "quoin": quoin.1, "quoin_release_steps": release_quoin.1,
+            "quire": quire.1, "ix_flow": flow.1
+        }),
+    );
+    let installed_command = env::var_os("EA_TEST_ENGINEERING_ASSURANCE").is_some();
+    let record = env::var_os("EA_TEST_VERSION_RECORD")
+        .map(|record| fs::read_to_string(record).expect("version record of the run"));
+    if let Some(record) = &record {
+        assert_eq!(record_faults(record, installed_command), [] as [String; 0]);
+    }
+    if installed_command {
+        let mut installed: Vec<_> = programs
+            .iter()
+            .map(|(component, output)| (*component, output.as_str()))
+            .collect();
+        installed.push((MODULE, module["ref"].as_str().unwrap_or_default()));
+        let listed = table(record.as_deref().unwrap_or(GUIDE));
+        assert!(
+            !listed.is_empty(),
+            "the version record has no version table"
+        );
+        assert_eq!(not_installed(&listed, &installed), [] as [String; 0]);
+    }
+}
+
+#[trace(
+    "FR-001-AC-2",
+    "FR-047-AC-1",
+    "FR-094-AC-1",
+    "FR-108-AC-12",
+    "FR-108-AC-14"
+)]
 #[test]
 #[ignore = "named EA-296 real-tool rehearsal under an ix-build lease"]
 #[allow(
@@ -599,6 +681,11 @@ fn first_signed_release_and_three_recoveries() {
     let state = scratch.path();
     let ssh = success(tools.run("ssh", state, &["-V"]));
     let git_version = stdout(tools.run("git", state, &["--version"]));
+    let version = |program: &Path| {
+        let output = tools.run(program, state, &["--version"]);
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    retain_installed_tools(&tools, &version);
     tools.retain(
         "signing-toolchain.json",
         &json!({
@@ -826,7 +913,7 @@ fn first_signed_release_and_three_recoveries() {
         "--snapshot",
         path_text(&snapshot_path),
         "--quoin",
-        path_text(&tools.quoin),
+        path_text(&tools.release_quoin),
         "--ix-flow",
         path_text(&tools.flow),
         "--skill-root",

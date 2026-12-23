@@ -1,0 +1,8 @@
+namespace ClinicApp {
+  entity User { approved?: Bool };
+  entity Document;
+  action "view" appliesTo {
+    principal: [User],
+    resource: [Document]
+  };
+}

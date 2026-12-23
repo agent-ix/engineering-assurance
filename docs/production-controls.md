@@ -87,3 +87,7 @@ engineering-assurance-production-controls controls-access-review-verify --approv
 ```
 
 Only `status: verified` confirms a valid signature by the authorized system owner over that exact review and meaning. Retain the immutable tag object and the result, which includes the delegated signature verification and trust details. Altered review content or a different signer yields `unverified`. A valid signature confirms the owner's recorded review decisions. The organization still has to enact outstanding removals, retain the records and sign its next scheduled review.
+
+## Report on a control period
+
+`controls-period-report` joins the retained deployments, changes, access events and signed reviews of one period into a population, a sample and a list of deficiencies. The [session for a control owner](session-control-period.md) goes through a dated fictional period with every command and its expected result. The [requirement](../spec/functional/FR-110-control-period-report.md) describes the request.

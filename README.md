@@ -70,11 +70,15 @@ not resolved here.
 
 ### 1. Install the toolchain
 
+The commands name the releases of the
+[version table](docs/first-signed-release.md#versions-this-guide-uses) in the
+first-release guide.
+
 ```bash
 npm install --global \
-  @agent-ix/quire-cli \
-  @agent-ix/quoin \
-  @agent-ix/ix-flow
+  @agent-ix/quire-cli@0.58.0 \
+  @agent-ix/quoin@0.53.0 \
+  @agent-ix/ix-flow@0.3.5
 ```
 
 The guides for releases, risk records and measurement reports also use Quoin
@@ -95,9 +99,11 @@ Install the native CLI:
 ```bash
 cargo install \
   --git https://github.com/agent-ix/engineering-assurance \
+  --tag v0.20.0 \
   --locked \
   --features full \
-  --bin engineering-assurance
+  --bin engineering-assurance \
+  engineering-assurance
 ```
 
 `--features full` is required: `cargo install --path .` without it exits 0 but
@@ -105,12 +111,15 @@ installs nothing, because the binary requires `full`.
 
 ### 2. Install the Quire module
 
-Install the module directory. The `//engineering_assurance`
-suffix selects the module root inside this repository:
+Install the default modules, which hold the requirement types that `quire
+validate` checks, and then the module directory of this repository. The
+`//engineering_assurance` suffix selects the module root and `@v0.20.0` the
+release:
 
 ```bash
+quoin module ensure-defaults
 quoin module install \
-  github:agent-ix/engineering-assurance//engineering_assurance
+  github:agent-ix/engineering-assurance//engineering_assurance@v0.20.0
 ```
 
 The installed module contains `manifest.yaml`, `schemas/`, and `skeletons/`.
@@ -326,7 +335,7 @@ result protocols are described by their owning requirements. Only
 | `package-audit` / `package-lifecycle` | Audit private distributions and stage or refuse npm publication. |
 | `workflow-invariants` | Evaluate a closed workflow projection against named invariants. |
 | `producer-execute` | Run one bounded producer-execution request (`--request <json>` or `-`) and print the canonical result line; `--schema request\|result` prints the published schemas. |
-| `cedar-analysis` | Answer an authorization policy-analysis question set with Cedar symbolic analysis (`--questions <question-set.json> --result <result.json>`, with `--cedar`, `--cedar-version`, `--cvc5` and `--cvc5-version` naming the two programs and their releases) and write one verdict for each question. With `--change-impact --repository <root> --from <revision> --to <revision>` it reports instead whether the policy widened access between two git revisions. A `holds` verdict covers only requests and entities that conform to the supplied schema. |
+| `cedar-analysis` | Answer an authorization policy-analysis question set with Cedar symbolic analysis (`--questions <question-set.json> --result <result.json>`, with `--cedar`, `--cedar-version`, `--cvc5` and `--cvc5-version` naming the two programs and their releases) and write one verdict for each question. With `--change-impact --repository <root> --from <revision> --to <revision>` it reports instead whether the policy widened access between two git revisions. A `holds` verdict covers only requests and entities that conform to the supplied schema. See [what the analysis does not cover](docs/policy-analysis-limits.md). |
 | `scope-footprint` | Compare a declared change scope with the changed paths between two git revisions (`--request <json>` or `-`) and print a `complete`, `false_scope` or `incomplete` verdict. |
 | `selftest` | List (`--list`) or run (`--run`) the shipped tests of signature, approval and release verification against this installed program, and retain one run record. See [Run the self-tests on your machine](docs/how-to-run-the-self-tests.md). |
 | `signature-verify` | Report whether a commit or annotated tag carries a valid SSH signature, by delegating to `git verify-commit`, `git verify-tag` and `ssh-keygen` against an allowed-signers file, or a valid gitsign (Sigstore keyless) signature, by delegating to `gitsign` against a supplied certificate identity and OIDC issuer, mapped to a person by an identity registry read from a committed git revision (`--request <json>` or `-`), and print a `signed_valid`, `signed_untrusted`, `signed_bad`, `unsigned` or `unverifiable` verdict, or the [grade](docs/how-to-verify-a-signature.md#set-how-strong-a-signature-must-be) that replaces `signed_valid` when the key falls short of the verifier policy, with the `signer` principal the allowed-signers file maps the key to, or for gitsign the identity registry maps the identity to and the `Signed-off-meaning:` trailer values. |

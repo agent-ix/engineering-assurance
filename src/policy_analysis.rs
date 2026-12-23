@@ -21,10 +21,11 @@ use crate::policy_change_impact::{
 };
 use crate::producer_execution::{
     ArgumentBinding, CancellationBinding, ContainmentBinding, ContractBinding, ExecutionBudget,
-    ExecutionProcedure, ExitCodeBinding, InputBinding, PROCESS_EVIDENCE_ADAPTER_KIND,
-    PROCESS_EVIDENCE_PROTOCOL_KIND, PROCESS_EVIDENCE_VERSION, PRODUCER_EXECUTION_REQUEST_PROTOCOL,
-    ProcessEvidence, ProducerDescriptor, ProducerExecutionRequest, ProducerExecutionState,
-    ResponseBinding, StdinBinding, TerminalStatus,
+    ExecutionProcedure, ExitCodeBinding, InputBinding, MAX_STREAM_BYTES,
+    PROCESS_EVIDENCE_ADAPTER_KIND, PROCESS_EVIDENCE_PROTOCOL_KIND, PROCESS_EVIDENCE_VERSION,
+    PRODUCER_EXECUTION_REQUEST_PROTOCOL, ProcessEvidence, ProducerDescriptor,
+    ProducerExecutionRequest, ProducerExecutionState, ResponseBinding, StdinBinding,
+    TerminalStatus,
 };
 
 /// Protocol identifier of the result document.
@@ -562,6 +563,25 @@ impl RequestProfile<'_> {
         self.request(Tool::Cedar, arguments, inputs, &[0, 1, 3])
     }
 
+    /// Asks Cedar for a Cedar-format schema in JSON format, with every type
+    /// name resolved.
+    #[must_use]
+    #[implements("FR-117-AC-1")]
+    pub fn schema_translation(&self, schema: &str) -> ProducerExecutionRequest {
+        let arguments = vec![
+            literal("translate-schema"),
+            literal("--direction"),
+            literal("cedar-to-json-with-resolved-types"),
+            literal("--schema"),
+            artifact("schema"),
+        ];
+        let inputs = vec![("schema", schema.to_owned())];
+        let mut request = self.request(Tool::Cedar, arguments, inputs, &[0, 1]);
+        // The indented JSON is several times longer than the Cedar text.
+        request.budget.max_stdout_bytes = MAX_STREAM_BYTES;
+        request
+    }
+
     /// Runs one symbolic-analysis primitive in one environment.
     #[must_use]
     #[implements("FR-117-AC-1", "FR-117-AC-4", "FR-115-AC-13")]
@@ -836,6 +856,40 @@ pub fn environment_guard<T>(
         Ok(3) => Guard::Refused,
         Ok(_) => Guard::Undecided(not_run(Verdict::AnalysisFailed, process)),
         Err(verdict) => Guard::Undecided(not_run(verdict, process)),
+    }
+}
+
+/// The schema that a run of [`RequestProfile::schema_translation`] printed.
+/// Without one, the error stands for the step of every question.
+///
+/// # Errors
+///
+/// An observation with the failure category of the run. When the output was cut
+/// off, it names the limit and not the part of the schema that was printed.
+#[implements("FR-116-AC-15")]
+pub fn translated_schema<'p, T>(
+    state: &ProducerExecutionState<T>,
+    process: Option<&'p ProcessEvidence>,
+) -> Result<&'p [u8], Observation> {
+    if process.is_some_and(|process| process.stdout.truncated) {
+        return Err(not_analysed(&format!(
+            "the schema that Cedar translated to JSON is larger than {MAX_STREAM_BYTES} bytes"
+        )));
+    }
+    match (completed_exit(state, process), process) {
+        (Ok(0), Some(process)) => Ok(&process.stdout.bytes),
+        (Ok(_), _) => Err(not_run(Verdict::AnalysisFailed, process)),
+        (Err(verdict), _) => Err(not_run(verdict, process)),
+    }
+}
+
+/// The step of a primitive that did not run for the reason that `diagnostic`
+/// gives.
+#[must_use]
+pub fn not_analysed(diagnostic: &str) -> Observation {
+    Observation {
+        stderr_excerpt: excerpt(diagnostic.as_bytes()),
+        ..not_run(Verdict::AnalysisFailed, None)
     }
 }
 
