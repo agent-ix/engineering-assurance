@@ -1934,7 +1934,7 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
     fs::create_dir(&shim).expect("shim dir");
     fs::write(
         shim.join("git"),
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
@@ -2005,6 +2005,13 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
     let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
     assert_eq!(error["code"], "release_verify_allowed_signers_invalid");
     assert!(!marker.exists(), "a refused request must not start git");
+
+    // The same request with usable values of both new members gets to git.
+    let mut body = request(&fixture, "v1");
+    body["require_current_signer"] = json!(true);
+    body["approving_meanings"] = json!(["approved for release"]);
+    run_command("release-verify", body.to_string().as_bytes(), Some(&shim));
+    assert!(marker.exists(), "a valid request must start git");
 }
 
 #[test]

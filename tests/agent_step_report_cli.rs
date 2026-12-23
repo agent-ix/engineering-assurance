@@ -219,6 +219,14 @@ fn a_change_of_signers_or_workflows_is_refused_and_not_pushed() {
     let caller = Caller::new();
     fs::remove_file(caller.path("work/keys/allowed_signers")).expect("remove the signers");
     assert_eq!(refusal(&caller.report()).0, "agent_step_protected_path");
+
+    // Without such a path the same step pushes and opens a draft.
+    let caller = Caller::new();
+    caller.write("notes.md", "Harmless.\n");
+    let (output, body) = caller.propose();
+    assert!(output.status.success(), "{output:?}");
+    assert!(body.is_some());
+    assert!(caller.pushed());
 }
 
 #[test]
@@ -300,24 +308,35 @@ fn what_cannot_be_compared_is_named_or_refused() {
 #[test]
 #[trace("FR-104-AC-10")]
 fn a_change_over_a_limit_or_an_unknown_commit_is_refused() {
+    let too_large = |caller: &Caller, limit: &str| {
+        let (code, message) = refusal(&caller.report());
+        assert_eq!(code, "agent_step_change_too_large");
+        assert!(message.contains(limit), "{limit}: {message}");
+    };
     let caller = Caller::new();
+    caller.write("spec/large.md", &"x".repeat(1024 * 1024));
+    text(&caller.report());
     caller.write("spec/large.md", &"x".repeat(1024 * 1024 + 1));
-    assert_eq!(refusal(&caller.report()).0, "agent_step_change_too_large");
+    too_large(&caller, "git prints more");
 
     let caller = Caller::new();
-    for number in 0..1001 {
+    for number in 0..1000 {
         caller.write(&format!("many/{number}.txt"), "x\n");
     }
-    assert_eq!(refusal(&caller.report()).0, "agent_step_change_too_large");
+    text(&caller.report());
+    caller.write("many/1000.txt", "x\n");
+    too_large(&caller, "1000 paths");
 
     let caller = Caller::new();
     let folder = "folder-with-a-long-name-".repeat(8);
     for number in 0..500 {
         caller.write(&format!("{folder}/{number}.txt"), "x\n");
     }
-    assert_eq!(refusal(&caller.report()).0, "agent_step_change_too_large");
+    too_large(&caller, "60000 bytes");
 
     let caller = Caller::new();
+    caller.write("notes.md", "Harmless.\n");
+    text(&caller.report());
     for (base, head) in [
         ("0".repeat(40), "HEAD".to_owned()),
         ("--output=x".to_owned(), "HEAD".to_owned()),

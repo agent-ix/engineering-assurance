@@ -541,6 +541,12 @@ fn an_approval_that_says_rejected_is_not_signed() {
         "gitlab_release_sign_meaning_not_approving",
         &["rejected", "approving_meanings.release_tag"],
     );
+    // The wording alone stops it: a receiver that lists it gets the set.
+    let listed = Inputs {
+        approving: Some(approving("rejected", Inputs::default().role_meaning)),
+        ..Inputs::default()
+    };
+    signed(&release.sign_with("listed tag", "UTC0", &listed));
 }
 
 #[test]

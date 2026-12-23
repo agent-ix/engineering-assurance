@@ -1678,10 +1678,10 @@ fn in_a_new_run_the_same_open_anomaly_must_be_named_as_accepted() {
     let mut request = present_request(&fixture, "run-control");
     request["anomalies"] = json!(fixture.input("report.json", NEW_ANOMALY));
     ok(&request);
-    refused(
-        &decide_request(&fixture, "run-control", Some("release")),
-        "anomaly_not_accepted",
-    );
+    let mut decide = decide_request(&fixture, "run-control", Some("release"));
+    refused(&decide, "anomaly_not_accepted");
+    decide["accepted_anomalies"] = json!(["ANOM-7"]);
+    assert_eq!(ok(&decide)["decision"]["choice"], "release");
 }
 
 #[test]

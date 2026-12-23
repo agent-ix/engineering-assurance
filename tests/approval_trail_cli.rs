@@ -1820,6 +1820,7 @@ fn a_typing_error_in_the_receipt_policy_does_not_switch_receipt_checking_off() {
     assert!(table().contains("\ntag receipts checked no\n"));
 
     tag_receipts_member(&fixture, &["approve-"], &json!([]));
+    assert_eq!(trail_of(&body)["tag_receipts"]["checked"], true);
     let identities_path = fixture.root().join("workflow-identities.json");
     let identities = fs::read_to_string(&identities_path).expect("identities");
     fs::write(
