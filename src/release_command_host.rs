@@ -18,7 +18,7 @@ use std::{
 };
 
 use engineering_assurance::approval_verify::RECORD_DIGEST_TRAILER;
-use engineering_assurance::release::{MAX_SBOM_BYTES, SbomArtifact, is_sbom_path};
+use engineering_assurance::release::{MAX_SBOM_BYTES, RELEASE_MEANING, SbomArtifact, is_sbom_path};
 use ix_trace_rs::implements;
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -34,7 +34,6 @@ use crate::{release_decision_host, release_host};
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-result/v1";
 const DECISION_REQUEST_PROTOCOL: &str = "engineering-assurance.release-decision-request/v1";
 const VERIFY_REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
-const MEANING: &str = "approved for release";
 const MAX_TAG_BYTES: usize = 100;
 /// The most bytes of the anomaly report kept, as the decision workflow's input limit.
 const MAX_ANOMALY_REPORT_BYTES: usize = release_decision_host::MAX_PRESENTATION_BYTES;
@@ -709,7 +708,7 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
     let decide = with(json!({
         "operation": "decide",
         "choice": "release",
-        "meaning": MEANING,
+        "meaning": RELEASE_MEANING,
         "accepted_anomalies": options.accept_anomalies,
         "presentation_sha256": presentation["presentation_sha256"],
     }));

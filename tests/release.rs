@@ -37,6 +37,7 @@ const PASSING: Facts = Facts {
     tag_object_matches: true,
     sbom_valid: None,
     signer_authority: None,
+    meaning_approves: None,
 };
 
 const AUTHORITIES: [Option<SignerAuthority>; 6] = [
@@ -66,21 +67,24 @@ fn all_facts() -> Vec<Facts> {
                                 }
                                 for tag_object_matches in BOOL {
                                     for sbom_valid in TRI {
-                                        all.extend(AUTHORITIES.map(|signer_authority| Facts {
-                                            approval,
-                                            approver_is_decision_owner,
-                                            child_of_baseline,
-                                            changes: Changes {
-                                                only_record_and_snapshot:
-                                                    changes_only_record_and_snapshot,
-                                                record_added,
-                                                snapshot_added,
-                                            },
-                                            snapshot_present_at_baseline,
-                                            tag_object_matches,
-                                            sbom_valid,
-                                            signer_authority,
-                                        }));
+                                        for meaning_approves in TRI {
+                                            all.extend(AUTHORITIES.map(|signer_authority| Facts {
+                                                approval,
+                                                approver_is_decision_owner,
+                                                child_of_baseline,
+                                                changes: Changes {
+                                                    only_record_and_snapshot:
+                                                        changes_only_record_and_snapshot,
+                                                    record_added,
+                                                    snapshot_added,
+                                                },
+                                                snapshot_present_at_baseline,
+                                                tag_object_matches,
+                                                sbom_valid,
+                                                signer_authority,
+                                                meaning_approves,
+                                            }));
+                                        }
                                     }
                                 }
                             }
@@ -97,6 +101,7 @@ fn all_facts() -> Vec<Facts> {
 #[trace(
     "FR-047-AC-12",
     "FR-047-AC-27",
+    "FR-047-AC-28",
     "FR-047-CON-1",
     "NFR-007-M-1",
     "NFR-007-AC-1"
@@ -109,6 +114,7 @@ fn tc_415_release_requires_every_check_with_or_without_a_valid_sbom() {
     assert_eq!(
         released
             .iter()
+            .filter(|facts| facts.meaning_approves.is_none())
             .map(|facts| (facts.sbom_valid, facts.signer_authority))
             .collect::<Vec<_>>(),
         [
@@ -119,7 +125,14 @@ fn tc_415_release_requires_every_check_with_or_without_a_valid_sbom() {
         ],
         "{released:?}"
     );
+    // A question not asked and one answered with yes release the same.
+    let (unasked, asked): (Vec<Facts>, Vec<Facts>) = released
+        .iter()
+        .copied()
+        .partition(|facts| facts.meaning_approves.is_none());
+    assert_eq!(unasked.len(), asked.len());
     for facts in released {
+        assert_ne!(facts.meaning_approves, Some(false));
         assert_eq!(facts.approval, ApprovalStatus::Approved);
         assert!(facts.approver_is_decision_owner);
         assert_eq!(facts.child_of_baseline, Some(true));
@@ -179,7 +192,7 @@ fn tc_417_frontmatter_is_the_block_between_the_first_two_fences() {
 }
 
 #[test]
-#[trace("FR-047-AC-5", "FR-047-AC-6", "FR-047-AC-12")]
+#[trace("FR-047-AC-5", "FR-047-AC-6", "FR-047-AC-12", "FR-047-AC-28")]
 fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
     let passing = PASSING;
     assert_eq!(
@@ -253,6 +266,13 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
             },
             Check::SbomArtifactInvalid,
         ),
+        (
+            Facts {
+                meaning_approves: Some(false),
+                ..passing
+            },
+            Check::MeaningNotApproving,
+        ),
     ];
     for (facts, check) in cases {
         assert_eq!(reasons(&facts), vec![Reason::Check(check)], "{check:?}");
@@ -296,6 +316,7 @@ fn every_grade_keeps_an_otherwise_releasable_tag_unreleased() {
             tag_object_matches: false,
             sbom_valid: None,
             signer_authority: Some(SignerAuthority::NotCurrent),
+            meaning_approves: Some(false),
         };
         let found = reasons(&facts);
         assert_eq!(

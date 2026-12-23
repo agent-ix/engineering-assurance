@@ -296,8 +296,7 @@ signature.
   with the list as exact text and SHALL report `meaning_not_approving` when one
   of them is not in the list.
 - When the request holds `approving_meanings`, the result SHALL carry the list
-  that was used as `approving_meanings`, whatever the status is, unless the
-  release record could not be read.
+  that was used as `approving_meanings`, whatever the status is.
 - If the revision of the address does not resolve, git cannot read the commit
   or the file, a folder of the path is not a directory, or the entry is not a
   regular file of at most 1 MiB with the content above, then the command SHALL

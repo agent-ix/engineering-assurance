@@ -14,10 +14,12 @@ use std::{
 
 use engineering_assurance::{
     approval_gate, attestation_signing, attestation_verify,
+    release::ApprovingMeanings,
     release_provenance::{
         OfflineReleaseEnvelope, OfflineReleaseProductionRequest, OfflineReleaseReceiverConfig,
-        OfflineSignerConfig, ProviderRunAssertion, ProviderRunPolicy, RoleEvidenceRecord,
-        SignedReleaseAttempt, SignedTestResultEvidence, verify_gitlab_release_token,
+        OfflineSignerConfig, ProviderRunAssertion, ProviderRunPolicy, ReleaseApprovingMeanings,
+        RoleEvidenceRecord, SignedReleaseAttempt, SignedTestResultEvidence,
+        verify_gitlab_release_token,
     },
 };
 use ix_trace_rs::implements;
@@ -86,6 +88,8 @@ fn run_with_input(
     "FR-111-AC-5",
     "FR-111-AC-6",
     "FR-111-AC-10",
+    "FR-111-AC-11",
+    "FR-111-AC-12",
     "FR-111-AC-15"
 )]
 pub(crate) fn produce_offline_release_attempt(
@@ -95,13 +99,41 @@ pub(crate) fn produce_offline_release_attempt(
     produce_offline_release_attempt_with_gates(request, receiver, run_release_gate)
 }
 
-#[implements("FR-111-AC-4")]
+/// The receiver's approving meanings, with a list for every required role.
+#[implements("FR-111-AC-11")]
+fn receiver_meanings(
+    receiver: &OfflineReleaseReceiverConfig,
+) -> Result<&ReleaseApprovingMeanings, ReleaseRefusal> {
+    let missing = |entry: String| ReleaseRefusal::ApprovingMeaningsMissing { entry };
+    let meanings = receiver
+        .approving_meanings
+        .as_ref()
+        .ok_or_else(|| missing("approving_meanings".to_owned()))?;
+    match receiver
+        .role_policy
+        .required_roles
+        .iter()
+        .find(|role| !meanings.roles.contains_key(*role))
+    {
+        Some(role) => Err(missing(role_entry(role))),
+        None => Ok(meanings),
+    }
+}
+
+/// The configuration entry that lists the approving meanings of `role`.
+fn role_entry(role: &str) -> String {
+    format!("approving_meanings.roles.{role}")
+}
+
+/// Verifies the role approvals and returns every one of them.
+#[implements("FR-111-AC-4", "FR-111-AC-11")]
 fn verify_gitlab_role_evidence(
     path: &Path,
     allowed_signers_path: &Path,
     policy: &approval_gate::RolePolicy,
+    approving: &BTreeMap<String, ApprovingMeanings>,
     run: &ProviderRunAssertion,
-) -> Result<(), OfflineReleaseError> {
+) -> Result<Vec<approval_gate::Approval>, ReleaseRefusal> {
     let evidence: RoleEvidenceRecord =
         serde_json::from_slice(&read_bounded(path, 4 * 1024 * 1024)?)
             .map_err(|_| OfflineReleaseError)?;
@@ -116,7 +148,7 @@ fn verify_gitlab_role_evidence(
         || evidence.approvals.len() > 128
         || approval_gate::validate_policy(policy).is_err()
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     let mut approvals = Vec::with_capacity(evidence.approvals.len());
     let mut account_types = BTreeMap::new();
@@ -130,7 +162,7 @@ fn verify_gitlab_role_evidence(
                 })
             })
         }) {
-            return Err(OfflineReleaseError);
+            return Err(OfflineReleaseError.into());
         }
         let unsigned = serde_json::json!({
             "protocol": evidence.protocol,
@@ -156,6 +188,16 @@ fn verify_gitlab_role_evidence(
             &item.principal,
             "provider-role-approval-v1",
         )?;
+        if !approving
+            .get(&item.role)
+            .is_some_and(|listed| listed.approve(&[&item.meaning]))
+        {
+            return Err(ReleaseRefusal::MeaningNotApproving {
+                approval: format!("the approval of {} as {}", item.principal, item.role),
+                meaning: format!("{:?}", item.meaning),
+                entry: role_entry(&item.role),
+            });
+        }
         let account = approval_gate::AccountRef {
             source: "provider-local".to_owned(),
             id: item.principal.clone(),
@@ -181,9 +223,67 @@ fn verify_gitlab_role_evidence(
     }
     let result = approval_gate::evaluate(policy, &approvals, &account_types);
     if result.status != approval_gate::GateStatus::Satisfied {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
-    Ok(())
+    Ok(approvals)
+}
+
+/// What the release was admitted on: the tag approval, each role approval and
+/// how many tests the test evidence names.
+#[implements("FR-111-AC-12")]
+fn admission_byproducts(
+    release: &serde_json::Value,
+    approvals: &[approval_gate::Approval],
+    test_signer: &str,
+    test_predicate: &serde_json::Value,
+) -> Result<Vec<serde_json::Value>, OfflineReleaseError> {
+    let entry = |name: &str, annotations: serde_json::Value| serde_json::json!({"name": name, "annotations": annotations});
+    let (Some(approver), Some(meaning)) = (release.get("approver"), release.get("meaning")) else {
+        return Err(OfflineReleaseError);
+    };
+    let mut byproducts = vec![entry(
+        "release-tag-approval",
+        serde_json::json!({
+            "approver": approver, "meaning": meaning, "claimed_time": release.get("signed_at"),
+        }),
+    )];
+    byproducts.extend(approvals.iter().map(|approval| {
+        entry(
+            "role-approval",
+            serde_json::json!({
+                "approver": approval.account.id, "role": approval.role,
+                "meaning": approval.meaning, "claimed_time": approval.timestamp,
+                "change_reference": approval.pull_request,
+            }),
+        )
+    }));
+    let named = named_passed_tests(test_predicate)?;
+    let mut tests = serde_json::json!({
+        "signer": test_signer, "result": test_predicate.get("result"),
+        "named_passed_tests": named,
+    });
+    if named == 0 {
+        tests["note"] = "the test evidence names no test".into();
+    }
+    byproducts.push(entry("test-evidence", tests));
+    Ok(byproducts)
+}
+
+/// How many passed tests a Test Result predicate names.
+#[implements("FR-111-AC-12")]
+fn named_passed_tests(predicate: &serde_json::Value) -> Result<usize, OfflineReleaseError> {
+    let Some(passed) = predicate.get("passedTests") else {
+        return Ok(0);
+    };
+    passed
+        .as_array()
+        .filter(|names| {
+            names
+                .iter()
+                .all(|name| name.as_str().is_some_and(|name| !name.trim().is_empty()))
+        })
+        .map(Vec::len)
+        .ok_or(OfflineReleaseError)
 }
 
 fn verify_ssh_signature_bytes(
@@ -288,6 +388,7 @@ fn produce_offline_release_attempt_with_gates(
     {
         return Err(OfflineReleaseError.into());
     }
+    let approving = receiver_meanings(receiver)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| OfflineReleaseError)?
@@ -334,14 +435,24 @@ fn produce_offline_release_attempt_with_gates(
         "gitsign": null,
         "identity_registry": receiver.identity_registry,
         "require_current_signer": true,
+        "approving_meanings": approving.release_tag,
     });
     let release = run_gate(&release_request)?;
-    if release
-        .get("reasons")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|reasons| reasons.iter().any(|reason| reason == "signer_not_current"))
-    {
+    let failed = |name: &str| {
+        release
+            .get("reasons")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|reasons| reasons.iter().any(|reason| reason == name))
+    };
+    if failed("signer_not_current") {
         return Err(ReleaseRefusal::SignerNotCurrent);
+    }
+    if failed("meaning_not_approving") {
+        return Err(ReleaseRefusal::MeaningNotApproving {
+            approval: "the release tag".to_owned(),
+            meaning: release["approval"]["meaning"].to_string(),
+            entry: "approving_meanings.release_tag".to_owned(),
+        });
     }
     let refusals = release_host::refusal_lines(&release);
     if !refusals.is_empty() {
@@ -357,10 +468,11 @@ fn produce_offline_release_attempt_with_gates(
     {
         return Err(OfflineReleaseError.into());
     }
-    verify_gitlab_role_evidence(
+    let approvals = verify_gitlab_role_evidence(
         &request.role_evidence_path,
         &receiver.allowed_signers_path,
         &receiver.role_policy,
+        &approving.roles,
         &admitted,
     )?;
 
@@ -377,6 +489,12 @@ fn produce_offline_release_attempt_with_gates(
         &receiver.test_evidence_principal,
         &admitted,
         &expected,
+    )?;
+    let byproducts = admission_byproducts(
+        &release,
+        &approvals,
+        &receiver.test_evidence_principal,
+        &test_predicate,
     )?;
     let subjects = expected.artifact_subjects.clone();
     let statement = |predicate_type: &str, predicate| attestation_signing::StatementV1 {
@@ -409,7 +527,7 @@ fn produce_offline_release_attempt_with_gates(
                     "metadata": {
                         "invocationId": format!("{}:{}", admitted.pipeline_id, admitted.job_id)
                     },
-                    "byproducts": []
+                    "byproducts": byproducts
                 }
             }),
         ),
@@ -755,6 +873,26 @@ pub(crate) enum ReleaseRefusal {
     /// `release-verify` gave another reason, or ended with an error.
     #[error("the release tag is not verified as a release; {0}")]
     NotReleased(String),
+    /// The receiver does not say which meanings approve.
+    #[error(
+        "the receiver configuration has no `{entry}`; add the meanings that approve for you there, for example \"approved for release\""
+    )]
+    ApprovingMeaningsMissing {
+        /// The missing entry of the configuration.
+        entry: String,
+    },
+    /// An approval states a meaning that the receiver does not list.
+    #[error(
+        "{approval} states the meaning {meaning}, which `{entry}` of the receiver configuration does not list; nothing is signed. If these words approve for you, add them there exactly as written; if not, the approval has to be given again"
+    )]
+    MeaningNotApproving {
+        /// Whose approval it is.
+        approval: String,
+        /// The stated meaning, quoted.
+        meaning: String,
+        /// The entry of the configuration that lists the approving meanings.
+        entry: String,
+    },
     /// Another gate, or the transaction, failed.
     #[error(transparent)]
     Failed(#[from] OfflineReleaseError),
@@ -766,6 +904,10 @@ impl ReleaseRefusal {
         match self {
             Self::SignerNotCurrent => "gitlab_release_sign_signer_not_current",
             Self::NotReleased(_) => "gitlab_release_sign_not_released",
+            Self::ApprovingMeaningsMissing { .. } => {
+                "gitlab_release_sign_approving_meanings_missing"
+            }
+            Self::MeaningNotApproving { .. } => "gitlab_release_sign_meaning_not_approving",
             Self::Failed(_) => "gitlab_release_sign_refused",
         }
     }
@@ -2275,6 +2417,8 @@ mod tests {
         let release_gate_result = json!({
             "status":"released",
             "release_commit":commit,
+            "approver":"alice", "meaning":["approved for release"],
+            "signed_at":"2026-12-21T12:00:00Z",
             "release":{"id":"fixture","sbom_artifact":{
                 "artifact_ref":"docs/sbom.cdx.json",
                 "media_type":"application/vnd.cyclonedx+json",
@@ -2376,6 +2520,14 @@ mod tests {
                 roles: [("release".to_owned(), vec!["alice".to_owned()])].into(),
                 agents: vec![],
             },
+            approving_meanings: Some(ReleaseApprovingMeanings {
+                release_tag: ApprovingMeanings::without_a_file(),
+                roles: [(
+                    "release".to_owned(),
+                    vec!["approved".to_owned()].try_into().expect("one meaning"),
+                )]
+                .into(),
+            }),
             test_evidence_principal: signer.principal.clone(),
             base_branch: "main".to_owned(),
             record_path: "docs/release.md".to_owned(),
@@ -2392,6 +2544,10 @@ mod tests {
                     "engineering-assurance.release-verify-request/v1"
                 );
                 assert_eq!(gate_request["require_current_signer"], true);
+                assert_eq!(
+                    gate_request["approving_meanings"],
+                    json!(["approved for release"])
+                );
                 Ok(release_gate_result.clone())
             })
             .expect("protected production route creates release set");

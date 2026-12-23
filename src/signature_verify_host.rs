@@ -1041,6 +1041,51 @@ pub(crate) fn committed_trust_blob(
     .read_optional_trust_blob(commit, path)
 }
 
+/// The text of the file that `address` names in its commit, or `None` when that
+/// commit was read and has no entry at the path. Everything else is a failure:
+/// a revision that does not resolve, an entry that is no regular file, and a
+/// parent that is no directory, which git lists as if the path were free.
+#[implements("FR-047-AC-29")]
+pub(crate) fn committed_optional_file(
+    repository: &Path,
+    address: &TrustSourceAddress,
+) -> Result<Option<String>, RegistryFailure> {
+    let git = Git {
+        repository,
+        allowed_signers: PathBuf::from(NULL_DEVICE),
+        keygen: None,
+    };
+    git.require_repository().map_err(RegistryFailure::Git)?;
+    let commit = git
+        .resolve(&format!("{}^{{commit}}", address.revision()))
+        .map_err(RegistryFailure::Git)?;
+    let path = address.path();
+    if let Some(blob) = git.read_optional_trust_blob(&commit, path)? {
+        return Ok(Some(blob.content));
+    }
+    for (end, _) in path.match_indices('/') {
+        let folder = &path[..end];
+        let listing = git
+            .successful(&[
+                "--literal-pathspecs",
+                "ls-tree",
+                "-z",
+                "--full-tree",
+                &commit,
+                "--",
+                folder,
+            ])
+            .map_err(RegistryFailure::Git)?;
+        if listing.is_empty() {
+            break;
+        }
+        if !listing.starts_with(b"040000 tree ") {
+            return Err(RegistryFailure::Invalid);
+        }
+    }
+    Ok(None)
+}
+
 /// Verifies a tag read by [`load_listed_tag`] for the tag name `name`, exactly
 /// as [`check_tag`] verifies it.
 #[implements("FR-095-AC-6")]

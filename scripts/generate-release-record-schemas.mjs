@@ -23,6 +23,7 @@ const releaseRecordNames = [
   "OfflineSignerConfig",
   "ProviderRunAssertion",
   "ProviderRunPolicy",
+  "ReleaseApprovingMeanings",
   "ReleaseAttemptLedger",
   "RoleAccountRef",
   "RoleEvidenceRecord",

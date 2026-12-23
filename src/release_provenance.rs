@@ -3,11 +3,13 @@
 
 //! Authenticated GitLab run assertions and offline release records (FR-111).
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use ix_trace_rs::implements;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::{Deserialize, Serialize};
+
+use crate::release::ApprovingMeanings;
 
 /// The only issuer whose release job tokens are admitted.
 pub const GITLAB_ISSUER: &str = concat!("https:", "//gitlab.com");
@@ -242,6 +244,16 @@ pub struct OfflineReleaseProductionRequest {
     pub role_evidence_path: PathBuf,
 }
 
+/// The meanings that approve for a receiver, in the receiver's own wording.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseApprovingMeanings {
+    /// The meanings of a release tag that approve its release.
+    pub release_tag: ApprovingMeanings,
+    /// For each role, the meanings of an approval that approve.
+    pub roles: BTreeMap<String, ApprovingMeanings>,
+}
+
 /// Receiver-owned provider release policy and private signing configuration.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -250,6 +262,8 @@ pub struct OfflineReleaseReceiverConfig {
     pub run_policy: ProviderRunPolicy,
     /// Receiver-owned source-neutral role policy for local signed approvals.
     pub role_policy: crate::approval_gate::RolePolicy,
+    /// The meanings that approve. Without them nothing is signed.
+    pub approving_meanings: Option<ReleaseApprovingMeanings>,
     /// Principal allowed to sign retained same-job test evidence.
     pub test_evidence_principal: String,
     /// Protected default branch for the receiver-owned role policy record.

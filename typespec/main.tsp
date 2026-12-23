@@ -167,9 +167,18 @@ model OfflineReleaseProductionRequest {
   ...Record<never>;
 }
 
+model ReleaseApprovingMeanings {
+  @minItems(1)
+  release_tag: string[];
+  roles: Record<string[]>;
+  ...Record<never>;
+}
+
 model OfflineReleaseReceiverConfig {
   run_policy: ProviderRunPolicy;
   role_policy: RolePolicy;
+  /** The meanings that approve. `gitlab-release-sign` signs nothing without them. */
+  approving_meanings?: ReleaseApprovingMeanings;
   test_evidence_principal: string;
   base_branch: string;
   record_path: string;
