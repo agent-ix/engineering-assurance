@@ -211,7 +211,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-111-AC-1", "FR-119-AC-2")]
+    #[trace("FR-111-AC-1")]
     fn registry_is_closed_exact_and_covers_only_the_reviewed_platforms() {
         assert!(validate_release_tool_registry(REGISTRY_JSON.as_bytes()).is_ok());
         assert_eq!(

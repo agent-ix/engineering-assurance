@@ -8,7 +8,9 @@
 
 use std::{ffi::OsStr, io::Write as _, path::Path};
 
+use engineering_assurance::content_rights::split_protected_tokens;
 use ix_trace_rs::implements;
+use unicode_casefold::UnicodeCaseFold as _;
 
 #[cfg(test)]
 thread_local! {
@@ -101,13 +103,7 @@ pub(crate) fn failure_reason(outcome: Result<&CompletedProcess, &ProcessError>) 
     let secrets = SECRET_VARIABLES
         .iter()
         .filter_map(std::env::var_os)
-        .flat_map(|value| {
-            value
-                .to_string_lossy()
-                .lines()
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|value| split_protected_tokens(&value.to_string_lossy()))
         .collect::<Vec<_>>();
     reason_without(outcome, &secrets)
 }
@@ -135,11 +131,7 @@ fn reason_without(outcome: Result<&CompletedProcess, &ProcessError>, secrets: &[
 /// The text with secrets masked, as one line that keeps its first and last
 /// characters when it is long.
 fn one_line(text: &str, secrets: &[String]) -> String {
-    let mut text = text.to_owned();
-    for secret in secrets.iter().filter(|secret| !secret.trim().is_empty()) {
-        text = text.replace(secret.trim(), "[masked]");
-    }
-    let text = without_url_user_information(&text);
+    let text = without_url_user_information(&without_secrets(text, secrets));
     let line: Vec<char> = text
         .trim()
         .chars()
@@ -158,6 +150,45 @@ fn one_line(text: &str, secrets: &[String]) -> String {
     shortened.push_str(" [...] ");
     shortened.extend(line.iter().skip(line.len() - REASON_END_CHARS));
     shortened
+}
+
+/// Replaces every part of `text` that any secret covers, matched by Unicode
+/// case folding as the content-rights scan matches (FR-017). Occurrences that
+/// overlap or touch become one mask, so no tail of a longer secret is left.
+fn without_secrets(text: &str, secrets: &[String]) -> String {
+    let mut folded = String::new();
+    // For each byte of `folded`, the bytes of the character of `text` it is from.
+    let mut sources = Vec::new();
+    for (start, character) in text.char_indices() {
+        folded.extend(character.case_fold());
+        sources.resize(folded.len(), (start, start + character.len_utf8()));
+    }
+    let mut hidden = vec![false; text.len()];
+    for secret in secrets {
+        let secret: String = secret.trim().case_fold().collect();
+        let Some(first) = secret.chars().next() else {
+            continue;
+        };
+        let mut from = 0;
+        while let Some(found) = folded[from..].find(&secret) {
+            let at = from + found;
+            let (start, _) = sources[at];
+            let (_, end) = sources[at + secret.len() - 1];
+            hidden[start..end].fill(true);
+            from = at + first.len_utf8();
+        }
+    }
+    let mut masked = String::new();
+    let mut in_mask = false;
+    for (start, character) in text.char_indices() {
+        if !hidden[start] {
+            masked.push(character);
+        } else if !in_mask {
+            masked.push_str("[masked]");
+        }
+        in_mask = hidden[start];
+    }
+    masked
 }
 
 /// Replaces the `user:password` part of every URL in `text`.
@@ -425,5 +456,19 @@ mod tests {
             "b".repeat(3 * REASON_END_CHARS)
         );
         assert!(!one_line(&divided, &secrets).contains("sekrit"));
+    }
+
+    #[test]
+    #[trace("FR-120-AC-2")]
+    fn a_secret_is_masked_in_another_case_and_where_secrets_overlap() {
+        let secrets =
+            split_protected_tokens("acme\u{2028}acme-falcon-9\rStraße\u{b}falcon-kite\nkite-nine");
+        assert_eq!(
+            one_line(
+                "no /nonexistent/Acme-Falcon-9, STRASSE, falcon-KITE-nine.",
+                &secrets
+            ),
+            "no /nonexistent/[masked], [masked], [masked]."
+        );
     }
 }

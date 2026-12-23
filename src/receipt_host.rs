@@ -733,7 +733,9 @@ impl PolicySource for ReceiptPolicySource {
     }
 
     fn read_from_base_branch(&self, path: &str) -> Option<Vec<u8>> {
-        git_show_base_file(&self.repository, &self.base_commit, path).ok()
+        git_show_optional_base_file(&self.repository, &self.base_commit, path)
+            .ok()
+            .flatten()
     }
 }
 
@@ -1660,6 +1662,54 @@ pub(crate) fn sigstore_verifier(
     verifier_from(transparency, &fetched_github_root)
 }
 
+/// Whether the tree of `commit` names `path`. `ls-tree` exits successfully with
+/// empty output for a genuine absence; a missing commit, unreadable repository
+/// or failed git remains an error.
+pub(crate) fn git_base_file_exists(
+    repository: &Path,
+    commit: &str,
+    path: &str,
+) -> Result<bool, ()> {
+    let output = run_host_tool(
+        OsStr::new("git"),
+        &[
+            OsStr::new("-C"),
+            repository.as_os_str(),
+            OsStr::new("ls-tree"),
+            OsStr::new("-z"),
+            OsStr::new("--name-only"),
+            OsStr::new("--full-tree"),
+            OsStr::new(commit),
+            OsStr::new("--"),
+            OsStr::new(path),
+        ],
+        None,
+        MAX_POLICY_BYTES,
+    )?;
+    if output.is_empty() {
+        Ok(false)
+    } else if output.strip_suffix(&[0]) == Some(path.as_bytes()) {
+        Ok(true)
+    } else {
+        Err(())
+    }
+}
+
+/// [`git_show_base_file`] for a file that need not be there: its absence is an
+/// answer, so nothing is reported for it.
+#[implements("FR-120-AC-1")]
+pub(crate) fn git_show_optional_base_file(
+    repository: &Path,
+    commit: &str,
+    path: &str,
+) -> Result<Option<Vec<u8>>, ()> {
+    if git_base_file_exists(repository, commit, path)? {
+        git_show_base_file(repository, commit, path).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 pub(crate) fn git_show_base_file(
     repository: &Path,
     commit: &str,
@@ -2014,7 +2064,7 @@ pub(crate) fn git_with_input(
 /// Exit status 1 answers a question in some git commands, so `git_command` does
 /// not report it; a caller that needed success does.
 #[implements("FR-120-AC-3")]
-fn report_answer_status(output: &std::process::Output) {
+pub(crate) fn report_answer_status(output: &std::process::Output) {
     if output.status.code() == Some(1) {
         crate::process_host::report_failure(
             "git",
@@ -3035,6 +3085,35 @@ mod child_reason_tests {
 
     use super::*;
     use crate::process_host::{broken_repository, failing_program, take_reports};
+
+    #[test]
+    #[trace("FR-120-AC-1")]
+    fn an_absent_optional_policy_file_is_an_answer_and_a_failed_read_is_not() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = directory.path();
+        let git = |arguments: &[&str]| {
+            String::from_utf8(git_output(root, arguments).ok().expect("git")).expect("utf-8")
+        };
+        git(&["init", "-q"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base",
+        ]);
+        let commit = git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let sinks = ".engineering-assurance/sinks.json";
+        take_reports();
+        assert_eq!(git_show_optional_base_file(root, &commit, sinks), Ok(None));
+        assert_eq!(take_reports(), "");
+        assert!(git_show_optional_base_file(root, &"a".repeat(40), sinks).is_err());
+        assert!(take_reports().starts_with("git ended with "));
+    }
 
     #[trace("FR-120-AC-4")]
     #[test]

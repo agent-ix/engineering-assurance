@@ -31,7 +31,9 @@ command can act on it.
   SHALL hold at most the first and the last 1,000 characters.
 - Before the text is cut, Engineering Assurance SHALL replace every value of
   `ASSURANCE_PROTECTED_TOKENS`, `GH_TOKEN`, `GITHUB_TOKEN` and `STORE_TOKEN`,
-  and the user information of every URL, with `[masked]`.
+  and the user information of every URL, with `[masked]`. A protected token is
+  one that FR-017 splits out of the value and is matched by case folding as
+  FR-017 matches it; occurrences that overlap are masked as one.
 - The line SHALL NOT hold the arguments or the environment of the program.
 - An exit status that a command reads as an answer, such as git saying that a
   ref does not exist, SHALL NOT write a line.

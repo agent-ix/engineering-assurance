@@ -36,7 +36,7 @@ use crate::{
 
 const OFFLINE_RELEASE_REQUEST_PROTOCOL: &str = "release-sign-request/v1";
 const ENVELOPE_NAMESPACE: &str = "ea-release-attestation-v1";
-const MAX_SBOM_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_SBOM_BYTES: usize = 64 * 1024 * 1024;
 const RELEASE_TOOL_LIMITS: ProcessLimits = ProcessLimits {
     timeout: Duration::from_secs(120),
     max_output_bytes: 1024 * 1024,
@@ -2883,6 +2883,10 @@ mod tests {
         for statement in &mut statements {
             statement.subject.clone_from(&subjects);
         }
+        // An SBOM that signing admits and that makes the set larger than 16 MiB.
+        statements[1]
+            .predicate
+            .insert("padding".to_owned(), json!("x".repeat(17 * 1024 * 1024)));
         let expected = OfflineReleaseExpectations {
             commit_sha: CONFIG_SHA.to_owned(),
             artifact_subjects: subjects,

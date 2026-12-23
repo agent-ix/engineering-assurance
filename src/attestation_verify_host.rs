@@ -629,16 +629,20 @@ fn run_git(
     max_output_bytes: usize,
 ) -> Result<crate::process_host::CompletedProcess, crate::process_host::ProcessError> {
     let removed = REMOVED_GIT_ENVIRONMENT.map(OsStr::new);
-    process_host::run_configured(
-        OsStr::new("/usr/bin/git"),
-        arguments,
-        None,
-        &[],
-        &removed,
-        ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes,
-        },
+    process_host::watched(
+        "git",
+        &[0],
+        process_host::run_configured(
+            OsStr::new("/usr/bin/git"),
+            arguments,
+            None,
+            &[],
+            &removed,
+            ProcessLimits {
+                timeout: PROCESS_TIMEOUT,
+                max_output_bytes,
+            },
+        ),
     )
 }
 
@@ -937,5 +941,15 @@ mod tests {
             !checkout_matches_repository(repository, "other/project")
                 .expect("mismatched identity reads")
         );
+    }
+
+    #[test]
+    #[trace("FR-120-AC-3")]
+    fn a_failed_git_run_of_attestation_verification_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        crate::process_host::broken_repository(directory.path());
+        crate::process_host::take_reports();
+        assert!(resolve_tag_commit(directory.path(), "v1").is_err());
+        assert!(crate::process_host::take_reports().contains("stand-in-git-dir"));
     }
 }

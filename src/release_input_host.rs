@@ -30,6 +30,10 @@ const RELEASE_SET_REQUEST_PROTOCOL: &str = "engineering-assurance.gitlab-release
 const RELEASE_SET_RESULT_PROTOCOL: &str = "engineering-assurance.gitlab-release-verify-result/v1";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_SIGNED_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// A signed release set holds the SBOM inline, so it is as large as the SBOM
+/// that signing admits and the rest of the set.
+const MAX_RELEASE_SET_BYTES: u64 =
+    release_provenance_host::MAX_SBOM_BYTES as u64 + MAX_SIGNED_FILE_BYTES;
 
 #[derive(Debug, Error)]
 pub(crate) enum ReleaseInputError {
@@ -145,8 +149,8 @@ pub(crate) fn blob_signature_with(
     {
         return Err(ReleaseInputError::Request);
     }
-    let payload = read_bounded(&request.file_path)?;
-    let bundle = String::from_utf8(read_bounded(&request.bundle_path)?)
+    let payload = read_bounded(&request.file_path, MAX_SIGNED_FILE_BYTES)?;
+    let bundle = String::from_utf8(read_bounded(&request.bundle_path, MAX_SIGNED_FILE_BYTES)?)
         .map_err(|_| ReleaseInputError::Signature)?;
     let signer = WorkflowIdentityPolicy {
         repository: request.repository,
@@ -188,7 +192,8 @@ pub(crate) fn gitlab_release_verify(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInpu
         return Err(ReleaseInputError::Request);
     }
     let refused = |_| ReleaseInputError::ReleaseSet;
-    let set = read_bounded(&request.set_path).map_err(|_| ReleaseInputError::ReleaseSet)?;
+    let set = read_bounded(&request.set_path, MAX_RELEASE_SET_BYTES)
+        .map_err(|_| ReleaseInputError::ReleaseSet)?;
     let signed: SignedReleaseAttempt =
         serde_json::from_slice(&set).map_err(|_| ReleaseInputError::ReleaseSet)?;
     let expected = release_provenance_host::OfflineReleaseExpectations {
@@ -209,9 +214,9 @@ pub(crate) fn gitlab_release_verify(bytes: &[u8]) -> Result<Vec<u8>, ReleaseInpu
     verified(RELEASE_SET_RESULT_PROTOCOL)
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, ReleaseInputError> {
+fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReleaseInputError> {
     let metadata = fs::metadata(path).map_err(|_| ReleaseInputError::Signature)?;
-    if metadata.len() > MAX_SIGNED_FILE_BYTES {
+    if metadata.len() > max_bytes {
         return Err(ReleaseInputError::Signature);
     }
     fs::read(path).map_err(|_| ReleaseInputError::Signature)

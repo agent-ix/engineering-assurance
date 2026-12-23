@@ -630,17 +630,20 @@ fn remote_note(remote: &Path, commit: &str) -> Vec<String> {
 }
 
 #[test]
-#[trace("FR-081-AC-5", "FR-081-AC-7")]
+#[trace("FR-081-AC-5", "FR-081-AC-7", "FR-120-AC-1")]
 fn the_same_object_is_stored_once_and_a_new_object_adds_an_entry_to_the_tag_notes_only() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, clone) = remote_and_clone(directory.path(), "work");
     let commit = rev(&clone, "HEAD");
     let first = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    crate::process_host::take_reports();
     let stored = execute_note(&note_request(&clone, &commit, &first)).expect("stored");
     assert_eq!(
         serde_json::from_slice::<Value>(&stored).expect("json")["status"],
         "stored"
     );
+    // The remote had no receipt ref and the clone no note: answers, not failures.
+    assert_eq!(crate::process_host::take_reports(), "");
     let one = remote_note(&remote, &commit);
     assert_eq!(one.len(), 1);
     // Deleted and pushed again at the same object id: one entry.
@@ -669,7 +672,7 @@ fn the_same_object_is_stored_once_and_a_new_object_adds_an_entry_to_the_tag_note
 }
 
 #[test]
-#[trace("FR-081-AC-6")]
+#[trace("FR-081-AC-6", "FR-120-AC-3")]
 fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, clone) = remote_and_clone(directory.path(), "work");
@@ -679,7 +682,7 @@ fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
     let hook = remote.join("hooks/pre-receive");
     std::fs::write(
         &hook,
-        "#!/bin/sh\necho rejected >> \"$GIT_DIR/rejections\"\nexit 1\n",
+        "#!/bin/sh\necho rejected >> \"$GIT_DIR/rejections\"\necho REJECT-BECAUSE-PROTECTED >&2\nexit 1\n",
     )
     .expect("hook");
     #[cfg(unix)]
@@ -688,8 +691,15 @@ fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     }
     let bundle = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    crate::process_host::take_reports();
     let error = execute_note(&note_request(&clone, &commit, &bundle)).expect_err("rejected");
     assert_eq!(error.code(), "tag_receipt_note_conflict");
+    let reports = crate::process_host::take_reports();
+    assert_eq!(
+        reports.matches("REJECT-BECAUSE-PROTECTED").count(),
+        1,
+        "{reports}"
+    );
     let rejections = std::fs::read_to_string(remote.join("rejections")).expect("count");
     assert_eq!(rejections.lines().count(), 6);
     assert!(
