@@ -229,25 +229,103 @@ signed the release tag must be valid when it is issued. The release attestation
 workflow and `gitlab-release-sign` check this at the time of their run, whatever
 date the tag claims. For a `cert-authority` entry, the signer's certificate must
 be valid then too: run them while the certificate is valid, also when you run
-them again.
+them again. A tag with a second signature needs both keys valid at that time.
 
-If the key is outside its validity dates, the workflow fails with
-`signer_not_current`, and `gitlab-release-sign` refuses with
-`gitlab_release_sign_signer_not_current`. Nothing is issued. To continue:
+If a check fails, nothing is issued. The workflow log and the message of
+`gitlab-release-sign` give the reason and what it means:
+
+| Reason | Meaning |
+| --- | --- |
+| `signer_not_current` | A key signed the tag while it was valid and is outside its dates now. `gitlab-release-sign` refuses with `gitlab_release_sign_signer_not_current`. |
+| `untrusted_signer` | The list does not name the key, or the key was outside its dates at the date the tag claims. A tag signed after the key expired gives this reason. |
+| `second_signature_bad` | The same for the second signature, or it is malformed. |
+| `signer_check_incomplete` | The check of the dates did not finish. This says nothing about the key: run it again. |
+| `gitsign_signer_not_accepted` | A gitsign signer has no entry with dates in the list. Sign the tag with a listed SSH key. |
+
+For the last four, `gitlab-release-sign` refuses with
+`gitlab_release_sign_not_released`.
+
+### Sign the release tag again
+
+If the key is the reason, the same person signs the tag again with a key that is
+valid now. `engineering-assurance release` does not do this: it refuses a tag
+that exists. If another person decides now, make a new release, because the
+release record names the person who decides.
 
 1. If the person has no other listed key that is valid now, add one through
-   [a signer change](approval-gate.md#add-rotate-or-remove-a-release-signer).
-2. Have the same person sign the release tag again with that key, on the same
-   release commit and with the same message (step 6). If your tag rules forbid
-   replacing a tag, use a new tag name. If another person decides now, make a
-   new release, because the release record names the person who decides.
-3. Run the workflow or the job again.
+   [a signer change](approval-gate.md#add-rotate-or-remove-a-release-signer),
+   and update your checkout of the default branch.
+2. In the repository, read the message of the present tag, without its
+   signatures:
 
-`release-verify` does not ask this question unless the request holds
+   ```sh
+   tag=v1.0.0
+   key="$HOME/.ssh/release-next"
+   work="$(mktemp -d)"
+   git fetch --quiet --force origin "refs/tags/$tag:refs/tags/$tag"
+   commit="$(git rev-parse "$tag^{commit}")"
+   git cat-file tag "$tag" |
+     sed -e '1,/^$/d' -e '/^-----BEGIN /,$d' -e '/^Second-Signature: /d' \
+     > "$work/message"
+   ```
+
+3. Only if the tag had a second signature, or your policy needs one, make a new
+   one. It covers the date of the tag, so both signatures get the same date:
+
+   ```sh
+   second="$HOME/.ssh/release-companion"
+   export GIT_COMMITTER_DATE="@$(date +%s) +0000"
+   {
+     printf 'object %s\ntype commit\ntag %s\n' "$commit" "$tag"
+     printf 'tagger %s\n\n' "$(git var GIT_COMMITTER_IDENT)"
+     cat "$work/message"
+   } > "$work/payload"
+   ssh-keygen -q -Y sign -n engineering-assurance-second-signature \
+     -f "$second" "$work/payload"
+   printf 'Second-Signature: %s\n' \
+     "$(sed -e '/^-----/d' "$work/payload.sig" | tr -d '\n')" >> "$work/message"
+   ```
+
+4. Sign the tag again on the same release commit, and check it. For a release
+   made by hand, use its own record path:
+
+   ```sh
+   git -c gpg.format=ssh -c user.signingkey="$key" tag --force --sign \
+     --cleanup=verbatim --file "$work/message" "$tag" "$commit"
+   unset GIT_COMMITTER_DATE
+   jq -n --arg repository "$PWD" --arg tag "$tag" '{
+     protocol: "engineering-assurance.release-verify-request/v1",
+     repository: $repository,
+     tag: $tag,
+     record_path: ("release/" + $tag + ".md"),
+     allowed_signers: ($repository + "/.engineering-assurance/allowed_signers"),
+     require_current_signer: true
+   }' | engineering-assurance release-verify --request -
+   ```
+
+5. If the status is `released`, replace the tag on the server. If your tag rules
+   forbid that, make a new release instead:
+
+   ```sh
+   git push --quiet --force origin "refs/tags/$tag"
+   ```
+
+6. If the push does not start your release workflow, select **Re-run all jobs**
+   on its last run, or start the GitLab job again. After **Re-run failed jobs**,
+   the signing jobs refuse with `release_verification_from_another_attempt`,
+   because the check of the signer belongs to the earlier attempt.
+
+The signing jobs start some time after the check of the signer. A key that
+expires in between, within one attempt, is not noticed.
+
+### Check a release that already exists
+
+`release-verify` does not ask for a current signer unless the request holds
 `"require_current_signer": true`. Leave the member out to check a release that
-already exists: it stays `released` after its key has expired. Set it when your
-own pipeline issues something on the result. The reason is then
-`signer_not_current`.
+already exists: it stays `released` after its keys have expired. Set it when your
+own pipeline issues something on the result. A gitsign tag cannot be used with
+the member. For a tag that is not `released`, the command writes each reason
+and its meaning to standard error.
 
 ## Verify from another platform
 

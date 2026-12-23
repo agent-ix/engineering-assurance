@@ -38,11 +38,11 @@ use engineering_assurance::signature_verify::{
     AuthenticatorDeclaration, AuthenticatorEnrollment, CommitObservation, EvidencedGesture,
     GitGrade, GitsignIdentity, GitsignTrust, IDENTITY_REGISTRY_PROTOCOL, IdentityRegistry, Mapping,
     PrincipalLookup, Probe, Reason, RegistryEntry, Run, SignatureFormat, SignatureKind, SignedAt,
-    SplitTag, SshCheck, SshVerificationObservation, Status, TagObservation, TargetKind,
-    TrustSourceAddress, TrustedKeys, Verdict, classify_commit, classify_gitsign, classify_tag,
-    commit_signature_format, config_sets_gitsign_key, is_plain_revision, is_ssh_sha256_fingerprint,
-    names_tag, object_message, read_trusted_keys, signed_off_meaning, split_tag_object,
-    tagger_signed_at, trailer_values, unchecked_reason,
+    SignerAuthority, SplitTag, SshCheck, SshVerificationObservation, Status, TagObservation,
+    TargetKind, TrustSourceAddress, TrustedKeys, Verdict, classify_commit, classify_gitsign,
+    classify_tag, commit_signature_format, config_sets_gitsign_key, is_plain_revision,
+    is_ssh_sha256_fingerprint, names_tag, object_message, read_trusted_keys, signed_off_meaning,
+    split_tag_object, tagger_signed_at, trailer_values, unchecked_reason,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
@@ -811,24 +811,59 @@ impl AllowedSignersSnapshot {
         })
     }
 
-    /// Whether the SSH signature of the tag `object` verifies for `principal`
-    /// with the entries judged at `unix_seconds`, not at the date the tag
-    /// claims. A check that cannot be completed is not an authorization.
-    #[implements("FR-109-AC-10", "FR-109-AC-11")]
-    pub(crate) fn authorizes_at(&self, object: &[u8], principal: &str, unix_seconds: u64) -> bool {
-        let verified = || {
-            let split = split_tag_object(object).filter(|s| s.format == SignatureFormat::Ssh)?;
-            let seconds = i64::try_from(unix_seconds).ok()?;
-            let instant = time::OffsetDateTime::from_unix_timestamp(seconds).ok()?;
-            verify_for_principal(
-                &self.path,
-                self.keygen.as_deref(),
-                &split,
-                principal,
-                Some(&ssh_keygen_time(instant)?),
-            )
+    /// Whether the signatures of the tag `object` verify for `principal` with
+    /// the entries judged at `unix_seconds`, not at the date the tag claims. The
+    /// caller has verified the tag at that date with the same entries, so a
+    /// signature rejected here is one whose key is not valid at `unix_seconds`.
+    #[implements(
+        "FR-047-AC-30",
+        "FR-047-AC-31",
+        "FR-109-AC-10",
+        "FR-109-AC-11",
+        "FR-109-AC-13"
+    )]
+    pub(crate) fn authority_at(
+        &self,
+        object: &[u8],
+        principal: &str,
+        unix_seconds: u64,
+    ) -> SignerAuthority {
+        let Some(split) = split_tag_object(object) else {
+            return SignerAuthority::Unchecked;
         };
-        verified().is_some_and(|output| output.status.success())
+        match split.format {
+            SignatureFormat::Ssh => {}
+            SignatureFormat::Cms => return SignerAuthority::WithoutEntry,
+            SignatureFormat::Other => return SignerAuthority::Unchecked,
+        }
+        let instant = || {
+            let seconds = i64::try_from(unix_seconds).ok()?;
+            ssh_keygen_time(time::OffsetDateTime::from_unix_timestamp(seconds).ok()?)
+        };
+        let Some(verify_time) = instant() else {
+            return SignerAuthority::Unchecked;
+        };
+        let authority = |signed: &SignedBytes<'_>| {
+            let keygen = self.keygen.as_deref();
+            match verify_for_principal(&self.path, keygen, signed, principal, Some(&verify_time)) {
+                Ok(output) if output.status.success() => SignerAuthority::Current,
+                Ok(output) if output.status.code().is_some() => SignerAuthority::NotCurrent,
+                Ok(_) | Err(_) => SignerAuthority::Unchecked,
+            }
+        };
+        let first = authority(&SignedBytes::of_tag(&split));
+        match read_carrier(split.payload) {
+            Carrier::WellFormed {
+                signed_payload,
+                value,
+            } if first == SignerAuthority::Current => authority(&SignedBytes {
+                signature: armor(value).as_bytes(),
+                payload: signed_payload,
+                namespace: SECOND_SIGNATURE_NAMESPACE,
+            }),
+            Carrier::Malformed if first == SignerAuthority::Current => SignerAuthority::Unchecked,
+            _ => first,
+        }
     }
 
     /// `sha256:` and 64 lowercase hexadecimal digits of the bytes the run used.
@@ -1053,12 +1088,15 @@ impl TagSnapshot {
 /// The environment of every `git` and `ssh-keygen` run that judges a signature
 /// against an allowed-signers file. `ssh-keygen` reads a validity time without a
 /// zone in the zone of the host, so the zone and the locale are fixed here and
-/// not taken from the parent. `search` is the `PATH` of the run.
+/// not taken from the parent. The C library looks for a zone file before it
+/// reads the rule `UTC0`, so `TZDIR` names a path that holds none. `search` is
+/// the `PATH` of the run.
 #[implements("FR-037-AC-28", "FR-098-AC-16", "FR-109-AC-12", "FR-111-AC-9")]
-pub(crate) fn judging_environment(search: &OsStr) -> [(&OsStr, &OsStr); 3] {
+pub(crate) fn judging_environment(search: &OsStr) -> [(&OsStr, &OsStr); 4] {
     [
         (OsStr::new("PATH"), search),
-        (OsStr::new("TZ"), OsStr::new("UTC")),
+        (OsStr::new("TZ"), OsStr::new("UTC0")),
+        (OsStr::new("TZDIR"), OsStr::new(NULL_DEVICE)),
         (OsStr::new("LC_ALL"), OsStr::new("C")),
     ]
 }
@@ -1836,10 +1874,11 @@ impl Git<'_> {
             let output = verify_for_principal(
                 &self.allowed_signers,
                 self.keygen,
-                split,
+                &SignedBytes::of_tag(split),
                 principal,
                 verify_time.as_deref(),
-            )?;
+            )
+            .ok()?;
             output.status.success().then(|| {
                 let observation = SshVerificationObservation::from_successful_output(
                     &output.stdout,
@@ -1989,9 +2028,10 @@ impl Git<'_> {
     }
 
     /// Verifies a second signature for `principal` over `signed_payload` with
-    /// `ssh-keygen -Y verify`, and takes its key from the one success record.
-    /// The carrier value is only rewrapped; nothing here reads inside it.
-    #[implements("FR-098-AC-2", "FR-098-AC-4", "FR-098-AC-10")]
+    /// `ssh-keygen -Y verify` at the date the tag claims, and takes its key from
+    /// the one success record. The carrier value is only rewrapped; nothing here
+    /// reads inside it.
+    #[implements("FR-098-AC-2", "FR-098-AC-4", "FR-098-AC-10", "FR-098-AC-17")]
     fn check_second(
         &self,
         signed_payload: &[u8],
@@ -1999,41 +2039,21 @@ impl Git<'_> {
         principal: &str,
         trusted_keys: impl FnOnce() -> TrustedKeys,
     ) -> SecondEvidence {
-        let run = || -> Result<CompletedProcess, Reason> {
-            let unprepared = |_| Reason::UnrecognizedOutput;
-            let directory = tempfile::tempdir().map_err(unprepared)?;
-            let signature_path = directory.path().join("signature");
-            let payload_path = directory.path().join("payload");
-            std::fs::write(&signature_path, armor(value)).map_err(unprepared)?;
-            std::fs::write(&payload_path, signed_payload).map_err(unprepared)?;
-            let stdin = File::open(&payload_path).map_err(unprepared)?;
-            let arguments = [
-                OsStr::new("-Y"),
-                OsStr::new("verify"),
-                OsStr::new("-f"),
-                self.allowed_signers.as_os_str(),
-                OsStr::new("-I"),
-                OsStr::new(principal),
-                OsStr::new("-n"),
-                OsStr::new(SECOND_SIGNATURE_NAMESPACE),
-                OsStr::new("-s"),
-                signature_path.as_os_str(),
-            ];
-            ssh_program(self.keygen)
-                .and_then(|(executable, path)| {
-                    process_host::run_configured_stdin(
-                        executable.as_os_str(),
-                        &arguments,
-                        Some(directory.path()),
-                        &judging_environment(&path),
-                        &[],
-                        stdin,
-                        limits(),
-                    )
-                })
-                .map_err(|error| mechanics_reason(&error, Reason::SshKeygenNotStarted))
+        let claimed = tagger_signed_at(signed_payload);
+        let verify_time = claimed.as_ref().and_then(ssh_keygen_verify_time);
+        let armored = armor(value);
+        let signed = SignedBytes {
+            signature: armored.as_bytes(),
+            payload: signed_payload,
+            namespace: SECOND_SIGNATURE_NAMESPACE,
         };
-        match run() {
+        match verify_for_principal(
+            &self.allowed_signers,
+            self.keygen,
+            &signed,
+            principal,
+            verify_time.as_deref(),
+        ) {
             Ok(output) => match output.status.code() {
                 Some(0) => SshRecord::from_success_output(
                     &output.stdout,
@@ -2225,22 +2245,41 @@ fn ssh_keygen_time(utc: time::OffsetDateTime) -> Option<OsString> {
     Some(OsString::from(utc.format(&format).ok()?))
 }
 
-/// `ssh-keygen -Y verify` of a tag signature for `principal` against the
-/// trusted entries, judged at `verify_time` or else at the clock of the run.
-/// `None` when the run could not be prepared or completed.
+/// An armored SSH signature with the bytes and the namespace it covers.
+struct SignedBytes<'a> {
+    signature: &'a [u8],
+    payload: &'a [u8],
+    namespace: &'static str,
+}
+
+impl<'a> SignedBytes<'a> {
+    /// The signature git made for a tag.
+    const fn of_tag(split: &SplitTag<'a>) -> Self {
+        Self {
+            signature: split.signature,
+            payload: split.payload,
+            namespace: "git",
+        }
+    }
+}
+
+/// `ssh-keygen -Y verify` of `signed` for `principal` against the trusted
+/// entries, judged at `verify_time` or else at the clock of the run. An error
+/// when the run could not be prepared or completed.
 fn verify_for_principal(
     allowed_signers: &Path,
     keygen: Option<&Path>,
-    split: &SplitTag<'_>,
+    signed: &SignedBytes<'_>,
     principal: &str,
     verify_time: Option<&OsStr>,
-) -> Option<CompletedProcess> {
-    let directory = tempfile::tempdir().ok()?;
+) -> Result<CompletedProcess, Reason> {
+    let unprepared = |_| Reason::UnrecognizedOutput;
+    let directory = tempfile::tempdir().map_err(unprepared)?;
     let signature_path = directory.path().join("signature");
     let payload_path = directory.path().join("payload");
-    std::fs::write(&signature_path, split.signature).ok()?;
-    std::fs::write(&payload_path, split.payload).ok()?;
-    let stdin = File::open(&payload_path).ok()?;
+    std::fs::write(&signature_path, signed.signature).map_err(unprepared)?;
+    std::fs::write(&payload_path, signed.payload).map_err(unprepared)?;
+    let stdin = File::open(&payload_path).map_err(unprepared)?;
     let mut owned_arguments = vec![
         OsString::from("-Y"),
         OsString::from("verify"),
@@ -2258,22 +2297,24 @@ fn verify_for_principal(
         OsString::from("-I"),
         OsString::from(principal),
         OsString::from("-n"),
-        OsString::from("git"),
+        OsString::from(signed.namespace),
         OsString::from("-s"),
         signature_path.as_os_str().to_owned(),
     ]);
     let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
-    let (executable, path) = ssh_program(keygen).ok()?;
-    process_host::run_configured_stdin(
-        executable.as_os_str(),
-        &arguments,
-        Some(directory.path()),
-        &judging_environment(&path),
-        &[],
-        stdin,
-        limits(),
-    )
-    .ok()
+    ssh_program(keygen)
+        .and_then(|(executable, path)| {
+            process_host::run_configured_stdin(
+                executable.as_os_str(),
+                &arguments,
+                Some(directory.path()),
+                &judging_environment(&path),
+                &[],
+                stdin,
+                limits(),
+            )
+        })
+        .map_err(|error| mechanics_reason(&error, Reason::SshKeygenNotStarted))
 }
 
 /// The object id of the one regular-file entry (mode 100644 or 100755) that
@@ -2398,7 +2439,7 @@ mod tests {
 
     #[test]
     #[trace("FR-109-AC-10", "FR-109-AC-11")]
-    fn a_signer_is_authorized_by_the_given_time_and_not_by_the_tagger_date() {
+    fn the_authority_of_a_signer_follows_the_given_time_and_not_the_tagger_date() {
         // 2025-02-03T03:34:20Z, inside the window below.
         const TAGGED: u64 = 1_738_553_660;
         const WINDOW: &str = "valid-after=\"20250203033419Z\",valid-before=\"20250203033421Z\" ";
@@ -2417,23 +2458,39 @@ mod tests {
             snapshot_allowed_signers(line.as_bytes(), None, None, None, None).expect("snapshot")
         };
         let limited = snapshot(WINDOW);
-        for (seconds, authorized) in [
-            (TAGGED - 2, false),
-            (TAGGED - 1, true),
-            (TAGGED, true),
-            (TAGGED + 1, true),
-            (TAGGED + 2, false),
-            (u64::MAX, false),
+        for (seconds, authority) in [
+            (TAGGED - 2, SignerAuthority::NotCurrent),
+            (TAGGED - 1, SignerAuthority::Current),
+            (TAGGED, SignerAuthority::Current),
+            (TAGGED + 1, SignerAuthority::Current),
+            (TAGGED + 2, SignerAuthority::NotCurrent),
+            (u64::MAX, SignerAuthority::Unchecked),
         ] {
             assert_eq!(
-                limited.authorizes_at(&object, "alice", seconds),
-                authorized,
+                limited.authority_at(&object, "alice", seconds),
+                authority,
                 "{seconds}"
             );
         }
-        assert!(!limited.authorizes_at(&object, "bob", TAGGED));
-        assert!(!limited.authorizes_at(payload.as_bytes(), "alice", TAGGED));
-        assert!(snapshot("").authorizes_at(&object, "alice", TAGGED * 2));
+        assert_eq!(
+            limited.authority_at(&object, "bob", TAGGED),
+            SignerAuthority::NotCurrent
+        );
+        assert_eq!(
+            limited.authority_at(payload.as_bytes(), "alice", TAGGED),
+            SignerAuthority::Unchecked
+        );
+        assert_eq!(
+            snapshot("").authority_at(&object, "alice", TAGGED * 2),
+            SignerAuthority::Current
+        );
+        let gitsign = format!(
+            "{payload}-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----\n"
+        );
+        assert_eq!(
+            limited.authority_at(gitsign.as_bytes(), "alice", TAGGED),
+            SignerAuthority::WithoutEntry
+        );
     }
 
     #[test]

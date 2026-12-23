@@ -8,6 +8,7 @@ use engineering_assurance::release::{
     Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::SignatureGrade;
+use engineering_assurance::signature_verify::SignerAuthority;
 use ix_trace_rs::trace;
 
 const STATUSES: [ApprovalStatus; 7] = [
@@ -22,6 +23,13 @@ const STATUSES: [ApprovalStatus; 7] = [
 
 const TRI: [Option<bool>; 3] = [None, Some(false), Some(true)];
 const BOOL: [bool; 2] = [false, true];
+const AUTHORITIES: [Option<SignerAuthority>; 5] = [
+    None,
+    Some(SignerAuthority::Current),
+    Some(SignerAuthority::NotCurrent),
+    Some(SignerAuthority::WithoutEntry),
+    Some(SignerAuthority::Unchecked),
+];
 
 fn all_facts() -> Vec<Facts> {
     let mut all = Vec::new();
@@ -41,7 +49,7 @@ fn all_facts() -> Vec<Facts> {
                                 }
                                 for tag_object_matches in BOOL {
                                     for sbom_valid in TRI {
-                                        all.extend(TRI.map(|signer_is_current| Facts {
+                                        all.extend(AUTHORITIES.map(|signer_authority| Facts {
                                             approval,
                                             approver_is_decision_owner,
                                             child_of_baseline,
@@ -54,7 +62,7 @@ fn all_facts() -> Vec<Facts> {
                                             snapshot_present_at_baseline,
                                             tag_object_matches,
                                             sbom_valid,
-                                            signer_is_current,
+                                            signer_authority,
                                         }));
                                     }
                                 }
@@ -84,13 +92,13 @@ fn tc_415_release_requires_every_check_with_or_without_a_valid_sbom() {
     assert_eq!(
         released
             .iter()
-            .map(|facts| (facts.sbom_valid, facts.signer_is_current))
+            .map(|facts| (facts.sbom_valid, facts.signer_authority))
             .collect::<Vec<_>>(),
         [
             (None, None),
-            (None, Some(true)),
+            (None, Some(SignerAuthority::Current)),
             (Some(true), None),
-            (Some(true), Some(true)),
+            (Some(true), Some(SignerAuthority::Current)),
         ],
         "{released:?}"
     );
@@ -154,7 +162,13 @@ fn tc_417_frontmatter_is_the_block_between_the_first_two_fences() {
 }
 
 #[test]
-#[trace("FR-047-AC-5", "FR-047-AC-6", "FR-047-AC-12", "FR-047-AC-27")]
+#[trace(
+    "FR-047-AC-5",
+    "FR-047-AC-6",
+    "FR-047-AC-12",
+    "FR-047-AC-27",
+    "FR-047-AC-31"
+)]
 fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
     let passing = Facts {
         approval: ApprovalStatus::Approved,
@@ -168,7 +182,7 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
         snapshot_present_at_baseline: Some(false),
         tag_object_matches: true,
         sbom_valid: None,
-        signer_is_current: None,
+        signer_authority: None,
     };
     assert_eq!(
         reasons(&passing),
@@ -243,10 +257,24 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
         ),
         (
             Facts {
-                signer_is_current: Some(false),
+                signer_authority: Some(SignerAuthority::NotCurrent),
                 ..passing
             },
             Check::SignerNotCurrent,
+        ),
+        (
+            Facts {
+                signer_authority: Some(SignerAuthority::Unchecked),
+                ..passing
+            },
+            Check::SignerCheckIncomplete,
+        ),
+        (
+            Facts {
+                signer_authority: Some(SignerAuthority::WithoutEntry),
+                ..passing
+            },
+            Check::GitsignSignerNotAccepted,
         ),
     ];
     for (facts, check) in cases {
@@ -270,7 +298,7 @@ fn every_grade_keeps_an_otherwise_releasable_tag_unreleased() {
             snapshot_present_at_baseline: Some(false),
             tag_object_matches: false,
             sbom_valid: None,
-            signer_is_current: Some(false),
+            signer_authority: Some(SignerAuthority::NotCurrent),
         };
         let found = reasons(&facts);
         assert_eq!(

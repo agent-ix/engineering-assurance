@@ -138,16 +138,21 @@ An allowed-signers entry can carry `valid-after` and `valid-before` dates. A
 time without a zone is UTC, whatever the zone of the runner is. The gate accepts
 an approval only by a signer whose entry is valid when the gate runs. The date
 in the tag does not change that. With a `cert-authority` entry, the signer's
-certificate must be valid at that time too. With short-lived certificates, the
-gate must therefore run while the certificate is valid. A later run needs a new
-certificate and a new tag.
+certificate must be valid at that time too, and so must the second key of a tag
+with a second signature. With short-lived certificates, the gate must therefore
+run while the certificate is valid. A later run needs a new certificate and a new
+tag.
 
 Before the `valid-before` date of a key, open a signer change that adds the new
 key. The old key can approve it. Merge the change while the old key is still
 valid, because each run of the gate checks the dates again. Keep the old entry
 with its `valid-before` date, so that releases signed with it still verify.
 
-If the job log says that the approving key is outside its validity dates now
+If the job log says that the check of the approving key did not finish
+(`review_gate_signer_policy_signer_check_incomplete`), run the gate again. It
+says nothing about the key.
+
+If the job log says that an approving key is outside its validity dates now
 (`review_gate_signer_policy_signer_not_current`), a new tag by the same key does
 not help:
 

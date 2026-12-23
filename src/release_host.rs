@@ -20,7 +20,7 @@ use engineering_assurance::release::{
     is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
-use engineering_assurance::signature_verify::is_plain_revision;
+use engineering_assurance::signature_verify::{SignerAuthority, is_plain_revision};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -372,6 +372,46 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseVerifyError> {
     execute_with_report(bytes).map(|(line, _)| line)
 }
 
+/// What a reason about the signer means and what the reader can do.
+fn explanation(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "untrusted_signer" => {
+            "the signer list does not list the key or identity that signed the release tag, or the key was outside its validity dates at the date the tag claims. Sign the release tag again with a listed key that is valid now."
+        }
+        "second_signature_bad" => {
+            "the second signature of the release tag is malformed, or its key is not listed for the signer, was outside its validity dates at the date the tag claims, or also made the first signature. Sign the release tag again with two listed keys that are valid now."
+        }
+        "signer_not_current" => {
+            "a key that signed the release tag is outside its validity dates now. Sign the release tag again with a key that is valid now."
+        }
+        "signer_check_incomplete" => {
+            "the check of the validity dates did not finish. This says nothing about the key. Run it again; if it does not finish again, check ssh-keygen and the temporary folder."
+        }
+        "gitsign_signer_not_accepted" => {
+            "the release tag is signed with gitsign, whose signer has no entry in the signer list. Sign the release tag again with a listed SSH key that is valid now."
+        }
+        _ => return None,
+    })
+}
+
+/// One line for each reason of a `release-verify` result: the reason and, when it
+/// is about the signer, its explanation.
+#[implements("FR-047-AC-32", "FR-067-AC-17", "FR-111-AC-15")]
+pub(crate) fn refusal_lines(result: &Value) -> Vec<String> {
+    result["reasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|reason| {
+            explanation(reason).map_or_else(
+                || reason.to_owned(),
+                |explanation| format!("{reason}: {explanation}"),
+            )
+        })
+        .collect()
+}
+
 /// Runs one request and returns its machine line and report from the same typed verdict.
 #[implements("FR-047-AC-20")]
 pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), ReleaseVerifyError> {
@@ -601,23 +641,23 @@ fn sbom_matches(
     Ok(artifact.matches_bytes(path, SBOM_MEDIA_TYPE, &bytes.stdout))
 }
 
-/// Whether the signature of the tag also verifies for its signer at the clock
-/// sample of this run, as the managed signer gate asks it.
-#[implements("FR-047-AC-27")]
-fn signer_is_current(
+/// What the signatures of the tag say about its signer at the clock sample of
+/// this run, as the managed signer gate asks it.
+#[implements("FR-047-AC-27", "FR-047-AC-30", "FR-047-AC-31")]
+fn signer_authority(
     repository: &Path,
     tag_object: &str,
     reading: TrustReading<'_>,
     approved: &Approval,
     unix_seconds: u64,
-) -> Result<bool, GitFailure> {
+) -> Result<SignerAuthority, GitFailure> {
     let object = git(repository, &["cat-file", "tag", tag_object])?;
     if !object.status.success() {
         return Err(GitFailure);
     }
     Ok(reading
         .snapshot
-        .authorizes_at(&object.stdout, &approved.approver, unix_seconds))
+        .authority_at(&object.stdout, &approved.approver, unix_seconds))
 }
 
 #[implements(
@@ -723,11 +763,11 @@ fn verify(
     } else {
         None
     };
-    let signer_is_current = approved
+    let signer_authority = approved
         .as_ref()
         .filter(|_| request.require_current_signer)
         .map(|approved| {
-            signer_is_current(
+            signer_authority(
                 repository,
                 &tag_object,
                 reading,
@@ -746,7 +786,7 @@ fn verify(
         snapshot_present_at_baseline: shape.snapshot_present_at_baseline,
         tag_object_matches: approval.refers_to_object(&tag_object),
         sbom_valid,
-        signer_is_current,
+        signer_authority,
     };
     let failed = reasons(&facts);
     let released = failed.is_empty();

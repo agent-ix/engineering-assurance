@@ -1424,7 +1424,9 @@ fn sign_again(fixture: &Fixture, blocks: &[&str]) -> Value {
         .output()
         .expect("bash starts");
     assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).expect("only the verdict on standard output")
+    let text = String::from_utf8(output.stdout).expect("UTF-8");
+    let verdict = text.lines().find(|line| line.starts_with('{'));
+    serde_json::from_str(verdict.expect("a verdict")).expect("verdict JSON")
 }
 
 /// The verdict on [`TAG`] for a caller that issues on the result.
@@ -1487,11 +1489,13 @@ fn the_guide_signs_a_release_again_after_its_key_expired() {
 
         fs::write(&signers, entry("valid-before=\"20200101Z\"")).expect("signers");
         let expired = verdict_for_issuance(&repo);
-        assert_eq!(
-            expired["reasons"],
-            json!(["signer_not_current"]),
-            "{expired}"
-        );
+        // With a second signature, the command dates the tag itself: now.
+        let reason = if dual {
+            "untrusted_signer"
+        } else {
+            "signer_not_current"
+        };
+        assert_eq!(expired["reasons"], json!([reason]), "{expired}");
 
         let blocks: Vec<&str> = signing_again_blocks()
             .into_iter()

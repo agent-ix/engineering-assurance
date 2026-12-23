@@ -12,6 +12,7 @@ mod second;
 mod temporary_folder;
 
 use std::{
+    ffi::OsString,
     fmt::Write as _,
     fs,
     path::PathBuf,
@@ -703,7 +704,7 @@ fn a_gate_check_that_ends_without_an_answer_says_nothing_about_the_key() {
     let proposal = Proposal::new("");
     let satisfied = proposal.approved_at(Some("2019-06-01T12:00:00Z"));
     assert_eq!(status(&satisfied), "satisfied");
-    let gate = |path| {
+    let gate = |path: OsString| {
         let review = Some((proposal.head.as_str(), "security"));
         proposal
             .repo

@@ -81,7 +81,13 @@ fn run_with_input(
 
 /// Run all protected release gates and internally assemble/sign one release set.
 /// The request contains no verdict booleans or caller-created in-toto statements.
-#[implements("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6", "FR-111-AC-10")]
+#[implements(
+    "FR-111-AC-4",
+    "FR-111-AC-5",
+    "FR-111-AC-6",
+    "FR-111-AC-10",
+    "FR-111-AC-15"
+)]
 pub(crate) fn produce_offline_release_attempt(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
@@ -269,7 +275,7 @@ fn verify_gitlab_test_evidence(
 fn produce_offline_release_attempt_with_gates(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
-    mut run_gate: impl FnMut(&serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError>,
+    mut run_gate: impl FnMut(&serde_json::Value) -> Result<serde_json::Value, ReleaseRefusal>,
 ) -> Result<SignedReleaseAttempt, ReleaseRefusal> {
     if request.protocol != OFFLINE_RELEASE_REQUEST_PROTOCOL
         || !request.repository.is_absolute()
@@ -336,6 +342,10 @@ fn produce_offline_release_attempt_with_gates(
         .is_some_and(|reasons| reasons.iter().any(|reason| reason == "signer_not_current"))
     {
         return Err(ReleaseRefusal::SignerNotCurrent);
+    }
+    let refusals = release_host::refusal_lines(&release);
+    if !refusals.is_empty() {
+        return Err(ReleaseRefusal::NotReleased(refusals.join(" ")));
     }
     if release.get("status").and_then(serde_json::Value::as_str) != Some("released")
         || release.get("release").is_none()
@@ -537,10 +547,11 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, OfflineReleaseError>
 }
 
 #[implements("FR-111-AC-4", "FR-111-AC-5")]
-fn run_release_gate(request: &serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError> {
+fn run_release_gate(request: &serde_json::Value) -> Result<serde_json::Value, ReleaseRefusal> {
     let bytes = serde_json::to_vec(request).map_err(|_| OfflineReleaseError)?;
-    let output = release_host::execute(&bytes).map_err(|_| OfflineReleaseError)?;
-    serde_json::from_slice(&output).map_err(|_| OfflineReleaseError)
+    let output = release_host::execute(&bytes)
+        .map_err(|error| ReleaseRefusal::NotReleased(format!("{}: {error}", error.code())))?;
+    serde_json::from_slice(&output).map_err(|_| OfflineReleaseError.into())
 }
 
 fn checked_test_predicate(
@@ -744,13 +755,16 @@ fn collect_release_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), Of
 pub(crate) struct OfflineReleaseError;
 
 /// Why `gitlab-release-sign` signed nothing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub(crate) enum ReleaseRefusal {
     /// The signer of the release tag may not authorize anything now.
     #[error(
-        "the key that signed the release tag is outside its validity dates now; sign the release tag again with a key that is valid now"
+        "a key that signed the release tag is outside its validity dates now; sign the release tag again with a key that is valid now"
     )]
     SignerNotCurrent,
+    /// `release-verify` gave another reason, or ended with an error.
+    #[error("the release tag is not verified as a release; {0}")]
+    NotReleased(String),
     /// Another gate, or the transaction, failed.
     #[error(transparent)]
     Failed(#[from] OfflineReleaseError),
@@ -758,9 +772,10 @@ pub(crate) enum ReleaseRefusal {
 
 impl ReleaseRefusal {
     /// Stable machine error code.
-    pub(crate) const fn code(self) -> &'static str {
+    pub(crate) const fn code(&self) -> &'static str {
         match self {
             Self::SignerNotCurrent => "gitlab_release_sign_signer_not_current",
+            Self::NotReleased(_) => "gitlab_release_sign_not_released",
             Self::Failed(_) => "gitlab_release_sign_refused",
         }
     }
