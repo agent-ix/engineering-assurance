@@ -426,22 +426,6 @@ impl Release {
             "git",
         )
         .expect("publisher is listed");
-        let id = RecordId::from_random_bytes([index + 1; 16]);
-        let public = PublicRecord::from_json(
-            json!({
-                "protocol": "engineering-assurance.record-public/v1",
-                "record_id": id.as_str(),
-                "kind": "approval",
-                "subject": {"kind": "repo", "id": REPOSITORY},
-                "references": [],
-                "hashes": {"statement": format!("sha256:{}", "0".repeat(64))},
-                "verdicts": {"approval": "satisfied"},
-                "timestamps": {"created": "2026-11-14T10:00:00Z"}
-            })
-            .to_string()
-            .as_bytes(),
-        )
-        .expect("public form");
         let statement = json!({
             "_type": engineering_assurance::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {
@@ -460,6 +444,23 @@ impl Release {
             }
         });
         let canonical = serde_json_canonicalizer::to_vec(&statement).expect("canonical");
+        let digest = sigstore_verify::crypto::sha256(&canonical).to_hex();
+        let id = RecordId::from_random_bytes([index + 1; 16]);
+        let public = PublicRecord::from_json(
+            json!({
+                "protocol": "engineering-assurance.record-public/v1",
+                "record_id": id.as_str(),
+                "kind": "approval",
+                "subject": {"kind": "repo", "id": REPOSITORY},
+                "references": [],
+                "hashes": {"statement": format!("sha256:{digest}")},
+                "verdicts": {"approval": "satisfied"},
+                "timestamps": {"created": "2026-11-14T10:00:00Z"}
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .expect("public form");
         let mut private = PrivateRecord::new(public.record_id.clone());
         private.statement = Some(json!({
             "statement": statement,

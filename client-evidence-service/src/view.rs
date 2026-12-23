@@ -491,6 +491,13 @@ mod tests {
         });
     }
 
+    fn alter_statement_and_claim(stored: &mut Stored) {
+        edit(stored, "private.json", |private| {
+            private["statement"]["statement"]["predicate"]["meaning"] = json!("ALTERED");
+        });
+        alter_private_and_claim(stored);
+    }
+
     fn alter_public(stored: &mut Stored) {
         edit(stored, "public.json", |public| {
             public["verdicts"] = json!({"approval": "unsatisfied"});
@@ -615,14 +622,14 @@ mod tests {
     }
 
     #[tokio::test]
-    #[trace("FR-107-AC-9")]
+    #[trace("FR-107-AC-9", "FR-107-AC-12")]
     async fn a_record_signed_without_form_digests_is_shown_as_not_provable() {
         type Case = (&'static str, Finished, fn(&mut Stored));
         let shown: [Case; 3] = [
             ("published", Finished::Published, |_| {}),
             ("refused", Finished::Refused, |_| {}),
-            // Nothing in an old record reveals this change, so the answer has
-            // to say that its integrity is not provable.
+            // Nothing in an old record reveals a change of this text, so the
+            // answer has to say that its integrity is not provable.
             (
                 "private form and claim altered",
                 Finished::Published,
@@ -645,8 +652,13 @@ mod tests {
                 "{name}"
             );
         }
-        let refused: [Case; 4] = [
+        let refused: [Case; 5] = [
             ("claim not updated", Finished::Published, alter_private),
+            (
+                "approval statement and claim altered",
+                Finished::Published,
+                alter_statement_and_claim,
+            ),
             (
                 "public form altered, signature forged",
                 Finished::Published,

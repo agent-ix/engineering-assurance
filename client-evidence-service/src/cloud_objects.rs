@@ -498,6 +498,9 @@ pub(crate) mod tests {
             barrier: Barrier,
             reads: AtomicUsize,
         },
+        /// Answer creates with a permission refusal: of existing objects, or
+        /// of every object.
+        DenyCreate { existing_only: bool },
     }
 
     #[derive(Debug)]
@@ -526,6 +529,13 @@ pub(crate) mod tests {
                     barrier: Barrier::new(2),
                     reads: AtomicUsize::new(0),
                 },
+                private_creates: AtomicUsize::new(0),
+            }
+        }
+        fn deny_creates(existing_only: bool) -> Self {
+            Self {
+                inner: InMemory::new(),
+                interaction: StoreInteraction::DenyCreate { existing_only },
                 private_creates: AtomicUsize::new(0),
             }
         }
@@ -570,6 +580,14 @@ pub(crate) mod tests {
             };
             if matches!(inject, Some(CreateFault::Before)) {
                 return Err(injected_failure());
+            }
+            if let StoreInteraction::DenyCreate { existing_only } = self.interaction
+                && (!existing_only || self.inner.head(location).await.is_ok())
+            {
+                return Err(Error::PermissionDenied {
+                    path: location.to_string(),
+                    source: Box::new(std::io::Error::other("injected permission refusal")),
+                });
             }
             let result = self.inner.put_opts(location, payload, opts).await?;
             if private {
@@ -915,6 +933,25 @@ pub(crate) mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[tokio::test]
+    #[trace("FR-107-AC-15")]
+    async fn a_permission_refusal_for_an_existing_object_permits_only_an_exact_replay() {
+        let key = "records/61/62/first/private.json";
+        let objects = CloudObjects::from_provider(Arc::new(FaultStore::deny_creates(true)));
+        assert_eq!(objects.create(key, b"one").await, Ok(Creation::Created));
+        assert_eq!(objects.create(key, b"one").await, Ok(Creation::Existing));
+        assert_eq!(objects.write_exact(key, b"one").await, Ok(()));
+        assert_eq!(
+            objects.write_exact(key, b"two").await,
+            Err(CloudError::Conflict)
+        );
+        let objects = CloudObjects::from_provider(Arc::new(FaultStore::deny_creates(false)));
+        assert_eq!(
+            objects.write_exact(key, b"one").await,
+            Err(CloudError::Unavailable)
+        );
     }
 
     #[tokio::test]

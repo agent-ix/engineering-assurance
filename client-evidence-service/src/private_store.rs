@@ -1202,22 +1202,33 @@ pub(crate) mod tests {
     }
 
     fn approval_record_with_id(record_id: &str, pull_request: &str) -> Record {
+        approval_record_saying(record_id, pull_request, "approve release")
+    }
+
+    fn approval_record_saying(record_id: &str, pull_request: &str, meaning: &str) -> Record {
         let statement = json!({
             "_type": STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {"gitCommit": MERGED_COMMIT}}],
             "predicateType": "https://schemas.agent-ix.ai/attestation/approval/v1",
-            "predicate": {"pull_request": pull_request, "merged_commit": MERGED_COMMIT}
+            "predicate": {
+                "meaning": meaning, "pull_request": pull_request, "merged_commit": MERGED_COMMIT
+            }
         });
-        let public = PublicRecord::from_json(&serde_json::to_vec(&json!({
-            "protocol":"engineering-assurance.record-public/v1",
-            "record_id":record_id,
-            "kind":"approval",
-            "subject":{"kind":"repo","id":REPOSITORY},
-            "references":[],
-            "hashes":{"statement":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
-            "verdicts":{"approval":"satisfied"},
-            "timestamps":{"created":"2026-12-01T10:00:00Z"}
-        })).unwrap()).unwrap();
+        let digest = format!("sha256:{}", sha256_hex(&canonical(&statement).unwrap()));
+        let public = PublicRecord::from_json(
+            &serde_json::to_vec(&json!({
+                "protocol":"engineering-assurance.record-public/v1",
+                "record_id":record_id,
+                "kind":"approval",
+                "subject":{"kind":"repo","id":REPOSITORY},
+                "references":[],
+                "hashes":{"statement":digest},
+                "verdicts":{"approval":"satisfied"},
+                "timestamps":{"created":"2026-12-01T10:00:00Z"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
         let mut private = PrivateRecord::new(public.record_id.clone());
         private.ticket_text = Some("Fictional private change evidence".into());
         private.statement = Some(
@@ -1762,16 +1773,27 @@ pub(crate) mod tests {
             store.namespace_prefix().unwrap(),
             record_prefix(REPOSITORY).unwrap()
         );
+        // Complete records without an approval. Their forms do not parse, so
+        // a lookup that read one of them would fail.
+        let claim = canonical(&RecordClaim {
+            private_sha256: sha256_hex(b"history"),
+            approval_index: None,
+        })
+        .unwrap();
+        let history: [(&str, object_store::PutPayload); 4] = [
+            ("claim.json", claim.into()),
+            ("private.json", b"history".as_slice().into()),
+            ("public.json", b"history".as_slice().into()),
+            ("outcome.json", b"history".as_slice().into()),
+        ];
         store.runtime.block_on(async {
             for i in 0..100_001 {
-                let key = Path::parse(format!(
-                    "{prefix}00000000-0000-4000-8000-{i:012x}/public.json"
-                ))
-                .unwrap();
-                provider
-                    .put(&key, b"history".as_slice().to_vec().into())
-                    .await
-                    .unwrap();
+                for (name, bytes) in &history {
+                    let key =
+                        Path::parse(format!("{prefix}00000000-0000-4000-8000-{i:012x}/{name}"))
+                            .unwrap();
+                    provider.put(&key, bytes.clone()).await.unwrap();
+                }
             }
         });
         let found = store
@@ -1873,7 +1895,37 @@ pub(crate) mod tests {
         let approval = approval_record_with_id(record_id, PULL_REQUEST);
         let mut private = approval.private().clone();
         private.statement = None;
-        Record::new(approval.public().clone(), private).unwrap()
+        Record::new(change_record_form(&approval), private).unwrap()
+    }
+
+    /// The public form of `record` as a change record, which names no statement.
+    fn change_record_form(record: &Record) -> PublicRecord {
+        let mut public = serde_json::to_value(record.public()).unwrap();
+        public["kind"] = json!("change_record");
+        public["hashes"] = json!({});
+        public["verdicts"] = json!({});
+        PublicRecord::from_json(&canonical(&public).unwrap()).unwrap()
+    }
+
+    /// Replace the outcome by the one an earlier version signed.
+    fn sign_as_v1(store: &CloudPrivateStore<'_>, provider: &InMemory, outcome_key: &str) {
+        overwrite(store, provider, outcome_key, |envelope| {
+            let statement = &mut envelope["evidence"];
+            statement["protocol"] = json!("engineering-assurance.cloud-terminal-outcome/v1");
+            statement.as_object_mut().unwrap().remove("forms");
+            let signed = canonical(statement).unwrap();
+            envelope["signature_bundle"] =
+                json!(FixtureSignatures.sign_without_public_log(&signed).unwrap());
+        });
+    }
+
+    /// Put an object into the store with the provider's own means.
+    fn plant(store: &CloudPrivateStore<'_>, provider: &InMemory, key: &str, bytes: &[u8]) {
+        use object_store::{ObjectStoreExt, path::Path};
+        store
+            .runtime
+            .block_on(provider.put(&Path::parse(key).unwrap(), bytes.to_vec().into()))
+            .unwrap();
     }
 
     fn overwrite(
@@ -1882,14 +1934,9 @@ pub(crate) mod tests {
         key: &str,
         change: impl FnOnce(&mut serde_json::Value),
     ) {
-        use object_store::{ObjectStoreExt, path::Path};
         let mut document = serde_json::from_slice(&store.read(key).unwrap().unwrap()).unwrap();
         change(&mut document);
-        let bytes = canonical(&document).unwrap();
-        store
-            .runtime
-            .block_on(provider.put(&Path::parse(key).unwrap(), bytes.into()))
-            .unwrap();
+        plant(store, provider, key, &canonical(&document).unwrap());
     }
 
     #[test]
@@ -1965,6 +2012,217 @@ pub(crate) mod tests {
         assert_eq!(query(NEVER_APPROVED), Ok(0));
     }
 
+    /// A finished approval whose stored objects are then changed, and the
+    /// answer of its query.
+    fn query_after(
+        record: &Record,
+        change: impl FnOnce(&CloudPrivateStore<'_>, &InMemory, &str, &str),
+    ) -> Result<usize, RetainedEvidenceError> {
+        let provider = Arc::new(InMemory::new());
+        let policy = publisher_policy();
+        let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
+        publish(&store, record);
+        let path = store.record_path(record.id()).unwrap();
+        let index = store.approval_index_key(record.private()).unwrap().unwrap();
+        change(&store, &provider, &path, &index);
+        store
+            .approval_statements(DESTINATION, lookup(PULL_REQUEST))
+            .map(|found| found.len())
+    }
+
+    #[test]
+    #[trace("FR-107-AC-10", "FR-107-AC-13")]
+    fn a_partly_deleted_approval_is_named_and_never_reads_as_no_approvals() {
+        let record = approval_record();
+        let name = |file: &str| {
+            format!(
+                "{}{}/{file}",
+                record_prefix(REPOSITORY).unwrap(),
+                record.id().as_str()
+            )
+        };
+        // The claim still names the index entry.
+        for with_outcome in [true, false] {
+            let mut lost = String::new();
+            let answer = query_after(&record, |store, provider, path, index| {
+                delete(store, provider, index);
+                delete(store, provider, &format!("{path}private.json"));
+                if !with_outcome {
+                    delete(store, provider, &format!("{path}outcome.json"));
+                }
+                lost = store.object_name(index);
+            });
+            assert_eq!(answer, Err(RetainedEvidenceError::Lost { object: lost }));
+        }
+        // Nothing names the query any more, but the loss is still visible.
+        for remaining in ["outcome.json", "public.json"] {
+            let answer = query_after(&record, |store, provider, path, index| {
+                delete(store, provider, index);
+                for file in ["claim.json", "private.json", "public.json", "outcome.json"] {
+                    if file != remaining {
+                        delete(store, provider, &format!("{path}{file}"));
+                    }
+                }
+            });
+            assert_eq!(
+                answer,
+                Err(RetainedEvidenceError::Lost {
+                    object: name("private.json")
+                }),
+                "{remaining}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-107-AC-14")]
+    fn a_record_of_unknown_query_stops_lookups_until_the_operator_reviewed_it() {
+        const PLANTED_ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e38";
+        let record = approval_record();
+        let claim = |path: &str| format!("{path}claim.json");
+        let private = |path: &str| format!("{path}private.json");
+
+        // The private form still tells the query of an unreadable claim.
+        let mut lost = String::new();
+        let answer = query_after(&record, |store, provider, path, index| {
+            delete(store, provider, index);
+            plant(store, provider, &claim(path), b"{}");
+            lost = store.object_name(index);
+        });
+        assert_eq!(answer, Err(RetainedEvidenceError::Lost { object: lost }));
+
+        // Nothing tells the query: the unreadable object is named.
+        for private_remains in [true, false] {
+            let mut unreadable = String::new();
+            let answer = query_after(&record, |store, provider, path, index| {
+                delete(store, provider, index);
+                plant(store, provider, &claim(path), b"{}");
+                unreadable = if private_remains {
+                    plant(store, provider, &private(path), b"{}");
+                    store.object_name(&private(path))
+                } else {
+                    delete(store, provider, &private(path));
+                    store.object_name(&claim(path))
+                };
+            });
+            assert_eq!(
+                answer,
+                Err(RetainedEvidenceError::Inconsistent { object: unreadable })
+            );
+        }
+
+        // Create permission is enough to add such a record.
+        let provider = Arc::new(InMemory::new());
+        let policy = publisher_policy();
+        let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
+        publish(&store, &record);
+        let planted = RecordId::try_from(PLANTED_ID.to_owned()).unwrap();
+        let query = |pull_request| {
+            store
+                .approval_statements(DESTINATION, lookup(pull_request))
+                .map(|found| found.len())
+        };
+        let namespace = store.namespace_prefix().unwrap();
+        let records = format!("{namespace}{}", record_prefix(REPOSITORY).unwrap());
+        for file in ["private.json", "outcome.json"] {
+            plant(&store, &provider, &format!("{records}notes/{file}"), b"{}");
+        }
+        assert_eq!(query(PULL_REQUEST), Ok(1), "not a record folder");
+        let planted_key = private(&store.record_path(&planted).unwrap());
+        plant(&store, &provider, &planted_key, b"{}");
+        for pull_request in [PULL_REQUEST, "fictional/ledger#43"] {
+            assert_eq!(
+                query(pull_request),
+                Err(store.inconsistent(&planted_key)),
+                "{pull_request}"
+            );
+        }
+        let reviewed = format!("{namespace}approval-index/reviewed/{PLANTED_ID}.json");
+        plant(&store, &provider, &reviewed, b"{}");
+        assert_eq!(query(PULL_REQUEST), Ok(1));
+        assert_eq!(query("fictional/ledger#43"), Ok(0));
+        assert!(store.read_record(&planted).is_err());
+    }
+
+    #[test]
+    #[trace("FR-107-AC-12")]
+    fn an_approval_is_never_paired_with_the_result_of_another_statement() {
+        const REFUSED_ID: &str = "0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e35";
+        let published = approval_record();
+        let refused = approval_record_saying(REFUSED_ID, PULL_REQUEST, "reject release");
+        let mut moved = published.private().clone();
+        moved.statement.clone_from(&refused.private().statement);
+        let mut emptied = published.private().clone();
+        emptied.statement = None;
+        for old in [false, true] {
+            for altered in [&moved, &emptied] {
+                let provider = Arc::new(InMemory::new());
+                let policy = publisher_policy();
+                let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
+                publish(&store, &published);
+                let path = store.record_path(published.id()).unwrap();
+                if old {
+                    sign_as_v1(&store, &provider, &format!("{path}outcome.json"));
+                }
+                assert!(store.read_record(published.id()).is_ok());
+                let bytes = canonical(altered).unwrap();
+                let claim = store.claim_for(altered, &bytes).unwrap();
+                let private_key = format!("{path}private.json");
+                plant(&store, &provider, &private_key, &bytes);
+                plant(
+                    &store,
+                    &provider,
+                    &format!("{path}claim.json"),
+                    &canonical(&claim).unwrap(),
+                );
+                let inconsistent = store.inconsistent(&private_key);
+                assert_eq!(
+                    store.read_record(published.id()).err(),
+                    Some(inconsistent.clone()),
+                    "old: {old}"
+                );
+                assert!(
+                    store
+                        .approval_statements(DESTINATION, lookup(PULL_REQUEST))
+                        .is_err(),
+                    "old: {old}"
+                );
+                for public in [published.public(), &change_record_form(&published)] {
+                    let replay =
+                        store.prepare_record(DESTINATION, altered, public, SinkKind::PrivateStore);
+                    assert!(
+                        !matches!(
+                            replay,
+                            Ok(StorePreparation::AlreadyPublished
+                                | StorePreparation::AlreadyRefused)
+                        ),
+                        "old: {old}: {replay:?}"
+                    );
+                }
+            }
+        }
+
+        // The publisher stores nothing of such a pair.
+        let provider = Arc::new(InMemory::new());
+        let policy = publisher_policy();
+        let store = memory_store(CloudObjects::from_provider(provider), &policy);
+        for (private, public) in [
+            (&moved, published.public()),
+            (&emptied, published.public()),
+            (published.private(), &change_record_form(&published)),
+        ] {
+            assert_eq!(
+                store.prepare_record(DESTINATION, private, public, SinkKind::PrivateStore),
+                Err(StoreError)
+            );
+        }
+        let mut stored = 0;
+        store
+            .visit(&store.namespace_prefix().unwrap(), |_, _| stored += 1)
+            .unwrap();
+        assert_eq!(stored, 0);
+    }
+
     #[test]
     #[trace("FR-107-AC-8")]
     fn signed_outcome_names_the_exact_retained_forms() {
@@ -2018,14 +2276,7 @@ pub(crate) mod tests {
         publish(&store, &record);
         let path = store.record_path(record.id()).unwrap();
         let outcome_key = format!("{path}outcome.json");
-        overwrite(&store, &provider, &outcome_key, |envelope| {
-            let statement = &mut envelope["evidence"];
-            statement["protocol"] = json!("engineering-assurance.cloud-terminal-outcome/v1");
-            statement.as_object_mut().unwrap().remove("forms");
-            let signed = canonical(statement).unwrap();
-            envelope["signature_bundle"] =
-                json!(FixtureSignatures.sign_without_public_log(&signed).unwrap());
-        });
+        sign_as_v1(&store, &provider, &outcome_key);
         let old_outcome = store.read(&outcome_key).unwrap();
         assert_eq!(
             store.read_record(record.id()).unwrap().integrity.state,
