@@ -172,6 +172,9 @@ pub enum Check {
     ReleaseTagObjectChanged,
     /// The bound SBOM does not match the artifact added in the release commit.
     SbomArtifactInvalid,
+    /// The signer is outside the validity dates of the trust input at the time
+    /// of the run, and the request asks for a signer who is not.
+    SignerNotCurrent,
 }
 
 /// One reason a release is not a release.
@@ -217,11 +220,20 @@ pub struct Facts {
     /// Whether the declared SBOM matches the added file. `None` means the
     /// signed record has no SBOM binding.
     pub sbom_valid: Option<bool>,
+    /// Whether the signer is valid at the time of the run, not only at the date
+    /// the tag claims. `None` means the question was not asked.
+    pub signer_is_current: Option<bool>,
 }
 
 /// Every failed check, in a fixed order. The release is `released` exactly when
 /// the list is empty.
-#[implements("FR-047-AC-12", "FR-047-AC-22", "FR-047-AC-24", "FR-097-AC-16")]
+#[implements(
+    "FR-047-AC-12",
+    "FR-047-AC-22",
+    "FR-047-AC-24",
+    "FR-047-AC-27",
+    "FR-097-AC-16"
+)]
 #[must_use]
 pub fn reasons(facts: &Facts) -> Vec<Reason> {
     let mut found = Vec::new();
@@ -267,5 +279,9 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
         Check::ReleaseTagObjectChanged,
     );
     check(facts.sbom_valid == Some(false), Check::SbomArtifactInvalid);
+    check(
+        approved && facts.signer_is_current == Some(false),
+        Check::SignerNotCurrent,
+    );
     found
 }

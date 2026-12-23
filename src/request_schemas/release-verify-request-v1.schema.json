@@ -10,6 +10,7 @@
     "tag": { "type": "string" },
     "record_path": { "type": "string" },
     "allowed_signers": { "type": "string" },
+    "require_current_signer": { "type": "boolean" },
     "gitsign": {
       "type": ["object", "null"],
       "additionalProperties": false,

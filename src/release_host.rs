@@ -208,6 +208,9 @@ struct Request {
     allowed_signers: String,
     gitsign: Option<GitsignRequest>,
     identity_registry: Option<String>,
+    /// Set by a caller that issues on the result.
+    #[serde(default)]
+    require_current_signer: bool,
 }
 
 /// Typed refusal that produces no verdict.
@@ -598,7 +601,32 @@ fn sbom_matches(
     Ok(artifact.matches_bytes(path, SBOM_MEDIA_TYPE, &bytes.stdout))
 }
 
-#[implements("FR-047-AC-5", "FR-047-AC-25", "FR-047-AC-22", "FR-047-AC-24")]
+/// Whether the signature of the tag also verifies for its signer at the clock
+/// sample of this run, as the managed signer gate asks it.
+#[implements("FR-047-AC-27")]
+fn signer_is_current(
+    repository: &Path,
+    tag_object: &str,
+    reading: TrustReading<'_>,
+    approved: &Approval,
+    unix_seconds: u64,
+) -> Result<bool, GitFailure> {
+    let object = git(repository, &["cat-file", "tag", tag_object])?;
+    if !object.status.success() {
+        return Err(GitFailure);
+    }
+    Ok(reading
+        .snapshot
+        .authorizes_at(&object.stdout, &approved.approver, unix_seconds))
+}
+
+#[implements(
+    "FR-047-AC-5",
+    "FR-047-AC-25",
+    "FR-047-AC-22",
+    "FR-047-AC-24",
+    "FR-047-AC-27"
+)]
 #[allow(
     clippy::too_many_lines,
     reason = "the release checks run in one fixed order over one reading"
@@ -695,6 +723,19 @@ fn verify(
     } else {
         None
     };
+    let signer_is_current = approved
+        .as_ref()
+        .filter(|_| request.require_current_signer)
+        .map(|approved| {
+            signer_is_current(
+                repository,
+                &tag_object,
+                reading,
+                approved,
+                producer.generated_seconds(),
+            )
+        })
+        .transpose()?;
     let facts = Facts {
         approval: status,
         approver_is_decision_owner: approved
@@ -705,6 +746,7 @@ fn verify(
         snapshot_present_at_baseline: shape.snapshot_present_at_baseline,
         tag_object_matches: approval.refers_to_object(&tag_object),
         sbom_valid,
+        signer_is_current,
     };
     let failed = reasons(&facts);
     let released = failed.is_empty();

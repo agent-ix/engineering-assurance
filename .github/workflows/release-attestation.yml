@@ -224,10 +224,13 @@ jobs:
             --arg repository "$GITHUB_WORKSPACE/source" \
             --arg record_path "$RECORD_PATH" \
             --arg allowed_signers "$allowed_signers" \
-            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers}')"
+            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers,require_current_signer:true}')"
           result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-verify --request "$request")"
           status="$(jq -r '.status // "unknown"' <<<"$result")"
           if [[ "$status" != "released" ]]; then
+            if jq -e 'any(.reasons[]?; . == "signer_not_current")' <<<"$result" >/dev/null; then
+              echo "::error::signer_not_current: the key that signed the release tag is outside its validity dates now. Sign the release tag again with a key that is valid now."
+            fi
             echo "::error::release_verify_status=$status"
             exit 1
           fi

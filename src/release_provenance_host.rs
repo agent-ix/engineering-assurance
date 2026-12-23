@@ -81,11 +81,11 @@ fn run_with_input(
 
 /// Run all protected release gates and internally assemble/sign one release set.
 /// The request contains no verdict booleans or caller-created in-toto statements.
-#[implements("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6")]
+#[implements("FR-111-AC-4", "FR-111-AC-5", "FR-111-AC-6", "FR-111-AC-10")]
 pub(crate) fn produce_offline_release_attempt(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
-) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
+) -> Result<SignedReleaseAttempt, ReleaseRefusal> {
     produce_offline_release_attempt_with_gates(request, receiver, run_release_gate)
 }
 
@@ -270,7 +270,7 @@ fn produce_offline_release_attempt_with_gates(
     request: &OfflineReleaseProductionRequest,
     receiver: &OfflineReleaseReceiverConfig,
     mut run_gate: impl FnMut(&serde_json::Value) -> Result<serde_json::Value, OfflineReleaseError>,
-) -> Result<SignedReleaseAttempt, OfflineReleaseError> {
+) -> Result<SignedReleaseAttempt, ReleaseRefusal> {
     if request.protocol != OFFLINE_RELEASE_REQUEST_PROTOCOL
         || !request.repository.is_absolute()
         || !request.repository.is_dir()
@@ -280,7 +280,7 @@ fn produce_offline_release_attempt_with_gates(
         || receiver.run_policy.jwks_json.len() > 1024 * 1024
         || receiver.record_path.is_empty()
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -305,7 +305,7 @@ fn produce_offline_release_attempt_with_gates(
         RELEASE_TOOL_LIMITS,
     )?;
     if !tag_commit.status.success() {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     let checkout_commit = String::from_utf8(tag_commit.stdout)
         .map_err(|_| OfflineReleaseError)?
@@ -327,8 +327,16 @@ fn produce_offline_release_attempt_with_gates(
         "allowed_signers": allowed_signers,
         "gitsign": null,
         "identity_registry": receiver.identity_registry,
+        "require_current_signer": true,
     });
     let release = run_gate(&release_request)?;
+    if release
+        .get("reasons")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|reasons| reasons.iter().any(|reason| reason == "signer_not_current"))
+    {
+        return Err(ReleaseRefusal::SignerNotCurrent);
+    }
     if release.get("status").and_then(serde_json::Value::as_str) != Some("released")
         || release.get("release").is_none()
         || release
@@ -337,7 +345,7 @@ fn produce_offline_release_attempt_with_gates(
             != Some(admitted.commit_sha.as_str())
         || checkout_commit != admitted.commit_sha
     {
-        return Err(OfflineReleaseError);
+        return Err(OfflineReleaseError.into());
     }
     verify_gitlab_role_evidence(
         &request.role_evidence_path,
@@ -429,7 +437,7 @@ fn produce_offline_release_attempt_with_gates(
             approval_source: attestation_verify::ApprovalSource::PerPrStatements,
         },
     };
-    sign_offline_release_attempt(
+    Ok(sign_offline_release_attempt(
         &request.token,
         &receiver.run_policy,
         &admitted.commit_sha,
@@ -437,7 +445,7 @@ fn produce_offline_release_attempt_with_gates(
         &expected,
         &facts,
         source_statements,
-    )
+    )?)
 }
 
 #[implements("FR-111-AC-5")]
@@ -734,6 +742,29 @@ fn collect_release_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), Of
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("offline release attestation transaction failed")]
 pub(crate) struct OfflineReleaseError;
+
+/// Why `gitlab-release-sign` signed nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub(crate) enum ReleaseRefusal {
+    /// The signer of the release tag may not authorize anything now.
+    #[error(
+        "the key that signed the release tag is outside its validity dates now; sign the release tag again with a key that is valid now"
+    )]
+    SignerNotCurrent,
+    /// Another gate, or the transaction, failed.
+    #[error(transparent)]
+    Failed(#[from] OfflineReleaseError),
+}
+
+impl ReleaseRefusal {
+    /// Stable machine error code.
+    pub(crate) const fn code(self) -> &'static str {
+        match self {
+            Self::SignerNotCurrent => "gitlab_release_sign_signer_not_current",
+            Self::Failed(_) => "gitlab_release_sign_refused",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -2316,6 +2347,7 @@ mod tests {
                     gate_request["protocol"],
                     "engineering-assurance.release-verify-request/v1"
                 );
+                assert_eq!(gate_request["require_current_signer"], true);
                 Ok(release_gate_result.clone())
             })
             .expect("protected production route creates release set");

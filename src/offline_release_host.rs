@@ -249,6 +249,8 @@ fn facts(
         // One object named the commit and carried the approval.
         tag_object_matches: true,
         sbom_valid,
+        // An offline check authorizes nothing now.
+        signer_is_current: None,
     })
 }
 

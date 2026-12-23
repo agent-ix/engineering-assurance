@@ -2209,9 +2209,9 @@ fn run_gitlab_release_sign(arguments: &ArgMatches) -> ExitCode {
             release_provenance_host::produce_offline_release_attempt(&request, &receiver)
                 .and_then(|result| {
                     serde_json::to_vec(&result)
-                        .map_err(|_| release_provenance_host::OfflineReleaseError)
+                        .map_err(|_| release_provenance_host::OfflineReleaseError.into())
                 })
-                .map_err(|error| ("gitlab_release_sign_refused", error.to_string()))
+                .map_err(|error| (error.code(), error.to_string()))
         },
     )
 }
