@@ -2082,6 +2082,10 @@ pub(crate) fn git_command(
 }
 
 #[cfg(test)]
+#[path = "../tests/support/receipt_groups_host.rs"]
+mod receipt_groups_tests;
+
+#[cfg(test)]
 mod tests {
     const MERGED_SHA256: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     use ix_trace_rs::trace;

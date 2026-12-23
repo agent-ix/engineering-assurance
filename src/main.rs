@@ -51,6 +51,18 @@ mod release_history_host;
 mod release_host;
 mod release_input_host;
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_evidence.rs"]
+mod offline_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_fixture.rs"]
+mod offline_fixture;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_ssh_key.rs"]
+mod offline_ssh_key;
+#[cfg(test)]
 mod release_outcome_tests;
 mod release_provenance_host;
 mod release_roles_host;
