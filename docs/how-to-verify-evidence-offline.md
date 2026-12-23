@@ -6,11 +6,16 @@ evidence and every trust input, one check per piece of evidence
 ([FR-114](../spec/functional/FR-114-portable-offline-verifier.md)):
 
 ```sh
-engineering-assurance offline-verify --request request.json --report report.txt
+engineering-assurance offline-verify --request - --report report.txt < request.json
 ```
+
+`--request` takes the JSON text itself, or `-` to read it from standard input. It
+does not take a file name.
 
 The exit status is 0 when every check is positive, 1 when any check is negative
 or refused, and 2 when the request is rejected or the report cannot be written.
+An existing report with other content is not replaced, so use a new name for each
+run.
 
 ## Give it a writable temporary folder
 
@@ -24,12 +29,14 @@ machine, point the command at a folder you can write:
 | Windows | `TMP`, or `TEMP` when `TMP` is not set |
 
 ```sh
-TMPDIR="$HOME/scratch" engineering-assurance offline-verify --request request.json
+TMPDIR="$HOME/scratch" engineering-assurance offline-verify --request - < request.json
 ```
+
+In PowerShell 7:
 
 ```powershell
 $env:TMP = "$HOME\scratch"
-engineering-assurance offline-verify --request request.json
+Get-Content -Raw request.json | engineering-assurance offline-verify --request -
 ```
 
 The folder must exist.
@@ -38,9 +45,39 @@ The folder must exist.
 
 | Code | What to do |
 | --- | --- |
-| `temporary_folder_unwritable` | The temporary folder is missing or cannot be written. Your signer list has not been judged. Set the variable above and run the check again. |
-| `allowed_signers_invalid` | The signer list, or the enrollment or verifier policy file beside it, is missing, unreadable or malformed. |
+| `temporary_folder_unwritable` | The temporary folder is missing or cannot be written. Your signer list has not been judged. Set the variable above and run the check again. Version 0.20.0 reports `allowed_signers_invalid` for this. |
+| `allowed_signers_invalid` | The signer list is missing or unreadable, or the enrollment or verifier policy file beside it is unreadable or malformed. With version 0.20.0, check the temporary folder first. |
+| `allowed_signers_entry_unsupported` | The command cannot use the entry for the key of this signature, although OpenSSH may accept it. Give each key one entry, with a plain principal: no wildcard and no quotes. Two entries for one key with different principals, an entry without a principal, and an option that the command does not support or cannot read are refused too. |
 
-The other commands that read a signer list report the same temporary-folder
-condition as their own code, for example
+A damaged line that does not hold the key of this signature is passed over. If the
+damaged line was meant for that key, the result is `untrusted_signer`.
+
+After version 0.20.0, the other commands that read a signer list report the same
+temporary-folder condition as their own code, for example
 `approval_verify_temporary_folder_unwritable`.
+
+## What the signature does not show
+
+The released command signs approval tags and release tags with the signer's Git SSH
+key, or an approval tag with `gitsign`. It does not sign through Signet. Only a
+command built with the feature `guided-approval` signs an approval tag that way.
+
+**An expiry date does not stop a backdated tag.** An SSH signature holds no time
+that can be trusted. For a key with a `valid-before` date in the signer list, the
+command compares that date with the time that the tag itself claims. Whoever still
+has the old key can write an earlier time into a new tag, and the result is
+`approved`. The result shows this as `"signed_at_source": "tagger_date"` and
+`"trusted_at_missing": "ssh_signature"`.
+
+When a key is lost, stolen or retired, do one of these:
+
+- Remove the key from the signer list. The tags that the person made with it
+  before are then refused too.
+- Keep the key for the tags made before:
+  1. Set `valid-before` in the signer list to a time before the key was lost or
+     stolen, or to the time when it was retired. With a later date, or none, a thief
+     can sign a new tag and get a real timestamp for it.
+  2. Accept only tags with a trusted time before that date. `offline-verify` reads no
+     timestamp for an SSH tag. Use `approval-verify` with a
+     [detached timestamp](how-to-sign-a-change-approval.md#verify-a-detached-timestamp)
+     and compare `trusted_at` with the date yourself. The command does not.
