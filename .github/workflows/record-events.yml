@@ -1,8 +1,12 @@
 name: Record events
 
 # Reusable workflow (FR-105). After a push, report the records created,
-# changed or removed (quoin FR-247) and post them to the workflow engine's
-# webhook, signed as quoin FR-248 describes.
+# changed or removed (FR-247 of Quoin 0.46.0) and post them to the workflow
+# engine's webhook, signed as FR-248 of Quoin 0.46.0 describes.
+#
+# This is the sender for Quoin 0.45.x and 0.46.x only. The command moved to
+# another product in Quoin 0.47.0; later versions use the client sender that is
+# delivered with the command.
 
 on:
   workflow_call:
@@ -54,7 +58,7 @@ jobs:
           # Only Quoin 0.45.x and 0.46.x have `quoin events`. The version is
           # compared as text, because shell arithmetic wraps at 2^64.
           if [[ ! "$QUOIN_VERSION" =~ ^0\.4[56]\. ]]; then
-            echo "::error::record_events_quoin_version_unsupported: Quoin $QUOIN_VERSION is not supported; only Quoin 0.45.x and 0.46.x have the \`quoin events\` command, so set quoin-version to 0.46.0"
+            echo "::error::record_events_quoin_version_unsupported: Quoin $QUOIN_VERSION is not supported; only Quoin 0.45.x and 0.46.x have the \`quoin events\` command, so set quoin-version to 0.46.0. The command left Quoin in 0.47.0; later versions use the client sender delivered with the command"
             exit 1
           fi
           npm install --global "@agent-ix/quoin@$QUOIN_VERSION"
