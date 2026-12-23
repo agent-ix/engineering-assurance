@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Agent-IX
+
+# A person starts this by hand before a release (FR-121). It runs the tests of
+# the post-quantum key type and the test of the live GitHub trusted root, and
+# keeps their output with the tool versions.
+name: Real-tool checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      OPENSSH: openssh-10.4p1
+      OPENSSH_SHA256: ef6026dd2aea8d56059638d5d3262902c892ceba9f88395835e0d06d3fb63238
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build an ssh-keygen with the post-quantum key type
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --remote-name \
+            "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/$OPENSSH.tar.gz"
+          echo "$OPENSSH_SHA256  $OPENSSH.tar.gz" | sha256sum --check
+          tar -xzf "$OPENSSH.tar.gz"
+          cd "$OPENSSH"
+          ./configure --without-zlib
+          make -j4 ssh ssh-keygen
+          mkdir "$RUNNER_TEMP/openssh"
+          cp ssh ssh-keygen "$RUNNER_TEMP/openssh/"
+      - name: Run both groups
+        run: |
+          set -o pipefail
+          export PATH="$RUNNER_TEMP/openssh:$PATH"
+          mkdir "$RUNNER_TEMP/record"
+          {
+            date -u +%Y-%m-%dT%H:%M:%SZ
+            git rev-parse HEAD
+            git --version
+            cargo --version
+            ssh -V 2>&1
+            /usr/bin/ssh -V 2>&1
+          } | tee "$RUNNER_TEMP/record/versions.txt"
+          make -k composite-key-integration github-root-integration 2>&1 |
+            tee "$RUNNER_TEMP/record/tests.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: real-tool-checks
+          path: ${{ runner.temp }}/record/
+          if-no-files-found: error
+          retention-days: 90
