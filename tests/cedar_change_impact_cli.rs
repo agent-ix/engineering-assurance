@@ -471,6 +471,36 @@ fn replayed_json_schema_needs_no_translation() {
     ]);
 }
 
+/// The translation of the schema `roles`, filled up to `length` bytes.
+fn translation_of(length: usize) -> Value {
+    let derived = include_str!("fixtures/cedar_analysis/derived.json");
+    let derived: Value = serde_json::from_str(derived).expect("derived output");
+    let mut answer = derived[TRANSLATION].clone();
+    let text = answer["stdout"].as_str().expect("translation");
+    answer["stdout"] = json!(format!("{text:<length$}"));
+    answer
+}
+
+#[trace("FR-116-AC-15")]
+#[test]
+fn a_translation_above_one_mebibyte_is_compared_as_a_small_one() {
+    let repository = Repository::with_policies(ROLES, &["clinician", "clinician-and-billing"]);
+    let questions = |tools: &Tools| {
+        let outcome = compare(
+            tools,
+            repository.path(),
+            "clinician",
+            "clinician-and-billing",
+        );
+        outcome.document()["questions"].clone()
+    };
+    let large = Tools::replay().with_fault(TRANSLATION, &translation_of(1_200_000));
+    let answered = questions(&large);
+    assert_eq!(answered[0]["change_impact"], "widened", "{answered}");
+    assert_eq!(answered[1]["request_env"], edit_environment(), "{answered}");
+    assert_eq!(answered, questions(&Tools::replay()));
+}
+
 #[trace("FR-116-AC-15")]
 #[test]
 fn a_failed_translation_compares_nothing() {
@@ -483,6 +513,10 @@ fn a_failed_translation_compares_nothing() {
         (
             json!({"exit": 0, "stdout": "namespace ClinicApp {}", "stderr": ""}),
             "the schema in JSON format cannot be read",
+        ),
+        (
+            translation_of(8_388_609),
+            "the schema that Cedar translated to JSON is larger than 8388608 bytes",
         ),
     ] {
         let tools = Tools::replay().with_fault(TRANSLATION, &answer);

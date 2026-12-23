@@ -11,7 +11,7 @@ use engineering_assurance::{
     },
     policy_change_impact::{MAX_ENVIRONMENTS, SchemaEnvironmentsError, schema_environments},
     producer_execution::{
-        CapturedStream, ExecutionFailure, ExecutionRefusal, ProcessEvidence,
+        CapturedStream, ExecutionFailure, ExecutionRefusal, MAX_STREAM_BYTES, ProcessEvidence,
         ProducerExecutionRequest, ProducerExecutionState, TerminalStatus,
     },
 };
@@ -239,6 +239,10 @@ fn the_schema_translation_has_its_exact_profile() {
         json!([{"role": "schema", "path": "inputs/schema.cedarschema"}])
     );
     assert_eq!(request["response"]["exitCodes"]["codes"], json!([0, 1]));
+    // The translation is longer than the schema; a version line is not.
+    assert_eq!(request["budget"]["maxStdoutBytes"], json!(MAX_STREAM_BYTES));
+    let version = assert_published_schema(&profile.version(Tool::Cedar));
+    assert_eq!(version["budget"]["maxStdoutBytes"], json!(1_048_576));
 }
 
 #[trace("FR-116-AC-14")]
@@ -328,6 +332,18 @@ fn a_translation_that_did_not_complete_keeps_its_category() {
         assert_eq!(observation.verdict, verdict);
         assert_eq!(observation.stderr_excerpt, "type is not defined");
     }
+
+    let mut cut_off = process(0, "{\"ClinicApp\": {", "");
+    cut_off.stdout.truncated = true;
+    let state = State::Failed {
+        reason: ExecutionFailure::StdoutTooLarge,
+    };
+    let observation = translated_schema(&state, Some(&cut_off)).expect_err("no schema");
+    assert_eq!(observation.verdict, Verdict::AnalysisFailed);
+    assert_eq!(
+        observation.stderr_excerpt,
+        "the schema that Cedar translated to JSON is larger than 8388608 bytes"
+    );
 }
 
 #[trace("FR-117-AC-9", "FR-117-AC-10")]

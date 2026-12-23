@@ -115,6 +115,8 @@ directions.
   and every listed question has the verdict of the translation: a result that
   leaves out an environment must not read as a complete one. This step does not run
   when the guards already left every listed environment without an answer.
+- When the translated schema is larger than the FR-117 limit for it, the reason in
+  those verdicts SHALL be that limit, in bytes, and not a part of the schema.
 - A schema that allows more than 4096 environments is refused with
   `cedar_analysis_too_many_environments`, no comparison and no result file.
 - A change-impact aggregate copies `traces` only from the unique explicit
@@ -179,7 +181,7 @@ directions.
 | FR-116-AC-12 | The `to-implies-from` invocation binds `policies1=to` and `policies2=from`; `from-implies-to` binds `policies1=from` and `policies2=to`. Fixtures with opposite inputs produce opposite direction-specific verdicts and witnesses. | Test |
 | FR-116-AC-13 | A `to` revision that widens access only in an environment which the schema allows and the question set does not list yields a second question for that environment with `widened`, the witness, `trace_binding: null` and empty traces, after the unchanged question of the listed one; stderr names the added environment. A set that lists every environment yields no further question. | Test |
 | FR-116-AC-14 | The environments of a JSON schema are read for several namespaces, for qualified and unqualified type names, for an action without `appliesTo`, and for an action id with a quote or a backslash; a schema with more than 4096 environments is refused. With real tools, the translation of each fixture schema allows the environments that the replayed answer gives. | Test |
-| FR-116-AC-15 | When the schema translation does not complete, no comparison runs and every listed question carries its failure category; when the guard refuses an added environment, only that question is `analysis_failed` and carries the diagnostic. | Test |
+| FR-116-AC-15 | When the schema translation does not complete, no comparison runs and every listed question carries its failure category; one above the FR-117 limit names that limit and shows no part of the schema. A translation larger than the 1 MiB of the other requests is compared as a small one is. When the guard refuses an added environment, only that question is `analysis_failed` and carries the diagnostic. | Test |
 
 ## Dependencies
 

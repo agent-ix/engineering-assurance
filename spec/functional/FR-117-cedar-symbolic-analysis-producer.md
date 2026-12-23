@@ -198,7 +198,9 @@ The guard and version requests use the same table, except for `arguments`,
 the admitted exits 0, 1 and 3. The question guard is an `always-denies` request.
 The schema translation has the ordered arguments `translate-schema`,
 `--direction`, `cedar-to-json-with-resolved-types`, `--schema`,
-`input_artifact(schema)`, the one input `schema`, and the admitted exits 0 and 1.
+`input_artifact(schema)`, the one input `schema`, the admitted exits 0 and 1, and
+`maxStdoutBytes: 8388608`, the FR-019 maximum: the translation is indented JSON and
+is several times longer than the Cedar text.
 A version request has the one argument `--version`, no inputs, the admitted exit
 0, and the name of its tool, `cedar` or `cvc5`, as `producer.name`.
 

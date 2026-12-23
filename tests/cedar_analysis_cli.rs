@@ -441,6 +441,7 @@ fn the_page_and_the_help_name_what_the_analysis_does_not_cover() {
     ] {
         assert!(page.contains(&format!("`{code}`")), "{code}");
     }
+    assert!(page.contains("larger than 8388608 bytes"));
     for (policy, statement) in [
         ("alice-and-template", 0),
         ("template-written-out", 0),
