@@ -211,7 +211,12 @@ struct Request {
     /// Set by a caller that issues on the result.
     #[serde(default)]
     require_current_signer: bool,
+    /// How long the signer must stay valid, for a caller whose later steps issue.
+    current_signer_for_seconds: Option<u32>,
 }
+
+/// The longest time a caller may ask a signer to stay valid: one day.
+const MAX_CURRENT_SIGNER_SECONDS: u32 = 86_400;
 
 /// Typed refusal that produces no verdict.
 #[derive(Debug, Error)]
@@ -313,6 +318,9 @@ struct ResultLine<'a> {
     decision: Option<DecisionInfo<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     accepted_anomalies: Option<&'a [String]>,
+    /// The later time at which the signer is valid too, when the caller asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signer_current_until: Option<String>,
 }
 
 impl<'a> ResultLine<'a> {
@@ -335,6 +343,7 @@ impl<'a> ResultLine<'a> {
             baseline_commit: None,
             decision: None,
             accepted_anomalies: None,
+            signer_current_until: None,
         }
     }
 
@@ -384,6 +393,9 @@ fn explanation(reason: &str) -> Option<&'static str> {
         "signer_not_current" => {
             "a key that signed the release tag is outside its validity dates now. Sign the release tag again with a key that is valid now."
         }
+        "signer_expires_soon" => {
+            "a key that signed the release tag is valid now, but it expires before the time until which the caller needs it; the release attestation workflow needs one hour. Sign the release tag again with a key or certificate that is valid for longer."
+        }
         "signer_check_incomplete" => {
             "the check of the validity dates did not finish. This says nothing about the key. Run it again; if it does not finish again, check ssh-keygen and the temporary folder."
         }
@@ -424,6 +436,9 @@ pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), Rel
         || !is_plain_revision(&request.tag)
         || !is_repository_path(&request.record_path)
         || request.record_path.starts_with('-')
+        || request.current_signer_for_seconds.is_some_and(|seconds| {
+            !request.require_current_signer || !(1..=MAX_CURRENT_SIGNER_SECONDS).contains(&seconds)
+        })
     {
         return Err(ReleaseVerifyError::Invalid);
     }
@@ -642,22 +657,35 @@ fn sbom_matches(
 }
 
 /// What the signatures of the tag say about its signer at the clock sample of
-/// this run, as the managed signer gate asks it.
-#[implements("FR-047-AC-27", "FR-047-AC-30", "FR-047-AC-31")]
+/// this run, as the managed signer gate asks it, and `for_seconds` later.
+#[implements("FR-047-AC-27", "FR-047-AC-30", "FR-047-AC-31", "FR-047-AC-33")]
 fn signer_authority(
     repository: &Path,
     tag_object: &str,
     reading: TrustReading<'_>,
     approved: &Approval,
     unix_seconds: u64,
+    for_seconds: Option<u32>,
 ) -> Result<SignerAuthority, GitFailure> {
     let object = git(repository, &["cat-file", "tag", tag_object])?;
     if !object.status.success() {
         return Err(GitFailure);
     }
-    Ok(reading
-        .snapshot
-        .authority_at(&object.stdout, &approved.approver, unix_seconds))
+    let authority_at = |unix_seconds| {
+        reading
+            .snapshot
+            .authority_at(&object.stdout, &approved.approver, unix_seconds)
+    };
+    let now = authority_at(unix_seconds);
+    let Some(seconds) = for_seconds.filter(|_| now == SignerAuthority::Current) else {
+        return Ok(now);
+    };
+    Ok(
+        match authority_at(unix_seconds.saturating_add(u64::from(seconds))) {
+            SignerAuthority::NotCurrent => SignerAuthority::ExpiresSoon,
+            later => later,
+        },
+    )
 }
 
 #[implements(
@@ -773,6 +801,7 @@ fn verify(
                 reading,
                 approved,
                 producer.generated_seconds(),
+                request.current_signer_for_seconds,
             )
         })
         .transpose()?;
@@ -790,6 +819,11 @@ fn verify(
     };
     let failed = reasons(&facts);
     let released = failed.is_empty();
+    let signer_current_until = request
+        .current_signer_for_seconds
+        .filter(|_| released)
+        .map(|seconds| producer.time_after(seconds).ok_or(VerifyError::Encoding))
+        .transpose()?;
     let mut result = ResultLine::not_released(tag, trust, failed, producer);
     if released
         && let (Some(approved), Some(baseline_commit)) =
@@ -798,5 +832,6 @@ fn verify(
         result.mark_released(&record, &release_commit, baseline_commit, approved);
     }
     result.approval = Some(approval);
+    result.signer_current_until = signer_current_until;
     encode_with_report(&result)
 }

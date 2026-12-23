@@ -1174,6 +1174,9 @@ pub enum SignerAuthority {
     Current,
     /// A key that signed the tag, or its certificate, is not valid then.
     NotCurrent,
+    /// Every key is valid at the time of the run, and one is not valid at the
+    /// later time that the caller named.
+    ExpiresSoon,
     /// The signer has no allowed-signers entry, as with a gitsign signature.
     WithoutEntry,
     /// The check could not be prepared or completed. This says nothing about a

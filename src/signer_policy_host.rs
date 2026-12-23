@@ -213,7 +213,9 @@ impl<'a> ManagedPolicy<'a> {
             .ok_or(PolicyError::Approval)?;
         match trust.authority_at(object, &approval.approver, producer.generated_seconds()) {
             SignerAuthority::Current => Ok(()),
-            SignerAuthority::NotCurrent => Err(PolicyError::SignerNotCurrent),
+            SignerAuthority::NotCurrent | SignerAuthority::ExpiresSoon => {
+                Err(PolicyError::SignerNotCurrent)
+            }
             SignerAuthority::WithoutEntry => Err(PolicyError::Approval),
             SignerAuthority::Unchecked => Err(PolicyError::SignerCheckIncomplete),
         }

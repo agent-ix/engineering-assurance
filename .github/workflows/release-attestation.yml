@@ -58,6 +58,7 @@ jobs:
       release_commit: ${{ steps.roles.outputs.commit }}
       release_status: ${{ steps.release-verify.outputs.status }}
       run_attempt: ${{ steps.release-verify.outputs.run_attempt }}
+      signer_current_until: ${{ steps.release-verify.outputs.signer_current_until }}
       role_status: ${{ steps.roles.outputs.status }}
       assurance_package_policy_sha256: ${{ steps.package-preflight.outputs.policy_sha256 }}
     steps:
@@ -225,7 +226,7 @@ jobs:
             --arg repository "$GITHUB_WORKSPACE/source" \
             --arg record_path "$RECORD_PATH" \
             --arg allowed_signers "$allowed_signers" \
-            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers,require_current_signer:true}')"
+            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers,require_current_signer:true,current_signer_for_seconds:3600}')"
           reasons="$RUNNER_TEMP/release-verify-reasons.txt"
           if ! result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-verify --request "$request" 2>"$reasons")"; then
             cat "$reasons" >&2
@@ -240,9 +241,11 @@ jobs:
             echo "::error::release_verify_status=$status"
             exit 1
           fi
+          signer_current_until="$(jq -r '.signer_current_until | fromdateiso8601' <<<"$result")"
           {
             echo "status=$status"
             echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "signer_current_until=$signer_current_until"
           } >> "$GITHUB_OUTPUT"
 
       - name: Prepare an isolated Quoin tool directory
@@ -522,10 +525,15 @@ jobs:
         shell: bash
         env:
           VERIFIED_ATTEMPT: ${{ needs.verify.outputs.run_attempt }}
+          SIGNER_CURRENT_UNTIL: ${{ needs.verify.outputs.signer_current_until }}
         run: |
           set -euo pipefail
           if [[ "$VERIFIED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
             echo "::error::release_verification_from_another_attempt: this job signs only after a release verification in the same run attempt, because the signer may have expired or been removed since. Re-run all jobs."
+            exit 1
+          fi
+          if [[ ! "$SIGNER_CURRENT_UNTIL" =~ ^[0-9]+$ ]] || (( $(date +%s) > SIGNER_CURRENT_UNTIL )); then
+            echo "::error::release_verification_too_old: this job started later than the time until which the verification checked the keys of the release tag. Re-run all jobs."
             exit 1
           fi
 
@@ -645,10 +653,15 @@ jobs:
         shell: bash
         env:
           VERIFIED_ATTEMPT: ${{ needs.verify.outputs.run_attempt }}
+          SIGNER_CURRENT_UNTIL: ${{ needs.verify.outputs.signer_current_until }}
         run: |
           set -euo pipefail
           if [[ "$VERIFIED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
             echo "::error::release_verification_from_another_attempt: this job signs only after a release verification in the same run attempt, because the signer may have expired or been removed since. Re-run all jobs."
+            exit 1
+          fi
+          if [[ ! "$SIGNER_CURRENT_UNTIL" =~ ^[0-9]+$ ]] || (( $(date +%s) > SIGNER_CURRENT_UNTIL )); then
+            echo "::error::release_verification_too_old: this job started later than the time until which the verification checked the keys of the release tag. Re-run all jobs."
             exit 1
           fi
 

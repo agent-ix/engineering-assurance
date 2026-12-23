@@ -176,6 +176,9 @@ pub enum Check {
     /// A key that signed the tag is outside the validity dates of the trust input
     /// at the time of the run, and the request asks for a current signer.
     SignerNotCurrent,
+    /// A key that signed the tag is valid at the time of the run, but not at the
+    /// later time that the request names.
+    SignerExpiresSoon,
     /// The check of a current signer could not be completed.
     SignerCheckIncomplete,
     /// The tag is signed with gitsign, and the request asks for a current signer.
@@ -238,6 +241,7 @@ pub struct Facts {
     "FR-047-AC-24",
     "FR-047-AC-27",
     "FR-047-AC-31",
+    "FR-047-AC-33",
     "FR-097-AC-16"
 )]
 #[must_use]
@@ -287,6 +291,7 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
     check(facts.sbom_valid == Some(false), Check::SbomArtifactInvalid);
     for (authority, reason) in [
         (SignerAuthority::NotCurrent, Check::SignerNotCurrent),
+        (SignerAuthority::ExpiresSoon, Check::SignerExpiresSoon),
         (SignerAuthority::Unchecked, Check::SignerCheckIncomplete),
         (
             SignerAuthority::WithoutEntry,
