@@ -35,6 +35,11 @@ pub fn named(component: &str, release: &str) -> (String, String) {
 
 /// The rows of the version table.
 pub fn table(guide: &str) -> Releases {
+    rows(guide).collect()
+}
+
+/// The rows of the version table in order, repeated rows included.
+fn rows(guide: &str) -> impl Iterator<Item = (String, String)> {
     guide
         .lines()
         .skip_while(|line| *line != TABLE_HEADER)
@@ -44,7 +49,27 @@ pub fn table(guide: &str) -> Releases {
             let mut cells = line.trim_matches('|').split('|').map(str::trim);
             Some(named(cells.next()?, cells.next()?))
         })
-        .collect()
+}
+
+/// Why a rehearsal cannot use `record` as the record of its run. Only a run of
+/// the installed command compares releases, and the record names each component
+/// exactly once.
+pub fn record_faults(record: &str, installed_command: bool) -> Vec<String> {
+    let mut faults = Vec::new();
+    if !installed_command {
+        faults.push(
+            "EA_TEST_VERSION_RECORD needs EA_TEST_ENGINEERING_ASSURANCE to be set".to_owned(),
+        );
+    }
+    for component in COMPONENTS {
+        let count = rows(record).filter(|(name, _)| name == component).count();
+        if count != 1 {
+            faults.push(format!(
+                "the record names {component} {count} times, not once"
+            ));
+        }
+    }
+    faults
 }
 
 /// Whether `release` is three numbers with dots, and so names one release.

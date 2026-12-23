@@ -24,6 +24,12 @@ being rehearsed. Set these variables to absolute paths:
   it to rehearse the [releases that the guide
   names](first-signed-release.md#versions-this-guide-uses). The run then fails when
   an installed program or the module is another release than the table lists.
+- `EA_TEST_VERSION_RECORD`: optional, for a run on the current main of the
+  components. It names a Markdown file, kept outside this repository, with a
+  version table of the same form as the guide's. The run compares with that
+  table instead of the guide's. It fails when `EA_TEST_ENGINEERING_ASSURANCE` is
+  unset, or when the table does not name each of the six components exactly
+  once.
 - `EA_TEST_CONFIG_ROOT`: the selected configuration root (with `filament/modules`).
 - `EA_TEST_REHEARSAL_OUTPUT`: a fresh existing directory for the retained
   synthetic reports and actual local CI output, outside the fixture repository.

@@ -48,7 +48,7 @@ that later Quoin releases do not have. No run has gone through this guide with
 this set yet. The last [recorded run](first-value-rehearsal-result.md) used
 older releases.
 A run on the current main of the components is not a run of these releases; its
-versions are in [the current-main record](first-release-main-run.md).
+record is kept outside this repository.
 
 Use Git and OpenSSH with SSH signature support on the release and independent
 verification hosts. Check `git --version` and `ssh -V`. Engineering Assurance

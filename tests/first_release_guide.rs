@@ -12,7 +12,7 @@ use std::{fs, path::Path};
 use ix_trace_rs::trace;
 use version_table::{
     COMPONENTS, ENGINEERING_ASSURANCE, GUIDE, IX_FLOW, MODULE, QUIRE, QUOIN, QUOIN_RELEASE,
-    Releases, TABLE_HEADER, is_exact, named, not_installed, table,
+    Releases, TABLE_HEADER, is_exact, named, not_installed, record_faults, table,
 };
 
 const README: &str = include_str!("../README.md");
@@ -267,6 +267,24 @@ fn an_installed_tool_that_is_not_the_listed_release_is_reported() {
     assert_eq!(given("0.53.01", "main", "").len(), 3);
     assert_eq!(given("0.53.0", "v0.20.0", "quire 0.57.0").len(), 1);
     assert_eq!(not_installed(&table, &[(QUOIN, "0.53.0")]).len(), 2);
+}
+
+#[test]
+#[trace("FR-108-AC-14")]
+fn a_version_record_that_cannot_be_compared_is_reported() {
+    let record = |components: &[&str]| {
+        let rows: Vec<_> = components
+            .iter()
+            .map(|component| format!("| {component} | 1.0.0 | run |"))
+            .collect();
+        format!("{TABLE_HEADER}\n| --- | --- | --- |\n{}\n", rows.join("\n"))
+    };
+    let whole = record(&COMPONENTS);
+    assert_eq!(record_faults(&whole, true), [] as [String; 0]);
+    assert_eq!(record_faults(&whole, false).len(), 1);
+    assert_eq!(record_faults(&record(&[QUOIN]), true).len(), 5);
+    let twice = format!("{whole}| {QUOIN} | 1.0.0 | run |\n");
+    assert_eq!(record_faults(&twice, true).len(), 1);
 }
 
 /// Why the standing of the table is not acceptable, if it is not. `record`

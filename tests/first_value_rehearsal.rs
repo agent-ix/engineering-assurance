@@ -21,7 +21,7 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 use version_table::{
     ENGINEERING_ASSURANCE, GUIDE, IX_FLOW, MODULE, QUIRE, QUOIN, QUOIN_RELEASE, not_installed,
-    table,
+    record_faults, table,
 };
 
 const OWNER: &str = "release-owner@example.invalid";
@@ -640,17 +640,19 @@ fn retain_installed_tools(tools: &Tools, version: &impl Fn(&Path) -> String) {
             "quire": quire.1, "ix_flow": flow.1
         }),
     );
-    if env::var_os("EA_TEST_ENGINEERING_ASSURANCE").is_some() {
+    let installed_command = env::var_os("EA_TEST_ENGINEERING_ASSURANCE").is_some();
+    let record = env::var_os("EA_TEST_VERSION_RECORD")
+        .map(|record| fs::read_to_string(record).expect("version record of the run"));
+    if let Some(record) = &record {
+        assert_eq!(record_faults(record, installed_command), [] as [String; 0]);
+    }
+    if installed_command {
         let mut installed: Vec<_> = programs
             .iter()
             .map(|(component, output)| (*component, output.as_str()))
             .collect();
         installed.push((MODULE, module["ref"].as_str().unwrap_or_default()));
-        let expected = env::var_os("EA_TEST_VERSION_RECORD").map_or_else(
-            || GUIDE.to_owned(),
-            |record| fs::read_to_string(record).expect("version record of the run"),
-        );
-        let listed = table(&expected);
+        let listed = table(record.as_deref().unwrap_or(GUIDE));
         assert!(
             !listed.is_empty(),
             "the version record has no version table"

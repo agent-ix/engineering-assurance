@@ -52,8 +52,8 @@ contracts.
   name the package `engineering-assurance`, because the repository holds more
   than one package with a binary and Cargo refuses a command that names none.
 - A run on the current main of the components is not a run of the listed
-  releases. It SHALL name its versions in its own record, with a table of the
-  same form, and the rehearsal given that record SHALL compare the installed
+  releases. It SHALL name its versions in its own record, kept outside this
+  public repository, with a table of the same form, and the rehearsal given that record SHALL compare the installed
   programs and the module with it instead.
 - One session page SHALL let a person who did not build the product perform the
   first signed release. It SHALL give the commands in order or link the guide
@@ -108,7 +108,7 @@ contracts.
 | FR-108-AC-11 | The session page has the expected output with its source, the questions, the table to fill in, the stopping conditions and the place for the notes. It names no participant and states no result that no test or recorded run holds. | Inspection |
 | FR-108-AC-12 | A run of the rehearsal with the installed command fails when a program gives another release than the version table, gives none, or when the module was not installed from the tag of the listed release. It retains what each program gives and the ref and version of the module. | Test |
 | FR-108-AC-13 | The README command that installs the CLI from the repository names the package `engineering-assurance`; a command without it is reported. | Test |
-| FR-108-AC-14 | A rehearsal given a record of a run on current main fails when a program or the module differs from the table of that record, and does not compare with the table of the guide. | Inspection |
+| FR-108-AC-14 | A rehearsal given a record of a run on current main fails when a program or the module differs from the table of that record, and does not compare with the table of the guide. A record given without the installed command, or whose table does not name each of the six components exactly once, is reported. | Test |
 
 ## Dependencies
 
