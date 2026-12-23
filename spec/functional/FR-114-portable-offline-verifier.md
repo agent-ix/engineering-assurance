@@ -132,6 +132,9 @@ own contracts.
 - The `release-attestation` route SHALL refuse a set whose signed Test Result is not a clean
   pass under [FR-068](./FR-068-verification-summary-signed-by-the-pinned-workflow.md) with
   `release_tests_not_passed`, whatever the summary states.
+- When the receipt that gives the approval source has `test_results`
+  ([FR-078](./FR-078-receipt-verify.md)), the `verified` result of the `release-attestation`
+  route SHALL hold them as `test_results`, and the report SHALL state them as the receipt's.
 - Below the status the report SHALL name each refused group of a receipt note
   ([FR-078](./FR-078-receipt-verify.md)), and below the refusal `release_tests_not_passed`
   the signed result and the failed tests.
@@ -159,6 +162,7 @@ own contracts.
 | FR-114-AC-17 | An SSH-signed tag is `approved` only when `approval-verify` with Git and OpenSSH also approves it: valid, changed, for another record, by an expired key, for another namespace, and with a message that can be read in two ways. | Test |
 | FR-114-AC-18 | With a temporary folder that does not exist, is not a folder or cannot be written, an `approval-tag` and a `release-attestation` check are each refused `temporary_folder_unwritable` with exit status 1, the other routes keep their results, a damaged allowed-signers file is `allowed_signers_invalid`, and the same checks with a usable temporary folder are positive. | Test |
 | FR-114-AC-21 | For a receipt note with a refused group the report names the group by summary digest, claimed time and status, and for a set refused with `release_tests_not_passed` it states the signed result and the failed tests. A line break or control character in a test name adds no line, and a long name or list is cut at the bounds of FR-068. | Test |
+| FR-114-AC-22 | A release set verified over a receipt whose signed test result is `WARNED` is `verified`, its result holds that test result as `test_results`, and the report names the receipt's test result and warned tests. Over a receipt with a clean `PASSED` it has no `test_results` and no such line. | Test |
 
 ## Dependencies
 
