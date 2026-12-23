@@ -83,8 +83,8 @@ own contracts.
   FR-095 and FR-097.
 - A check that reads an allowed-signers file keeps a private copy of it in the temporary
   folder of the host (`TMPDIR` on Linux and macOS, `TMP` or `TEMP` on Windows). When
-  that copy cannot be created, written or read back, the check SHALL be refused with
-  `temporary_folder_unwritable`, never with `allowed_signers_invalid`. No other route
+  that copy cannot be created, written or read back, the command SHALL refuse the check
+  with `temporary_folder_unwritable`, never with `allowed_signers_invalid`. No other route
   writes a temporary file.
 - A check that is refused SHALL keep its slot, and the later checks SHALL still run.
 - The command SHALL start no process and open no network connection.

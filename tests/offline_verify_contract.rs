@@ -11,6 +11,8 @@ mod offline_fixture;
 #[path = "support/offline_ssh_key.rs"]
 #[allow(dead_code)]
 mod offline_ssh_key;
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
 
 use std::{
     fs,
@@ -29,10 +31,17 @@ use offline_fixture::{Instance, sha256, tag_payload};
 use offline_ssh_key::TestKey;
 
 fn run(request: &Value, report: Option<&Path>) -> Output {
+    run_in(request, report, None)
+}
+
+fn run_in(request: &Value, report: Option<&Path>, temporary: Option<&Path>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
     command.args(["offline-verify", "--request", "-"]);
     if let Some(report) = report {
         command.arg("--report").arg(report);
+    }
+    if let Some(temporary) = temporary {
+        temporary_folder::set(&mut command, temporary);
     }
     let mut child = command
         .env("PATH", "")
@@ -86,7 +95,11 @@ fn status(slot: &Value) -> String {
 
 /// Runs one check and returns its exit status, its status and the whole slot.
 fn verify(check: &Value) -> (i32, String, Value) {
-    let output = run(&request(std::slice::from_ref(check)), None);
+    verify_in(check, None)
+}
+
+fn verify_in(check: &Value, temporary: Option<&Path>) -> (i32, String, Value) {
+    let output = run_in(&request(std::slice::from_ref(check)), None, temporary);
     let line: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
         panic!("no result: {}", String::from_utf8_lossy(&output.stderr));
     });
@@ -1085,5 +1098,40 @@ fn a_tag_is_approved_offline_only_when_git_and_openssh_approve_it() {
         assert_eq!(code == 0, offline == "approved", "{slot}");
         assert_eq!(approve_online(&check), online, "{check}");
         assert!(offline != "approved" || online == "approved", "{check}");
+    }
+}
+
+#[test]
+#[trace("FR-114-AC-18", "FR-037-AC-27")]
+fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
+    let evidence = Evidence::new();
+    let approval = evidence.approval();
+    let release = evidence.release(false);
+    let damaged = with(
+        &approval,
+        "/trust/allowed_signers_path",
+        evidence.write("damaged-signers", &[0xff, 0xfe]),
+    );
+    let copying = [(&approval, "approved"), (&release, "verified")];
+    let not_copying = [
+        (evidence.response(&evidence.key, &evidence.key), "approved"),
+        (evidence.receipt(), "verified"),
+        (evidence.package(), "satisfied"),
+    ];
+    for (check, expected) in copying {
+        assert_status(check, 0, expected);
+    }
+    for folder in temporary_folder::unusable(&evidence.root) {
+        let expect = |check: &Value, code: i32, expected: &str| {
+            let (actual_code, actual, slot) = verify_in(check, Some(&folder));
+            assert_eq!((actual_code, actual.as_str()), (code, expected), "{slot}");
+        };
+        for (check, _) in copying {
+            expect(check, 1, "refused: temporary_folder_unwritable");
+        }
+        for (check, expected) in &not_copying {
+            expect(check, 0, expected);
+        }
+        expect(&damaged, 1, "refused: allowed_signers_invalid");
     }
 }

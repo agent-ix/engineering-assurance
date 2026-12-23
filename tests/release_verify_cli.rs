@@ -5,6 +5,9 @@
 //! repositories whose release tags are signed with fictional ed25519 keys
 //! generated inside each test.
 
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
+
 use std::{
     fmt::Write as _,
     fs,
@@ -2687,4 +2690,25 @@ fn the_workflow_step_judges_a_tag_by_the_signers_committed_to_the_protected_base
         rendered.contains("::error::release_verify_status=not_released"),
         "the verifier reads the signers and rejects the tag: {rendered}"
     );
+}
+
+#[test]
+#[trace("FR-037-AC-27")]
+fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
+    let fixture = fixture();
+    standard(&fixture);
+    assert_eq!(verdict(&fixture, "v1")["status"], "released");
+    for folder in temporary_folder::unusable(fixture.root()) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+        command.args(["release-verify", "--request", "-"]);
+        let output = temporary_folder::run(
+            &mut command,
+            request(&fixture, "v1").to_string().as_bytes(),
+            &folder,
+        );
+        temporary_folder::assert_machine_error(
+            &output,
+            "release_verify_temporary_folder_unwritable",
+        );
+    }
 }

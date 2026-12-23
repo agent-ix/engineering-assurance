@@ -406,6 +406,9 @@ pub(crate) enum ApprovalTrailError {
         "approval-trail allowed-signers file is not a readable UTF-8 regular file of at most 1 MiB"
     )]
     AllowedSigners,
+    /// The temporary folder cannot hold the private copy of the signer list.
+    #[error("approval-trail cannot write its temporary folder")]
+    TemporaryFolder,
     /// The repository cannot be listed.
     #[error("approval-trail repository is not a git repository whose tags can be listed")]
     Repository,
@@ -433,6 +436,7 @@ impl ApprovalTrailError {
             Self::Unreadable => "approval_trail_request_unreadable",
             Self::Invalid => "approval_trail_request_invalid",
             Self::AllowedSigners => "approval_trail_allowed_signers_invalid",
+            Self::TemporaryFolder => "approval_trail_temporary_folder_unwritable",
             Self::Repository => "approval_trail_repository_unavailable",
             Self::GitsignPrincipal => "approval_trail_gitsign_principal_refused",
             Self::IdentityRegistry => "approval_trail_identity_registry_invalid",
@@ -498,6 +502,7 @@ fn parse(bytes: &[u8], producer: ProducerIdentity) -> Result<Parsed, ApprovalTra
     let allowed_signers =
         capture_allowed_signers(&request.repository, &source).map_err(|failure| match failure {
             CaptureFailure::Invalid => ApprovalTrailError::AllowedSigners,
+            CaptureFailure::TemporaryFolder => ApprovalTrailError::TemporaryFolder,
             CaptureFailure::Git(_) => ApprovalTrailError::Repository,
         })?;
     // Git failing while the registry is read is the repository being unavailable.

@@ -30,7 +30,7 @@ When the signature verdict is a status FR-097 adds, the command SHALL return
 When the allowed-signers file, its enrollment or its verifier policy is refused
 under FR-095 or FR-097, the command SHALL write the machine error
 `rating_acceptance_allowed_signers_invalid` and exit 2.
-When the temporary folder cannot hold the private copy of that file, the command
+If the temporary folder cannot hold the private copy of that file, then the command
 SHALL write `rating_acceptance_temporary_folder_unwritable` (FR-037) and exit 2.
 
 When the decision owner accepts a rating, the command SHALL emit a

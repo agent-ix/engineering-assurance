@@ -224,6 +224,9 @@ pub(crate) enum ReleaseVerifyError {
         "release-verify allowed-signers file is not a readable UTF-8 regular file of at most 1 MiB"
     )]
     AllowedSigners,
+    /// The temporary folder cannot hold the private copy of the signer list.
+    #[error("release-verify cannot write its temporary folder")]
+    TemporaryFolder,
     /// Git could not answer a read the verdict needs.
     #[error("release-verify could not read the repository with git")]
     GitFailed,
@@ -248,6 +251,7 @@ impl ReleaseVerifyError {
             Self::Unreadable => "release_verify_request_unreadable",
             Self::Invalid => "release_verify_request_invalid",
             Self::AllowedSigners => "release_verify_allowed_signers_invalid",
+            Self::TemporaryFolder => "release_verify_temporary_folder_unwritable",
             Self::GitFailed => "release_verify_git_failed",
             Self::GitsignPrincipal => "release_verify_gitsign_principal_refused",
             Self::IdentityRegistry => "release_verify_identity_registry_invalid",
@@ -396,6 +400,7 @@ pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), Rel
     let allowed_signers =
         capture_allowed_signers(&request.repository, &source).map_err(|failure| match failure {
             CaptureFailure::Invalid => ReleaseVerifyError::AllowedSigners,
+            CaptureFailure::TemporaryFolder => ReleaseVerifyError::TemporaryFolder,
             CaptureFailure::Git(_) => ReleaseVerifyError::GitFailed,
         })?;
     let git_version = git_version(&request.repository);

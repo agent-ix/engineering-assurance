@@ -16,8 +16,8 @@ use crate::{
     release_host::{commit_of, git},
     release_setup_host::ALLOWED_SIGNERS_PATH,
     signature_verify_host::{
-        AllowedSignersSource, ENROLLMENT_SUFFIX, Grading, POLICY_SUFFIX, capture_allowed_signers,
-        check_tag, committed_trust_blob,
+        AllowedSignersSource, CaptureFailure, ENROLLMENT_SUFFIX, Grading, POLICY_SUFFIX,
+        capture_allowed_signers, check_tag, committed_trust_blob,
     },
 };
 
@@ -43,6 +43,8 @@ pub(crate) enum PolicyError {
     Stale,
     #[error("the managed signer policy files could not be read or validated")]
     Files,
+    #[error("the temporary folder cannot hold the managed signer list")]
+    TemporaryFolder,
     #[error("the reviewed head does not include the current protected base")]
     OldBase,
     #[error("the merged policy differs from the reviewed policy")]
@@ -57,6 +59,7 @@ impl PolicyError {
             Self::Input => "review_gate_signer_policy_input_invalid",
             Self::Stale => "review_gate_signer_policy_stale_preview",
             Self::Files => "review_gate_signer_policy_files_invalid",
+            Self::TemporaryFolder => "review_gate_signer_policy_temporary_folder_unwritable",
             Self::OldBase => "review_gate_signer_policy_base_changed",
             Self::MergeMismatch => "review_gate_signer_policy_merge_mismatch",
             Self::Approval => "review_gate_signer_policy_approval_required",
@@ -139,12 +142,17 @@ impl<'a> ManagedPolicy<'a> {
         Ok(())
     }
 
-    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-5")]
+    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-5", "FR-037-AC-27")]
     fn verify_approval(&self, proposed: &PolicyFiles) -> Result<(), PolicyError> {
         let snapshot = |commit| {
             let address = format!("{commit}:{ALLOWED_SIGNERS_PATH}");
             let source = AllowedSignersSource::parse(&address).ok_or(PolicyError::Files)?;
-            capture_allowed_signers(self.source.repository, &source).map_err(|_| PolicyError::Files)
+            capture_allowed_signers(self.source.repository, &source).map_err(
+                |failure| match failure {
+                    CaptureFailure::TemporaryFolder => PolicyError::TemporaryFolder,
+                    CaptureFailure::Invalid | CaptureFailure::Git(_) => PolicyError::Files,
+                },
+            )
         };
         snapshot(self.head)?;
         let trust = snapshot(&self.base)?;

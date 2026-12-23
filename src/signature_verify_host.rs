@@ -289,6 +289,9 @@ pub(crate) enum SignatureVerifyError {
         "signature-verify allowed-signers file is not a readable UTF-8 regular file of at most 1 MiB"
     )]
     AllowedSigners,
+    /// The temporary folder cannot hold the private copy of the signer list.
+    #[error("signature-verify cannot write its temporary folder")]
+    TemporaryFolder,
     /// The `gitsign` member names a person, which only the identity registry may do.
     #[error("signature-verify gitsign member must not carry a principal")]
     GitsignPrincipal,
@@ -311,6 +314,7 @@ impl SignatureVerifyError {
             Self::Invalid => "signature_verify_request_invalid",
             Self::Revision => "signature_verify_revision_invalid",
             Self::AllowedSigners => "signature_verify_allowed_signers_invalid",
+            Self::TemporaryFolder => "signature_verify_temporary_folder_unwritable",
             Self::GitsignPrincipal => "signature_verify_gitsign_principal_refused",
             Self::IdentityRegistry => "signature_verify_identity_registry_invalid",
             Self::TrailerKeys => "signature_verify_trailer_keys_invalid",
@@ -350,6 +354,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, SignatureVerifyError> {
     let allowed_signers = match capture_allowed_signers(&request.repository, &source) {
         Ok(snapshot) => snapshot,
         Err(CaptureFailure::Invalid) => return Err(SignatureVerifyError::AllowedSigners),
+        Err(CaptureFailure::TemporaryFolder) => return Err(SignatureVerifyError::TemporaryFolder),
         // Git could not answer: a verdict, and no verifier is started.
         Err(CaptureFailure::Git(reason)) => {
             let verdict = Verdict::unverifiable(request.kind, reason);
@@ -464,6 +469,9 @@ pub(crate) enum CaptureFailure {
     Invalid,
     /// Git could not answer (FR-037): the FR-036 reason for the failure.
     Git(Reason),
+    /// The private copy could not be stored in the temporary folder, so the
+    /// source has not been judged (FR-037).
+    TemporaryFolder,
 }
 
 /// Reads the allowed-signers source once, before git is started on the target,
@@ -525,6 +533,7 @@ pub(crate) fn snapshot_receiver(
     )
 }
 
+#[implements("FR-037-AC-27")]
 fn snapshot_allowed_signers(
     bytes: &[u8],
     commit: Option<String>,
@@ -532,9 +541,9 @@ fn snapshot_allowed_signers(
     policy_bytes: Option<Vec<u8>>,
     keygen: Option<PathBuf>,
 ) -> Result<AllowedSignersSnapshot, CaptureFailure> {
-    let directory = tempfile::tempdir().map_err(|_| CaptureFailure::Invalid)?;
+    let directory = tempfile::tempdir().map_err(|_| CaptureFailure::TemporaryFolder)?;
     let path = directory.path().join("allowed_signers");
-    std::fs::write(&path, bytes).map_err(|_| CaptureFailure::Invalid)?;
+    std::fs::write(&path, bytes).map_err(|_| CaptureFailure::TemporaryFolder)?;
     let sha256 = sigstore_verify::crypto::sha256(bytes);
     let sha256 = format!("sha256:{}", sha256.to_hex());
     let enrollment = enrollment_bytes
@@ -554,7 +563,7 @@ fn snapshot_allowed_signers(
     ] {
         if let Some(captured) = captured {
             std::fs::write(sibling_path(&path, suffix), captured)
-                .map_err(|_| CaptureFailure::Invalid)?;
+                .map_err(|_| CaptureFailure::TemporaryFolder)?;
         }
     }
     Ok(AllowedSignersSnapshot {

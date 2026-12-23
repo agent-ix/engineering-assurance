@@ -8,6 +8,9 @@
 //! requirements exercised by these tests; the external requirement is not a
 //! local `FR‑027`, which identifies atomic publish in this repository.
 
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -475,4 +478,28 @@ fn rating_acceptance_grades_under_the_risk_rating_rule() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(result["results"][0]["status"], "not_accepted", "{result}");
     assert_eq!(result["results"][0]["reason"], "below_policy", "{result}");
+}
+
+#[test]
+#[trace("FR-037-AC-27")]
+fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
+    let fixture = fixture();
+    rating_file(&fixture);
+    commit_rating(&fixture, true);
+    assert!(acceptance(&fixture).0.status.success());
+    let request = json!({
+        "protocol": "engineering-assurance.rating-acceptance-request/v1",
+        "repository": fixture.repo(),
+        "allowed_signers": fixture.allowed_signers(),
+    })
+    .to_string();
+    for folder in temporary_folder::unusable(fixture.root.path()) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+        command.args(["rating-acceptance", "--request", &request]);
+        let output = temporary_folder::run(&mut command, b"", &folder);
+        temporary_folder::assert_machine_error(
+            &output,
+            "rating_acceptance_temporary_folder_unwritable",
+        );
+    }
 }

@@ -34,8 +34,8 @@ use thiserror::Error;
 
 use crate::process_host::{self, CompletedProcess, ProcessError, ProcessLimits};
 use crate::signature_verify_host::{
-    AllowedSignersSnapshot, AllowedSignersSource, REMOVED_ENVIRONMENT, capture_allowed_signers,
-    resolve_program, written_second_verifies,
+    AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, REMOVED_ENVIRONMENT,
+    capture_allowed_signers, resolve_program, written_second_verifies,
 };
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.approval-tag-request/v1";
@@ -407,13 +407,19 @@ pub(crate) struct SecondSigner {
 
 impl SecondSigner {
     /// Captures `source` before anything is signed.
+    #[implements("FR-037-AC-27")]
     pub(crate) fn capture(
         repository: &Path,
         key: &Path,
         source: &AllowedSignersSource,
     ) -> Result<Self, ApprovalTagError> {
-        let signers = capture_allowed_signers(repository, source)
-            .map_err(|_| ApprovalTagError::SecondSignatureFailed(SecondFailure::SignersUnread))?;
+        let signers =
+            capture_allowed_signers(repository, source).map_err(|failure| match failure {
+                CaptureFailure::TemporaryFolder => ApprovalTagError::LocalIo,
+                CaptureFailure::Invalid | CaptureFailure::Git(_) => {
+                    ApprovalTagError::SecondSignatureFailed(SecondFailure::SignersUnread)
+                }
+            })?;
         Ok(Self {
             key: key.to_path_buf(),
             signers,

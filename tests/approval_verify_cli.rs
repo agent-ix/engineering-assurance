@@ -5,6 +5,9 @@
 //! whose annotated tags are signed with fictional ed25519 keys generated inside
 //! each test.
 
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
+
 use std::{
     fs,
     io::Write,
@@ -1935,5 +1938,26 @@ fn a_bad_second_signature_is_the_approval_status() {
     assert_eq!(result["signature"]["status"], "second_signature_bad");
     for member in ["approver", "meaning", "signature_kind", "signed_at"] {
         assert!(result.get(member).is_none(), "{member}: {result}");
+    }
+}
+
+#[test]
+#[trace("FR-037-AC-27")]
+fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
+    let fixture = fixture();
+    signed_tag(&fixture, "a", "v1", &good_message());
+    assert_eq!(status(&fixture, "v1")["status"], "approved");
+    for folder in temporary_folder::unusable(fixture.root()) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+        command.args(["approval-verify", "--request", "-"]);
+        let output = temporary_folder::run(
+            &mut command,
+            request(&fixture, "v1").to_string().as_bytes(),
+            &folder,
+        );
+        temporary_folder::assert_machine_error(
+            &output,
+            "approval_verify_temporary_folder_unwritable",
+        );
     }
 }

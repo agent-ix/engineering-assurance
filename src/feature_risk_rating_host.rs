@@ -54,6 +54,8 @@ pub(crate) enum FeatureRiskRatingError {
     AcceptanceRequest { detail: String },
     #[error("rating-acceptance allowed-signers source is not usable")]
     AllowedSigners,
+    #[error("rating-acceptance cannot write its temporary folder")]
+    TemporaryFolder,
     #[error("feature-risk-rating workflow failed: {0}")]
     Workflow(#[from] WorkflowHostError),
     #[error("quire check could not run: {detail}")]
@@ -70,6 +72,7 @@ impl FeatureRiskRatingError {
             Self::Request { .. } => "feature_risk_rating_request_invalid",
             Self::AcceptanceRequest { .. } => "rating_acceptance_request_invalid",
             Self::AllowedSigners => "rating_acceptance_allowed_signers_invalid",
+            Self::TemporaryFolder => "rating_acceptance_temporary_folder_unwritable",
             Self::Workflow(error) => error.code(),
             Self::Validation { .. } => "feature_risk_rating_validation_failed",
             Self::RatingFile { .. } => "rating_acceptance_file_invalid",
@@ -711,7 +714,7 @@ pub(crate) fn execute_acceptance(bytes: &[u8]) -> Result<(Vec<u8>, bool), Featur
     Ok((line, complete))
 }
 
-#[implements("FR-097-AC-2")]
+#[implements("FR-097-AC-2", "FR-037-AC-27")]
 fn acceptance_results(
     repository: &Path,
     allowed_signers: &Path,
@@ -733,7 +736,13 @@ fn acceptance_results(
         &root,
         &signature_verify_host::AllowedSignersSource::File(allowed_signers.to_path_buf()),
     )
-    .map_err(|_| FeatureRiskRatingError::AllowedSigners)?;
+    .map_err(|failure| match failure {
+        signature_verify_host::CaptureFailure::TemporaryFolder => {
+            FeatureRiskRatingError::TemporaryFolder
+        }
+        signature_verify_host::CaptureFailure::Invalid
+        | signature_verify_host::CaptureFailure::Git(_) => FeatureRiskRatingError::AllowedSigners,
+    })?;
     let directory = root.join("spec/validation");
     let mut files = Vec::new();
     collect_rating_files(&directory, &root, &mut files, 0)?;

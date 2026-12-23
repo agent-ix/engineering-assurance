@@ -4,6 +4,9 @@
 //! Managed signer policy through the Git and review-gate boundaries.
 #![cfg(all(feature = "full", unix))]
 
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
+
 use std::{
     fmt::Write as _,
     fs,
@@ -164,6 +167,12 @@ impl Repository {
     }
 
     fn gate(&self, head: &str, preview: &str, review: Option<(&str, &str)>) -> Output {
+        self.gate_command(head, preview, review)
+            .output()
+            .expect("review-gate launches")
+    }
+
+    fn gate_command(&self, head: &str, preview: &str, review: Option<(&str, &str)>) -> Command {
         let reviews = review.into_iter().map(|(commit, role)| json!({
             "review_id": 101, "account": {"source": "github", "id": "42"},
             "account_type": "human", "state": "APPROVED",
@@ -178,7 +187,8 @@ impl Repository {
             "reviews": reviews,
             "account_types": [{"account": {"source":"github","id":"42"}, "account_type":"human"}]
         });
-        Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+        command
             .args([
                 "review-gate",
                 "--request",
@@ -186,9 +196,8 @@ impl Repository {
                 "--managed-signers-repository",
             ])
             .arg(&self.path)
-            .args(["--protected-ref", BASE, "--merge-preview", preview])
-            .output()
-            .expect("review-gate launches")
+            .args(["--protected-ref", BASE, "--merge-preview", preview]);
+        command
     }
 }
 
@@ -423,4 +432,29 @@ fn unchanged_policy_needs_no_signature_and_invalid_files_refuse_activation() {
         ),
         "review_gate_signer_policy_files_invalid",
     );
+}
+
+#[test]
+#[trace("FR-037-AC-27", "FR-109-AC-5")]
+fn an_unusable_temporary_folder_is_not_reported_as_invalid_policy_files() {
+    let repo = Repository::new();
+    let base = repo.git(&["rev-parse", BASE]);
+    // A changed signer list is the case in which the gate copies the signers.
+    let changed = repo.proposal(&base, &["first", "second"]);
+    let preview = repo.preview(&base, &changed, &changed);
+    let digest = repo.digest(&changed, false);
+    repo.tag(&base, &changed, &changed, &digest, Some("first"));
+    assert_eq!(
+        status(&repo.gate(&changed, &preview, Some((&changed, "security")))),
+        "satisfied"
+    );
+    let scratch = tempfile::tempdir().expect("scratch");
+    for folder in temporary_folder::unusable(scratch.path()) {
+        let mut command = repo.gate_command(&changed, &preview, Some((&changed, "security")));
+        temporary_folder::set(&mut command, &folder);
+        assert_refused(
+            &command.output().expect("review-gate launches"),
+            "review_gate_signer_policy_temporary_folder_unwritable",
+        );
+    }
 }
