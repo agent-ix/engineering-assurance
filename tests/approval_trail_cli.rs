@@ -1088,7 +1088,7 @@ fn tc_367_the_table_replaces_terminal_and_bidi_characters() {
 }
 
 #[test]
-#[trace("FR-043-AC-9")]
+#[trace("FR-043-AC-9", "FR-043-AC-39")]
 #[allow(clippy::too_many_lines, reason = "one trail and its expected table")]
 fn tc_360_the_table_lists_the_trail_for_people() {
     let fixture = fixture();
@@ -1127,7 +1127,7 @@ fn tc_360_the_table_lists_the_trail_for_people() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let text = String::from_utf8(output.stdout).expect("utf-8");
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 6, "{text}");
+    assert_eq!(lines.len(), 7, "{text}");
     let columns = |line: &str| {
         line.split_whitespace()
             .map(str::to_owned)
@@ -1203,8 +1203,9 @@ fn tc_360_the_table_lists_the_trail_for_people() {
             "-"
         ]
     );
+    assert_eq!(lines[5], "tag receipts checked no");
     assert_eq!(
-        lines[5],
+        lines[6],
         "considered 4, unreadable 1, truncated no, complete no"
     );
 }
@@ -1763,4 +1764,68 @@ fn a_damaged_receipt_notes_ref_is_refused_and_an_absent_one_is_not() {
             "{error}"
         );
     }
+}
+
+#[test]
+#[trace("FR-043-AC-38", "FR-043-AC-39")]
+fn a_typing_error_in_the_receipt_policy_does_not_switch_receipt_checking_off() {
+    const PROTOCOL: &str = "engineering-assurance.receipt-policy/v1";
+    let fixture = fixture();
+    let date = "2026-05-01T09:00:00+0000";
+    signed_tag(&fixture, "a", "approve-1", &good("approved"), date);
+    let mut body = request(&fixture);
+    body["tag_receipts"] = tag_receipts_member(&fixture, &["approve-"], &json!([]));
+    let policy_path = fixture.root().join("receipt-policy.json");
+    let table = || {
+        let output = run_command(
+            "approval-trail",
+            body.to_string().as_bytes(),
+            &["--format", "table"],
+        );
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).expect("utf-8")
+    };
+    let refused = |label: &str| {
+        let output = run_command("approval-trail", body.to_string().as_bytes(), &[]);
+        assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(error["code"], "approval_trail_request_invalid", "{label}");
+        error["message"].as_str().expect("message").to_owned()
+    };
+
+    let spelled_right = trail_of(&body);
+    assert_eq!(spelled_right["tag_receipts"]["checked"], true);
+    assert_eq!(spelled_right["complete"], false);
+    assert!(table().contains("\ntag receipts checked yes\n"));
+
+    let member = json!({"prefixes": ["approve-"]});
+    for (policy, named) in [
+        (
+            json!({"protocol": PROTOCOL, "tag_reciepts": member}),
+            "tag_reciepts",
+        ),
+        (json!({"tag-receipts": member}), "tag-receipts"),
+        (json!({"protocol": "something-else/v9"}), PROTOCOL),
+        (json!({"tag_receipts": member}), "protocol"),
+    ] {
+        fs::write(&policy_path, policy.to_string()).expect("policy");
+        let message = refused(&policy.to_string());
+        assert!(message.contains(named), "{policy}: {message}");
+    }
+
+    fs::write(&policy_path, json!({"protocol": PROTOCOL}).to_string()).expect("policy");
+    let left_out = trail_of(&body);
+    assert_eq!(left_out["tag_receipts"]["checked"], false);
+    assert_eq!(left_out["complete"], true);
+    assert!(table().contains("\ntag receipts checked no\n"));
+
+    tag_receipts_member(&fixture, &["approve-"], &json!([]));
+    let identities_path = fixture.root().join("workflow-identities.json");
+    let identities = fs::read_to_string(&identities_path).expect("identities");
+    fs::write(
+        &identities_path,
+        identities.replace("source_ref_prefix", "source_ref_prefx"),
+    )
+    .expect("identities");
+    refused("misspelled identity member");
 }

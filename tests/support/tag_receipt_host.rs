@@ -323,7 +323,7 @@ fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
 }
 
 #[test]
-#[trace("FR-081-AC-2")]
+#[trace("FR-081-AC-2", "FR-081-AC-12")]
 fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -352,6 +352,21 @@ fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
     );
     let error = bad.err().expect("malformed member");
     assert_eq!(error.code(), "tag_receipt_policy_invalid");
+    // So does a typing error, which must not read as a policy without the member.
+    for (document, named) in [
+        (
+            r#"{"protocol":"engineering-assurance.receipt-policy/v1","tag_reciepts":{"prefixes":["a-"]}}"#,
+            "tag_reciepts",
+        ),
+        (r#"{"tag-receipts":{"prefixes":["a-"]}}"#, "tag-receipts"),
+        (r#"{"protocol":"something-else/v9"}"#, "protocol"),
+    ] {
+        let error = Protected::from_policy_bytes(Some(document.as_bytes()), true, Vec::new())
+            .err()
+            .expect("misspelled policy");
+        assert_eq!(error.code(), "tag_receipt_policy_invalid", "{document}");
+        assert!(error.to_string().contains(named), "{document}: {error}");
+    }
     // A tag name that is not valid UTF-8 fails the run.
     let mut request = record_request(&repo, "approve-1", &rev(&repo, "refs/tags/approve-1"), 1);
     request.tag_hex = "617070726f76652dff".to_owned();
