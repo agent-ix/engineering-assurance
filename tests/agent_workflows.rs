@@ -200,7 +200,7 @@ fn the_draft_pull_request_records_its_provenance() {
         "Base commit",
     ] {
         assert!(
-            script.contains(&format!("'- {field}: %s\\n'")),
+            script.contains(&format!("'- {field}: %s\\n")),
             "body lacks {field}"
         );
     }

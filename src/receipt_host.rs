@@ -64,7 +64,7 @@ const RECORD_REQUEST_PROTOCOL: &str = "engineering-assurance.receipt-record-requ
 const MAX_POLICY_BYTES: usize = 1024 * 1024;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 
-const REMOVED_GIT_ENVIRONMENT: [&str; 12] = [
+pub(crate) const REMOVED_GIT_ENVIRONMENT: [&str; 12] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",

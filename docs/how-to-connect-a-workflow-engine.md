@@ -87,14 +87,36 @@ jobs:
       tracker_url: ${{ inputs.tracker_url }}
       request_id: ${{ inputs.request_id }}
       claude-code-version: <Claude Code version>
+      ea_tooling_tag: <tag>
     secrets:
       anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
+
+`ea_tooling_tag` is the same tag as in `uses:`. The workflow downloads `engineering-assurance` from that release.
 
 The engine starts a step with the GitHub API (`startAgentStep` in the contract), using a token that may dispatch
 workflows in this repository and nothing more. The `run-name` carries the engine's `request_id`, so it can find the run.
 
 The agent reads and edits files only. When it changes something, the workflow pushes a branch
 `agent-step/<step>/<request_id>` and opens a draft pull request whose body records the step, subject, tracker issue,
-request id, agent version, run and base commit. The pull request goes through your normal checks and reviews. The
-workflow never approves, merges or closes anything, and an agent is never an approver.
+request id, agent version, run and base commit. The workflow does not approve, merge or close a pull request, and an
+agent is never an approver.
+
+### Review the draft
+
+The agent can write anything into a file, also `status: closed` or the name of an approver. The workflow compares the
+change with the base commit and puts the result into the pull request:
+
+- every path that was added, changed or removed;
+- every frontmatter member of a `.md` file that differs, with the value before and after;
+- each file it could not compare, for example one whose frontmatter cannot be read.
+
+It does not judge a value, and it does not read the text below the frontmatter or any other file. An approval written
+in a table or in a JSON file is shown only as a changed path. Read the whole change before you accept it.
+
+The workflow refuses the change and pushes nothing when the agent touched a file that decides who signs, who reviews or
+what runs: a path under `.github/` or `.engineering-assurance/`, or a file named `allowed_signers`, `CODEOWNERS`,
+`.gitattributes` or `.gitmodules`. The error is `agent_step_protected_path`. The transcript stays with the run.
+
+GitHub does not start the checks of a pull request that a workflow opened with its own token. A person with write access
+selects **Approve workflows to run** in the pull request.

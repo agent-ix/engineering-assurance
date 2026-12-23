@@ -319,6 +319,7 @@ result protocols are described by their owning requirements. Only
 | `integration-evidence` | Verify Quire traceability. |
 | `content-rights-tree` | Inspect a Git-selected repository tree for rights violations. |
 | `agent-evals` / `agent-evals-provider` | Run or serve the Engineering Assurance evaluation contract. |
+| `agent-step-report` | Name every path and frontmatter member that an agent step changed (`--repository <path> --base <commit> --head <commit>`), or refuse a change of signers or workflows. |
 | `evaluation-aggregate` | Build a retained evaluation aggregate. |
 | `package-audit` / `package-lifecycle` | Audit private distributions and stage or refuse npm publication. |
 | `workflow-invariants` | Evaluate a closed workflow projection against named invariants. |

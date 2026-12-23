@@ -3,7 +3,8 @@ name: Agent step
 # Reusable workflow (FR-104). A calling repository dispatches it with one step
 # name; the step's prompt lives in the caller at .github/agent-steps/<step>.md.
 # The agent edits files only, and the result is a draft pull request for a
-# person to accept, change or close. Nothing here approves, merges or closes.
+# person to accept, change or close. No step of this workflow approves, merges or
+# closes. What the agent wrote is compared with the base, and the draft names it.
 
 on:
   workflow_call:
@@ -22,6 +23,10 @@ on:
         required: true
         type: string
       claude-code-version:
+        required: true
+        type: string
+      ea_tooling_tag:
+        description: The Engineering Assurance release tag; call this workflow at the same tag.
         required: true
         type: string
     secrets:
@@ -60,6 +65,28 @@ jobs:
           fi
           if [[ ! -f ".github/agent-steps/$STEP.md" ]]; then
             echo "::error::agent_step_unknown_step"
+            exit 1
+          fi
+
+      - name: Install the Engineering Assurance tooling
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EA_TOOLING_TAG: ${{ inputs.ea_tooling_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$EA_TOOLING_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::agent_step_bad_tooling_tag"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ea-tooling"
+          gh release download "$EA_TOOLING_TAG" \
+            --repo agent-ix/engineering-assurance \
+            --pattern engineering-assurance \
+            --dir "$RUNNER_TEMP/ea-tooling"
+          chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+          if ! "$RUNNER_TEMP/ea-tooling/engineering-assurance" agent-step-report --help > /dev/null; then
+            echo "::error::agent_step_tooling_unsupported: $EA_TOOLING_TAG has no agent-step-report; use the tag at which you call this workflow"
             exit 1
           fi
 
@@ -109,6 +136,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          EA_TOOLING: ${{ runner.temp }}/ea-tooling/engineering-assurance
           STEP: ${{ inputs.step }}
           SUBJECT: ${{ inputs.subject }}
           TRACKER_URL: ${{ inputs.tracker_url }}
@@ -129,16 +157,23 @@ jobs:
           git switch --create "$branch"
           git add --all
           git commit --quiet --message "Agent step $STEP for $SUBJECT"
+          if ! "$EA_TOOLING" agent-step-report --repository . --base "$BASE_SHA" --head HEAD \
+            > "$RUNNER_TEMP/report.md"; then
+            echo "::error::the change was not proposed: $(jq -r '.code + ": " + .message' "$RUNNER_TEMP/report.md")"
+            exit 1
+          fi
           git push --quiet origin "$branch"
           {
-            printf 'Drafted by an agent step for a person to review. Nothing was approved or signed.\n\n'
+            printf 'Drafted by an agent step for a person to review.\n\n'
+            printf 'The checks of this pull request wait for a person: select **Approve workflows to run** first.\n\n'
             printf -- '- Step: %s\n' "$STEP"
             printf -- '- Subject: %s\n' "$SUBJECT"
             printf -- '- Tracker issue: %s\n' "${TRACKER_URL:-none}"
             printf -- '- Request id: %s\n' "$REQUEST_ID"
             printf -- '- Agent: %s\n' "$AGENT_VERSION"
             printf -- '- Run: %s\n' "$RUN_URL"
-            printf -- '- Base commit: %s\n' "$BASE_SHA"
+            printf -- '- Base commit: %s\n\n' "$BASE_SHA"
+            cat "$RUNNER_TEMP/report.md"
           } > "$RUNNER_TEMP/body.md"
           gh pr create --draft \
             --base "$BASE_REF" \
