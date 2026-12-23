@@ -376,6 +376,13 @@ fn a_quoin_version_without_the_events_command_is_refused_before_any_install() {
         );
         assert!(printed.contains("`quoin events`"), "{printed}");
         assert!(printed.contains("quoin-version to 0.46.0"), "{printed}");
+        assert!(
+            printed.contains(
+                "The command left Quoin in 0.47.0; \
+                 later versions use the client sender delivered with the command"
+            ),
+            "{printed}"
+        );
         assert_eq!(npm, None, "{version}");
     }
     let (installed, printed, npm) = install("0.46");
