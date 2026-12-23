@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::approval_tag_host::{ApprovalTagError, Git, SecondFailure, SecondSigner, SigningRun};
-use crate::process_host::{self, CompletedProcess, ProcessLimits};
+use crate::process_host::{self, ProcessLimits};
 use crate::quoin_release::{MissingCommand, QuoinCommand};
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::signature_verify_host::AllowedSignersSource;
@@ -39,7 +39,6 @@ const MAX_TAG_BYTES: usize = 100;
 const MAX_ANOMALY_REPORT_BYTES: usize = release_decision_host::MAX_PRESENTATION_BYTES;
 const ANOMALY_REPORT_TIMEOUT: Duration = Duration::from_secs(300);
 /// The characters kept from each end of a longer reason a tool gave.
-const REASON_END_CHARS: usize = 1_000;
 
 pub(crate) struct Options {
     pub(crate) tag: String,
@@ -316,6 +315,9 @@ fn push_tag(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
     if pushed.status.success() {
         Ok(())
     } else {
+        if pushed.status.code() == Some(1) {
+            process_host::report_failure("git push", Ok(&pushed));
+        }
         Err(ReleaseError::PushFailed)
     }
 }
@@ -424,9 +426,9 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
     )
     .map_err(|error| {
         unreadable(format!(
-            "{} could not be run to its end: {}",
+            "{} {}",
             options.quoin,
-            one_line(&error.to_string())
+            process_host::failure_reason(Err(&error))
         ))
     })?;
     let report: Value = serde_json::from_slice(&completed.stdout)
@@ -437,9 +439,9 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
                 .map_or_else(
                     || {
                         unreadable(format!(
-                            "{} anomaly report --json did not write one JSON object; {}",
+                            "{} anomaly report --json did not write one JSON object; it {}",
                             options.quoin,
-                            reason_of(&completed)
+                            process_host::failure_reason(Ok(&completed))
                         ))
                     },
                     ReleaseError::QuoinCommandMissing,
@@ -450,39 +452,6 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
 
 /// How a run that gave no usable result ended and what it said: its standard
 /// error, else its standard output.
-#[implements("FR-094-AC-15")]
-fn reason_of(completed: &CompletedProcess) -> String {
-    let status = completed.status;
-    let said = [&completed.stderr, &completed.stdout]
-        .into_iter()
-        .map(|stream| one_line(&String::from_utf8_lossy(stream)))
-        .find(|text| !text.is_empty());
-    match said {
-        Some(said) => format!("it ended with {status} and said: {said}"),
-        None => format!("it ended with {status} and wrote nothing"),
-    }
-}
-
-/// `text` as one bounded line: control characters become spaces, and of a longer
-/// text the first and last [`REASON_END_CHARS`] characters are kept.
-#[implements("FR-094-AC-15")]
-fn one_line(text: &str) -> String {
-    let line: Vec<char> = text
-        .trim()
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    if line.len() <= 2 * REASON_END_CHARS {
-        return line.into_iter().collect();
-    }
-    let head = line.iter().take(REASON_END_CHARS);
-    let tail = line.iter().skip(line.len() - REASON_END_CHARS);
-    let mut kept: String = head.collect();
-    kept.push_str(" [...] ");
-    kept.extend(tail);
-    kept
-}
-
 fn check_tag_name(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
     let plain = tag.len() <= MAX_TAG_BYTES
         && tag
@@ -888,4 +857,78 @@ fn verify(top: &Path, tag: &str, record_path: &str) -> Result<Verified, ReleaseE
         status: result["status"].as_str().unwrap_or("unknown").to_owned(),
         reasons: result["reasons"].to_string(),
     })
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    fn git_in(repository: &Path, arguments: &[&str]) {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repository)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+            ])
+            .args(arguments)
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "{arguments:?}");
+    }
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_push_and_an_unreadable_origin_show_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let origin = directory.path().join("origin.git");
+        let work = directory.path().join("work");
+        fs::create_dir_all(&origin).expect("origin");
+        fs::create_dir_all(&work).expect("work");
+        git_in(&work, &["init", "--quiet"]);
+        git_in(
+            &work,
+            &[
+                "commit",
+                "--quiet",
+                "--no-gpg-sign",
+                "--allow-empty",
+                "-m",
+                "base",
+            ],
+        );
+        git_in(&work, &["-c", "tag.gpgSign=false", "tag", "v1"]);
+        let git = Git { repository: &work };
+
+        assert!(check_tag_absent(&git, "v2", true).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("origin"), "{reports}");
+        assert!(push_tag(&git, "v1").is_err());
+        let reports = take_reports();
+        assert!(reports.contains("origin"), "{reports}");
+        git_in(&origin, &["init", "--quiet", "--bare"]);
+        let hook = origin.join("hooks/pre-receive");
+        fs::copy(failing_program(directory.path()), &hook).expect("rejecting hook");
+        git_in(
+            &work,
+            &[
+                "remote",
+                "add",
+                "origin",
+                origin.to_str().expect("UTF-8 path"),
+            ],
+        );
+        assert!(matches!(
+            push_tag(&git, "v1"),
+            Err(ReleaseError::PushFailed)
+        ));
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
+    }
 }

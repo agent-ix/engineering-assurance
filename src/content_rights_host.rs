@@ -168,13 +168,17 @@ fn git(
     complete.push(OsStr::new("-C"));
     complete.push(root.as_os_str());
     complete.extend_from_slice(arguments);
-    process_host::run(
-        OsStr::new("git"),
-        &complete,
-        ProcessLimits {
-            timeout: GIT_TIMEOUT,
-            max_output_bytes: MAX_GIT_OUTPUT_BYTES,
-        },
+    process_host::watched(
+        "git",
+        &[0],
+        process_host::run(
+            OsStr::new("git"),
+            &complete,
+            ProcessLimits {
+                timeout: GIT_TIMEOUT,
+                max_output_bytes: MAX_GIT_OUTPUT_BYTES,
+            },
+        ),
     )
     .map_err(|error| map_process_error(&error))
 }
@@ -490,5 +494,24 @@ mod tests {
         for (failure, expected) in cases {
             assert_eq!(map_process_error(&failure).code(), expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_run_of_the_content_rights_check_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        assert!(require_git_top_level(directory.path()).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
     }
 }

@@ -6,7 +6,9 @@
 //! Process creation, supervision, containment, timeout handling, and bounded
 //! stream capture are owned by the library's producer-execution kernel.
 
-use std::{ffi::OsStr, path::Path};
+use std::{ffi::OsStr, io::Write as _, path::Path};
+
+use ix_trace_rs::implements;
 
 #[cfg(test)]
 thread_local! {
@@ -41,6 +43,173 @@ pub(crate) fn run_configured(
         removed_environment,
         limits,
     )
+}
+
+/// How much of each end of a failed program's text is shown.
+const REASON_END_CHARS: usize = 1_000;
+
+/// Variables whose values are never shown.
+const SECRET_VARIABLES: [&str; 4] = [
+    "ASSURANCE_PROTECTED_TOKENS",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "STORE_TOKEN",
+];
+
+#[cfg(test)]
+thread_local! {
+    static REPORTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The lines this test thread has reported since the last call.
+#[cfg(test)]
+pub(crate) fn take_reports() -> String {
+    REPORTS.with(|reports| reports.take().join("\n"))
+}
+
+/// A stand-in program that fails and says `stand-in-program-reason`.
+#[cfg(test)]
+pub(crate) fn failing_program(directory: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = directory.join("stand-in");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho stand-in-program-reason >&2\nexit 3\n",
+    )
+    .expect("stand-in program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+        .expect("executable stand-in");
+    program
+}
+
+/// Makes `directory` a repository that every git run refuses with a reason that
+/// names `stand-in-git-dir`.
+#[cfg(test)]
+pub(crate) fn broken_repository(directory: &Path) {
+    std::fs::write(
+        directory.join(".git"),
+        "gitdir: /nonexistent/stand-in-git-dir\n",
+    )
+    .expect("broken .git file");
+}
+
+/// Why a program failed, as one bounded line: why it could not be run, or how
+/// it ended and what it wrote on standard error, else on standard output. No
+/// argument or environment variable of the run is part of it.
+#[implements("FR-094-AC-15", "FR-120-AC-1", "FR-120-AC-2")]
+pub(crate) fn failure_reason(outcome: Result<&CompletedProcess, &ProcessError>) -> String {
+    let secrets = SECRET_VARIABLES
+        .iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|value| {
+            value
+                .to_string_lossy()
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    reason_without(outcome, &secrets)
+}
+
+fn reason_without(outcome: Result<&CompletedProcess, &ProcessError>, secrets: &[String]) -> String {
+    match outcome {
+        Err(error) => format!(
+            "could not be run to its end: {}",
+            one_line(&error.to_string(), secrets)
+        ),
+        Ok(completed) => {
+            let status = completed.status;
+            let said = [&completed.stderr, &completed.stdout]
+                .into_iter()
+                .map(|stream| one_line(&String::from_utf8_lossy(stream), secrets))
+                .find(|text| !text.is_empty());
+            match said {
+                Some(said) => format!("ended with {status} and said: {said}"),
+                None => format!("ended with {status} and wrote nothing"),
+            }
+        }
+    }
+}
+
+/// The text with secrets masked, as one line that keeps its first and last
+/// characters when it is long.
+fn one_line(text: &str, secrets: &[String]) -> String {
+    let mut text = text.to_owned();
+    for secret in secrets.iter().filter(|secret| !secret.trim().is_empty()) {
+        text = text.replace(secret.trim(), "[masked]");
+    }
+    let text = without_url_user_information(&text);
+    let line: Vec<char> = text
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    if line.len() <= 2 * REASON_END_CHARS {
+        return line.into_iter().collect();
+    }
+    let mut shortened: String = line.iter().take(REASON_END_CHARS).collect();
+    shortened.push_str(" [...] ");
+    shortened.extend(line.iter().skip(line.len() - REASON_END_CHARS));
+    shortened
+}
+
+/// Replaces the `user:password` part of every URL in `text`.
+fn without_url_user_information(text: &str) -> String {
+    let mut parts = text.split("://");
+    let mut masked = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        masked.push_str("://");
+        let authority_end = part
+            .find(|character: char| {
+                character.is_whitespace() || matches!(character, '/' | '?' | '#' | '\'' | '"')
+            })
+            .unwrap_or(part.len());
+        match part[..authority_end].rfind('@') {
+            Some(at) => {
+                masked.push_str("[masked]");
+                masked.push_str(&part[at..]);
+            }
+            None => masked.push_str(part),
+        }
+    }
+    masked
+}
+
+/// Writes why `program` failed to standard error.
+#[implements("FR-120-AC-1")]
+pub(crate) fn report_failure(program: &str, outcome: Result<&CompletedProcess, &ProcessError>) {
+    let line = format!("{program} {}", failure_reason(outcome));
+    // A closed standard error loses the explanation, not the refusal.
+    let _ = writeln!(std::io::stderr(), "engineering-assurance: {line}");
+    #[cfg(test)]
+    REPORTS.with(|reports| reports.borrow_mut().push(line));
+}
+
+/// Passes `outcome` on, after reporting it when the program could not be run or
+/// ended with a status that is not in `expected`.
+#[implements("FR-120-AC-1")]
+pub(crate) fn watched(
+    program: &str,
+    expected: &[i32],
+    outcome: Result<CompletedProcess, ProcessError>,
+) -> Result<CompletedProcess, ProcessError> {
+    let as_expected = outcome.as_ref().is_ok_and(|completed| {
+        completed
+            .status
+            .code()
+            .is_some_and(|code| expected.contains(&code))
+    });
+    if !as_expected {
+        report_failure(program, outcome.as_ref());
+    }
+    outcome
 }
 
 /// Whether the process has a controlling terminal to hand to a child.
@@ -185,5 +354,73 @@ mod tests {
         )
         .expect("environment probe must terminate");
         assert!(result.status.success());
+    }
+
+    fn shell(script: &str) -> Result<CompletedProcess, ProcessError> {
+        run(
+            OsStr::new("sh"),
+            &[OsStr::new("-c"), OsStr::new(script)],
+            ProcessLimits {
+                timeout: Duration::from_secs(10),
+                max_output_bytes: 8 * 1024,
+            },
+        )
+    }
+
+    #[test]
+    #[trace("FR-120-AC-1")]
+    fn a_failed_program_is_explained_on_one_bounded_line() {
+        take_reports();
+        let _ = watched("git", &[0], shell("printf 'first\\nsecond\\n' >&2; exit 3"));
+        assert_eq!(
+            take_reports(),
+            "git ended with exit status: 3 and said: first second"
+        );
+        let _ = watched("git", &[0], shell("echo only-stdout; exit 1"));
+        assert!(take_reports().ends_with("and said: only-stdout"));
+        let _ = watched("git", &[0], shell("kill -9 $$"));
+        assert!(take_reports().contains("signal: 9"));
+        let _ = watched("git", &[0, 1], shell("exit 1"));
+        let _ = watched("git", &[0], shell("exit 0"));
+        assert_eq!(take_reports(), "");
+        let _ = watched(
+            "tool",
+            &[0],
+            run(
+                OsStr::new("/nonexistent-ea-program"),
+                &[],
+                ProcessLimits {
+                    timeout: Duration::from_secs(1),
+                    max_output_bytes: 16,
+                },
+            ),
+        );
+        assert!(take_reports().starts_with("tool could not be run to its end: "));
+        let long = reason_without(
+            shell("printf 'a%.0s' $(seq 3000) >&2; exit 2").as_ref(),
+            &[],
+        );
+        assert!(long.contains(" [...] "), "{long}");
+        assert!(long.len() < 2_200, "{}", long.len());
+    }
+
+    #[test]
+    #[trace("FR-120-AC-2")]
+    fn secrets_and_url_user_information_are_masked_before_the_cut() {
+        let secrets = vec!["sekrit-value".to_owned()];
+        let text = one_line(
+            "fatal: sekrit-value at https://user:pw@example.test/repo.git and ssh://example.test/x@y",
+            &secrets,
+        );
+        assert_eq!(
+            text,
+            "fatal: [masked] at https://[masked]@example.test/repo.git and ssh://example.test/x@y"
+        );
+        let divided = format!(
+            "{}sekrit-value{}",
+            "a".repeat(REASON_END_CHARS - 6),
+            "b".repeat(3 * REASON_END_CHARS)
+        );
+        assert!(!one_line(&divided, &secrets).contains("sekrit"));
     }
 }

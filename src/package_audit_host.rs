@@ -507,16 +507,20 @@ fn invoke(
         .iter()
         .map(|(name, value)| (name.as_os_str(), value.as_os_str()))
         .collect::<Vec<_>>();
-    process_host::run_configured(
-        executable,
-        &arguments,
-        Some(root),
-        &environment,
-        &[OsStr::new("ASSURANCE_PROTECTED_TOKENS")],
-        ProcessLimits {
-            timeout: PACKAGE_PROCESS_TIMEOUT,
-            max_output_bytes: MAX_PROCESS_OUTPUT_BYTES,
-        },
+    process_host::watched(
+        &executable.to_string_lossy(),
+        &[0],
+        process_host::run_configured(
+            executable,
+            &arguments,
+            Some(root),
+            &environment,
+            &[OsStr::new("ASSURANCE_PROTECTED_TOKENS")],
+            ProcessLimits {
+                timeout: PACKAGE_PROCESS_TIMEOUT,
+                max_output_bytes: MAX_PROCESS_OUTPUT_BYTES,
+            },
+        ),
     )
     .map_err(|error| map_process_error(&error))
 }
@@ -1205,5 +1209,24 @@ mod tests {
             selected_root(directory.path()),
             Err(PackageAuditHostError::RootInvalid)
         ));
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_package_tool_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let program = failing_program(directory.path());
+        assert!(run_required_confined(program.as_os_str(), &[], directory.path(), &[]).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
     }
 }

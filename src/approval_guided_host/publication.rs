@@ -79,7 +79,7 @@ impl<'a> Publication<'a> {
         let args = self.args(operation);
         let directory = Some(self.repository);
         let removed = REMOVED_ENVIRONMENT.map(OsStr::new);
-        match input {
+        let outcome = match input {
             Some(input) => process_host::run_configured_stdin(
                 self.executable.as_os_str(),
                 &args,
@@ -97,14 +97,17 @@ impl<'a> Publication<'a> {
                 &removed,
                 GIT_LIMITS,
             ),
-        }
-        .map_err(|_| GuidedError::Publication)
+        };
+        process_host::watched("git", &[0, 1], outcome).map_err(|_| GuidedError::Publication)
     }
 
     fn capture(&self, operation: &[&str]) -> Result<Vec<u8>, GuidedError> {
         let args: Vec<_> = operation.iter().map(OsStr::new).collect();
         let result = self.run(&args, None)?;
         if !result.status.success() {
+            if result.status.code() == Some(1) {
+                process_host::report_failure("git", Ok(&result));
+            }
             return Err(GuidedError::Publication);
         }
         Ok(result.stdout)
@@ -261,5 +264,25 @@ mod tests {
         });
         assert!(matches!(result, Err(GuidedError::Publication)));
         assert!(git.is_symbolic("refs/tags/symbolic").expect("symbolic ref"));
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_run_of_the_approval_publication_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        let publication = Publication::new(directory.path()).expect("publication");
+        assert!(publication.capture(&["rev-parse", "HEAD"]).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
     }
 }

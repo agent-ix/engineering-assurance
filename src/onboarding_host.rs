@@ -317,7 +317,10 @@ fn validate_artifact(
                 .map(str::to_owned)
                 .collect(),
         ),
-        Err(_) => (false, vec!["quire-unavailable".to_owned()]),
+        Err(error) => {
+            process_host::report_failure("quire validate", Err(&error));
+            (false, vec!["quire-unavailable".to_owned()])
+        }
     };
     ArtifactValidation {
         path: relative.to_owned(),
@@ -443,5 +446,35 @@ fn target_error(source: &io::Error) -> OnboardingHostError {
 fn publication_error(source: &io::Error) -> OnboardingHostError {
     OnboardingHostError::Publication {
         detail: source.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::take_reports;
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_quire_that_cannot_be_run_shows_why() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let path = directory.path().join("plan.md");
+        let validation = validate_artifact(
+            directory.path(),
+            &path,
+            "plan.md",
+            directory.path(),
+            OsStr::new("/nonexistent/quire"),
+            ArtifactType::MeasurementPlan,
+        );
+        assert!(!validation.valid);
+        let reports = take_reports();
+        assert!(
+            reports.contains("quire validate could not be run to its end"),
+            "{reports}"
+        );
     }
 }

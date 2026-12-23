@@ -1,0 +1,50 @@
+---
+id: FR-120
+title: "Show why a program that Engineering Assurance started failed"
+type: FR
+relationships:
+  - target: "ix://agent-ix/engineering-assurance/FR-017"
+    type: "extends"
+  - target: "ix://agent-ix/engineering-assurance/FR-094"
+    type: "extends"
+---
+
+# FR-120: Show why a program that Engineering Assurance started failed
+
+## Description
+
+Tracked by Linear PLAT-2852. Many commands start another program: git,
+ssh-keygen, gh, curl, Quire, Quoin, ix-flow, a package tool or an evaluation
+runner. A command that refuses because such a program failed keeps its machine
+error code and also says why the program failed, so that the person who ran the
+command can act on it.
+
+## Behavior
+
+- When a started program cannot be run to its end, or ends in a way the command
+  does not expect, Engineering Assurance SHALL write one line to standard error
+  with the program name and either why the program could not be run to its end,
+  or its exit status or signal and the text of its standard error, else of its
+  standard output, else that it wrote nothing. A command whose error message
+  already holds that text need not write the line.
+- The text SHALL be one line with control characters replaced by spaces, and
+  SHALL hold at most the first and the last 1,000 characters.
+- Before the text is cut, Engineering Assurance SHALL replace every value of
+  `ASSURANCE_PROTECTED_TOKENS`, `GH_TOKEN`, `GITHUB_TOKEN` and `STORE_TOKEN`,
+  and the user information of every URL, with `[masked]`.
+- The line SHALL NOT hold the arguments or the environment of the program.
+- An exit status that a command reads as an answer, such as git saying that a
+  ref does not exist, SHALL NOT write a line.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-120-AC-1 | The text for a failed program holds the exit status or signal and what the program wrote, or why it could not be run, on one bounded line; a status that the caller expects writes nothing. | Test |
+| FR-120-AC-2 | A protected token and the user information of a URL do not appear in the text, also where the cut would divide them. | Test |
+| FR-120-AC-3 | A failed git or ssh-keygen run of the release, release setup, approval tag, approval publication, release attestation, receipt, content-rights and feature-rating commands shows the program's reason, including a rejected push and an unreadable `origin`. | Test |
+| FR-120-AC-4 | A failed Quire, Quoin, ix-flow, package tool, evaluation runner or gh run of the evidence, onboarding, workflow, assurance-package, package-audit, agent-evaluation and receipt commands shows the program's reason. | Test |
+
+## Dependencies
+
+- **Upstream**: [FR-017](./FR-017-rust-evaluation-and-qualification.md), [FR-094](./FR-094-release-command.md).

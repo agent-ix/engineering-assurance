@@ -491,13 +491,17 @@ impl SecondSigner {
         } else {
             process_host::run_configured
         };
-        let output = run(
-            executable.as_os_str(),
-            &arguments,
-            Some(directory.path()),
-            &set,
-            &removed,
-            limits,
+        let output = process_host::watched(
+            "ssh-keygen -Y sign",
+            &[0],
+            run(
+                executable.as_os_str(),
+                &arguments,
+                Some(directory.path()),
+                &set,
+                &removed,
+                limits,
+            ),
         )
         .ok()?;
         if !output.status.success() {
@@ -551,15 +555,19 @@ impl Git<'_> {
         arguments: &[&OsStr],
         environment: &[(&OsStr, &OsStr)],
     ) -> Result<CompletedProcess, ApprovalTagError> {
-        self.run_hosted(arguments, None, environment)
-            .map_err(|error| match error {
-                ProcessError::Unavailable { .. }
-                | ProcessError::TimedOut { .. }
-                | ProcessError::OutputTooLarge { .. } => ApprovalTagError::GitUnavailable,
-                ProcessError::PipeUnavailable { .. }
-                | ProcessError::Observation { .. }
-                | ProcessError::OutputUnreadable { .. } => ApprovalTagError::GitFailed,
-            })
+        process_host::watched(
+            "git",
+            &[0, 1],
+            self.run_hosted(arguments, None, environment),
+        )
+        .map_err(|error| match error {
+            ProcessError::Unavailable { .. }
+            | ProcessError::TimedOut { .. }
+            | ProcessError::OutputTooLarge { .. } => ApprovalTagError::GitUnavailable,
+            ProcessError::PipeUnavailable { .. }
+            | ProcessError::Observation { .. }
+            | ProcessError::OutputUnreadable { .. } => ApprovalTagError::GitFailed,
+        })
     }
 
     /// The standard output of a git run that must exit 0, without its final
@@ -571,6 +579,9 @@ impl Git<'_> {
     ) -> Result<String, ApprovalTagError> {
         let output = self.run_with_environment(arguments, environment)?;
         if !output.status.success() {
+            if output.status.code() == Some(1) {
+                process_host::report_failure("git", Ok(&output));
+            }
             return Err(ApprovalTagError::GitFailed);
         }
         String::from_utf8(output.stdout)
@@ -842,9 +853,12 @@ impl Git<'_> {
         ];
         // A timeout or kill can come after the ref update, so a failed run may
         // have written the tag.
-        let created = self
-            .run_hosted(&arguments, Some(signing), environment)
-            .is_ok_and(|output| output.status.success());
+        let created = process_host::watched(
+            "git tag -s",
+            &[0],
+            self.run_hosted(&arguments, Some(signing), environment),
+        )
+        .is_ok_and(|output| output.status.success());
         if created {
             Ok(())
         } else {
@@ -1120,5 +1134,34 @@ mod tests {
         let report = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{report}");
         assert!(fixture.path().join("scenario-done").exists(), "{report}");
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_run_of_the_tag_commands_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        let git = Git {
+            repository: directory.path(),
+        };
+        assert!(git.require_repository().is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
+        let plain = tempfile::tempdir().expect("directory");
+        let git = Git {
+            repository: plain.path(),
+        };
+        assert!(git.capture(&[OsStr::new("no-such-command")], &[]).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("no-such-command"), "{reports}");
     }
 }

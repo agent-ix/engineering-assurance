@@ -790,17 +790,21 @@ impl PublicLogClient for HttpReceiptLog {
             .iter()
             .map(OsString::as_os_str)
             .collect::<Vec<_>>();
-        let output = crate::process_host::run_configured_stdin(
-            curl.as_os_str(),
-            &arguments,
-            None,
-            &[],
-            &removed_environment,
-            input,
-            crate::process_host::ProcessLimits {
-                timeout: PROCESS_TIMEOUT,
-                max_output_bytes: 1024,
-            },
+        let output = crate::process_host::watched(
+            "curl",
+            &[0],
+            crate::process_host::run_configured_stdin(
+                curl.as_os_str(),
+                &arguments,
+                None,
+                &[],
+                &removed_environment,
+                input,
+                crate::process_host::ProcessLimits {
+                    timeout: PROCESS_TIMEOUT,
+                    max_output_bytes: 1024,
+                },
+            ),
         )
         .map_err(|_| LogRejected)?;
         output.status.success().then_some(()).ok_or(LogRejected)
@@ -1732,16 +1736,20 @@ pub(crate) fn run_host_tool(
     max_output_bytes: usize,
 ) -> Result<Vec<u8>, ()> {
     let removed = REMOVED_GIT_ENVIRONMENT.map(OsStr::new);
-    let output = crate::process_host::run_configured(
-        executable,
-        arguments,
-        current_directory,
-        &[],
-        &removed,
-        crate::process_host::ProcessLimits {
-            timeout: PROCESS_TIMEOUT,
-            max_output_bytes,
-        },
+    let output = crate::process_host::watched(
+        &executable.to_string_lossy(),
+        &[0],
+        crate::process_host::run_configured(
+            executable,
+            arguments,
+            current_directory,
+            &[],
+            &removed,
+            crate::process_host::ProcessLimits {
+                timeout: PROCESS_TIMEOUT,
+                max_output_bytes,
+            },
+        ),
     )
     .map_err(|_| ())?;
     if output.status.success() {
@@ -2009,6 +2017,7 @@ pub(crate) fn git_output(repository: &Path, arguments: &[&str]) -> Result<Vec<u8
     {
         Err(GitError::NotFound)
     } else {
+        report_answer_status(&output);
         Err(GitError::Failed)
     }
 }
@@ -2032,7 +2041,24 @@ pub(crate) fn git_with_input(
     if output.status.success() {
         Ok(())
     } else {
+        report_answer_status(&output);
         Err(GitError::Failed)
+    }
+}
+
+/// Exit status 1 answers a question in some git commands, so `git_command` does
+/// not report it; a caller that needed success does.
+#[implements("FR-120-AC-3")]
+fn report_answer_status(output: &std::process::Output) {
+    if output.status.code() == Some(1) {
+        crate::process_host::report_failure(
+            "git",
+            Ok(&crate::process_host::CompletedProcess {
+                status: output.status,
+                stdout: output.stdout.clone(),
+                stderr: output.stderr.clone(),
+            }),
+        );
     }
 }
 
@@ -2048,7 +2074,7 @@ pub(crate) fn git_command(
         timeout: PROCESS_TIMEOUT,
         max_output_bytes: 8 * 1024 * 1024,
     };
-    let result = if let Some(bytes) = input {
+    let outcome = if let Some(bytes) = input {
         let mut input_file = tempfile::tempfile().map_err(|_| GitError::Failed)?;
         input_file.write_all(bytes).map_err(|_| GitError::Failed)?;
         input_file
@@ -2072,8 +2098,9 @@ pub(crate) fn git_command(
             &removed,
             limits,
         )
-    }
-    .map_err(|_| GitError::Failed)?;
+    };
+    let result =
+        crate::process_host::watched("git", &[0, 1], outcome).map_err(|_| GitError::Failed)?;
     Ok(std::process::Output {
         status: result.status,
         stdout: result.stdout,
@@ -3006,5 +3033,34 @@ mod tests {
         assert_eq!(accepted["tag_findings"][0]["accepted_by"], "alice");
         assert_eq!(accepted["tag_findings"][0]["accepted_reason"], "reviewed");
         assert_eq!(accepted["tag_findings"][1]["finding"], "tag_no_receipt");
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, failing_program, take_reports};
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_gh_run_of_the_receipt_commands_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let program = failing_program(directory.path());
+        assert!(gh_api_json_with(program.as_os_str(), "repos/owner/name").is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
+    }
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_run_of_the_receipt_commands_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        assert!(git_output(directory.path(), &["status"]).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
     }
 }

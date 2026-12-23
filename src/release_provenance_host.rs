@@ -44,13 +44,17 @@ fn run_tool(
     limits: ProcessLimits,
 ) -> Result<CompletedProcess, OfflineReleaseError> {
     let (executable, search) = resolve_program(name).map_err(|_| OfflineReleaseError)?;
-    process_host::run_configured(
-        executable.as_os_str(),
-        arguments,
-        None,
-        &[(OsStr::new("PATH"), &search)],
-        &[],
-        limits,
+    process_host::watched(
+        name,
+        &[0],
+        process_host::run_configured(
+            executable.as_os_str(),
+            arguments,
+            None,
+            &[(OsStr::new("PATH"), &search)],
+            &[],
+            limits,
+        ),
     )
     .map_err(|_| OfflineReleaseError)
 }
@@ -66,14 +70,18 @@ fn run_with_input(
         .write_all(bytes)
         .and_then(|()| input.rewind())
         .map_err(|_| OfflineReleaseError)?;
-    process_host::run_configured_stdin(
-        executable.as_os_str(),
-        arguments,
-        None,
-        environment,
-        &[],
-        input,
-        RELEASE_TOOL_LIMITS,
+    process_host::watched(
+        &executable.display().to_string(),
+        &[0],
+        process_host::run_configured_stdin(
+            executable.as_os_str(),
+            arguments,
+            None,
+            environment,
+            &[],
+            input,
+            RELEASE_TOOL_LIMITS,
+        ),
     )
     .map_err(|_| OfflineReleaseError)
 }
@@ -2526,5 +2534,34 @@ mod tests {
         check(&request).expect("the restored files verify");
         fs::remove_file(&binary).unwrap();
         refused(&request);
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, failing_program, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_tool_of_the_release_attestation_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        let arguments = [
+            OsStr::new("-C"),
+            directory.path().as_os_str(),
+            OsStr::new("status"),
+        ];
+        let status = run_tool("git", &arguments, RELEASE_TOOL_LIMITS);
+        assert!(status.is_ok());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
+        let program = failing_program(directory.path());
+        assert!(run_with_input(&program, &[], &[], b"").is_ok());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
     }
 }

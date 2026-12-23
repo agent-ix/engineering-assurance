@@ -685,13 +685,17 @@ fn run_process(
     operation: &str,
     limits: HostLimits,
 ) -> Result<CompletedProcess, WorkflowHostError> {
-    process_host::run(
-        executable,
-        arguments,
-        ProcessLimits {
-            timeout: limits.timeout,
-            max_output_bytes: limits.max_output_bytes,
-        },
+    process_host::watched(
+        &executable.to_string_lossy(),
+        &[0],
+        process_host::run(
+            executable,
+            arguments,
+            ProcessLimits {
+                timeout: limits.timeout,
+                max_output_bytes: limits.max_output_bytes,
+            },
+        ),
     )
     .map(|completed| CompletedProcess {
         stdout: completed.stdout,
@@ -1521,5 +1525,31 @@ mod tests {
 
         let failure = command_error(envelope, "advance", true);
         assert_eq!(failure.code(), "ix_flow_outcome_indeterminate");
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_ix_flow_run_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let program = failing_program(directory.path());
+        let completed = run_process(
+            program.as_os_str(),
+            &[],
+            false,
+            "status",
+            HostLimits::default(),
+        );
+        assert!(completed.is_ok());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
     }
 }
