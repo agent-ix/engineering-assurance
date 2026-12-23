@@ -2136,7 +2136,6 @@ fn tc_411_a_snapshot_that_is_not_json_does_not_change_the_verdict_or_the_members
         keys
     };
     assert_eq!(members(&result), members(&reference));
-    // The only snapshot member is the path the record names.
     assert_eq!(result["release"]["snapshot_path"], SNAPSHOT_PATH);
     assert_eq!(
         members(&result["release"]),

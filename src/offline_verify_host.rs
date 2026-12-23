@@ -146,6 +146,7 @@ const SIGNING_KEY_REVOKED: &str = "signing_key_revoked";
 
 /// Reaches the result of one check, adds what it read to `facts` and what the
 /// result rests on to `basis`.
+#[implements("FR-114-AC-23")]
 fn evaluate(
     check: &Check,
     host_seconds: u64,
