@@ -4,6 +4,8 @@
 //! Managed signer policy through the Git and review-gate boundaries.
 #![cfg(all(feature = "full", unix))]
 
+#[path = "support/key_validity.rs"]
+mod key_validity;
 #[path = "support/temporary_folder.rs"]
 mod temporary_folder;
 
@@ -16,6 +18,7 @@ use std::{
 };
 
 use ix_trace_rs::trace;
+use key_validity::{UTC_SUFFIXES, ZONES, git_judges_at_claimed_date, hours_from_now};
 use serde_json::{Value, json};
 
 const BASE: &str = "refs/remotes/origin/main";
@@ -307,25 +310,6 @@ impl Proposal {
     }
 }
 
-/// Whether the host git judges a key at the claimed tagger date (git 2.35 and
-/// later); an earlier git judges it at the time of the run.
-fn git_judges_at_tagger_date() -> bool {
-    let output = Command::new("git")
-        .arg("--version")
-        .output()
-        .expect("git launches");
-    let text = String::from_utf8(output.stdout).expect("git version");
-    let mut parts = text
-        .trim_start_matches("git version ")
-        .split(|c: char| !c.is_ascii_digit())
-        .map(|part| part.parse::<u32>().expect("version number"));
-    let judges = (parts.next(), parts.next()) >= (Some(2), Some(35));
-    if !judges {
-        eprintln!("skipped: {text:?} judges key validity at the time of the run");
-    }
-    judges
-}
-
 fn roles(role: &str) -> Value {
     json!({
         "protocol": "engineering-assurance.approval-policy/v1",
@@ -587,7 +571,7 @@ fn an_unusable_temporary_folder_is_not_reported_as_invalid_policy_files() {
 #[test]
 #[trace("FR-109-AC-10", "FR-109-AC-11")]
 fn an_approval_dated_inside_the_window_of_a_key_that_is_not_valid_now_is_refused() {
-    if !git_judges_at_tagger_date() {
+    if !git_judges_at_claimed_date() {
         return;
     }
     for (options, date) in [
@@ -640,7 +624,7 @@ fn an_approval_by_a_key_that_is_valid_now_is_accepted_when_its_tag_is_days_old()
 #[test]
 #[trace("FR-109-AC-10", "FR-109-AC-11")]
 fn an_approval_needs_a_certificate_that_is_valid_now() {
-    if !git_judges_at_tagger_date() {
+    if !git_judges_at_claimed_date() {
         return;
     }
     // `third` is the certificate authority that certifies the key `first`.
@@ -663,4 +647,33 @@ fn an_approval_needs_a_certificate_that_is_valid_now() {
     );
     assert_eq!(proposal.evidence_status(), "approved");
     assert_eq!(status(&certified("20190101:20900101")), "satisfied");
+}
+
+#[test]
+#[trace("FR-109-AC-12")]
+fn the_zone_of_the_runner_does_not_move_the_limit_of_an_approving_key() {
+    for (hours, valid) in [(-1, false), (1, true)] {
+        for suffix in UTC_SUFFIXES {
+            let options = format!("valid-before=\"{}{suffix}\"", hours_from_now(hours));
+            let proposal = Proposal::new(&options);
+            proposal.approved_at(None);
+            for zone in ZONES {
+                let output = proposal
+                    .repo
+                    .gate_command(
+                        &proposal.head,
+                        &proposal.preview,
+                        Some((&proposal.head, "security")),
+                    )
+                    .env("TZ", zone)
+                    .output()
+                    .expect("review-gate launches");
+                if valid {
+                    assert_eq!(status(&output), "satisfied", "{options} in {zone}");
+                } else {
+                    assert_refused(&output, "review_gate_signer_policy_approval_required");
+                }
+            }
+        }
+    }
 }

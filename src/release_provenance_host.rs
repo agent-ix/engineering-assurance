@@ -1999,6 +1999,62 @@ mod tests {
         );
     }
 
+    #[test]
+    #[trace("FR-111-AC-9")]
+    fn the_zone_of_the_host_does_not_move_the_limit_of_an_evidence_signer() {
+        // Judged in a child process, because the zone is part of its environment.
+        for zone in ["UTC0", "PST8", "JST-9"] {
+            let output = Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "release_provenance_host::tests::judge_evidence_signer_limits",
+                    "--ignored",
+                ])
+                .env("TZ", zone)
+                .output()
+                .expect("test executable launches");
+            assert!(output.status.success(), "{zone}: {output:?}");
+            assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+        }
+    }
+
+    #[test]
+    #[ignore = "run in several zones by the test above"]
+    fn judge_evidence_signer_limits() {
+        const NAMESPACE: &str = "provider-test-evidence-v1";
+        let (signer, _signer_directory) = ssh_signer();
+        let listed = fs::read_to_string(&signer.allowed_signers_path).expect("signer list");
+        let signature = sign_fixture_bytes(&signer.private_key_path, NAMESPACE, b"record");
+        for (hours, accepted) in [(-1, false), (1, true)] {
+            let limit = time::OffsetDateTime::now_utc() + time::Duration::hours(hours);
+            let limit = format!(
+                "{}{:02}{:02}{:02}{:02}{:02}",
+                limit.year(),
+                u8::from(limit.month()),
+                limit.day(),
+                limit.hour(),
+                limit.minute(),
+                limit.second()
+            );
+            for suffix in ["", "Z"] {
+                let option = format!(" valid-before=\"{limit}{suffix}\" ");
+                fs::write(
+                    &signer.allowed_signers_path,
+                    listed.replacen(' ', &option, 1),
+                )
+                .expect("limited signer list");
+                let verified = verify_ssh_signature_bytes(
+                    b"record",
+                    &signature,
+                    &signer.allowed_signers_path,
+                    &signer.principal,
+                    NAMESPACE,
+                );
+                assert_eq!(verified.is_ok(), accepted, "{option}");
+            }
+        }
+    }
+
     fn sign_fixture_bytes(key: &Path, namespace: &str, bytes: &[u8]) -> String {
         let directory = tempfile::tempdir().unwrap();
         let payload = directory.path().join("payload.json");

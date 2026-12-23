@@ -18,6 +18,8 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
+#[path = "support/key_validity.rs"]
+mod key_validity;
 #[path = "support/openssh89.rs"]
 mod openssh89;
 #[path = "support/producer_identity.rs"]
@@ -27,6 +29,7 @@ mod second;
 #[path = "support/unread_signer.rs"]
 mod unread_signer;
 
+use key_validity::{UTC_SUFFIXES, ZONES, git_judges_at_claimed_date, hours_from_now};
 use unread_signer::{UNREAD_ENTRY, add_unread_entry};
 
 struct Fixture {
@@ -1051,27 +1054,7 @@ fn tc_268_an_expired_entry_is_untrusted_and_unmapped() {
 #[test]
 #[trace("FR-037-AC-1", "FR-037-AC-23")]
 fn tag_principal_lookup_uses_an_openssh_89_utc_verify_time() {
-    let version = String::from_utf8(
-        Command::new("git")
-            .arg("--version")
-            .output()
-            .expect("git version")
-            .stdout,
-    )
-    .expect("git version text");
-    let mut parts = version
-        .trim_start_matches("git version ")
-        .split(|character: char| !character.is_ascii_digit());
-    let major: u32 = parts
-        .next()
-        .and_then(|part| part.parse().ok())
-        .expect("major");
-    let minor: u32 = parts
-        .next()
-        .and_then(|part| part.parse().ok())
-        .expect("minor");
-    if (major, minor) < (2, 35) {
-        eprintln!("skipped: {version:?} judges key validity at verification time");
+    if !git_judges_at_claimed_date() {
         return;
     }
     let fixture = fixture();
@@ -1857,21 +1840,7 @@ fn a_git_that_cannot_answer_for_a_committed_source_is_unverifiable() {
 #[test]
 #[trace("FR-037-AC-23")]
 fn git_2_35_judges_a_backdated_tag_at_the_claimed_date() {
-    let text = String::from_utf8(
-        Command::new("git")
-            .arg("--version")
-            .output()
-            .expect("git")
-            .stdout,
-    )
-    .expect("utf-8");
-    let mut parts = text
-        .trim_start_matches("git version ")
-        .split(|c: char| !c.is_ascii_digit());
-    let major: u32 = parts.next().and_then(|p| p.parse().ok()).expect("major");
-    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).expect("minor");
-    if (major, minor) < (2, 35) {
-        eprintln!("skipped: {text:?} judges key validity at the verification time");
+    if !git_judges_at_claimed_date() {
         return;
     }
     let fixture = fixture();
@@ -3361,6 +3330,11 @@ fn security_key_success_records_are_read_for_a_tag_and_a_commit() {
 
 /// A tag signed by `key` whose tagger line claims `epoch`.
 fn dated_tag(fixture: &Fixture, key: &str, name: &str, epoch: u64) {
+    dated(fixture, key, epoch, &["tag", "-s", "-m", "dated", name]);
+}
+
+/// Runs a signing git command with `key` and the committer or tagger date `epoch`.
+fn dated(fixture: &Fixture, key: &str, epoch: u64, arguments: &[&str]) {
     let status = Command::new("git")
         .current_dir(fixture.repo())
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -3369,7 +3343,7 @@ fn dated_tag(fixture: &Fixture, key: &str, name: &str, epoch: u64) {
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
         .args(["-c", "gpg.format=ssh", "-c"])
         .arg(format!("user.signingkey={}", fixture.public(key).display()))
-        .args(["tag", "-s", "-m", "dated", name])
+        .args(arguments)
         .status()
         .expect("git");
     assert!(status.success());
@@ -3393,6 +3367,91 @@ fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
             command.args(["signature-verify", "--request", "-"]);
             let output = temporary_folder::run(&mut command, body.to_string().as_bytes(), &folder);
             temporary_folder::assert_machine_error(&output, code);
+        }
+    }
+}
+
+/// The verdict of the command when the zone of its host is `zone`.
+fn status_in_zone(fixture: &Fixture, revision: &str, kind: &str, zone: &str) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["signature-verify", "--request"])
+        .arg(request(fixture, revision, kind).to_string())
+        .env("TZ", zone)
+        .output()
+        .expect("CLI launches");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("verdict JSON")
+}
+
+#[test]
+#[trace("FR-037-AC-28")]
+fn the_zone_of_the_host_does_not_move_a_validity_limit() {
+    /// 2026-06-01T12:00:00Z.
+    const NOON: u64 = 1_780_315_200;
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    let fixture = fixture();
+    dated(&fixture, "a", NOON, &["commit", "-q", "-S", "-m", "dated"]);
+    dated_tag(&fixture, "a", "v-noon", NOON);
+    for (option, limit, expected) in [
+        ("valid-before", "20260601080000", "signed_untrusted"),
+        ("valid-before", "20260601150000", "signed_valid"),
+        ("valid-after", "20260601080000", "signed_valid"),
+        ("valid-after", "20260601150000", "signed_untrusted"),
+    ] {
+        for suffix in UTC_SUFFIXES {
+            set_allowed(
+                &fixture,
+                &format!(
+                    "{PRINCIPAL} {option}=\"{limit}{suffix}\" {}",
+                    public_line(&fixture, "a")
+                ),
+            );
+            for zone in ZONES {
+                for (revision, kind) in [("main", "commit"), ("v-noon", "tag")] {
+                    let verdict = status_in_zone(&fixture, revision, kind, zone);
+                    assert_eq!(
+                        verdict["status"], expected,
+                        "{kind}, {option} {limit}{suffix} in {zone}: {verdict}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-098-AC-16")]
+fn the_zone_of_the_host_does_not_move_the_limit_of_a_second_key() {
+    let fixture = dual_fixture(&[("b", "ed25519")]);
+    dual_tag(&fixture, "dual", "a", "b");
+    let first = second::signer_line(SIGNER_PRINCIPAL, fixture.root(), "a");
+    let companion = second::signer_line(SIGNER_PRINCIPAL, fixture.root(), "b");
+    for (option, hours, valid) in [
+        ("valid-before", -1, false),
+        ("valid-before", 1, true),
+        ("valid-after", -1, true),
+        ("valid-after", 1, false),
+    ] {
+        for suffix in UTC_SUFFIXES {
+            let limit = format!("{option}=\"{}{suffix}\"", hours_from_now(hours));
+            let limited = companion.replacen(" namespaces=", &format!(" {limit},namespaces="), 1);
+            set_allowed(&fixture, &format!("{first}{limited}"));
+            for zone in ZONES {
+                let verdict = status_in_zone(&fixture, "dual", "tag", zone);
+                if valid {
+                    assert_eq!(
+                        verdict["grading"]["second_signature"], "verified",
+                        "{limit} in {zone}: {verdict}"
+                    );
+                } else {
+                    assert_eq!(
+                        verdict["status"], "second_signature_bad",
+                        "{limit} in {zone}: {verdict}"
+                    );
+                }
+            }
         }
     }
 }
