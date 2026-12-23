@@ -139,6 +139,10 @@ impl Signer for Outcomes<'_> {
     fn signed_payload(&self, _: &str) -> Result<Vec<u8>, SigningFailed> {
         Ok(self.last.borrow().clone())
     }
+
+    fn verification_bundle(&self, bundle: &str) -> Result<String, SigningFailed> {
+        engineering_assurance::attestation_signing::record_signature_bundle(bundle)
+    }
 }
 
 struct LocalStore(String);
@@ -472,8 +476,9 @@ impl Release {
             .expect("record prepares");
         let mut signed = public.clone();
         let public_bytes = public.signed_bytes().expect("public bytes");
-        signed.signature =
-            Some(Signature::try_from(signature_of(&public_bytes, REPOSITORY)).expect("bundle"));
+        // The production signer stores the base64 of the bundle in this member.
+        let bundle = STANDARD.encode(signature_of(&public_bytes, REPOSITORY));
+        signed.signature = Some(Signature::try_from(bundle).expect("bundle"));
         store
             .write_public(destination, &signed)
             .expect("public form");
