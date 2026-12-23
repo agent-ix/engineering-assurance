@@ -5,6 +5,8 @@
 //! repositories whose release tags are signed with fictional ed25519 keys
 //! generated inside each test.
 
+#[path = "support/key_validity.rs"]
+mod key_validity;
 #[path = "support/temporary_folder.rs"]
 mod temporary_folder;
 
@@ -37,6 +39,7 @@ use engineering_assurance::{
     },
 };
 use ix_trace_rs::trace;
+use key_validity::git_judges_at_claimed_date;
 use serde_json::{Value, json};
 
 #[path = "support/verifier_marker.rs"]
@@ -370,8 +373,9 @@ fn sign(fixture: &Fixture, key: &str, name: &str, commit: &str, message: &str) {
     );
 }
 
-/// A tag signed by alice whose tagger date is `date`.
-fn sign_at(fixture: &Fixture, date: &str, name: &str, commit: &str, message: &str) {
+/// A tag signed with the public key or certificate file `key`, whose tagger
+/// date is `date`.
+fn sign_at(fixture: &Fixture, key: &Path, date: &str, name: &str, commit: &str, message: &str) {
     let output = Command::new("git")
         .current_dir(fixture.repo())
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -385,7 +389,7 @@ fn sign_at(fixture: &Fixture, date: &str, name: &str, commit: &str, message: &st
             "-c",
             "gpg.format=ssh",
             "-c",
-            &format!("user.signingkey={}", fixture.public("a").display()),
+            &format!("user.signingkey={}", key.display()),
             "tag",
             "-s",
             "-m",
@@ -1857,7 +1861,7 @@ fn tc_408_the_approval_member_equals_the_approval_verify_output() {
 }
 
 #[test]
-#[trace("FR-047-AC-10", "FR-053-AC-2")]
+#[trace("FR-047-AC-10", "FR-047-AC-27", "FR-053-AC-2")]
 fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
     let fixture = fixture();
     standard(&fixture);
@@ -1889,6 +1893,10 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
         ),
         ("glob record path", json!({"record_path": "release/*.md"})),
         ("gitsign empty", json!({"gitsign": {}})),
+        (
+            "signer question in words",
+            json!({"require_current_signer": "yes"}),
+        ),
     ];
     for (label, mutation) in mutations {
         let mut body = request(&fixture, "v1");
@@ -2291,6 +2299,7 @@ fn a_removed_signer_cannot_use_a_backdated_claim_against_the_current_policy() {
     let next = Release::standard(&current).commit(&fixture);
     sign_at(
         &fixture,
+        &fixture.public("a"),
         "2000-01-01T00:00:00Z",
         "later",
         &next,
@@ -2317,31 +2326,107 @@ fn a_removed_signer_cannot_use_a_backdated_claim_against_the_current_policy() {
 #[test]
 #[trace("FR-109-AC-11")]
 fn an_earlier_release_stays_verifiable_after_its_signer_has_expired() {
-    let version = String::from_utf8(run_program("git", Path::new("."), &["--version"], None))
-        .expect("git version");
-    let mut parts = version
-        .trim_start_matches("git version ")
-        .split(|c: char| !c.is_ascii_digit())
-        .map(|part| part.parse::<u32>().expect("version number"));
-    if (parts.next(), parts.next()) < (Some(2), Some(35)) {
-        eprintln!("skipped: {version:?} judges key validity at the time of the run");
+    if !git_judges_at_claimed_date() {
         return;
     }
     let fixture = fixture();
     let baseline = commit_baseline(&fixture, &[]);
-    let release = Release::standard(&baseline).commit(&fixture);
-    let decision = message(&digest_at(&fixture, &release));
-    sign_at(&fixture, "2019-06-01T12:00:00Z", "v1", &release, &decision);
-    let public = fs::read_to_string(fixture.public("a")).expect("key");
+    signed_in_2019(&fixture, &baseline, &fixture.public("a"));
     fs::write(
         fixture.allowed(),
-        format!("{ALICE} valid-before=\"20200101Z\" {public}"),
+        limited_alice(&fixture, "valid-before=\"20200101Z\""),
     )
     .expect("expired mapping");
     let verified = result_on(&request(&fixture, "v1"), None);
     assert_eq!(verified["status"], "released", "{verified}");
-    assert_eq!(verified["signed_at"], "2019-06-01T12:00:00Z", "{verified}");
+    assert_eq!(verified["signed_at"], SIGNED_IN_2019, "{verified}");
     assert_eq!(verified["trusted_at_missing"], "ssh_signature");
+}
+
+const SIGNED_IN_2019: &str = "2019-06-01T12:00:00Z";
+
+/// Commits the standard release and signs it as `v1` with a date in 2019.
+fn signed_in_2019(fixture: &Fixture, baseline: &str, key: &Path) {
+    let release = Release::standard(baseline).commit(fixture);
+    let decision = message(&digest_at(fixture, &release));
+    sign_at(fixture, key, SIGNED_IN_2019, "v1", &release, &decision);
+}
+
+/// The entry of alice for the key `a` with `options`.
+fn limited_alice(fixture: &Fixture, options: &str) -> String {
+    let public = fs::read_to_string(fixture.public("a")).expect("key");
+    format!("{ALICE} {options} {public}")
+}
+
+/// The verdict on `v1` for a caller that issues on the result.
+fn verdict_for_issuance(fixture: &Fixture) -> Value {
+    let mut asked = request(fixture, "v1");
+    asked["require_current_signer"] = json!(true);
+    result_on(&asked, None)
+}
+
+#[test]
+#[trace("FR-047-AC-27")]
+fn a_release_to_issue_needs_a_signer_whose_entry_is_valid_now() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    signed_in_2019(&fixture, &baseline, &fixture.public("a"));
+    for (options, current) in [
+        ("valid-before=\"20200101Z\"", false),
+        ("valid-before=\"20900101Z\"", true),
+        ("", true),
+    ] {
+        fs::write(fixture.allowed(), limited_alice(&fixture, options)).expect("signers");
+        let mut unasked = request(&fixture, "v1");
+        assert_eq!(result_on(&unasked, None)["status"], "released", "{options}");
+        unasked["require_current_signer"] = json!(false);
+        assert_eq!(result_on(&unasked, None)["status"], "released", "{options}");
+        let result = verdict_for_issuance(&fixture);
+        if current {
+            assert_eq!(result["status"], "released", "{options}: {result}");
+        } else {
+            assert_not_released(&result, &["signer_not_current"]);
+            assert_eq!(result["approval"]["status"], "approved", "{result}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-27")]
+fn a_release_to_issue_needs_a_certificate_that_is_valid_now() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    for (validity, current) in [("20190101:20200101", false), ("20190101:20900101", true)] {
+        let fixture = fixture();
+        // The key `m` is the certificate authority that certifies the key `a`.
+        run_program(
+            "ssh-keygen",
+            fixture.root(),
+            &[
+                "-q", "-s", "m", "-I", "a", "-n", ALICE, "-V", validity, "a.pub",
+            ],
+            None,
+        );
+        let authority = fs::read_to_string(fixture.public("m")).expect("authority");
+        fs::write(
+            fixture.allowed(),
+            format!("{ALICE} cert-authority {authority}"),
+        )
+        .expect("signers");
+        let baseline = commit_baseline(&fixture, &[]);
+        signed_in_2019(&fixture, &baseline, &fixture.public("a-cert"));
+        assert_eq!(verdict(&fixture, "v1")["status"], "released", "{validity}");
+        let result = verdict_for_issuance(&fixture);
+        if current {
+            assert_eq!(result["status"], "released", "{validity}: {result}");
+        } else {
+            assert_not_released(&result, &["signer_not_current"]);
+        }
+    }
 }
 
 #[test]
@@ -2668,16 +2753,22 @@ fn verify_step_with_real_verifier(base_key: &str, tagged_key: &str) -> Output {
     let tagged_signers = signers(tagged_key);
     let baseline = commit_baseline(&fixture, &[("allowed_signers", &tagged_signers)]);
     commit_signed_release(&fixture, &Release::standard(&baseline), "v1");
+    run_verify_step(&fixture, &signers(base_key), &tagged_signers)
+}
 
+/// Runs the workflow's verification step on the release `v1` of `fixture`, whose
+/// tree lists `tagged_signers`. The commit of the protected base lists
+/// `base_signers`; its uncommitted working tree lists `tagged_signers`.
+fn run_verify_step(fixture: &Fixture, base_signers: &str, tagged_signers: &str) -> Output {
     let workspace = fixture.root().join("workspace");
     let base = workspace.join("protected-base");
     fs::create_dir_all(&base).expect("protected base");
     fs::rename(fixture.repo(), workspace.join("source")).expect("source checkout");
     git(&base, None, &["init", "-q", "-b", "main"]);
-    fs::write(base.join("allowed_signers"), signers(base_key)).expect("base signers");
+    fs::write(base.join("allowed_signers"), base_signers).expect("base signers");
     git(&base, None, &["add", "allowed_signers"]);
     git(&base, None, &["commit", "-qm", "protected policy"]);
-    fs::write(base.join("allowed_signers"), &tagged_signers).expect("base working tree");
+    fs::write(base.join("allowed_signers"), tagged_signers).expect("base working tree");
     assert_eq!(
         fs::read_to_string(workspace.join("source/allowed_signers")).expect("source signers"),
         tagged_signers
@@ -2731,6 +2822,41 @@ fn the_workflow_step_judges_a_tag_by_the_signers_committed_to_the_protected_base
         rendered.contains("::error::release_verify_status=not_released"),
         "the verifier reads the signers and rejects the tag: {rendered}"
     );
+}
+
+#[test]
+#[trace("FR-067-AC-14")]
+fn the_workflow_step_attests_no_release_of_a_signer_who_is_not_valid_now() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    for (options, current) in [
+        ("valid-before=\"20200101Z\"", false),
+        ("valid-before=\"20900101Z\"", true),
+    ] {
+        let fixture = fixture();
+        let signers = limited_alice(&fixture, options);
+        let baseline = commit_baseline(&fixture, &[("allowed_signers", &signers)]);
+        signed_in_2019(&fixture, &baseline, &fixture.public("a"));
+        let mut plain = request(&fixture, "v1");
+        plain["allowed_signers"] = json!(format!("{baseline}:allowed_signers"));
+        assert_eq!(result_on(&plain, None)["status"], "released", "{options}");
+
+        let output = run_verify_step(&fixture, &signers, &signers);
+        let rendered = String::from_utf8_lossy(&output.stdout);
+        if current {
+            assert!(output.status.success(), "{output:?}");
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            for part in [
+                "::error::signer_not_current:",
+                "Sign the release tag again with a key that is valid now.",
+                "::error::release_verify_status=not_released",
+            ] {
+                assert!(rendered.contains(part), "{part}: {rendered}");
+            }
+        }
+    }
 }
 
 #[test]

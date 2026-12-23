@@ -24,7 +24,7 @@ use aws_lc_rs::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use engineering_assurance::release_provenance::GITLAB_ISSUER;
 use ix_trace_rs::trace;
-use key_validity::{ZONES, hours_from_now};
+use key_validity::{ZONES, git_judges_at_claimed_date, hours_from_now};
 use serde_json::{Value, json};
 use sigstore_verify::crypto::sha256;
 
@@ -38,11 +38,23 @@ const SBOM: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#;
 
 /// Runs `program`, which must succeed, with `input` as its standard input.
 fn run(program: &str, directory: &Path, arguments: &[&str], input: &[u8]) -> String {
+    run_at(None, program, directory, arguments, input)
+}
+
+/// As [`run`], with the tagger date of git fixed when one is given.
+fn run_at(
+    date: Option<&str>,
+    program: &str,
+    directory: &Path,
+    arguments: &[&str],
+    input: &[u8],
+) -> String {
     let mut child = Command::new(program)
         .args(arguments)
         .current_dir(directory)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .envs(date.map(|date| ("GIT_COMMITTER_DATE", date)))
         .env_remove("SSH_AUTH_SOCK")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -71,6 +83,11 @@ struct Release {
 
 impl Release {
     fn new() -> Self {
+        Self::tagged_at(None)
+    }
+
+    /// A release whose tag claims `date`.
+    fn tagged_at(date: Option<&str>) -> Self {
         let root = tempfile::tempdir().expect("fixture directory");
         for key in [OWNER, APPROVER, TEST_JOB, SIGNER] {
             let arguments = ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", key];
@@ -105,7 +122,7 @@ impl Release {
         );
         let key = format!("user.signingkey={}", release.path(OWNER).display());
         let sign = ["-c", "gpg.format=ssh", "-c", &key, "tag", "-s", "-m"];
-        release.git(&[&sign[..], &[&message, TAG]].concat());
+        release.git_at(date, &[&sign[..], &[&message, TAG]].concat());
         release.write("release-artifacts/release.zip", "artifact");
         release
     }
@@ -119,6 +136,10 @@ impl Release {
     }
 
     fn git(&self, arguments: &[&str]) -> String {
+        self.git_at(None, arguments)
+    }
+
+    fn git_at(&self, date: Option<&str>, arguments: &[&str]) -> String {
         let identity = [
             "-c",
             "user.name=Owner",
@@ -126,7 +147,7 @@ impl Release {
             "user.email=owner@example.invalid",
         ];
         let all = [&identity[..], arguments].concat();
-        run("git", &self.path("repository"), &all, b"")
+        run_at(date, "git", &self.path("repository"), &all, b"")
             .trim_end()
             .to_owned()
     }
@@ -303,6 +324,52 @@ fn the_zone_of_the_host_does_not_let_an_expired_key_support_a_release() {
                     assert_eq!(result["code"], "gitlab_release_sign_refused", "{context}");
                 }
             }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-111-AC-10")]
+fn a_release_tag_by_an_expired_key_with_an_earlier_date_is_not_signed() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    let release = Release::tagged_at(Some("2019-06-01T12:00:00Z"));
+    for (limit, current) in [
+        ("valid-before=\"20200101Z\"", false),
+        ("valid-before=\"20900101Z\"", true),
+    ] {
+        release.list_signers(OWNER, limit);
+        let plain = json!({
+            "protocol": "engineering-assurance.release-verify-request/v1",
+            "repository": release.path("repository"), "tag": TAG, "record_path": RECORD,
+            "allowed_signers": release.path("allowed_signers"),
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["release-verify", "--request", &plain.to_string()])
+            .output()
+            .expect("release-verify launches");
+        let verified: Value = serde_json::from_slice(&output.stdout).expect("result JSON");
+        assert_eq!(verified["status"], "released", "{limit}: {verified}");
+
+        let output = release.sign_release(if current { "current" } else { "expired" }, "UTC0");
+        let result: Value = serde_json::from_slice(&output.stdout).expect("result JSON");
+        if current {
+            let envelopes = result["envelopes"].as_array().map(Vec::len);
+            assert_eq!(envelopes, Some(4), "{limit}: {result}");
+        } else {
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert_eq!(
+                result["code"], "gitlab_release_sign_signer_not_current",
+                "{result}"
+            );
+            assert!(result.get("envelopes").is_none(), "{result}");
+            assert!(
+                result
+                    .to_string()
+                    .contains("sign the release tag again with a key that is valid now"),
+                "{result}"
+            );
         }
     }
 }
