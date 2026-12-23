@@ -67,10 +67,15 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 - For each such `.md` file, the report SHALL name each frontmatter member that differs from the base, with the value
   before and after. It judges no member by its name, so a changed status and an added approver are shown like any other
   member. A value longer than 200 characters is cut and marked as cut. A path and a member name are never cut.
-- Before it installs the agent, the workflow SHALL refuse with `agent_step_bad_subject` a `subject` outside
-  `^[A-Za-z0-9][A-Za-z0-9 ._#/:-]{0,127}$`, and with `agent_step_bad_tracker_url` a `tracker_url` that is neither
-  empty nor an `https` URL without white space, `<`, `>`, `[`, `]`, a backtick or a quote. Both are written into the
-  draft above the report, where a line break or markup could hide it.
+- Before it installs the agent, the workflow SHALL refuse with `agent_step_bad_subject` a `subject` that is empty, is
+  longer than 200 characters, or holds a control character, a line break, `<`, `>` or a backtick, and with
+  `agent_step_bad_tracker_url` a `tracker_url` that is neither empty nor an `https` URL of ASCII characters without
+  white space, `<`, `>`, `[`, `]`, a backtick or a double quote. Both are written into the draft above the report, where
+  a line break or markup could hide it.
+- The draft body SHALL show `subject` and a non-empty `tracker_url` as code spans, so that nothing else in them has an
+  effect there.
+- If the title `Agent step <step>: <subject>` is longer than 256 characters, the most GitHub accepts, then the workflow
+  SHALL cut the title to that length. The body holds the whole subject.
 - The report SHALL name a `.md` file whose frontmatter cannot be read on either side, a symbolic link and a submodule as
   not compared.
 - The report SHALL say that it does not read the text below the frontmatter or any other file.
@@ -104,7 +109,8 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
 | FR-104-AC-13 | The job `propose` runs only after `agent-step` and installs the tooling with the same script. It refers to no output of `agent-step`, runs no agent, and downloads only the patch. | Test |
 | FR-104-AC-14 | A patch that is missing, a symbolic link, damaged, or names a path outside the repository or inside `.git` is refused with a named reason; nothing is pushed, no draft is opened and no file outside the repository changes. A patch that adds a symbolic link writes no file: the draft names the link as not compared. The change of the agent, with binary files, removed files and file modes, arrives as it was. An empty patch opens no draft, and the run summary says so. | Test |
 | FR-104-AC-15 | A changed path longer than 200 characters is named whole in both lists of the report. | Test |
-| FR-104-AC-16 | A `subject` or `tracker_url` with a line break or with `<!--` fails the check before the install with its code; a record id, a tracker key and an issue URL pass. | Test |
+| FR-104-AC-16 | A `subject` or `tracker_url` with a line break or with `<!--` fails the check before the install with its code, as do a subject with another control character, a backtick or 201 characters; a record id, a tracker key, an issue URL, a URL with a single quote, a subject with `=`, `@` and `\|` and a subject of 200 characters outside ASCII pass. | Test |
+| FR-104-AC-17 | The draft body shows `subject` and `tracker_url` as code, and the draft of a 200-character subject opens with a title of at most 256 characters. | Test |
 
 ## Dependencies
 

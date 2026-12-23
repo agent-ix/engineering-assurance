@@ -103,7 +103,7 @@ and publishes through the common sink in [FR-054](./FR-054-record-sink-interface
 - A human decision SHALL bind the exact evidence-set digest and subject digests,
   authority, meaning, signer, and time.
 - Each name of the required population SHALL be the `evidenceId` of an evidence
-  item of the same set. A set that lacks one stays decodable, so that a verifier
+  item of the same set that names at least one subject. A set that lacks one stays decodable, so that a verifier
   can report the missing names (FR-099).
 - Machine assertions SHALL remain distinct from human decisions.
 - Machine assertions SHALL NOT populate a missing decision.

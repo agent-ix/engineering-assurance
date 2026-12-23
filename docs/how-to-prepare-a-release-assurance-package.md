@@ -136,7 +136,7 @@ The members must agree with the evidence set:
 - each software subject has exactly one `software_archive` member whose file name
   is the subject's `artifactName` and whose bytes have its digest;
 - each evidence item's `location` is a member with the item's digest;
-- each name in `requiredPopulation` is the `evidenceId` of an evidence item.
+- each name in `requiredPopulation` is the `evidenceId` of an evidence item that names at least one subject.
   Otherwise `prepare` refuses with `assurance_package_required_evidence_missing`
   and names what is missing, and `verify` reports `evidence_incomplete`;
 - the intended-use and policy references are `policy` or `evidence` members.
