@@ -74,9 +74,10 @@ fn script_of(text: &str, step: &str) -> String {
         .join("\n")
 }
 
-fn job_permissions(text: &str) -> Vec<String> {
+fn job_permissions(text: &str, job: &str) -> Vec<String> {
     let lines = text.lines().collect::<Vec<_>>();
-    let jobs = lines.iter().position(|line| *line == "jobs:").unwrap();
+    let name = format!("  {job}:");
+    let jobs = lines.iter().position(|line| *line == name).unwrap();
     let start = lines[jobs..]
         .iter()
         .position(|line| line.trim() == "permissions:")
@@ -164,10 +165,14 @@ fn step_and_request_id_are_checked_before_any_install() {
 #[test]
 fn the_agent_step_can_only_push_a_branch_and_open_a_draft() {
     let text = workflow("agent-step.yml");
+    assert_eq!(job_permissions(&text, "agent-step"), ["contents: read"]);
     assert_eq!(
-        job_permissions(&text),
-        vec!["contents: write", "pull-requests: write"]
+        job_permissions(&text, "propose"),
+        ["contents: write", "pull-requests: write"]
     );
+    let (_, jobs) = text.split_once("\njobs:\n").unwrap();
+    let names = jobs.lines().filter(|line| indent(line) == 2);
+    assert_eq!(names.collect::<Vec<_>>(), ["  agent-step:", "  propose:"]);
     for forbidden in [
         "gh pr review",
         "gh pr merge",
@@ -219,7 +224,7 @@ fn the_agent_reads_and_edits_files_only() {
 #[test]
 fn record_events_is_read_only_and_takes_its_inputs() {
     let text = workflow("record-events.yml");
-    assert_eq!(job_permissions(&text), vec!["contents: read"]);
+    assert_eq!(job_permissions(&text, "deliver"), ["contents: read"]);
     for input in [
         "base:",
         "head:",

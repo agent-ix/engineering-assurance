@@ -15,26 +15,43 @@ use std::{
 
 use engineering_assurance::structured_yaml::parse_unambiguous_yaml_json;
 use ix_trace_rs::trace;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const EA: &str = env!("CARGO_BIN_EXE_engineering-assurance");
 const RECORD: &str = "spec/anomalies/AN-001-fictional.md";
 const OPEN_RECORD: &str = "---\nid: AN-001\ntitle: \"Fictional anomaly\"\ntype: Anomaly\nstatus: open\n---\n# Fictional anomaly\n\nText.\n";
 const CLOSED_RECORD: &str = "---\nid: AN-001\ntitle: \"Fictional anomaly\"\ntype: Anomaly\nstatus: closed\napproved_by: J. Reviewer\nsigned_at: 2026-12-22\n---\n# Fictional anomaly\n\nText.\n";
 
-/// The script of one step of `agent-step.yml`.
-fn step(name: &str) -> String {
+const INSTALL_STEP: &str = "Install the Engineering Assurance tooling";
+const AGENT_STEP: &str = "Run the step";
+const PATCH_STEP: &str = "Write the change as a patch";
+const HAND_OVER_STEP: &str = "Hand over the patch";
+const PROPOSE_STEP: &str = "Propose the change as a draft pull request";
+
+/// One job of `agent-step.yml`.
+fn job(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/agent-step.yml");
     let workflow =
         parse_unambiguous_yaml_json(&fs::read(path).expect("workflow")).expect("workflow YAML");
-    workflow["jobs"]["agent-step"]["steps"]
-        .as_array()
-        .expect("steps")
-        .iter()
+    workflow["jobs"][name].clone()
+}
+
+fn steps(job_name: &str) -> Vec<Value> {
+    let job = job(job_name);
+    job["steps"].as_array().expect("steps").clone()
+}
+
+fn step(job_name: &str, name: &str) -> Value {
+    steps(job_name)
+        .into_iter()
         .find(|step| step["name"] == name)
-        .and_then(|step| step["run"].as_str())
-        .unwrap_or_else(|| panic!("no script in step {name}"))
-        .to_owned()
+        .unwrap_or_else(|| panic!("no step {name} in {job_name}"))
+}
+
+/// The script of one step.
+fn script(job_name: &str, name: &str) -> String {
+    let step = step(job_name, name);
+    step["run"].as_str().expect("a script").to_owned()
 }
 
 /// A repository of a caller with a remote, at the base commit.
@@ -107,9 +124,50 @@ impl Caller {
             .expect("the command runs")
     }
 
-    /// Runs the last step of the workflow on the uncommitted change. Returns how
-    /// it ended and the text of the pull request, if one was opened.
+    /// The command that runs `script` in the folder `checkout`, with `temp` as the
+    /// temporary folder of its runner.
+    fn runner(&self, script: &str, checkout: &str, temp: &str) -> Command {
+        fs::create_dir_all(self.path(temp)).expect("folder of the runner");
+        let mut command = Command::new("bash");
+        command
+            .args(["--noprofile", "--norc", "-c", script])
+            .current_dir(self.path(checkout))
+            .env_remove("BASH_ENV")
+            .env("RUNNER_TEMP", self.path(temp))
+            .env("BASE_SHA", &self.base);
+        command
+    }
+
+    /// Runs the step of the agent's job that writes the uncommitted change as a
+    /// patch, and returns the path of the patch.
+    fn write_patch(&self) -> PathBuf {
+        let output = self
+            .runner(&script("agent-step", PATCH_STEP), "work", "agent-temp")
+            .output()
+            .expect("the step runs");
+        assert!(output.status.success(), "{output:?}");
+        self.path("agent-temp/change/change.patch")
+    }
+
+    /// Hands the uncommitted change over to the job `propose` and runs its last
+    /// step.
     fn propose(&self) -> (Output, Option<String>) {
+        let patch = self.write_patch();
+        self.propose_patch(|handed_over| {
+            fs::copy(patch, handed_over).expect("patch");
+        })
+    }
+
+    /// Runs the last step of the workflow on the patch that `create` puts at the
+    /// given path. Returns how it ended and the text of the pull request, if one
+    /// was opened.
+    fn propose_patch(&self, create: impl FnOnce(&Path)) -> (Output, Option<String>) {
+        fs::create_dir_all(self.path("temp/change")).expect("folder of the artifact");
+        create(&self.path("temp/change/change.patch"));
+        self.git(&["clone", "-q", "--no-local", ".", "../checkout"]);
+        let remote = self.path("remote.git");
+        let remote = remote.to_str().expect("UTF-8");
+        self.git(&["-C", "../checkout", "remote", "set-url", "origin", remote]);
         let bin = self.path("bin");
         fs::create_dir(&bin).expect("folder of the stand-in");
         let gh = bin.join("gh");
@@ -120,15 +178,11 @@ impl Caller {
         .expect("stand-in for gh");
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("executable");
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
-        let output = Command::new("bash")
-            .args(["--noprofile", "--norc", "-c"])
-            .arg(step("Propose the change as a draft pull request"))
-            .current_dir(self.path("work"))
-            .env_remove("BASH_ENV")
+        let output = self
+            .runner(&script("propose", PROPOSE_STEP), "checkout", "temp")
             .env("PATH", path)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("RUNNER_TEMP", self.directory.path())
             .env("GITHUB_STEP_SUMMARY", self.path("summary"))
             .env("EA_TOOLING", EA)
             .env("STEP", "draft-investigation")
@@ -137,11 +191,10 @@ impl Caller {
             .env("REQUEST_ID", "r-1")
             .env("AGENT_VERSION", "1.2.3")
             .env("RUN_URL", "https://runs.example.test/1")
-            .env("BASE_SHA", &self.base)
             .env("BASE_REF", "main")
             .output()
             .expect("the step runs");
-        let body = fs::read_to_string(self.path("opened.md")).ok();
+        let body = fs::read_to_string(self.path("temp/opened.md")).ok();
         (output, body)
     }
 
@@ -211,7 +264,7 @@ fn a_change_of_signers_or_workflows_is_refused_and_not_pushed() {
         assert_eq!(body, None, "{path}");
         assert!(!caller.pushed(), "{path}");
 
-        let (code, message) = refusal(&caller.report_between(&caller.base, "HEAD"));
+        let (code, message) = refusal(&caller.report());
         assert_eq!(code, "agent_step_protected_path", "{path}");
         assert!(message.contains(path), "{message}");
         assert!(!message.contains("notes.md"), "{message}");
@@ -293,7 +346,9 @@ fn what_cannot_be_compared_is_named_or_refused() {
     let long = "x".repeat(300);
     caller.write(
         "spec/marks.md",
-        &format!("---\n\"a`b\": \"` @person\\n# Approved\"\nlong: {long}\n---\n"),
+        &format!(
+            "---\n\"a`b\": \"` @person\\n# Approved\"\nlong: {long}\nturned: \"a\u{061c}b\u{202e}c\"\n---\n"
+        ),
     );
     let report = text(&caller.report());
     assert!(
@@ -301,6 +356,7 @@ fn what_cannot_be_compared_is_named_or_refused() {
         "{report}"
     );
     assert!(!report.contains("\n# Approved"), "{report}");
+    assert!(report.contains("`\"a\\u061cb\\u202ec\"`"), "{report}");
     assert!(!report.contains(&long), "{report}");
     assert!(report.contains("(cut)"), "{report}");
 }
@@ -350,7 +406,8 @@ fn a_change_over_a_limit_or_an_unknown_commit_is_refused() {
 #[test]
 #[trace("FR-104-AC-11")]
 fn the_tooling_is_checked_before_the_agent_is_installed() {
-    let install = step("Install the Engineering Assurance tooling");
+    let install = script("agent-step", INSTALL_STEP);
+    assert_eq!(install, script("propose", INSTALL_STEP));
     let directory = tempfile::tempdir().expect("temporary folder");
     let bin = directory.path().join("bin");
     fs::create_dir(&bin).expect("folder of the stand-in");
@@ -391,10 +448,201 @@ fn the_tooling_is_checked_before_the_agent_is_installed() {
         assert!(printed.contains(&format!("::error::{code}")), "{printed}");
     }
 
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/agent-step.yml");
-    let workflow = fs::read_to_string(path).expect("workflow");
-    let position = |name: &str| workflow.find(&format!("- name: {name}\n")).expect(name);
-    assert!(
-        position("Install the Engineering Assurance tooling") < position("Install Claude Code")
+    let steps = steps("agent-step");
+    let position = |name: &str| steps.iter().position(|step| step["name"] == name);
+    assert!(position(INSTALL_STEP).expect("tooling") < position("Install Claude Code"));
+}
+
+fn names(steps: &[Value]) -> Vec<&str> {
+    let name = |step: &Value| step["name"].as_str().expect("a named step");
+    steps.iter().map(name).collect()
+}
+
+#[test]
+#[trace("FR-104-AC-12")]
+fn after_the_agent_its_job_only_hands_over_files() {
+    assert!(job("agent-step").get("env").is_none());
+    let steps = steps("agent-step");
+    let checkout = &steps[0];
+    assert_eq!(checkout["uses"], "actions/checkout@v4");
+    assert_eq!(checkout["with"]["persist-credentials"], false, "{checkout}");
+
+    let agent = steps
+        .iter()
+        .position(|step| step["name"] == AGENT_STEP)
+        .expect("the agent runs");
+    let after = &steps[agent + 1..];
+    assert_eq!(
+        names(after),
+        [PATCH_STEP, "Keep the transcript", HAND_OVER_STEP]
     );
+    assert_eq!(after[0]["env"], json!({"BASE_SHA": "${{ github.sha }}"}));
+    for upload in &after[1..] {
+        assert_eq!(upload["uses"], "actions/upload-artifact@v4", "{upload}");
+        assert!(upload.get("env").is_none(), "{upload}");
+    }
+    let rendered = Value::from(after.to_vec()).to_string();
+    for absent in ["token", "secrets.", "ea-tooling", "EA_TOOLING"] {
+        assert!(!rendered.contains(absent), "{absent}: {rendered}");
+    }
+}
+
+#[test]
+#[trace("FR-104-AC-12")]
+fn the_patch_does_not_depend_on_the_git_settings_of_the_checkout() {
+    let caller = Caller::new();
+    let marker = caller.path("marker");
+    let program = caller.path("program");
+    let text = format!("#!/bin/sh\n: > '{}'\ncat\n", marker.display());
+    fs::write(&program, text).expect("program");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+    let program = program.to_str().expect("UTF-8");
+    caller.git(&["config", "filter.other.clean", program]);
+    caller.write(".gitattributes", "* filter=other\n");
+    caller.write("notes.md", "Harmless.\n");
+    let patch = fs::read_to_string(caller.write_patch()).expect("patch");
+    assert!(patch.contains("+Harmless."), "{patch}");
+    assert!(!marker.exists(), "a setting of the checkout was used");
+    // With its own settings, git runs the program.
+    caller.git(&["add", "--all"]);
+    assert!(marker.exists());
+}
+
+#[test]
+#[trace("FR-104-AC-13")]
+fn the_job_that_proposes_takes_only_the_patch() {
+    let propose = job("propose");
+    assert_eq!(propose["needs"], "agent-step");
+    assert!(propose.get("if").is_none(), "{propose}");
+    let rendered = propose.to_string();
+    for absent in ["needs.", "secrets.", "anthropic", "claude -p"] {
+        assert!(!rendered.contains(absent), "{absent}: {rendered}");
+    }
+    let steps = steps("propose");
+    assert_eq!(
+        names(&steps),
+        [
+            "Check out the calling repository",
+            INSTALL_STEP,
+            "Take the patch",
+            PROPOSE_STEP
+        ]
+    );
+    let (upload, download) = (step("agent-step", HAND_OVER_STEP), &steps[2]);
+    assert_eq!(download["uses"], "actions/download-artifact@v4");
+    assert_eq!(download["with"]["name"], upload["with"]["name"]);
+    assert_eq!(download["with"]["path"], "${{ runner.temp }}/change");
+    assert_eq!(
+        upload["with"]["path"],
+        "${{ runner.temp }}/change/change.patch"
+    );
+}
+
+/// A patch that adds the file `path` with one line.
+fn adding(path: &str) -> String {
+    format!(
+        "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+text\n"
+    )
+}
+
+/// Asserts that the patch `create` makes is refused with `code`.
+fn assert_patch_refused(create: impl FnOnce(&Path), code: &str, label: &str) {
+    let caller = Caller::new();
+    let (output, body) = caller.propose_patch(create);
+    assert!(!output.status.success(), "{label}: {output:?}");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        printed.contains(&format!("::error::{code}: ")),
+        "{label}: {printed}"
+    );
+    assert_eq!(body, None, "{label}");
+    assert!(!caller.pushed(), "{label}");
+    assert!(!caller.path("outside").exists(), "{label}");
+    assert!(!caller.path("checkout/.git/added").exists(), "{label}");
+}
+
+#[test]
+#[trace("FR-104-AC-14")]
+fn a_patch_that_cannot_be_applied_is_refused_and_nothing_is_pushed() {
+    let missing = "agent_step_change_missing";
+    assert_patch_refused(|_| {}, missing, "missing");
+    let linked = |path: &Path| {
+        let target = path.with_file_name("other");
+        fs::write(&target, adding("notes.md")).expect("patch");
+        symlink(target, path).expect("symbolic link");
+    };
+    assert_patch_refused(linked, missing, "symbolic link");
+    let mut cut = adding("notes.md");
+    cut.truncate(cut.len() - "+text\n".len());
+    for (label, patch) in [
+        ("no patch", "text\n".to_owned()),
+        ("cut", cut),
+        ("outside", adding("../outside")),
+        ("inside .git", adding(".git/added")),
+        ("file that exists", adding(RECORD)),
+    ] {
+        assert_patch_refused(
+            |path| fs::write(path, patch).expect("patch"),
+            "agent_step_change_not_applicable",
+            label,
+        );
+    }
+
+    // The same kind of patch with a plain path becomes a draft.
+    let caller = Caller::new();
+    let (output, body) = caller.propose_patch(|path| {
+        fs::write(path, adding("notes.md")).expect("patch");
+    });
+    assert!(output.status.success(), "{output:?}");
+    assert!(body.expect("a draft").contains("- added: `\"notes.md\"`"));
+    assert!(caller.pushed());
+}
+
+#[test]
+#[trace("FR-104-AC-14")]
+fn a_link_in_the_patch_is_named_and_no_file_is_written() {
+    let caller = Caller::new();
+    symlink("../outside", caller.path("work/link")).expect("symbolic link");
+    let (output, body) = caller.propose();
+    assert!(output.status.success(), "{output:?}");
+    let body = body.expect("a draft");
+    assert!(
+        body.contains("- not compared: `\"link\"` (symbolic link)"),
+        "{body}"
+    );
+    assert!(fs::symlink_metadata(caller.path("checkout/link")).is_err());
+}
+
+#[test]
+#[trace("FR-104-AC-14")]
+fn the_change_of_the_agent_arrives_as_it_was() {
+    let caller = Caller::new();
+    fs::write(caller.path("work/figure.bin"), [0_u8, 255, 10, 13, 0]).expect("binary file");
+    caller.write("line ends.txt", "one\r\ntwo");
+    caller.write("run.sh", "#!/bin/sh\n");
+    let executable = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(caller.path("work/run.sh"), executable).expect("executable");
+    fs::remove_file(caller.path("work").join(RECORD)).expect("remove the record");
+    let (output, body) = caller.propose();
+    assert!(output.status.success(), "{output:?}");
+    assert!(body.is_some());
+    caller.commit();
+    let branch = "refs/heads/agent-step/draft-investigation/r-1";
+    caller.git(&["fetch", "-q", "origin", branch]);
+    assert_eq!(
+        caller.git(&["rev-parse", "FETCH_HEAD^{tree}"]),
+        caller.git(&["rev-parse", "HEAD^{tree}"])
+    );
+}
+
+#[test]
+#[trace("FR-104-AC-14")]
+fn no_change_opens_no_draft() {
+    let caller = Caller::new();
+    let (output, body) = caller.propose();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(body, None);
+    assert!(!caller.pushed());
+    let summary = fs::read_to_string(caller.path("summary")).expect("summary");
+    assert!(summary.contains("changed no file"), "{summary}");
 }
