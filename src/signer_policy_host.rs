@@ -5,7 +5,10 @@
 
 use std::path::Path;
 
-use engineering_assurance::{approval_verify::ApprovalStatus, signature_grade::ApprovalKind};
+use engineering_assurance::{
+    approval_verify::ApprovalStatus, signature_grade::ApprovalKind,
+    signature_verify::SignerAuthority,
+};
 use ix_trace_rs::implements;
 use thiserror::Error;
 
@@ -49,8 +52,18 @@ pub(crate) enum PolicyError {
     OldBase,
     #[error("the merged policy differs from the reviewed policy")]
     MergeMismatch,
-    #[error("the current signer policy has no valid approval of the proposed policy change")]
+    #[error(
+        "the current signer policy has no valid approval of the proposed policy change by a listed key within its validity dates"
+    )]
     Approval,
+    #[error(
+        "a key that approved the signer policy change is outside its validity dates now; a signer whose key is valid now must approve"
+    )]
+    SignerNotCurrent,
+    #[error(
+        "the check of the validity dates of the approving key did not finish, which says nothing about the key; run the gate again"
+    )]
+    SignerCheckIncomplete,
 }
 
 impl PolicyError {
@@ -63,6 +76,8 @@ impl PolicyError {
             Self::OldBase => "review_gate_signer_policy_base_changed",
             Self::MergeMismatch => "review_gate_signer_policy_merge_mismatch",
             Self::Approval => "review_gate_signer_policy_approval_required",
+            Self::SignerNotCurrent => "review_gate_signer_policy_signer_not_current",
+            Self::SignerCheckIncomplete => "review_gate_signer_policy_signer_check_incomplete",
         }
     }
 }
@@ -142,7 +157,17 @@ impl<'a> ManagedPolicy<'a> {
         Ok(())
     }
 
-    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-5", "FR-037-AC-27")]
+    /// The approval must verify at the date its tag claims, and its signer's
+    /// entry must also be valid at the clock sample of this run.
+    #[implements(
+        "FR-109-AC-1",
+        "FR-109-AC-2",
+        "FR-109-AC-5",
+        "FR-109-AC-10",
+        "FR-109-AC-11",
+        "FR-109-AC-13",
+        "FR-037-AC-27"
+    )]
     fn verify_approval(&self, proposed: &PolicyFiles) -> Result<(), PolicyError> {
         let snapshot = |commit| {
             let address = format!("{commit}:{ALLOWED_SIGNERS_PATH}");
@@ -178,12 +203,21 @@ impl<'a> ManagedPolicy<'a> {
                 == Some(self.head.as_bytes())
                 && lines.next() == Some(b"type commit".as_slice())
         });
-        if directly_targets_head
-            && assess(&checked, &record_id, &digest, &log).status() == ApprovalStatus::Approved
-        {
-            Ok(())
-        } else {
-            Err(PolicyError::Approval)
+        let assessment = assess(&checked, &record_id, &digest, &log);
+        if !directly_targets_head || assessment.status() != ApprovalStatus::Approved {
+            return Err(PolicyError::Approval);
+        }
+        let (approval, object) = assessment
+            .approval()
+            .zip(checked.tag_object.as_deref())
+            .ok_or(PolicyError::Approval)?;
+        match trust.authority_at(object, &approval.approver, producer.generated_seconds()) {
+            SignerAuthority::Current => Ok(()),
+            SignerAuthority::NotCurrent | SignerAuthority::ExpiresSoon => {
+                Err(PolicyError::SignerNotCurrent)
+            }
+            SignerAuthority::WithoutEntry => Err(PolicyError::Approval),
+            SignerAuthority::Unchecked => Err(PolicyError::SignerCheckIncomplete),
         }
     }
 }

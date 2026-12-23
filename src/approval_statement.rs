@@ -95,6 +95,34 @@ struct ApprovalPredicate {
     merged_commit: String,
 }
 
+/// The lines a text report states for one approval statement, as label and
+/// value, in the order FR-114 gives, or `None` when the bytes are not an
+/// approval statement. It verifies nothing: the caller passes only statements
+/// that verified, and writes each value on one line.
+#[implements("FR-114-AC-20")]
+#[must_use]
+pub fn report_lines(statement_bytes: &[u8]) -> Option<Vec<(&'static str, String)>> {
+    let statement: StatementV1 = serde_json::from_slice(statement_bytes).ok()?;
+    let predicate = serde_json::Value::Object(statement.predicate.into_iter().collect());
+    let predicate: ApprovalPredicate = serde_json::from_value(predicate).ok()?;
+    let claimed = format!(
+        "{} (signed_at of the approval statement)",
+        predicate.signed_at
+    );
+    Some(vec![
+        ("approval source", "approval statement".to_owned()),
+        ("approver", predicate.approver),
+        ("approver name", predicate.approver_name),
+        ("role", predicate.role),
+        ("meaning", predicate.meaning),
+        ("claimed time", claimed),
+        (
+            "trusted time",
+            "none; the claimed time is not attested".to_owned(),
+        ),
+    ])
+}
+
 /// Read all exact matches, verify each statement, and evaluate only the
 /// verified approvals against the supplied FR-061 role policy.
 #[implements("FR-064-AC-12")]

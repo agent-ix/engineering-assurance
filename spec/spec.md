@@ -67,6 +67,8 @@ defines their shared scope and indexes them.
   ([FR-115](./functional/FR-115-policy-analysis-result-and-classifier.md),
   [FR-116](./functional/FR-116-policy-change-impact.md),
   [FR-117](./functional/FR-117-cedar-symbolic-analysis-producer.md)).
+- A self-test command that runs tests of the normal suite against the installed
+  program ([FR-118](./functional/FR-118-run-self-tests-against-the-installed-program.md)).
 - A parity-gated Rust port and cutover of this repository's current Python,
   JavaScript, and MJS executable paths.
 
@@ -325,6 +327,9 @@ same canonical bundle and do not redefine these responsibilities.
 - [FR-120](./functional/FR-120-show-why-a-child-program-failed.md) — the reason shown when a started program fails.
 - [FR-115](./functional/FR-115-policy-analysis-result-and-classifier.md) — classify policy-analysis output and write a deterministic result document.
 - [FR-116](./functional/FR-116-policy-change-impact.md) — compare a policy at two git revisions using symbolic analysis.
+- [FR-118](./functional/FR-118-run-self-tests-against-the-installed-program.md) — run
+  command-level tests of the normal suite against the installed program and retain the
+  run record.
 
 ### Non-Functional Requirements
 

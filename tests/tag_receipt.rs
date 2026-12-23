@@ -303,8 +303,54 @@ fn the_tag_receipts_member_is_a_closed_object_with_bounds() {
     // A policy without the member is no tag receipts; a bad member is an error.
     let absent = br#"{"protocol":"engineering-assurance.receipt-policy/v1"}"#;
     assert_eq!(TagReceiptPolicy::from_receipt_policy(absent), Ok(None));
-    let bad = br#"{"tag_receipts":{"prefixes":[]}}"#;
+    let bad =
+        br#"{"protocol":"engineering-assurance.receipt-policy/v1","tag_receipts":{"prefixes":[]}}"#;
     assert!(TagReceiptPolicy::from_receipt_policy(bad).is_err());
+}
+
+#[test]
+#[trace("FR-075-AC-10")]
+fn a_receipt_policy_that_breaks_its_closed_schema_is_not_one_without_the_member() {
+    let members =
+        r#""gates":[{"name":"unit","argv":["true"]}],"adopted_at":"a","grace_minutes":1440"#;
+    let protocol = r#""protocol":"engineering-assurance.receipt-policy/v1""#;
+    let tags = r#""tag_receipts":{"prefixes":["a-"]}"#;
+    let read = |text: String| TagReceiptPolicy::from_receipt_policy(text.as_bytes());
+    let whole = read(format!("{{{protocol},{members},{tags}}}")).expect("valid policy");
+    assert_eq!(whole.expect("member").prefixes, ["a-"]);
+    assert_eq!(read(format!("{{{protocol},{members}}}")), Ok(None));
+    assert_eq!(read(format!("{{{protocol}}}")), Ok(None));
+
+    for (document, named) in [
+        (
+            format!("{{{protocol},{}}}", tags.replace("receipts", "reciepts")),
+            "tag_reciepts",
+        ),
+        (
+            format!("{{{protocol},{}}}", tags.replace('_', "-")),
+            "tag-receipts",
+        ),
+        (format!("{{{tags}}}"), "protocol"),
+        (r#"{"protocol":"other/v1"}"#.to_owned(), "protocol"),
+        (format!("{{{protocol},{tags},{tags}}}"), "tag_receipts"),
+        (
+            format!(r#"{{{protocol},"tag_receipts":null}}"#),
+            "tag_receipts",
+        ),
+        (format!(r#"{{{protocol},"gates":[]}}"#), "gates"),
+        (
+            format!(r#"{{{protocol},"grace_minutes":1441}}"#),
+            "grace_minutes",
+        ),
+        ("[]".to_owned(), "JSON object"),
+        (
+            r#"["engineering-assurance.receipt-policy/v1"]"#.to_owned(),
+            "JSON object",
+        ),
+    ] {
+        let error = read(document.clone()).expect_err(&document).to_string();
+        assert!(error.contains(named), "{document}: {error}");
+    }
 }
 
 #[test]

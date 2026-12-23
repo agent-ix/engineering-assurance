@@ -9,6 +9,10 @@
         "role_policy": {
             "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/RolePolicy.json"
         },
+        "approving_meanings": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-release-records/ReleaseApprovingMeanings.json",
+            "description": "The meanings that approve. `gitlab-release-sign` signs nothing without them."
+        },
         "test_evidence_principal": {
             "type": "string"
         },

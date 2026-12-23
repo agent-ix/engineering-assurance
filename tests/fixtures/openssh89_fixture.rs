@@ -13,7 +13,7 @@ fn main() {
             .and_then(|value| value.strip_prefix("verify-time="))
     });
     if let Some(verify_time) = verify_time
-        && (verify_time.ends_with('Z') || env::var("TZ").as_deref() != Ok("UTC"))
+        && (verify_time.ends_with('Z') || env::var("TZ").as_deref() != Ok("UTC0"))
     {
         std::process::exit(91);
     }

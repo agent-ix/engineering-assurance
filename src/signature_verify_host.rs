@@ -19,7 +19,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::File,
     io::Read,
@@ -38,11 +38,11 @@ use engineering_assurance::signature_verify::{
     AuthenticatorDeclaration, AuthenticatorEnrollment, CommitObservation, EvidencedGesture,
     GitGrade, GitsignIdentity, GitsignTrust, IDENTITY_REGISTRY_PROTOCOL, IdentityRegistry, Mapping,
     PrincipalLookup, Probe, Reason, RegistryEntry, Run, SignatureFormat, SignatureKind, SignedAt,
-    SplitTag, SshCheck, SshVerificationObservation, Status, TagObservation, TargetKind,
-    TrustSourceAddress, TrustedKeys, Verdict, classify_commit, classify_gitsign, classify_tag,
-    commit_signature_format, config_sets_gitsign_key, is_plain_revision, is_ssh_sha256_fingerprint,
-    names_tag, object_message, read_trusted_keys, signed_off_meaning, split_tag_object,
-    tagger_signed_at, trailer_values, unchecked_reason,
+    SignerAuthority, SplitTag, SshCheck, SshVerificationObservation, Status, TagObservation,
+    TargetKind, TrustSourceAddress, TrustedKeys, Verdict, classify_commit, classify_gitsign,
+    classify_tag, commit_signature_format, config_sets_gitsign_key, is_plain_revision,
+    is_ssh_sha256_fingerprint, names_tag, object_message, read_trusted_keys, signed_off_meaning,
+    split_tag_object, tagger_signed_at, trailer_values, unchecked_reason,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
@@ -811,6 +811,61 @@ impl AllowedSignersSnapshot {
         })
     }
 
+    /// Whether the signatures of the tag `object` verify for `principal` with
+    /// the entries judged at `unix_seconds`, not at the date the tag claims. The
+    /// caller has verified the tag at that date with the same entries, so a
+    /// signature rejected here is one whose key is not valid at `unix_seconds`.
+    #[implements(
+        "FR-047-AC-30",
+        "FR-047-AC-31",
+        "FR-109-AC-10",
+        "FR-109-AC-11",
+        "FR-109-AC-13"
+    )]
+    pub(crate) fn authority_at(
+        &self,
+        object: &[u8],
+        principal: &str,
+        unix_seconds: u64,
+    ) -> SignerAuthority {
+        let Some(split) = split_tag_object(object) else {
+            return SignerAuthority::Unchecked;
+        };
+        match split.format {
+            SignatureFormat::Ssh => {}
+            SignatureFormat::Cms => return SignerAuthority::WithoutEntry,
+            SignatureFormat::Other => return SignerAuthority::Unchecked,
+        }
+        let instant = || {
+            let seconds = i64::try_from(unix_seconds).ok()?;
+            ssh_keygen_time(time::OffsetDateTime::from_unix_timestamp(seconds).ok()?)
+        };
+        let Some(verify_time) = instant() else {
+            return SignerAuthority::Unchecked;
+        };
+        let authority = |signed: &SignedBytes<'_>| {
+            let keygen = self.keygen.as_deref();
+            match verify_for_principal(&self.path, keygen, signed, principal, Some(&verify_time)) {
+                Ok(output) if output.status.success() => SignerAuthority::Current,
+                Ok(output) if output.status.code().is_some() => SignerAuthority::NotCurrent,
+                Ok(_) | Err(_) => SignerAuthority::Unchecked,
+            }
+        };
+        let first = authority(&SignedBytes::of_tag(&split));
+        match read_carrier(split.payload) {
+            Carrier::WellFormed {
+                signed_payload,
+                value,
+            } if first == SignerAuthority::Current => authority(&SignedBytes {
+                signature: armor(value).as_bytes(),
+                payload: signed_payload,
+                namespace: SECOND_SIGNATURE_NAMESPACE,
+            }),
+            Carrier::Malformed if first == SignerAuthority::Current => SignerAuthority::Unchecked,
+            _ => first,
+        }
+    }
+
     /// `sha256:` and 64 lowercase hexadecimal digits of the bytes the run used.
     pub(crate) fn sha256(&self) -> &str {
         &self.sha256
@@ -838,6 +893,8 @@ pub(crate) fn git_version(repository: &Path) -> Option<String> {
 pub(crate) struct TagListing {
     /// The refs in git's ref-name (byte) order, at most the limit.
     pub(crate) refs: Vec<ListedRef>,
+    /// The names, without `refs/tags/`, of the refs git skipped as damaged.
+    pub(crate) skipped: Vec<Vec<u8>>,
     /// Whether more than `limit` refs exist.
     pub(crate) truncated: bool,
 }
@@ -850,9 +907,141 @@ pub(crate) struct ListedRef {
     pub(crate) annotated: bool,
 }
 
+/// The refs that git lists at or below a pattern.
+pub(crate) struct RefListing {
+    /// The full ref name and the value of the field asked for, in ref-name order.
+    pub(crate) refs: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The full names of the refs that git skipped because they are damaged. Git
+    /// ends with status 0 all the same, so a caller must not read `refs` as whole.
+    pub(crate) skipped: Vec<Vec<u8>>,
+}
+
+/// What git writes before the name of a ref that it leaves out of a listing.
+const SKIPPED_REF_MESSAGES: [&[u8]; 2] = [
+    b"warning: ignoring broken ref ",
+    b"warning: ignoring ref with broken name ",
+];
+
+/// Lists the refs at or below `pattern` with one `for-each-ref` field, through the
+/// same isolated git as the verification; `count` 0 lists all. `None` when git
+/// fails or says anything besides the names of the refs it skips, or when a ref
+/// file cannot be read.
+#[implements("FR-043-AC-36", "FR-043-AC-37", "FR-082-AC-16", "FR-076-AC-8")]
+pub(crate) fn list_refs(
+    repository: &Path,
+    pattern: &str,
+    field: &str,
+    count: usize,
+) -> Option<RefListing> {
+    let output = run_git(
+        repository,
+        &[
+            "for-each-ref",
+            &format!("--count={count}"),
+            &format!("--format=%(refname)%00%({field})"),
+            pattern,
+        ],
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let lines = |text: &[u8]| -> Vec<Vec<u8>> {
+        text.split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    let refs: Vec<(Vec<u8>, Vec<u8>)> = lines(&output.stdout)
+        .iter()
+        .map(|line| {
+            let end = line.iter().position(|byte| *byte == 0)?;
+            Some((line[..end].to_vec(), line[end + 1..].to_vec()))
+        })
+        .collect::<Option<_>>()?;
+    let mut skipped: Vec<Vec<u8>> = lines(&output.stderr)
+        .iter()
+        .map(|line| {
+            SKIPPED_REF_MESSAGES
+                .iter()
+                .find_map(|message| line.strip_prefix(*message))
+                .map(<[u8]>::to_vec)
+        })
+        .collect::<Option<_>>()?;
+    let listed: BTreeSet<&[u8]> = refs
+        .iter()
+        .map(|(name, _)| name.as_slice())
+        .chain(skipped.iter().map(Vec::as_slice))
+        .collect();
+    let dangling = dangling_refs(repository, pattern, &listed)?;
+    skipped.extend(dangling);
+    skipped.sort();
+    Some(RefListing { refs, skipped })
+}
+
+/// How many folders deep a ref file is looked for; a link to a folder above
+/// ends here.
+const MAX_REF_DEPTH: usize = 32;
+
+/// The symbolic refs at or below `pattern` that name a ref which does not exist.
+/// Git leaves them out of a listing without a message, so they are found from the
+/// loose ref files. `listed` holds the names git did name.
+#[implements("FR-043-AC-36", "FR-043-AC-37", "FR-082-AC-16", "FR-076-AC-8")]
+fn dangling_refs(
+    repository: &Path,
+    pattern: &str,
+    listed: &BTreeSet<&[u8]>,
+) -> Option<Vec<Vec<u8>>> {
+    let output = run_git(repository, &["rev-parse", "--git-common-dir"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let common = String::from_utf8(output.stdout).ok()?;
+    let common = repository.join(common.strip_suffix('\n').unwrap_or(&common));
+    let mut pending = vec![(common.join(pattern), pattern.as_bytes().to_vec(), 0)];
+    let mut dangling = Vec::new();
+    while let Some((path, name, depth)) = pending.pop() {
+        let entry = match std::fs::symlink_metadata(&path) {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        if path.is_dir() {
+            if depth == MAX_REF_DEPTH {
+                return None;
+            }
+            for child in std::fs::read_dir(&path).ok()? {
+                let child = child.ok()?;
+                let mut full = name.clone();
+                full.push(b'/');
+                full.extend_from_slice(child.file_name().as_encoded_bytes());
+                pending.push((child.path(), full, depth + 1));
+            }
+            continue;
+        }
+        // Git takes no ref name that ends so; a lock file is not a ref.
+        if name.ends_with(b".lock") || listed.contains(name.as_slice()) {
+            continue;
+        }
+        if !entry.is_symlink() && !std::fs::read(&path).ok()?.starts_with(b"ref:") {
+            continue;
+        }
+        // A listing cut at its count leaves out refs that exist.
+        let full = String::from_utf8_lossy(&name);
+        let exists = run_git(repository, &["show-ref", "--verify", "--quiet", &full])
+            .ok()?
+            .status
+            .success();
+        if !exists {
+            dangling.push(name);
+        }
+    }
+    Some(dangling)
+}
+
 /// Lists up to `limit` refs under `refs/tags` in ref-name order, with the type
-/// of the object each names, through the same isolated git as the verification.
-/// `None` when the repository cannot be listed.
+/// of the object each names, and names the refs that git skipped. `None` when the
+/// repository cannot be listed.
 pub(crate) fn list_tags(
     repository: &Path,
     allowed_signers: &Path,
@@ -864,34 +1053,29 @@ pub(crate) fn list_tags(
         keygen: None,
     };
     git.require_repository().ok()?;
-    let count = format!("--count={}", limit + 1);
-    let output = git
-        .successful(&[
-            "for-each-ref",
-            &count,
-            "--format=%(refname)%00%(objecttype)",
-            "refs/tags",
-        ])
-        .ok()?;
-    let mut lines: Vec<&[u8]> = output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .collect();
-    let truncated = lines.len() > limit;
-    lines.truncate(limit);
-    let mut refs = Vec::with_capacity(lines.len());
-    for line in lines {
-        let mut parts = line.splitn(2, |byte| *byte == 0);
-        let (Some(name), Some(kind)) = (parts.next(), parts.next()) else {
-            return None;
-        };
-        let name = name.strip_prefix(b"refs/tags/")?;
-        refs.push(ListedRef {
-            name: name.to_vec(),
-            annotated: kind == b"tag",
-        });
-    }
-    Some(TagListing { refs, truncated })
+    let listing = list_refs(repository, "refs/tags", "objecttype", limit + 1)?;
+    let name = |full: &[u8]| full.strip_prefix(b"refs/tags/").map(<[u8]>::to_vec);
+    let refs = listing
+        .refs
+        .iter()
+        .take(limit)
+        .map(|(full, kind)| {
+            Some(ListedRef {
+                name: name(full)?,
+                annotated: kind == b"tag",
+            })
+        })
+        .collect::<Option<_>>()?;
+    let skipped = listing
+        .skipped
+        .iter()
+        .map(|full| name(full))
+        .collect::<Option<_>>()?;
+    Some(TagListing {
+        refs,
+        skipped,
+        truncated: listing.refs.len() > limit,
+    })
 }
 
 /// An annotated tag read but not yet verified.
@@ -986,6 +1170,51 @@ pub(crate) fn committed_trust_blob(
     .read_optional_trust_blob(commit, path)
 }
 
+/// The text of the file that `address` names in its commit, or `None` when that
+/// commit was read and has no entry at the path. Everything else is a failure:
+/// a revision that does not resolve, an entry that is no regular file, and a
+/// parent that is no directory, which git lists as if the path were free.
+#[implements("FR-047-AC-29")]
+pub(crate) fn committed_optional_file(
+    repository: &Path,
+    address: &TrustSourceAddress,
+) -> Result<Option<String>, RegistryFailure> {
+    let git = Git {
+        repository,
+        allowed_signers: PathBuf::from(NULL_DEVICE),
+        keygen: None,
+    };
+    git.require_repository().map_err(RegistryFailure::Git)?;
+    let commit = git
+        .resolve(&format!("{}^{{commit}}", address.revision()))
+        .map_err(RegistryFailure::Git)?;
+    let path = address.path();
+    if let Some(blob) = git.read_optional_trust_blob(&commit, path)? {
+        return Ok(Some(blob.content));
+    }
+    for (end, _) in path.match_indices('/') {
+        let folder = &path[..end];
+        let listing = git
+            .successful(&[
+                "--literal-pathspecs",
+                "ls-tree",
+                "-z",
+                "--full-tree",
+                &commit,
+                "--",
+                folder,
+            ])
+            .map_err(RegistryFailure::Git)?;
+        if listing.is_empty() {
+            break;
+        }
+        if !listing.starts_with(b"040000 tree ") {
+            return Err(RegistryFailure::Invalid);
+        }
+    }
+    Ok(None)
+}
+
 /// Verifies a tag read by [`load_listed_tag`] for the tag name `name`, exactly
 /// as [`check_tag`] verifies it.
 #[implements("FR-095-AC-6")]
@@ -1028,6 +1257,22 @@ impl TagSnapshot {
             .join(SNAPSHOT_TAG);
         std::fs::read_to_string(reference).is_ok_and(|text| text.trim_end() == self.object_id)
     }
+}
+
+/// The environment of every `git` and `ssh-keygen` run that judges a signature
+/// against an allowed-signers file. `ssh-keygen` reads a validity time without a
+/// zone in the zone of the host, so the zone and the locale are fixed here and
+/// not taken from the parent. The C library looks for a zone file before it
+/// reads the rule `UTC0`, so `TZDIR` names a path that holds none. `search` is
+/// the `PATH` of the run.
+#[implements("FR-037-AC-28", "FR-098-AC-16", "FR-109-AC-12", "FR-111-AC-9")]
+pub(crate) fn judging_environment(search: &OsStr) -> [(&OsStr, &OsStr); 4] {
+    [
+        (OsStr::new("PATH"), search),
+        (OsStr::new("TZ"), OsStr::new("UTC0")),
+        (OsStr::new("TZDIR"), OsStr::new(NULL_DEVICE)),
+        (OsStr::new("LC_ALL"), OsStr::new("C")),
+    ]
 }
 
 fn ssh_program(selected: Option<&Path>) -> Result<(PathBuf, OsString), ProcessError> {
@@ -1798,49 +2043,14 @@ impl Git<'_> {
         principal: &str,
         tagger_time: Option<&SignedAt>,
     ) -> (SshVerificationObservation, Option<SshRecord>) {
+        let verify_time = tagger_time.and_then(ssh_keygen_verify_time);
         let run = || -> Option<(SshVerificationObservation, Option<SshRecord>)> {
-            let directory = tempfile::tempdir().ok()?;
-            let signature_path = directory.path().join("signature");
-            let payload_path = directory.path().join("payload");
-            std::fs::write(&signature_path, split.signature).ok()?;
-            std::fs::write(&payload_path, split.payload).ok()?;
-            let stdin = File::open(&payload_path).ok()?;
-            let verify_time = tagger_time.and_then(ssh_keygen_verify_time);
-            let mut owned_arguments = vec![
-                OsString::from("-Y"),
-                OsString::from("verify"),
-                OsString::from("-vv"),
-            ];
-            if let Some(verify_time) = &verify_time {
-                owned_arguments.extend([
-                    OsString::from("-O"),
-                    OsString::from(format!("verify-time={}", verify_time.to_string_lossy())),
-                ]);
-            }
-            owned_arguments.extend([
-                OsString::from("-f"),
-                self.allowed_signers.as_os_str().to_owned(),
-                OsString::from("-I"),
-                OsString::from(principal),
-                OsString::from("-n"),
-                OsString::from("git"),
-                OsString::from("-s"),
-                signature_path.as_os_str().to_owned(),
-            ]);
-            let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
-            let (executable, path) = ssh_program(self.keygen).ok()?;
-            let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
-            if verify_time.is_some() {
-                environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
-            }
-            let output = process_host::run_configured_stdin(
-                executable.as_os_str(),
-                &arguments,
-                Some(directory.path()),
-                &environment,
-                &[],
-                stdin,
-                limits(),
+            let output = verify_for_principal(
+                &self.allowed_signers,
+                self.keygen,
+                &SignedBytes::of_tag(split),
+                principal,
+                verify_time.as_deref(),
             )
             .ok()?;
             output.status.success().then(|| {
@@ -1888,13 +2098,7 @@ impl Git<'_> {
             });
         }
         let tagger_time = tagger_signed_at(split.payload);
-        let verify_accepted = if tagger_time.is_some() {
-            self.run_with_utc_timezone(&["verify-tag", id])?
-        } else {
-            self.run(&["verify-tag", id])?
-        }
-        .status
-        .success();
+        let verify_accepted = self.run(&["verify-tag", id])?.status.success();
         let (check, principal) = if verify_accepted {
             (
                 None,
@@ -1962,15 +2166,11 @@ impl Git<'_> {
         ]);
         let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
         let result = ssh_program(self.keygen).and_then(|(executable, path)| {
-            let mut environment = vec![(OsStr::new("PATH"), path.as_os_str())];
-            if verify_time.is_some() {
-                environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
-            }
             process_host::run_configured(
                 executable.as_os_str(),
                 &arguments,
                 Some(directory.path()),
-                &environment,
+                &judging_environment(&path),
                 &[],
                 limits(),
             )
@@ -2002,9 +2202,10 @@ impl Git<'_> {
     }
 
     /// Verifies a second signature for `principal` over `signed_payload` with
-    /// `ssh-keygen -Y verify`, and takes its key from the one success record.
-    /// The carrier value is only rewrapped; nothing here reads inside it.
-    #[implements("FR-098-AC-2", "FR-098-AC-4", "FR-098-AC-10")]
+    /// `ssh-keygen -Y verify` at the date the tag claims, and takes its key from
+    /// the one success record. The carrier value is only rewrapped; nothing here
+    /// reads inside it.
+    #[implements("FR-098-AC-2", "FR-098-AC-4", "FR-098-AC-10", "FR-098-AC-17")]
     fn check_second(
         &self,
         signed_payload: &[u8],
@@ -2012,41 +2213,21 @@ impl Git<'_> {
         principal: &str,
         trusted_keys: impl FnOnce() -> TrustedKeys,
     ) -> SecondEvidence {
-        let run = || -> Result<CompletedProcess, Reason> {
-            let unprepared = |_| Reason::UnrecognizedOutput;
-            let directory = tempfile::tempdir().map_err(unprepared)?;
-            let signature_path = directory.path().join("signature");
-            let payload_path = directory.path().join("payload");
-            std::fs::write(&signature_path, armor(value)).map_err(unprepared)?;
-            std::fs::write(&payload_path, signed_payload).map_err(unprepared)?;
-            let stdin = File::open(&payload_path).map_err(unprepared)?;
-            let arguments = [
-                OsStr::new("-Y"),
-                OsStr::new("verify"),
-                OsStr::new("-f"),
-                self.allowed_signers.as_os_str(),
-                OsStr::new("-I"),
-                OsStr::new(principal),
-                OsStr::new("-n"),
-                OsStr::new(SECOND_SIGNATURE_NAMESPACE),
-                OsStr::new("-s"),
-                signature_path.as_os_str(),
-            ];
-            ssh_program(self.keygen)
-                .and_then(|(executable, path)| {
-                    process_host::run_configured_stdin(
-                        executable.as_os_str(),
-                        &arguments,
-                        Some(directory.path()),
-                        &[(OsStr::new("PATH"), path.as_os_str())],
-                        &[],
-                        stdin,
-                        limits(),
-                    )
-                })
-                .map_err(|error| mechanics_reason(&error, Reason::SshKeygenNotStarted))
+        let claimed = tagger_signed_at(signed_payload);
+        let verify_time = claimed.as_ref().and_then(ssh_keygen_verify_time);
+        let armored = armor(value);
+        let signed = SignedBytes {
+            signature: armored.as_bytes(),
+            payload: signed_payload,
+            namespace: SECOND_SIGNATURE_NAMESPACE,
         };
-        match run() {
+        match verify_for_principal(
+            &self.allowed_signers,
+            self.keygen,
+            &signed,
+            principal,
+            verify_time.as_deref(),
+        ) {
             Ok(output) => match output.status.code() {
                 Some(0) => SshRecord::from_success_output(
                     &output.stdout,
@@ -2133,31 +2314,16 @@ impl Git<'_> {
         self.run_with_stdin(arguments, None, None)
     }
 
-    /// Verifies an SSH tag with the same UTC clock used by `ssh-keygen` below.
-    fn run_with_utc_timezone(&self, arguments: &[&str]) -> Result<CompletedProcess, Reason> {
-        self.run_with_stdin_and_utc_timezone(arguments, None, None, true)
-    }
-
     /// Runs git with `stdin` as standard input when given. With `isolated`, git
     /// runs in that directory and, with the ceiling on its parent, cannot
     /// discover a repository there or above it (git ignores a ceiling equal to
     /// the working directory itself).
+    #[implements("FR-040-AC-32")]
     fn run_with_stdin(
         &self,
         arguments: &[&str],
         stdin: Option<File>,
         isolated: Option<&Path>,
-    ) -> Result<CompletedProcess, Reason> {
-        self.run_with_stdin_and_utc_timezone(arguments, stdin, isolated, false)
-    }
-
-    #[implements("FR-040-AC-32")]
-    fn run_with_stdin_and_utc_timezone(
-        &self,
-        arguments: &[&str],
-        stdin: Option<File>,
-        isolated: Option<&Path>,
-        utc_timezone: bool,
     ) -> Result<CompletedProcess, Reason> {
         let (git, path) = resolve_program("git")
             .map_err(|error| mechanics_reason(&error, Reason::GitNotStarted))?;
@@ -2194,7 +2360,8 @@ impl Git<'_> {
         ]);
         all.extend(arguments.iter().map(OsStr::new));
         let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
-        let mut environment: Vec<(&OsStr, &OsStr)> = vec![
+        let mut environment: Vec<(&OsStr, &OsStr)> = judging_environment(&path).to_vec();
+        environment.extend([
             (OsStr::new("GIT_CONFIG_NOSYSTEM"), OsStr::new("1")),
             (OsStr::new("GIT_CONFIG_GLOBAL"), OsStr::new(NULL_DEVICE)),
             (OsStr::new("GIT_OPTIONAL_LOCKS"), OsStr::new("0")),
@@ -2207,15 +2374,11 @@ impl Git<'_> {
                 OsStr::new("GIT_GRAFT_FILE"),
                 OsStr::new("/nonexistent/grafts"),
             ),
-        ];
-        if utc_timezone {
-            environment.push((OsStr::new("TZ"), OsStr::new("UTC")));
-        }
+        ]);
         if let Some(parent) = isolated.and_then(Path::parent) {
             environment.push((OsStr::new("GIT_CEILING_DIRECTORIES"), parent.as_os_str()));
         }
         let directory = isolated.unwrap_or(self.repository);
-        environment.push((OsStr::new("PATH"), path.as_os_str()));
         match stdin {
             Some(stdin) => process_host::run_configured_stdin(
                 git.as_os_str(),
@@ -2245,10 +2408,87 @@ fn ssh_keygen_verify_time(signed_at: &SignedAt) -> Option<OsString> {
         &time::format_description::well_known::Rfc3339,
     )
     .ok()?;
+    ssh_keygen_time(timestamp)
+}
+
+/// An instant as `ssh-keygen` reads it in the judging environment.
+fn ssh_keygen_time(utc: time::OffsetDateTime) -> Option<OsString> {
     let format =
         time::format_description::parse_borrowed::<3>("[year][month][day][hour][minute][second]")
             .ok()?;
-    Some(OsString::from(timestamp.format(&format).ok()?))
+    Some(OsString::from(utc.format(&format).ok()?))
+}
+
+/// An armored SSH signature with the bytes and the namespace it covers.
+struct SignedBytes<'a> {
+    signature: &'a [u8],
+    payload: &'a [u8],
+    namespace: &'static str,
+}
+
+impl<'a> SignedBytes<'a> {
+    /// The signature git made for a tag.
+    const fn of_tag(split: &SplitTag<'a>) -> Self {
+        Self {
+            signature: split.signature,
+            payload: split.payload,
+            namespace: "git",
+        }
+    }
+}
+
+/// `ssh-keygen -Y verify` of `signed` for `principal` against the trusted
+/// entries, judged at `verify_time` or else at the clock of the run. An error
+/// when the run could not be prepared or completed.
+fn verify_for_principal(
+    allowed_signers: &Path,
+    keygen: Option<&Path>,
+    signed: &SignedBytes<'_>,
+    principal: &str,
+    verify_time: Option<&OsStr>,
+) -> Result<CompletedProcess, Reason> {
+    let unprepared = |_| Reason::UnrecognizedOutput;
+    let directory = tempfile::tempdir().map_err(unprepared)?;
+    let signature_path = directory.path().join("signature");
+    let payload_path = directory.path().join("payload");
+    std::fs::write(&signature_path, signed.signature).map_err(unprepared)?;
+    std::fs::write(&payload_path, signed.payload).map_err(unprepared)?;
+    let stdin = File::open(&payload_path).map_err(unprepared)?;
+    let mut owned_arguments = vec![
+        OsString::from("-Y"),
+        OsString::from("verify"),
+        OsString::from("-vv"),
+    ];
+    if let Some(verify_time) = verify_time {
+        owned_arguments.extend([
+            OsString::from("-O"),
+            OsString::from(format!("verify-time={}", verify_time.to_string_lossy())),
+        ]);
+    }
+    owned_arguments.extend([
+        OsString::from("-f"),
+        allowed_signers.as_os_str().to_owned(),
+        OsString::from("-I"),
+        OsString::from(principal),
+        OsString::from("-n"),
+        OsString::from(signed.namespace),
+        OsString::from("-s"),
+        signature_path.as_os_str().to_owned(),
+    ]);
+    let arguments: Vec<&OsStr> = owned_arguments.iter().map(OsString::as_os_str).collect();
+    ssh_program(keygen)
+        .and_then(|(executable, path)| {
+            process_host::run_configured_stdin(
+                executable.as_os_str(),
+                &arguments,
+                Some(directory.path()),
+                &judging_environment(&path),
+                &[],
+                stdin,
+                limits(),
+            )
+        })
+        .map_err(|error| mechanics_reason(&error, Reason::SshKeygenNotStarted))
 }
 
 /// The object id of the one regular-file entry (mode 100644 or 100755) that
@@ -2303,7 +2543,7 @@ fn ssh_check(signature: &[u8], payload: &[u8], keygen: Option<&Path>) -> Result<
             executable.as_os_str(),
             &arguments,
             Some(directory.path()),
-            &[(OsStr::new("PATH"), path.as_os_str())],
+            &judging_environment(&path),
             &[],
             stdin,
             limits(),
@@ -2354,7 +2594,7 @@ fn list_key(path: &Path, timeout: Duration, keygen: Option<&Path>) -> Run {
             executable.as_os_str(),
             &arguments,
             path.parent(),
-            &[(OsStr::new("PATH"), search.as_os_str())],
+            &judging_environment(&search),
             &[],
             ProcessLimits {
                 timeout,
@@ -2369,6 +2609,63 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+    use crate::offline_ssh::ssh_key_fixture::TestKey;
+
+    #[test]
+    #[trace("FR-109-AC-10", "FR-109-AC-11")]
+    fn the_authority_of_a_signer_follows_the_given_time_and_not_the_tagger_date() {
+        // 2025-02-03T03:34:20Z, inside the window below.
+        const TAGGED: u64 = 1_738_553_660;
+        const WINDOW: &str = "valid-after=\"20250203033419Z\",valid-before=\"20250203033421Z\" ";
+        let key = TestKey::ed25519(1);
+        let payload = format!(
+            "object {}\ntype commit\ntag t\ntagger A <a@example.invalid> {TAGGED} +0000\n\nmessage\n",
+            "a".repeat(40)
+        );
+        let object = [
+            payload.as_bytes(),
+            key.sign("git", payload.as_bytes()).as_bytes(),
+        ]
+        .concat();
+        let snapshot = |options: &str| {
+            let line = format!("alice {options}{}\n", key.public_line());
+            snapshot_allowed_signers(line.as_bytes(), None, None, None, None).expect("snapshot")
+        };
+        let limited = snapshot(WINDOW);
+        for (seconds, authority) in [
+            (TAGGED - 2, SignerAuthority::NotCurrent),
+            (TAGGED - 1, SignerAuthority::Current),
+            (TAGGED, SignerAuthority::Current),
+            (TAGGED + 1, SignerAuthority::Current),
+            (TAGGED + 2, SignerAuthority::NotCurrent),
+            (u64::MAX, SignerAuthority::Unchecked),
+        ] {
+            assert_eq!(
+                limited.authority_at(&object, "alice", seconds),
+                authority,
+                "{seconds}"
+            );
+        }
+        assert_eq!(
+            limited.authority_at(&object, "bob", TAGGED),
+            SignerAuthority::NotCurrent
+        );
+        assert_eq!(
+            limited.authority_at(payload.as_bytes(), "alice", TAGGED),
+            SignerAuthority::Unchecked
+        );
+        assert_eq!(
+            snapshot("").authority_at(&object, "alice", TAGGED * 2),
+            SignerAuthority::Current
+        );
+        let gitsign = format!(
+            "{payload}-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----\n"
+        );
+        assert_eq!(
+            limited.authority_at(gitsign.as_bytes(), "alice", TAGGED),
+            SignerAuthority::WithoutEntry
+        );
+    }
 
     #[test]
     #[trace("FR-040-AC-23")]

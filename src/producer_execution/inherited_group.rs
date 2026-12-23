@@ -37,14 +37,22 @@ pub(super) fn enable() -> io::Result<()> {
             "approval verifier must lead the invocation process group",
         ));
     }
+    adopt()
+}
+
+/// Makes this process the reaper of its descendants, without the condition of
+/// [`enable`] that it leads its process group: that condition protects the
+/// group of an executor, and this cleanup signals children one by one.
+pub(super) fn adopt() -> io::Result<()> {
+    let pid = getpid();
     let process = File::open("/proc/self")?;
     if fstatfs(&process)?.f_type != PROC_SUPER_MAGIC {
-        return Err(io::Error::other("approval verifier requires procfs"));
+        return Err(io::Error::other("process cleanup requires procfs"));
     }
     let tasks = verified_tasks(&process, pid).map_err(|error| {
         io::Error::new(
             error.kind(),
-            format!("cannot observe verifier children: {error}"),
+            format!("cannot observe child processes: {error}"),
         )
     })?;
     set_child_subreaper(Some(pid))?;

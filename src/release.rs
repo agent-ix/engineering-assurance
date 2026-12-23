@@ -10,16 +10,98 @@
 //! lists every failed check. The SBOM binding also supplies the byte check
 //! shared by the release writer, verifier and evidence consumers.
 
+use std::collections::BTreeMap;
+
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::approval_verify::ApprovalStatus;
+use crate::signature_verify::SignerAuthority;
 
 /// The release verifier's maximum supported SBOM size.
 pub const MAX_SBOM_BYTES: u64 = 8 * 1024 * 1024;
 
+/// The `Signed-off-meaning` that the `release` command writes, and the only one
+/// that approves a release where the committed list of meanings is absent.
+pub const RELEASE_MEANING: &str = "approved for release";
+
 /// The media type of a release SBOM in the signed Release record.
 pub const SBOM_MEDIA_TYPE: &str = "application/vnd.cyclonedx+json";
+
+/// A list of meanings names nothing that could approve.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+#[error("a list of approving meanings is not empty and has no blank entry")]
+pub struct NoApprovingMeaning;
+
+/// The meanings that approve, as the caller of a check names them. The wording
+/// is the caller's own; this product gives none of its own a verdict.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "Vec<String>")]
+pub struct ApprovingMeanings(Vec<String>);
+
+impl TryFrom<Vec<String>> for ApprovingMeanings {
+    type Error = NoApprovingMeaning;
+
+    #[implements("FR-047-AC-28", "FR-111-AC-11")]
+    fn try_from(meanings: Vec<String>) -> Result<Self, Self::Error> {
+        if meanings.is_empty() || meanings.iter().any(|meaning| meaning.trim().is_empty()) {
+            return Err(NoApprovingMeaning);
+        }
+        Ok(Self(meanings))
+    }
+}
+
+impl ApprovingMeanings {
+    /// The list of a repository that has no meanings file.
+    #[implements("FR-047-AC-29")]
+    #[must_use]
+    pub fn without_a_file() -> Self {
+        Self(vec![RELEASE_MEANING.to_owned()])
+    }
+
+    /// Whether an approval that states `meanings` approves: each of them is in
+    /// the list as exact text. A second meaning that is not listed may take back
+    /// what the first one says.
+    #[implements("FR-047-AC-28", "FR-111-AC-11")]
+    #[must_use]
+    pub fn approve<T: AsRef<str>>(&self, meanings: &[T]) -> bool {
+        !meanings.is_empty()
+            && meanings
+                .iter()
+                .all(|meaning| self.0.iter().any(|listed| listed == meaning.as_ref()))
+    }
+}
+
+#[derive(Deserialize)]
+enum MeaningsProtocol {
+    #[serde(rename = "engineering-assurance.release-meanings/v1")]
+    V1,
+}
+
+/// The committed file in which a repository names its approving meanings.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseMeaningsFile {
+    #[serde(rename = "protocol")]
+    _protocol: MeaningsProtocol,
+    /// The meanings of a release tag that approve its release.
+    pub release_tag: ApprovingMeanings,
+    /// For each role, the meanings of an approval that approve. Without the
+    /// member the meaning of a role approval is not judged.
+    #[serde(default, deserialize_with = "present_roles")]
+    pub roles: Option<BTreeMap<String, ApprovingMeanings>>,
+}
+
+/// A `roles` member that is there has a value; a `null` is not an absent one.
+fn present_roles<'de, D>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<String, ApprovingMeanings>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    BTreeMap::deserialize(deserializer).map(Some)
+}
 
 /// A signed Release record's identity for a `CycloneDX` JSON artifact.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -146,6 +228,16 @@ pub fn frontmatter(document: &str) -> Option<&str> {
     None
 }
 
+/// Whether a more tolerant reader could find frontmatter in a document in which
+/// [`frontmatter`] finds none: the block has no end, or a byte order mark or
+/// white space stands before it.
+#[must_use]
+pub fn may_open_frontmatter(document: &str) -> bool {
+    document
+        .trim_start_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
+        .starts_with("---")
+}
+
 /// A failed check of a release other than the FR-041 status.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -172,6 +264,18 @@ pub enum Check {
     ReleaseTagObjectChanged,
     /// The bound SBOM does not match the artifact added in the release commit.
     SbomArtifactInvalid,
+    /// A key that signed the tag is outside the validity dates of the trust input
+    /// at the time of the run, and the request asks for a current signer.
+    SignerNotCurrent,
+    /// A key that signed the tag is valid at the time of the run, but not at the
+    /// later time that the request names.
+    SignerExpiresSoon,
+    /// The check of a current signer could not be completed.
+    SignerCheckIncomplete,
+    /// The tag is signed with gitsign, and the request asks for a current signer.
+    GitsignSignerNotAccepted,
+    /// The tag states a meaning that the request does not list as approving.
+    MeaningNotApproving,
 }
 
 /// One reason a release is not a release.
@@ -217,11 +321,26 @@ pub struct Facts {
     /// Whether the declared SBOM matches the added file. `None` means the
     /// signed record has no SBOM binding.
     pub sbom_valid: Option<bool>,
+    /// What the run found about the signer at its own time, not at the date the
+    /// tag claims. `None` means the question was not asked.
+    pub signer_authority: Option<SignerAuthority>,
+    /// Whether the caller lists every meaning of the tag as approving. `None`
+    /// means the caller named no meanings.
+    pub meaning_approves: Option<bool>,
 }
 
 /// Every failed check, in a fixed order. The release is `released` exactly when
 /// the list is empty.
-#[implements("FR-047-AC-12", "FR-047-AC-22", "FR-047-AC-24", "FR-097-AC-16")]
+#[implements(
+    "FR-047-AC-12",
+    "FR-047-AC-22",
+    "FR-047-AC-24",
+    "FR-047-AC-27",
+    "FR-047-AC-28",
+    "FR-047-AC-31",
+    "FR-047-AC-33",
+    "FR-097-AC-16"
+)]
 #[must_use]
 pub fn reasons(facts: &Facts) -> Vec<Reason> {
     let mut found = Vec::new();
@@ -267,5 +386,23 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
         Check::ReleaseTagObjectChanged,
     );
     check(facts.sbom_valid == Some(false), Check::SbomArtifactInvalid);
+    for (authority, reason) in [
+        (SignerAuthority::NotCurrent, Check::SignerNotCurrent),
+        (SignerAuthority::ExpiresSoon, Check::SignerExpiresSoon),
+        (SignerAuthority::Unchecked, Check::SignerCheckIncomplete),
+        (
+            SignerAuthority::WithoutEntry,
+            Check::GitsignSignerNotAccepted,
+        ),
+    ] {
+        check(
+            approved && facts.signer_authority == Some(authority),
+            reason,
+        );
+    }
+    check(
+        approved && facts.meaning_approves == Some(false),
+        Check::MeaningNotApproving,
+    );
     found
 }

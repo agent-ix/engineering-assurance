@@ -5,26 +5,12 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+#[path = "producer_shape.rs"]
+mod producer_shape;
+
 pub fn assert_producer(result: &Value) {
-    assert_eq!(result["ea_version"], env!("CARGO_PKG_VERSION"));
+    producer_shape::assert_producer_shape(result);
     assert_eq!(result["ea_source_revision"], expected_source_revision());
-    assert_eq!(result["generated_at_source"], "host_clock");
-    let generated_at = result["generated_at"].as_str().expect("generated_at");
-    assert_eq!(generated_at.len(), 20, "{generated_at}");
-    assert!(generated_at.ends_with('Z'), "{generated_at}");
-    assert!(
-        generated_at
-            .bytes()
-            .enumerate()
-            .all(|(index, byte)| match index {
-                4 | 7 => byte == b'-',
-                10 => byte == b'T',
-                13 | 16 => byte == b':',
-                19 => byte == b'Z',
-                _ => byte.is_ascii_digit(),
-            }),
-        "{generated_at}"
-    );
 }
 
 fn expected_source_revision() -> Value {

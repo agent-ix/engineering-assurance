@@ -82,7 +82,9 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
                 "certificate_identity": "builder@example.test",
                 "certificate_oidc_issuer": "fictional-issuer"
             },
-            "identity_registry": "HEAD:.engineering-assurance/identities.json"
+            "identity_registry": "HEAD:.engineering-assurance/identities.json",
+            "require_current_signer": true,
+            "current_signer_for_seconds": 3600
         }),
         json!({
             "protocol": "engineering-assurance.approval-tag-request/v1",
@@ -103,29 +105,7 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
         assert!(validator.is_valid(&sample), "{command}: {sample}");
 
         if command == "release-verify" {
-            let mut missing_identity_registry = sample.clone();
-            missing_identity_registry
-                .as_object_mut()
-                .expect("request is an object")
-                .remove("identity_registry");
-            assert!(
-                !validator.is_valid(&missing_identity_registry),
-                "release-verify accepted gitsign without identity_registry"
-            );
-
-            let mut missing_gitsign = sample.clone();
-            missing_gitsign
-                .as_object_mut()
-                .expect("request is an object")
-                .remove("gitsign");
-            assert!(
-                !validator.is_valid(&missing_gitsign),
-                "release-verify accepted identity_registry without gitsign"
-            );
-            assert!(
-                validator.is_valid(&sample),
-                "release-verify rejected the paired gitsign and identity_registry"
-            );
+            assert_release_verify_schema(&sample, &validator);
         }
 
         if command == "release-decision" {
@@ -154,6 +134,61 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
     }
 }
 
+fn assert_release_verify_schema(sample: &Value, validator: &jsonschema::Validator) {
+    let mut missing_identity_registry = sample.clone();
+    missing_identity_registry
+        .as_object_mut()
+        .expect("request is an object")
+        .remove("identity_registry");
+    assert!(
+        !validator.is_valid(&missing_identity_registry),
+        "release-verify accepted gitsign without identity_registry"
+    );
+
+    let mut missing_gitsign = sample.clone();
+    missing_gitsign
+        .as_object_mut()
+        .expect("request is an object")
+        .remove("gitsign");
+    assert!(
+        !validator.is_valid(&missing_gitsign),
+        "release-verify accepted identity_registry without gitsign"
+    );
+    assert!(
+        validator.is_valid(sample),
+        "release-verify rejected the paired gitsign and identity_registry"
+    );
+
+    let mut worded = sample.clone();
+    worded["require_current_signer"] = json!("yes");
+    assert!(
+        !validator.is_valid(&worded),
+        "release-verify accepted a require_current_signer that is no boolean"
+    );
+
+    for (question, seconds) in [(true, 0), (true, 86401), (false, 3600)] {
+        let mut later = sample.clone();
+        later["require_current_signer"] = json!(question);
+        later["current_signer_for_seconds"] = json!(seconds);
+        assert!(!validator.is_valid(&later), "{question}, {seconds}");
+    }
+
+    for (approving, valid) in [
+        (json!(["approved for release"]), true),
+        (
+            json!("HEAD:.engineering-assurance/release-meanings.json"),
+            true,
+        ),
+        (json!([]), false),
+        (json!([" "]), false),
+        (json!(null), false),
+    ] {
+        let mut listed = sample.clone();
+        listed["approving_meanings"] = approving.clone();
+        assert_eq!(validator.is_valid(&listed), valid, "{approving}");
+    }
+}
+
 fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Validator) {
     let decision = json!({
         "protocol": protocol,
@@ -174,6 +209,21 @@ fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Valida
         validator.is_valid(&decision),
         "release-decision decide: {decision}"
     );
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut on_presentation = decision.clone();
+    on_presentation["presentation_sha256"] = json!(digest);
+    assert!(validator.is_valid(&on_presentation), "{on_presentation}");
+    on_presentation["presentation_sha256"] = json!("a".repeat(64));
+    assert!(!validator.is_valid(&on_presentation), "{on_presentation}");
+    let mut without_choice = decision.clone();
+    without_choice["presentation_sha256"] = json!(digest);
+    for member in ["choice", "meaning"] {
+        without_choice
+            .as_object_mut()
+            .expect("request is an object")
+            .remove(member);
+    }
+    assert!(!validator.is_valid(&without_choice), "{without_choice}");
     let mut missing_meaning = decision;
     missing_meaning
         .as_object_mut()

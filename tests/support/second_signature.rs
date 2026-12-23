@@ -101,12 +101,23 @@ pub fn second_value(key: &Path, signed: &str) -> String {
 /// The payload git would write for a tag `name` of `revision` made now by a
 /// fictional tagger, with `message` (which ends in LF) as it stands.
 pub fn payload(repository: &Path, name: &str, revision: &str, message: &str) -> String {
-    let target = text(run("git", repository, &["rev-parse", revision], b""));
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
         .as_secs();
-    let tagger = format!("Fixture <tagger@example.invalid> {now} +0000");
+    payload_at(repository, name, revision, message, now)
+}
+
+/// As [`payload`], with the tagger date `seconds`.
+fn payload_at(
+    repository: &Path,
+    name: &str,
+    revision: &str,
+    message: &str,
+    seconds: u64,
+) -> String {
+    let target = text(run("git", repository, &["rev-parse", revision], b""));
+    let tagger = format!("Fixture <tagger@example.invalid> {seconds} +0000");
     tag_payload(target.trim(), "commit", name, &tagger, message).expect("payload")
 }
 
@@ -139,4 +150,27 @@ pub fn dual_tag(repository: &Path, name: &str, tag_key: &Path, second_key: &Path
     let signed = payload(repository, name, "HEAD", message);
     let value = second_value(second_key, &signed);
     write_tag(repository, name, tag_key, &carried(&signed, &value));
+}
+
+/// A tag `name` of `revision` with the tagger date `seconds`, signed by the
+/// first key, whose carrier is the second key's signature.
+pub fn dual_tag_at(
+    repository: &Path,
+    (name, revision): (&str, &str),
+    (tag_key, second_key): (&Path, &Path),
+    message: &str,
+    seconds: u64,
+) {
+    let signed = payload_at(repository, name, revision, message, seconds);
+    let value = second_value(second_key, &signed);
+    write_tag(repository, name, tag_key, &carried(&signed, &value));
+}
+
+/// As [`signer_line`], with the option `limit` when it is not empty.
+pub fn limited_line(principal: &str, directory: &Path, name: &str, limit: &str) -> String {
+    let line = signer_line(principal, directory, name);
+    if limit.is_empty() {
+        return line;
+    }
+    line.replacen(" namespaces=", &format!(" {limit},namespaces="), 1)
 }

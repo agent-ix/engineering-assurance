@@ -39,6 +39,8 @@ pub(crate) struct CheckedSignature {
     pub(crate) flags: Flags,
     /// Key type name and base64 key, as an allowed-signers line writes them.
     public_key: (String, String),
+    /// The key in SSH wire form, as a revocation list names it.
+    pub(crate) blob: Vec<u8>,
 }
 
 /// An allowed-signers entry names the signing key in a form this module does
@@ -99,7 +101,9 @@ pub(crate) fn check_signature(
     let valid = verified
         && signature.namespace() == namespace
         && signature.signature().algorithm() == key.algorithm();
+    let blob = ssh_key::PublicKey::from(key.clone()).to_bytes().ok()?;
     Some(CheckedSignature {
+        blob,
         valid,
         key_type,
         fingerprint: key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
@@ -321,7 +325,7 @@ fn signer_time(value: &str) -> Option<i64> {
     clippy::indexing_slicing,
     reason = "a fixture shared with the integration tests"
 )]
-mod ssh_key_fixture;
+pub(crate) mod ssh_key_fixture;
 
 #[cfg(test)]
 #[allow(

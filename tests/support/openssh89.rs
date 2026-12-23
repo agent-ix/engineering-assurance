@@ -20,8 +20,8 @@ pub fn with_system_path(directory: &Path) -> std::ffi::OsString {
 pub fn assert_timed_principal_lookup(home: &Path, expected_time: &str) {
     let calls = fs::read_to_string(home.join("openssh89-calls.log"))
         .expect("timed ssh-keygen principal lookup");
-    let expected_principals = format!("TZ=UTC -Y find-principals -O verify-time={expected_time} ");
-    let expected_verify = format!("TZ=UTC -Y verify -vv -O verify-time={expected_time} ");
+    let expected_principals = format!("TZ=UTC0 -Y find-principals -O verify-time={expected_time} ");
+    let expected_verify = format!("TZ=UTC0 -Y verify -vv -O verify-time={expected_time} ");
     assert!(
         calls
             .lines()

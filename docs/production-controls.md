@@ -1,7 +1,29 @@
 # Production deployment and access review evidence
 
 Engineering Assurance records two private control evidence documents. The caller keeps the results in its private evidence repository and schedules recurring access reviews. Neither command publishes to a transparency log.
-The commands are provided by the separate `engineering-assurance-production-controls` executable in `production-controls-service`. Build or install it from this checkout using the nested manifest and its lockfile. For signature verification on Linux also build and install the root Engineering Assurance CLI from the same checkout. The operator supplies its absolute executable path through `--approval-verifier`. Keep that executable under the operator's control. The verifier must report the same Engineering Assurance package version as the controls service dependency and support FR-041's `--inherit-process-group` mode. The service invokes it in the FR-019 process group with private retained stdin, limits each invocation to 120 seconds, and returns `controls_approval_unavailable` if it cannot complete within that boundary. The review JSON cannot choose its verifier or substitute a precomputed approval result.
+The commands are provided by the separate `engineering-assurance-production-controls` program. Releases from v0.21.0 carry it beside the main program:
+
+| File | System |
+| --- | --- |
+| `engineering-assurance-production-controls` | Linux x86-64 |
+| `engineering-assurance-production-controls-macos-arm64` | macOS on Apple silicon |
+| `engineering-assurance-production-controls-windows-x86_64.exe` | Windows x86-64 |
+
+Download it and `SHA256SUMS` from one release, compare the checksum and make it executable:
+
+```sh
+tag=v0.21.0
+gh release download "$tag" --repo agent-ix/engineering-assurance \
+  --pattern engineering-assurance --pattern engineering-assurance-production-controls --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+chmod +x engineering-assurance engineering-assurance-production-controls
+```
+
+Its provenance is that of the main program: the release workflow of this repository builds both in the same job from the tagged commit. Neither program is signed, and no build attestation is published for them. `--version` prints the service's own version, not the release tag, so keep the release tag and the `SHA256SUMS` line with your evidence.
+
+Release v0.20.0 and earlier do not contain this program. A copy that you build from a source checkout has no published checksum, so nobody can compare the program that made your evidence with a released one. Build it with the nested manifest `production-controls-service/Cargo.toml` and its lockfile, and record the commit with the evidence.
+
+Signature verification runs on Linux only. It also needs the main Engineering Assurance program of the same release. The operator supplies its absolute executable path through `--approval-verifier`. Keep that executable under the operator's control. The verifier must report the same Engineering Assurance package version as the controls service dependency and support FR-041's `--inherit-process-group` mode. The service invokes it in the FR-019 process group with private retained stdin, limits each invocation to 120 seconds, and returns `controls_approval_unavailable` if it cannot complete within that boundary. The review JSON cannot choose its verifier or substitute a precomputed approval result.
 
 ## Prepare the governance snapshot
 

@@ -7,6 +7,11 @@
 //! Tests that run Syft read its absolute path from `EA_TEST_SYFT` and fail, never
 //! skip, when it is absent (FR-038-CON-1).
 
+#![cfg_attr(
+    not(feature = "real-tool-tests"),
+    allow(dead_code, reason = "only the tests that run Syft use these helpers")
+)]
+
 use std::{
     ffi::OsString,
     fs,

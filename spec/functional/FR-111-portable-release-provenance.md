@@ -5,6 +5,8 @@ type: FR
 relationships:
   - target: "ix://agent-ix/engineering-assurance/FR-019"
     type: "references"
+  - target: "ix://agent-ix/engineering-assurance/FR-047"
+    type: "requires"
   - target: "ix://agent-ix/engineering-assurance/FR-066"
     type: "references"
   - target: "ix://agent-ix/engineering-assurance/FR-039"
@@ -65,6 +67,46 @@ and artifact subjects inside its admission boundary. The complete Test Result
 statement SHALL be OpenSSH-signed by a receiver-pinned protected-job principal.
 Every role and test record SHALL bind project, commit, pipeline, job and token
 id from the authenticated token.
+The validity window of an allowed-signers entry SHALL be judged at the clock of
+the run, with a window time without a zone read as UTC and in the environment
+that [FR-037](./FR-037-signer-mapping-and-signed-off-meaning.md) sets for every
+signature check.
+The signed-tag gate SHALL ask `release-verify` for a signer who is valid at the
+time of the run (`require_current_signer` of
+[FR-047](./FR-047-release-record-and-signed-release-tag.md)), whatever date the
+tag claims. This holds for every run, a retry included. If the signer is not,
+the command SHALL sign nothing and refuse with
+`gitlab_release_sign_signer_not_current` and a message that tells the reader to
+sign the release tag again with a key that is valid now.
+Three other keys sign during a run: the key of each role approval, the key of the
+test evidence and the release signer's own key. If such a signature is correct for
+its principal, and the only fault is that the validity dates of the key exclude the
+time of the run, then the command SHALL return no envelope and refuse with
+`gitlab_release_sign_key_not_current` and a message that names the signature and
+its principal and says how to continue. The command SHALL ask `ssh-keygen` for
+this: the signature verifies at one of the dates that the allowed-signers file
+gives as a limit. Any other fault of a signature keeps the code
+`gitlab_release_sign_refused`.
+The receiver configuration SHALL name the meanings that approve, in
+`approving_meanings`: the list `release_tag`, and `roles` with one list for each
+role. A list is not empty, and a meaning is compared as exact text, with the
+comparison that `release-verify` uses for its own `approving_meanings`. The
+command judges no wording by itself:
+
+- If the configuration has no `approving_meanings`, or `roles` has no list for a
+  required role, then the command SHALL sign nothing and refuse with
+  `gitlab_release_sign_approving_meanings_missing` and a message that names the
+  missing entry.
+- If the meaning of the release tag or of a role approval is not in its list,
+  then the command SHALL sign nothing and refuse with
+  `gitlab_release_sign_meaning_not_approving` and a message that names the
+  approval, its meaning and the entry to change. This holds for every approval
+  in the evidence, also for a role that is not required.
+
+If the gate does not report `released` for another reason, the command SHALL
+sign nothing and refuse with `gitlab_release_sign_not_released` and a message
+that holds each reason with the explanation of FR-047, or the code and text of
+the error with which `release-verify` ended.
 The records SHALL be evaluated by the pure approval-role evaluator; caller
 booleans and unsigned caller-created statements cannot satisfy the gates. The
 bearer token SHALL stay inside that boundary. GitHub-specific review and
@@ -85,7 +127,23 @@ the authenticated token and receiver policy. Its sole `resolvedDependencies`
 entry identifies the GitLab source repository and the authenticated commit
 with a `gitCommit` digest. `runDetails.builder.id` is the authenticated top
 level configuration URI, `runDetails.metadata.invocationId` is the
-`pipeline_id:job_id` pair, and `byproducts` is empty. This build type describes
+`pipeline_id:job_id` pair.
+
+`byproducts` states what the release was admitted on, so that a reader of the
+signed set can see it. It holds, in this order:
+
+- `release-tag-approval`: the `approver`, the `meaning` values and the
+  `claimed_time` of the release tag.
+- One `role-approval` for each approval of the evidence: `approver`, `role`,
+  `meaning`, `claimed_time` and `change_reference`.
+- `test-evidence`: the `signer`, the `result` and `named_passed_tests`, the
+  number of passed tests that the test evidence names. When the number is 0, the
+  entry has a `note` that says so. A result of `PASSED` without a named test is
+  still accepted, because the predicate allows it, but the set no longer hides
+  it.
+
+Each entry has a `name` and carries its values in `annotations`. A claimed time
+is what the signer stated, not a proven time. This build type describes
 admission and release attestation; it does not claim that the attestation job
 compiled the artifacts or that all build environment inputs were captured.
 
@@ -123,11 +181,18 @@ that the signing transaction applies before it returns a set.
 | FR-111-AC-6 | An identical retry for a token id returns the full durable four-envelope result; changed concurrent or later requests are refused; an uncommitted reservation resumes only with identical inputs; no partial result is returned. | Test |
 | FR-111-AC-7 | GitHub and GitLab fixture release sets preserve identical predicate types and artifact subject digests and verify under explicitly selected trust roots; private signing does not contact a public signing service. | Test |
 | FR-111-AC-8 | No CI provenance or machine attestation path invokes Signet or accepts a human signature as producer identity. | Inspection |
+| FR-111-AC-9 | A signed evidence record by a principal whose `valid-before` passed an hour ago is refused, and one whose `valid-before` is an hour ahead is accepted, with the zone of the process set to UTC, west and east of it, with and without the suffix `Z`. `gitlab-release-sign` signs no statement when the key of the approver or of the test job expired three hours ago, and signs all four when it expires in three hours, in each of these zones. | Test |
+| FR-111-AC-10 | `gitlab-release-sign` refuses, with `gitlab_release_sign_signer_not_current` and no envelope, a correctly signed release tag with an earlier date whose signer's entry has expired since. It signs all four statements when that entry is valid now. `release-verify` without `require_current_signer` still answers `released` for the refused tag. | Test |
+| FR-111-AC-11 | `gitlab-release-sign` refuses, with no envelope, a role approval with the meaning `rejected` and a release tag with the meaning `rejected`, each with `gitlab_release_sign_meaning_not_approving` and a message that names the meaning and the configuration entry. It refuses a configuration without `approving_meanings` and one without a list for a required role with `gitlab_release_sign_approving_meanings_missing`, and an empty list with `gitlab_release_sign_config_invalid`. The published schema of the configuration refuses an empty list too. With the receiver's own wording in both lists the same approvals are signed. | Test |
+| FR-111-AC-12 | The signed provenance statement holds approver, role, meaning and claimed time of each role approval, the approver, meaning and claimed time of the release tag, and the number of passed tests that the evidence names. With test evidence that names no test the note says so. Test evidence with the result `FAILED` is refused. | Test |
+| FR-111-AC-13 | The PowerShell steps of the workflows assign no variable that PowerShell keeps read-only or constant. The step that installs Syft and generates the SBOM, run as written in PowerShell with stand-ins for the network and the signed programs, ends with exit status 0 and leaves the CycloneDX document that Syft wrote. A run on a Windows runner is a separate demonstration. | Test; Demonstration |
+| FR-111-AC-14 | When the key of the approver, of the test job or of the release signer expired three hours ago or becomes valid in three hours, `gitlab-release-sign` refuses with `gitlab_release_sign_key_not_current`, no envelope and a message that names that principal and what to do. In the same setup with a limit in three hours it returns all four envelopes. A signature by another key than the listed one is refused with `gitlab_release_sign_refused`, also when the listed entry has expired. | Test |
+| FR-111-AC-15 | For a tag with the current date by a key that expired yesterday, `gitlab-release-sign` refuses with `gitlab_release_sign_not_released` and names `untrusted_signer`, the list and the validity dates. For a signer list that cannot be read it names `release_verify_allowed_signers_invalid`. | Test |
 | FR-111-AC-16 | `gitlab-release-verify` reads a signed set from `gitlab-release-sign` without a token, private key or replay ledger. It reports `verified` for a set signed by the named principal under the receiver's run policy, for the named source commit and the files under the named directory, and refuses the set with `gitlab_release_set_refused` when a file was changed, added or removed, an envelope was changed, or the policy, principal, allowed signers or commit differ. | Test |
 
 ## Dependencies
 
-- **Upstream**: [FR-066](./FR-066-release-attestation-set-and-subjects.md), [FR-067](./FR-067-release-attestations-bind-to-the-signed-release-tag.md), [FR-068](./FR-068-verification-summary-signed-by-the-pinned-workflow.md), [FR-070](./FR-070-release-and-receipt-workflow-files.md), [FR-091](./FR-091-pinned-test-tool-download-registry.md).
+- **Upstream**: [FR-047](./FR-047-release-record-and-signed-release-tag.md), [FR-066](./FR-066-release-attestation-set-and-subjects.md), [FR-067](./FR-067-release-attestations-bind-to-the-signed-release-tag.md), [FR-068](./FR-068-verification-summary-signed-by-the-pinned-workflow.md), [FR-070](./FR-070-release-and-receipt-workflow-files.md), [FR-091](./FR-091-pinned-test-tool-download-registry.md).
 
 ## Change history
 
