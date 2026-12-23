@@ -77,6 +77,15 @@ tag claims. This holds for every run, a retry included. If the signer is not,
 the command SHALL sign nothing and refuse with
 `gitlab_release_sign_signer_not_current` and a message that tells the reader to
 sign the release tag again with a key that is valid now.
+Three other keys sign during a run: the key of each role approval, the key of the
+test evidence and the release signer's own key. If such a signature is correct for
+its principal, and the only fault is that the validity dates of the key exclude the
+time of the run, then the command SHALL return no envelope and refuse with
+`gitlab_release_sign_key_not_current` and a message that names the signature and
+its principal and says how to continue. The command SHALL ask `ssh-keygen` for
+this: the signature verifies at one of the dates that the allowed-signers file
+gives as a limit. Any other fault of a signature keeps the code
+`gitlab_release_sign_refused`.
 The receiver configuration SHALL name the meanings that approve, in
 `approving_meanings`: the list `release_tag`, and `roles` with one list for each
 role. A list is not empty, and a meaning is compared as exact text, with the
@@ -163,6 +172,7 @@ for machine provenance or CI attestations.
 | FR-111-AC-11 | `gitlab-release-sign` refuses, with no envelope, a role approval with the meaning `rejected` and a release tag with the meaning `rejected`, each with `gitlab_release_sign_meaning_not_approving` and a message that names the meaning and the configuration entry. It refuses a configuration without `approving_meanings` and one without a list for a required role with `gitlab_release_sign_approving_meanings_missing`, and an empty list with `gitlab_release_sign_config_invalid`. With the receiver's own wording in both lists the same approvals are signed. | Test |
 | FR-111-AC-12 | The signed provenance statement holds approver, role, meaning and claimed time of each role approval, the approver, meaning and claimed time of the release tag, and the number of passed tests that the evidence names. With test evidence that names no test the note says so. Test evidence with the result `FAILED` is refused. | Test |
 | FR-111-AC-13 | The PowerShell steps of the workflows assign no variable that PowerShell keeps read-only or constant. The step that installs Syft and generates the SBOM, run as written in PowerShell with stand-ins for the network and the signed programs, ends with exit status 0 and leaves the CycloneDX document that Syft wrote. A run on a Windows runner is a separate demonstration. | Test; Demonstration |
+| FR-111-AC-14 | When the key of the approver, of the test job or of the release signer expired three hours ago or becomes valid in three hours, `gitlab-release-sign` refuses with `gitlab_release_sign_key_not_current`, no envelope and a message that names that principal and what to do. In the same setup with a limit in three hours it returns all four envelopes. A signature by another key than the listed one is refused with `gitlab_release_sign_refused`, also when the listed entry has expired. | Test |
 | FR-111-AC-15 | For a tag with the current date by a key that expired yesterday, `gitlab-release-sign` refuses with `gitlab_release_sign_not_released` and names `untrusted_signer`, the list and the validity dates. For a signer list that cannot be read it names `release_verify_allowed_signers_invalid`. | Test |
 
 ## Dependencies
