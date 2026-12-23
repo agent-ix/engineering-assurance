@@ -3,7 +3,7 @@
 
 //! The programs of a release and their checksum file (FR-106-AC-9).
 
-use std::{fs, path::Path};
+use std::{fmt::Write as _, fs, path::Path};
 
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -68,7 +68,7 @@ fn the_release_set_holds_both_programs_for_each_system_with_their_checksums() {
             fs::read_to_string(output.join(release)).expect("asset"),
             release
         );
-        expected.push_str(&format!("{:x}  {release}\n", Sha256::digest(release)));
+        writeln!(expected, "{:x}  {release}", Sha256::digest(release)).expect("line");
     }
     assert_eq!(
         fs::read_to_string(output.join("SHA256SUMS")).expect("checksums"),

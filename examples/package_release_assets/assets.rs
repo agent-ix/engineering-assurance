@@ -3,7 +3,7 @@
 
 //! The programs of a release, under their release names, with their checksums.
 
-use std::{fs, path::Path};
+use std::{fmt::Write as _, fs, path::Path};
 
 use sha2::{Digest, Sha256};
 
@@ -44,7 +44,8 @@ pub fn package(artifacts: &Path, output: &Path) -> Result<(), String> {
     let mut sums = String::new();
     for (name, bytes) in assets {
         write(&name, &bytes)?;
-        sums.push_str(&format!("{:x}  {name}\n", Sha256::digest(&bytes)));
+        writeln!(sums, "{:x}  {name}", Sha256::digest(&bytes))
+            .map_err(|error| format!("{name}: {error}"))?;
     }
     write("SHA256SUMS", sums.as_bytes())
 }
