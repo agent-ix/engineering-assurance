@@ -59,7 +59,6 @@ const RECORD_RESULT_PROTOCOL: &str = "engineering-assurance.tag-receipt-record-r
 const NOTE_REQUEST_PROTOCOL: &str = "engineering-assurance.tag-receipt-note-request/v1";
 const NOTE_RESULT_PROTOCOL: &str = "engineering-assurance.tag-receipt-note-result/v1";
 const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
-const MAX_POLICY_BYTES: usize = 1024 * 1024;
 /// The first push and the five retries FR-081 allows.
 const PUSH_ATTEMPTS: usize = 6;
 /// Most notes one read examines.
