@@ -66,6 +66,10 @@ The baseline tier is a repository whose record sink ([FR-055](./FR-055-per-repo-
   already exists at the baseline, then the command SHALL refuse before signing
   with `release_sbom_path_invalid`. If the source cannot be read as a bounded
   regular file, then the command SHALL refuse with `release_input_unreadable`.
+- If the source bytes are not a CycloneDX JSON document of specification
+  version 1.3 to 1.7, which is what the recorded media type
+  `application/vnd.cyclonedx+json` declares, then the command SHALL refuse
+  before signing with `release_sbom_invalid`.
 - The command SHALL NOT move the current branch, change the index or the working tree, or push anything but `refs/tags/<tag>`.
 - The command SHALL complete the `Approved-Record-Digest` line from the object id git reports.
 - The command SHALL push the tag only when `release-verify` reported `released`.
@@ -90,6 +94,7 @@ The baseline tier is a repository whose record sink ([FR-055](./FR-055-per-repo-
 | FR-094-AC-12 | The release guide names the Quoin release that `release` needs and how to install it beside the current Quoin, gives the same install path as the `release_quoin_command_missing` message, and says which Quoin release the other steps use. | Inspection |
 | FR-094-AC-13 | A `release` that was refused, repeated on the same commit after the anomaly report, the evidence status file, the SOUP report file or the snapshot file changed, decides on the new content: a new anomaly that is not accepted refuses it with `anomaly_not_accepted` and no tag, and with every anomaly accepted the retained presentation holds the new content, the release id of the first try is kept and stderr names the replaced inputs. | Test |
 | FR-094-AC-14 | The commands of the release guide that sign a release tag again, run as printed after an `engineering-assurance release` whose signer has expired since, give the tag a signature by the current key with the same record, digest and meaning, and `release-verify` with `require_current_signer` `true` then reports `released`. The same holds for a tag with a second signature. | Test |
+| FR-094-AC-15 | An `--sbom` source that holds `not json`, `[]`, `{}`, `{"components":5}`, a document of another `bomFormat`, without `specVersion`, or with a `components` member that is not a list is refused with `release_sbom_invalid`, with no tag, release commit or decision state. | Test |
 
 ## Dependencies
 

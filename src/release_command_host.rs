@@ -29,7 +29,7 @@ use crate::quoin_release::{MissingCommand, QuoinCommand};
 use crate::release_decision_host::ReleaseId;
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::signature_verify_host::AllowedSignersSource;
-use crate::{release_decision_host, release_host};
+use crate::{release_decision_host, release_host, release_input_host};
 
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-result/v1";
 const DECISION_REQUEST_PROTOCOL: &str = "engineering-assurance.release-decision-request/v1";
@@ -77,6 +77,8 @@ pub(crate) enum ReleaseError {
         "the SBOM path {0:?} is invalid, conflicts with another release file or exists at the baseline"
     )]
     SbomPathInvalid(String),
+    #[error("{0} is not a CycloneDX JSON document of version 1.3 to 1.7")]
+    SbomInvalid(String),
     #[error("the anomaly report cannot be read: {0}")]
     AnomalyReportUnreadable(String),
     #[error(transparent)]
@@ -133,6 +135,7 @@ impl ReleaseError {
             }
             Self::QuoinCommandMissing(_) => "release_quoin_command_missing",
             Self::SbomPathInvalid(_) => "release_sbom_path_invalid",
+            Self::SbomInvalid(_) => "release_sbom_invalid",
             Self::TagExists(_) => "release_tag_exists",
             Self::RemoteUnavailable => "release_remote_unavailable",
             Self::DecisionOwnerMissing => "release_decision_owner_missing",
@@ -547,7 +550,7 @@ struct CapturedSbom {
     bytes: Vec<u8>,
 }
 
-#[implements("FR-094-AC-9", "FR-094-AC-10")]
+#[implements("FR-094-AC-9", "FR-094-AC-10", "FR-094-AC-15")]
 fn capture_sbom(
     options: &Options,
     repository: &Path,
@@ -598,6 +601,9 @@ fn capture_sbom(
     file.take(MAX_SBOM_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| unreadable(&error.to_string()))?;
+    if !release_input_host::is_cyclonedx_document(&bytes) {
+        return Err(ReleaseError::SbomInvalid(source.display().to_string()));
+    }
     let artifact = SbomArtifact::capture(target.clone(), &bytes)
         .ok_or_else(|| unreadable("the file exceeds the input limit"))?;
     Ok(Some(CapturedSbom { artifact, bytes }))

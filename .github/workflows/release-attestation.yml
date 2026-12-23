@@ -59,6 +59,7 @@ jobs:
       release_status: ${{ steps.release-verify.outputs.status }}
       run_attempt: ${{ steps.release-verify.outputs.run_attempt }}
       signer_current_until: ${{ steps.release-verify.outputs.signer_current_until }}
+      record_sbom_digest: ${{ steps.release-verify.outputs.record_sbom_digest }}
       role_status: ${{ steps.roles.outputs.status }}
       assurance_package_policy_sha256: ${{ steps.package-preflight.outputs.policy_sha256 }}
     steps:
@@ -246,11 +247,28 @@ jobs:
             echo "::error::release_verify_status=$status"
             exit 1
           fi
+          # The signing job signs the SBOM the record binds, from these bytes.
+          sbom_artifact="$(jq -c '.release.sbom_artifact // empty' <<<"$result")"
+          record_sbom_digest=""
+          if [[ -n "$sbom_artifact" ]]; then
+            request="$(jq -n \
+              --arg repository "$GITHUB_WORKSPACE/source" \
+              --arg commit "$(jq -r '.release_commit' <<<"$result")" \
+              --argjson sbom_artifact "$sbom_artifact" \
+              --arg output_path "$GITHUB_WORKSPACE/attestation-inputs/release-record-sbom.cdx.json" \
+              '{protocol:"engineering-assurance.release-record-sbom-request/v1",repository:$repository,commit:$commit,sbom_artifact:$sbom_artifact,output_path:$output_path}')"
+            if ! written="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-record-sbom --request "$request")"; then
+              echo "::error::$(jq -r '"\(.code): \(.message)"' <<<"$written" || echo release_record_sbom_failed)"
+              exit 1
+            fi
+            record_sbom_digest="$(jq -r '.digest' <<<"$written")"
+          fi
           signer_current_until="$(jq -r '.signer_current_until | fromdateiso8601' <<<"$result")"
           {
             echo "status=$status"
             echo "run_attempt=$GITHUB_RUN_ATTEMPT"
             echo "signer_current_until=$signer_current_until"
+            echo "record_sbom_digest=$record_sbom_digest"
           } >> "$GITHUB_OUTPUT"
 
       - name: Prepare an isolated Quoin tool directory
@@ -564,30 +582,6 @@ jobs:
           name: windows-release-sbom
           path: attestation-inputs
 
-      - name: Attest SLSA provenance
-        id: provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-artifacts/**
-          create-storage-record: false
-
-      - name: Attest CycloneDX SBOM
-        id: sbom
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-artifacts/**
-          sbom-path: attestation-inputs/sbom.cdx.json
-          create-storage-record: false
-
-      - name: Attest Quoin test result
-        id: test-result
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-artifacts/**
-          predicate-type: "https://in-toto.io/attestation/test-result/v0.1"
-          predicate-path: attestation-inputs/test-result.json
-          create-storage-record: false
-
       - name: Download trusted Engineering Assurance tooling
         shell: bash
         env:
@@ -601,6 +595,52 @@ jobs:
             --pattern engineering-assurance \
             --dir "$RUNNER_TEMP/ea-tooling"
           chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+
+      - name: Check the files to sign against the verification
+        shell: bash
+        env:
+          EA_TOOLING: ${{ runner.temp }}/ea-tooling/engineering-assurance
+          RECORD_SBOM_DIGEST: ${{ needs.verify.outputs.record_sbom_digest }}
+        run: |
+          set -euo pipefail
+          request="$(jq -n \
+            --arg artifacts_directory release-artifacts \
+            --arg subjects_path attestation-inputs/release-artifact-subjects.json \
+            --arg record_sbom_digest "$RECORD_SBOM_DIGEST" \
+            --arg record_sbom_path attestation-inputs/release-record-sbom.cdx.json \
+            --arg generated_sbom_path attestation-inputs/sbom.cdx.json \
+            --arg output_path attestation-inputs/attested-sbom.cdx.json \
+            '{protocol:"engineering-assurance.release-attest-inputs-request/v1",artifacts_directory:$artifacts_directory,subjects_path:$subjects_path,record_sbom_digest:$record_sbom_digest,record_sbom_path:$record_sbom_path,generated_sbom_path:$generated_sbom_path,output_path:$output_path}')"
+          if ! result="$("$EA_TOOLING" release-attest-inputs --request "$request")"; then
+            echo "::error::$(jq -r '"\(.code): \(.message)"' <<<"$result" || echo release_attest_inputs_failed)"
+            exit 1
+          fi
+          echo "The CycloneDX statement is made over this SBOM: $(jq -r '.sbom_source' <<<"$result")"
+
+      - name: Attest SLSA provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-artifacts/**
+          create-storage-record: false
+
+      - name: Attest CycloneDX SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-artifacts/**
+          predicate-type: "https://cyclonedx.org/bom"
+          predicate-path: attestation-inputs/attested-sbom.cdx.json
+          create-storage-record: false
+
+      - name: Attest Quoin test result
+        id: test-result
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-artifacts/**
+          predicate-type: "https://in-toto.io/attestation/test-result/v0.1"
+          predicate-path: attestation-inputs/test-result.json
+          create-storage-record: false
 
       # The attestation action cannot sign a gitCommit subject, so the summary
       # is signed by the trusted tooling under the same workflow identity.

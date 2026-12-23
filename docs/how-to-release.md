@@ -108,6 +108,22 @@ or release from a new commit or with another tag.
 `--key-type` goes to `ssh-keygen` unchanged, so `release-setup --key-type
 ed25519 --key <path>` makes a software key for a machine without a security key.
 
+### Which SBOM the workflow signs
+
+`--sbom <file> --sbom-path <path>` puts your SBOM in the release commit and
+binds its digest in the release record. The file must be a CycloneDX JSON
+document of version 1.3 to 1.7; anything else is refused with
+`release_sbom_invalid` before you are asked to sign.
+
+The release attestation workflow makes its CycloneDX statement over one SBOM:
+
+- with `--sbom`, over those exact bytes from the release commit;
+- without it, over the SBOM the workflow generates from the release files.
+
+The workflow log of the job `attest` names which one it used. That job also
+compares the release files it downloads with the list the job `verify` made, and
+signs nothing when they differ.
+
 ### Add a second signature to a release
 
 ```sh
