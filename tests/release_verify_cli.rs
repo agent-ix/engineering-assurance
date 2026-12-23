@@ -774,7 +774,12 @@ fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
     );
     assert_eq!(
         result["release"],
-        json!({"id": "REL-1", "name": "Release one", "snapshot_path": SNAPSHOT_PATH})
+        json!({
+            "id": "REL-1",
+            "name": "Release one",
+            "snapshot_path": SNAPSHOT_PATH,
+            "snapshot_contents": "not_read"
+        })
     );
     assert_eq!(result["baseline_commit"], baseline);
     assert_eq!(result["release_commit"], release_commit);
@@ -1136,6 +1141,27 @@ fn a_release_report_names_the_approver_the_meaning_and_the_times() {
          Trusted time: none (ssh_signature); the claimed time is not attested\n"
     );
     assert!(text.contains(&lines), "{text}");
+}
+
+#[test]
+#[trace("FR-047-AC-35")]
+fn an_empty_snapshot_is_reported_as_not_read() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let mut empty = Release::standard(&baseline);
+    empty.snapshot = Some("{}\n".to_owned());
+    let release = empty.commit(&fixture);
+    let digest = digest_at(&fixture, &release);
+    sign(&fixture, "a", "v1", &release, &message(&digest));
+    let report = fixture.root().join("report.txt");
+    let output = run_release_command_with_report(&request(&fixture, "v1"), &report);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let verdict: Value = serde_json::from_slice(&output.stdout).expect("machine verdict");
+    assert_eq!(verdict["status"], "released", "{verdict}");
+    assert_eq!(verdict["release"]["snapshot_contents"], "not_read");
+    let text = fs::read_to_string(report).expect("plain-text report");
+    let line = format!("\nRelease snapshot: {SNAPSHOT_PATH} (contents not read)\n");
+    assert!(text.contains(&line), "{text}");
 }
 
 #[test]
@@ -2112,7 +2138,10 @@ fn tc_411_a_snapshot_that_is_not_json_does_not_change_the_verdict_or_the_members
     assert_eq!(members(&result), members(&reference));
     // The only snapshot member is the path the record names.
     assert_eq!(result["release"]["snapshot_path"], SNAPSHOT_PATH);
-    assert_eq!(members(&result["release"]), ["id", "name", "snapshot_path"]);
+    assert_eq!(
+        members(&result["release"]),
+        ["id", "name", "snapshot_contents", "snapshot_path"]
+    );
 }
 
 #[test]
