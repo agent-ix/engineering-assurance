@@ -1992,7 +1992,8 @@ fn git_in(repository: &std::path::Path, arguments: &[&str]) -> String {
         .to_owned()
 }
 
-/// Each PowerShell step of every workflow, as (workflow, step, script).
+/// Each step that PowerShell runs, in every workflow, as (workflow, step,
+/// script). It is the shell of a Windows runner when the step names none.
 fn powershell_steps() -> Vec<(String, String, String)> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
     let mut found = Vec::new();
@@ -2002,12 +2003,17 @@ fn powershell_steps() -> Vec<(String, String, String)> {
         let workflow: Value =
             yaml_serde::from_slice(&fs::read(&path).expect("workflow")).expect("workflow YAML");
         for job in workflow["jobs"].as_object().expect("jobs").values() {
+            let windows = format!("{} {}", job["runs-on"], job["strategy"]).contains("windows");
             for step in job["steps"].as_array().into_iter().flatten() {
-                if matches!(step["shell"].as_str(), Some("pwsh" | "powershell")) {
+                let powershell = match step["shell"].as_str() {
+                    Some(shell) => matches!(shell, "pwsh" | "powershell"),
+                    None => windows,
+                };
+                if let (true, Some(script)) = (powershell, step["run"].as_str()) {
                     found.push((
                         file.clone().into_owned(),
                         step["name"].as_str().expect("step name").to_owned(),
-                        step["run"].as_str().expect("script").to_owned(),
+                        script.to_owned(),
                     ));
                 }
             }
@@ -2049,6 +2055,18 @@ fn no_powershell_step_assigns_a_variable_that_powershell_keeps() {
             .map(|(file, name, _)| (file.as_str(), name.as_str()))
             .collect::<Vec<_>>(),
         [
+            (
+                "native-release-check.yml",
+                "Build the release binary and test it with an empty PATH"
+            ),
+            (
+                "native-release-check.yml",
+                "Check Windows process containment"
+            ),
+            (
+                "native-release-check.yml",
+                "Verify the exact macOS-signed fixture and native paths"
+            ),
             (
                 "release-attestation.yml",
                 "Build the pinned Windows release-tool verifier"
