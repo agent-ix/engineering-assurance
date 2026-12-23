@@ -318,6 +318,12 @@ carried by commits, merge commits or notes.
   allowed-signers entry is judged against the
   mapping the request supplies, which an auditor holds fixed by supplying the
   `<rev>:<path>` of the mapping in force at signing.
+- An `approved` result answers whether a listed key signed the approval at the
+  date the tag claims, so that an earlier approval stays verifiable after its
+  key has expired. The command SHALL NOT present it as a current authorization
+  of the signer. The gate of
+  [FR-109](./FR-109-manage-signer-policy-through-protected-review.md) judges
+  the signer's entry at the time of its own run as well.
 - When `timestamp_evidence` is given, the command SHALL capture one regular
   trusted-root file of at most 1 MiB. When the result carries `trust`, the
   command SHALL record the SHA-256 of the exact captured bytes in

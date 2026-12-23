@@ -169,6 +169,11 @@ answer (`git_failed`).
   principal in that file, and SHALL report the key `unmapped` otherwise. For a
   gitsign signature FR-040 governs: the mapping comes from the identity registry
   and from nowhere else.
+- The mapping answers whether a listed key signed the object at the date the
+  object claims. The command SHALL NOT present it as a current authorization of
+  the signer; a capability that authorizes a new action, such as the gate of
+  [FR-109](./FR-109-manage-signer-policy-through-protected-review.md), judges
+  the entry at its own evaluation time.
 - The command SHALL NOT take a `principal` from a request, for any signature
   kind.
 - The command SHALL NOT infer a person from the commit author, committer,
