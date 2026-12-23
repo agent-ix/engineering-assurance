@@ -6,6 +6,8 @@
 
 #[path = "support/key_validity.rs"]
 mod key_validity;
+#[path = "support/second_signature.rs"]
+mod second;
 #[path = "support/temporary_folder.rs"]
 mod temporary_folder;
 
@@ -18,7 +20,7 @@ use std::{
 };
 
 use ix_trace_rs::trace;
-use key_validity::{UTC_SUFFIXES, ZONES, git_judges_at_claimed_date, hours_from_now};
+use key_validity::{UTC_SUFFIXES, ZONES, git_judges_at_claimed_date, hours_from_now, keygen_path};
 use serde_json::{Value, json};
 
 const BASE: &str = "refs/remotes/origin/main";
@@ -647,6 +649,76 @@ fn an_approval_needs_a_certificate_that_is_valid_now() {
     );
     assert_eq!(proposal.evidence_status(), "approved");
     assert_eq!(status(&certified("20190101:20900101")), "satisfied");
+}
+
+/// The gate's answer to an approval of 2019 by the key `first`, whose second
+/// signature is by the key `third` with the entry option `limit`.
+fn approved_by_two_keys(limit: &str) -> Output {
+    let repo = Repository::new();
+    let principal = "first@example.invalid";
+    let first = second::signer_line(principal, repo.root.path(), "first");
+    let companion = second::limited_line(principal, repo.root.path(), "third", limit);
+    let listed = format!("{first}{companion}");
+    repo.write(SIGNERS, &listed);
+    let base = repo.commit("list two keys of one person");
+    repo.git(&["update-ref", BASE, &base]);
+    repo.git(&["switch", "-q", "-C", "proposal", &base]);
+    let added = second::signer_line("second@example.invalid", repo.root.path(), "second");
+    repo.write(SIGNERS, &format!("{listed}{added}"));
+    let head = repo.commit("add the second signer");
+    let preview = repo.preview(&base, &head, &head);
+    let message = format!(
+        "Approve signer update\n\nApproved-Record-Id: signer-policy:{base}:{head}\n\
+         Approved-Record-Digest: {}\nSigned-off-meaning: authorize the policy change\n",
+        repo.digest(&head, false)
+    );
+    second::dual_tag_at(
+        &repo.path,
+        (&format!("ea-signer-policy/{base}/{head}"), &head),
+        (&repo.key("first"), &repo.key("third")),
+        &message,
+        1_559_390_400,
+    );
+    repo.gate(&head, &preview, Some((&head, "security")))
+}
+
+#[test]
+#[trace("FR-109-AC-13")]
+fn an_approval_needs_a_second_key_that_is_valid_now() {
+    assert_refused(
+        &approved_by_two_keys("valid-before=\"20200101Z\""),
+        "review_gate_signer_policy_signer_not_current",
+    );
+    for limit in ["valid-before=\"20900101Z\"", ""] {
+        assert_eq!(status(&approved_by_two_keys(limit)), "satisfied", "{limit}");
+    }
+}
+
+#[test]
+#[trace("FR-109-AC-13")]
+fn a_gate_check_that_ends_without_an_answer_says_nothing_about_the_key() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    let proposal = Proposal::new("");
+    let satisfied = proposal.approved_at(Some("2019-06-01T12:00:00Z"));
+    assert_eq!(status(&satisfied), "satisfied");
+    let gate = |path| {
+        let review = Some((proposal.head.as_str(), "security"));
+        proposal
+            .repo
+            .gate_command(&proposal.head, &proposal.preview, review)
+            .env("PATH", path)
+            .output()
+            .expect("review-gate launches")
+    };
+    let folder = proposal.repo.root.path();
+    let whole = gate(keygen_path(&folder.join("whole"), None));
+    assert_eq!(status(&whole), "satisfied");
+    assert_refused(
+        &gate(keygen_path(&folder.join("faulty"), Some("20190601120000"))),
+        "review_gate_signer_policy_signer_check_incomplete",
+    );
 }
 
 #[test]

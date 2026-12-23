@@ -29,7 +29,7 @@ mod second;
 #[path = "support/unread_signer.rs"]
 mod unread_signer;
 
-use key_validity::{UTC_SUFFIXES, ZONES, git_judges_at_claimed_date, hours_from_now};
+use key_validity::{UTC_SUFFIXES, git_judges_at_claimed_date, hosts, hours_from_now};
 use unread_signer::{UNREAD_ENTRY, add_unread_entry};
 
 struct Fixture {
@@ -3371,12 +3371,12 @@ fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
     }
 }
 
-/// The verdict of the command when the zone of its host is `zone`.
-fn status_in_zone(fixture: &Fixture, revision: &str, kind: &str, zone: &str) -> Value {
+/// The verdict of the command on a host whose environment holds `zone`.
+fn status_in_zone(fixture: &Fixture, revision: &str, kind: &str, zone: &(&str, OsString)) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
         .args(["signature-verify", "--request"])
         .arg(request(fixture, revision, kind).to_string())
-        .env("TZ", zone)
+        .env(zone.0, &zone.1)
         .output()
         .expect("CLI launches");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -3394,6 +3394,7 @@ fn the_zone_of_the_host_does_not_move_a_validity_limit() {
     let fixture = fixture();
     dated(&fixture, "a", NOON, &["commit", "-q", "-S", "-m", "dated"]);
     dated_tag(&fixture, "a", "v-noon", NOON);
+    let zone_files = tempfile::tempdir().expect("zone files");
     for (option, limit, expected) in [
         ("valid-before", "20260601080000", "signed_untrusted"),
         ("valid-before", "20260601150000", "signed_valid"),
@@ -3408,12 +3409,12 @@ fn the_zone_of_the_host_does_not_move_a_validity_limit() {
                     public_line(&fixture, "a")
                 ),
             );
-            for zone in ZONES {
+            for zone in &hosts(zone_files.path()) {
                 for (revision, kind) in [("main", "commit"), ("v-noon", "tag")] {
                     let verdict = status_in_zone(&fixture, revision, kind, zone);
                     assert_eq!(
                         verdict["status"], expected,
-                        "{kind}, {option} {limit}{suffix} in {zone}: {verdict}"
+                        "{kind}, {option} {limit}{suffix} in {zone:?}: {verdict}"
                     );
                 }
             }
@@ -3427,7 +3428,7 @@ fn the_zone_of_the_host_does_not_move_the_limit_of_a_second_key() {
     let fixture = dual_fixture(&[("b", "ed25519")]);
     dual_tag(&fixture, "dual", "a", "b");
     let first = second::signer_line(SIGNER_PRINCIPAL, fixture.root(), "a");
-    let companion = second::signer_line(SIGNER_PRINCIPAL, fixture.root(), "b");
+    let zone_files = tempfile::tempdir().expect("zone files");
     for (option, hours, valid) in [
         ("valid-before", -1, false),
         ("valid-before", 1, true),
@@ -3436,22 +3437,49 @@ fn the_zone_of_the_host_does_not_move_the_limit_of_a_second_key() {
     ] {
         for suffix in UTC_SUFFIXES {
             let limit = format!("{option}=\"{}{suffix}\"", hours_from_now(hours));
-            let limited = companion.replacen(" namespaces=", &format!(" {limit},namespaces="), 1);
+            let limited = second::limited_line(SIGNER_PRINCIPAL, fixture.root(), "b", &limit);
             set_allowed(&fixture, &format!("{first}{limited}"));
-            for zone in ZONES {
+            for zone in &hosts(zone_files.path()) {
                 let verdict = status_in_zone(&fixture, "dual", "tag", zone);
                 if valid {
                     assert_eq!(
                         verdict["grading"]["second_signature"], "verified",
-                        "{limit} in {zone}: {verdict}"
+                        "{limit} in {zone:?}: {verdict}"
                     );
                 } else {
                     assert_eq!(
                         verdict["status"], "second_signature_bad",
-                        "{limit} in {zone}: {verdict}"
+                        "{limit} in {zone:?}: {verdict}"
                     );
                 }
             }
         }
     }
+}
+
+#[test]
+#[trace("FR-098-AC-17")]
+fn a_second_signature_is_judged_at_the_date_the_tag_claims() {
+    const IN_2019: u64 = 1_559_390_400;
+    const IN_2021: u64 = 1_622_548_800;
+    let fixture = dual_fixture(&[("b", "ed25519")]);
+    let first = second::signer_line(SIGNER_PRINCIPAL, fixture.root(), "a");
+    let limit = "valid-before=\"20200101Z\"";
+    let companion = second::limited_line(SIGNER_PRINCIPAL, fixture.root(), "b", limit);
+    set_allowed(&fixture, &format!("{first}{companion}"));
+    let keys = [fixture.root().join("a"), fixture.root().join("b")];
+    for (name, seconds) in [("before", IN_2019), ("after", IN_2021)] {
+        second::dual_tag_at(
+            &fixture.repo(),
+            (name, "HEAD"),
+            (&keys[0], &keys[1]),
+            "approve\n\nSigned-off-meaning: reviewed\n",
+            seconds,
+        );
+    }
+    let before = status(&fixture, "before", "tag");
+    assert_eq!(before["status"], "signed_valid", "{before}");
+    assert_eq!(before["grading"]["second_signature"], "verified");
+    let after = status(&fixture, "after", "tag");
+    assert_eq!(after["status"], "second_signature_bad", "{after}");
 }

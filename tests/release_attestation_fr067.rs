@@ -119,6 +119,7 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
         .env("ALLOWED_SIGNERS_PATH", "allowed_signers")
         .env("GITHUB_WORKSPACE", temp.path())
         .env("GITHUB_OUTPUT", temp.path().join("github-output"))
+        .env("GITHUB_RUN_ATTEMPT", "1")
         .env("OBSERVED_REQUEST", &observed_request)
         .output()
         .expect("release-verify workflow step starts");

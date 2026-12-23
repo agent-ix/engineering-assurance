@@ -493,6 +493,53 @@ fn rating_acceptance_grades_under_the_risk_rating_rule() {
 }
 
 #[test]
+#[trace("FR-090-AC-8")]
+fn an_accepted_rating_says_that_its_date_is_the_claim_of_the_signer() {
+    let fixture = fixture();
+    let limited = format!("valid-before=\"20200101Z\" {}", public_key(&fixture.key()));
+    set_allowed_signers(&fixture, "alice@example.test", &limited);
+    rating_file(&fixture);
+    let repo = fixture.repo();
+    git(&repo, &["add", "spec/validation/FRR-001.md"]);
+    let commit_at = |date: &str, amend: &[&str]| {
+        let output = Command::new("git")
+            .args([
+                "commit",
+                "--quiet",
+                "-S",
+                "-m",
+                "Accept feature risk rating",
+            ])
+            .args(["-m", "Signed-off-meaning: feature-risk-rating-accepted"])
+            .args(amend)
+            .current_dir(&repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .expect("git starts");
+        assert!(output.status.success(), "{output:?}");
+    };
+    commit_at("2019-06-01T14:00:00+0200", &[]);
+    let (output, result) = acceptance(&fixture);
+    assert_eq!(output.status.code(), Some(0), "{result}");
+    let accepted = &result["results"][0];
+    assert_eq!(accepted["status"], "accepted", "{accepted}");
+    assert_eq!(accepted["signed_at"], "2019-06-01T12:00:00Z", "{accepted}");
+    assert_eq!(accepted["signed_at_source"], "committer_date");
+    assert_eq!(accepted["trusted_at_missing"], "ssh_signature");
+
+    commit_at("2021-06-01T12:00:00+0000", &["--amend"]);
+    let (output, result) = acceptance(&fixture);
+    assert_eq!(output.status.code(), Some(1), "{result}");
+    let refused = &result["results"][0];
+    assert_eq!(refused["status"], "not_accepted", "{refused}");
+    for member in ["signed_at", "signed_at_source", "trusted_at_missing"] {
+        assert!(refused.get(member).is_none(), "{member}: {refused}");
+    }
+}
+
+#[test]
 #[trace("FR-037-AC-27")]
 fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
     let fixture = fixture();

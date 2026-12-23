@@ -329,6 +329,43 @@ fn the_zone_of_the_host_does_not_let_an_expired_key_support_a_release() {
 }
 
 #[test]
+#[trace("FR-111-AC-15")]
+fn a_release_that_is_not_released_is_refused_with_its_reasons() {
+    let release = Release::new();
+    let refusal = |job: &str| -> Value {
+        let output = release.sign_release(job, "UTC0");
+        serde_json::from_slice(&output.stdout).expect("result JSON")
+    };
+    release.list_signers(OWNER, &format!("valid-before=\"{}Z\"", hours_from_now(-24)));
+    let expired = refusal("expired");
+    fs::remove_file(release.path("allowed_signers")).expect("remove the signer list");
+    let unreadable = refusal("unreadable");
+    for (result, parts) in [
+        (
+            &expired,
+            ["untrusted_signer: ", "does not list", "validity dates"].as_slice(),
+        ),
+        (
+            &unreadable,
+            ["release_verify_allowed_signers_invalid"].as_slice(),
+        ),
+    ] {
+        assert_eq!(
+            result["code"], "gitlab_release_sign_not_released",
+            "{result}"
+        );
+        assert!(result.get("envelopes").is_none(), "{result}");
+        for part in parts {
+            assert!(result.to_string().contains(part), "{part}: {result}");
+        }
+    }
+    release.list_signers(OWNER, &format!("valid-before=\"{}Z\"", hours_from_now(24)));
+    let signed = refusal("valid");
+    let envelopes = signed["envelopes"].as_array().map(Vec::len);
+    assert_eq!(envelopes, Some(4), "{signed}");
+}
+
+#[test]
 #[trace("FR-111-AC-10")]
 fn a_release_tag_by_an_expired_key_with_an_earlier_date_is_not_signed() {
     if !git_judges_at_claimed_date() {
