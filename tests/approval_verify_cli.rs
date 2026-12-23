@@ -290,12 +290,17 @@ fn inherited_group_option_refuses_an_ineligible_process_and_an_unknown_value() {
         )
         .expect("install recording verifier");
         let marker = executable.with_extension("started");
-        assert!(
-            Command::new(&executable)
-                .status()
-                .expect("recording verifier starts")
-                .success()
-        );
+        // A test on another thread can hold the copy open for writing between
+        // its fork and exec, so the first start may find the file busy.
+        let status = loop {
+            match Command::new(&executable).status() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::yield_now();
+                }
+                status => break status,
+            }
+        };
+        assert!(status.expect("recording verifier starts").success());
         fs::remove_file(&marker).expect("recording verifier created its startup marker");
         markers.push(marker);
     }
