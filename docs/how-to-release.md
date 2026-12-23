@@ -340,6 +340,16 @@ runs. A signing job that starts after that hour refuses with
 from the list or revoke while the workflow runs is not noticed in that attempt:
 cancel the run.
 
+### The other keys of a GitLab release
+
+`gitlab-release-sign` checks three more keys at the time of its run: those of the
+role approvals, of the test evidence and of the release signer. If one of them is
+outside its validity dates, the command refuses with
+`gitlab_release_sign_key_not_current`, and the message names the signature and its
+principal. For an approval, list a key of the same person that is valid now, and
+have that person approve again. For the test job or the release signer, list a key
+for it that is valid now, and run the job again.
+
 ### Check a release that already exists
 
 `release-verify` does not ask for a current signer unless the request holds
