@@ -848,37 +848,10 @@ fn unsigned_package(root: &Path) -> VerifyRequest {
         PackageMemberKind::OriginalBundle,
         b"not a bundle",
     );
-    let report = serde_json::to_vec(&json!({
-        "protocol": "quoin.assurance-report/v1", "schemaVersion": 1,
-        "evidenceSetId": "widget-evidence",
-        "subjects": [{
-            "subjectId": "widget", "name": "widget", "version": "1.2.3",
-            "artifactName": "widget.tar.gz", "sha256": archive, "sourceRevision": null
-        }],
-        "sources": [{"id": "unit-tests", "sha256": results}],
-        "testActivities": [{"record": {"entries": [{"outcome": "pass"}]}}],
-        "populationCompleteness": {"state": "complete"}
-    }))
-    .expect("encode report");
-    let outputs = json!({
-        "index.html": member("report/index.html", PackageMemberKind::HtmlReport, b"<p></p>"),
-        "assurance-report.json":
-            member("report/assurance-report.json", PackageMemberKind::JsonReport, &report),
-        "assurance-report.md":
-            member("report/assurance-report.md", PackageMemberKind::MarkdownReport, b"# r"),
-        "workflow-summary.md":
-            member("report/workflow-summary.md", PackageMemberKind::WorkflowSummary, b"# s"),
-    });
-    member(
-        "report/manifest.json",
-        PackageMemberKind::Evidence,
-        &serde_json::to_vec(&json!({
-            "protocol": "quoin.assurance-report-manifest/v1", "schemaVersion": 1,
-            "evidenceSetId": "widget-evidence", "modelSha256": digest_hex(&report),
-            "inputs": {"unit-tests": results}, "outputs": outputs
-        }))
-        .expect("encode report manifest"),
-    );
+    let rendered = rendered_files(&archive, None, &results);
+    for ((path, kind), bytes) in REPORT_MEMBERS.into_iter().zip(&rendered) {
+        member(path, kind, bytes);
+    }
     members.sort_by(|left, right| left.path.cmp(&right.path));
     let evidence_digest = canonical_evidence_set_digest(&evidence_set).expect("digest");
     let mut attempt = prepare_request(root).prepare.attempt;
@@ -966,6 +939,41 @@ const REPORT_MEMBERS: [(&str, PackageMemberKind); 5] = [
     ("report/manifest.json", PackageMemberKind::Evidence),
 ];
 
+/// What a renderer writes for one passing test result, in the order of
+/// [`REPORT_MEMBERS`].
+fn rendered_files(archive: &str, commit: Option<&str>, results: &str) -> [Vec<u8>; 5] {
+    let report = serde_json::to_vec(&json!({
+        "protocol": "quoin.assurance-report/v1", "schemaVersion": 1,
+        "evidenceSetId": "widget-evidence",
+        "subjects": [{
+            "subjectId": "widget", "name": "widget", "version": "1.2.3",
+            "artifactName": "widget.tar.gz", "sha256": archive, "sourceRevision": commit
+        }],
+        "sources": [{"id": "unit-tests", "sha256": results}],
+        "testActivities": [{"record": {"entries": [{"outcome": "pass"}]}}],
+        "populationCompleteness": {"state": "complete"}
+    }))
+    .expect("encode report");
+    let (page, text, summary) = (b"<p></p>", b"# r", b"# s");
+    let manifest = serde_json::to_vec(&json!({
+        "protocol": "quoin.assurance-report-manifest/v1", "schemaVersion": 1,
+        "evidenceSetId": "widget-evidence", "modelSha256": digest_hex(&report),
+        "inputs": {"unit-tests": results},
+        "outputs": {
+            "index.html": digest_hex(page), "assurance-report.json": digest_hex(&report),
+            "assurance-report.md": digest_hex(text), "workflow-summary.md": digest_hex(summary)
+        }
+    }))
+    .expect("encode report manifest");
+    [
+        page.to_vec(),
+        report,
+        text.to_vec(),
+        summary.to_vec(),
+        manifest,
+    ]
+}
+
 /// The evidence set of one fictional archive built from `commit`.
 fn evidence_set_of(commit: &str, archive: &str) -> String {
     json!({
@@ -1007,6 +1015,16 @@ fn report_request_of(commit: &str, archive: &str, results: &str) -> String {
         }]
     })
     .to_string()
+}
+
+/// Puts the report files where a stand-in renderer copies them from.
+fn prepare_stand_in(root: &Path, rendered: [Vec<u8>; 5]) {
+    let directory = root.join("rendered");
+    fs::create_dir(&directory).expect("rendered directory");
+    for ((path, _), bytes) in REPORT_MEMBERS.iter().zip(rendered) {
+        let name = Path::new(path).file_name().expect("file name");
+        fs::write(directory.join(name), bytes).expect("rendered file");
+    }
 }
 
 /// Writes a workspace that is complete up to the renderer, with a statement
@@ -1084,6 +1102,7 @@ fn renderable_workspace(root: &Path, renderer: &Path) -> PathBuf {
     );
     fs::write(root.join("trusted-root.json"), instance.trusted_root()).expect("trusted root");
 
+    prepare_stand_in(root, rendered_files(&archive, Some(&commit), &results));
     let report_request = report_request_of(&commit, &archive, &results);
     fs::write(root.join("report-request.json"), &report_request).expect("report request");
 
@@ -1164,7 +1183,8 @@ fn prepare_names_the_quoin_to_install_when_the_renderer_lacks_the_command() {
         path
     };
     let not_found = "Error: command dossier:assurance-report not found";
-    let missing = stand_in("missing", not_found, 2);
+    let missing = directory.join("missing");
+    renderer_with(&missing, "another command", None);
     assert_names_the_release_to_install(&prepare_with(&missing), &missing);
     // Another status or another message is not that report.
     for renderer in [
@@ -1174,6 +1194,94 @@ fn prepare_names_the_quoin_to_install_when_the_renderer_lacks_the_command() {
         assert_eq!(
             error_code(&prepare_with(&renderer)),
             "assurance_package_renderer_failed"
+        );
+    }
+}
+
+/// A renderer that has only `command`. It answers any other argument list as
+/// Quoin does: it reports the words before the first option as a
+/// command that is not found, and exits 2. It notes each call beside itself.
+/// With its command, it writes the report, or fails with `failure` if given.
+#[cfg(unix)]
+fn renderer_with(path: &Path, command: &str, failure: Option<i32>) {
+    use std::os::unix::fs::PermissionsExt;
+    let action = failure.map_or_else(
+        || {
+            "for request; do :; done\nbase=${request%/*}\n\
+             exec /bin/cp -R \"$base/rendered\" \"$base/package/report\""
+                .to_owned()
+        },
+        |status| format!("echo 'could not write the report' >&2\nexit {status}"),
+    );
+    let script = format!(
+        "#!/bin/sh\nwords=\nfor word; do\n  case $word in -*) break ;; esac\n  \
+         words=${{words:+$words }}$word\ndone\necho \"$words\" >> \"$0.calls\"\n\
+         if [ \"$words\" = '{command}' ]; then\n{action}\nfi\n\
+         name=\nfor word in $words; do name=${{name:+$name:}}$word; done\n\
+         echo \" >   Error: command $name not found\" >&2\nexit 2\n"
+    );
+    fs::write(path, script).expect("renderer");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("mode");
+}
+
+#[cfg(unix)]
+#[test]
+#[trace("FR-099-AC-27")]
+fn prepare_runs_the_report_command_that_the_renderer_says_it_has() {
+    const OF_QUOIN: &str = "dossier assurance-report";
+    const OF_DOSSIER: &str = "assurance-report";
+    let directory = tempfile::tempdir().expect("renderer directory");
+    let directory = directory.path().canonicalize().expect("canonical path");
+    let both: &[&str] = &[OF_QUOIN, OF_DOSSIER];
+    // The file names say the opposite of what the programs have.
+    for (name, command, failure, calls, refusal) in [
+        ("dossier", OF_QUOIN, None, &both[..1], None),
+        ("quoin", OF_DOSSIER, None, both, None),
+        (
+            "first-fails",
+            OF_QUOIN,
+            Some(2),
+            &both[..1],
+            Some("assurance_package_renderer_failed"),
+        ),
+        (
+            "second-fails",
+            OF_DOSSIER,
+            Some(2),
+            both,
+            Some("assurance_package_renderer_failed"),
+        ),
+        (
+            "neither",
+            "another command",
+            None,
+            both,
+            Some("assurance_package_renderer_command_missing"),
+        ),
+    ] {
+        let renderer = directory.join(name);
+        renderer_with(&renderer, command, failure);
+        let output = prepare_with(&renderer);
+        let noted = fs::read_to_string(directory.join(format!("{name}.calls"))).expect("calls");
+        assert_eq!(noted.lines().collect::<Vec<_>>(), calls, "{name}");
+        if let Some(refusal) = refusal {
+            assert_eq!(error_code(&output), refusal, "{name}");
+            continue;
+        }
+        assert_renders(&output);
+    }
+}
+
+/// The prepare result names the package and each file of the report.
+fn assert_renders(output: &Output) {
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).expect("prepare result");
+    assert_eq!(result["packageId"], "widget-1");
+    let members = result["manifest"]["members"].as_array().expect("members");
+    for (path, _) in REPORT_MEMBERS {
+        assert!(
+            members.iter().any(|member| member["path"] == path),
+            "{path}: {result}"
         );
     }
 }
@@ -1205,18 +1313,18 @@ fn native_quoin(version: &str) -> PathBuf {
 #[test]
 #[trace("FR-099-AC-25")]
 fn published_quoin_renders_the_report_of_a_package_or_is_refused_by_name() {
-    let output = prepare_with(&native_quoin(quoin_releases::WITH_COMMANDS));
-    assert!(output.status.success(), "{output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).expect("prepare result");
-    assert_eq!(result["packageId"], "widget-1");
-    let members = result["manifest"]["members"].as_array().expect("members");
-    for (path, _) in REPORT_MEMBERS {
-        assert!(
-            members.iter().any(|member| member["path"] == path),
-            "{path}: {result}"
-        );
-    }
+    assert_renders(&prepare_with(&native_quoin(quoin_releases::WITH_COMMANDS)));
 
     let renderer = native_quoin(quoin_releases::WITHOUT_COMMANDS);
     assert_names_the_release_to_install(&prepare_with(&renderer), &renderer);
+}
+
+/// The same check for any other renderer, such as a build of Dossier.
+#[cfg(feature = "real-tool-tests")]
+#[test]
+#[ignore = "needs EA_TEST_REPORT_RENDERER, the absolute path of a renderer"]
+#[trace("FR-099-AC-27")]
+fn the_named_renderer_renders_the_report_of_a_package() {
+    let renderer = std::env::var_os("EA_TEST_REPORT_RENDERER").expect("a named renderer");
+    assert_renders(&prepare_with(Path::new(&renderer)));
 }
