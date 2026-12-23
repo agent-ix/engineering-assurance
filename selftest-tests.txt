@@ -1,0 +1,12 @@
+# The tests that `engineering-assurance selftest` ships (FR-118), one
+# `<test target> <test name> [program ...]` per line. They are tests of the
+# normal suite under `tests/`; the build reads the criteria of each from its
+# `#[trace(...)]` attribute. The programs are those the test needs on PATH.
+#
+# Each target becomes one runner executable. Every test in it must start the
+# program through `support/installed_program.rs`, make or compile in its inputs,
+# and use no library code of this repository, source path, network or hardware.
+
+# the program and this list
+selftest_command the_program_under_test_is_the_release_this_test_was_built_for
+selftest_command the_program_under_test_lists_its_shipped_tests
