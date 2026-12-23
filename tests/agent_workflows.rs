@@ -457,3 +457,53 @@ fn published_quoin_reports_the_events_of_a_push_or_its_version_is_refused() {
         assert!(!install(version).0, "{version}");
     }
 }
+
+#[trace("FR-104-AC-16")]
+#[test]
+fn a_subject_or_tracker_url_that_could_hide_the_report_is_refused() {
+    let script = script_of(&workflow("agent-step.yml"), "Check the step and request id");
+    let directory = tempfile::tempdir().expect("temporary folder");
+    let steps = directory.path().join(".github/agent-steps");
+    std::fs::create_dir_all(&steps).expect("folder");
+    std::fs::write(steps.join("triage.md"), "prompt\n").expect("prompt");
+    let check = |subject: &str, tracker_url: &str| {
+        let output = Command::new("bash")
+            .args(["--noprofile", "--norc", "-c"])
+            .arg(&script)
+            .current_dir(directory.path())
+            .env_remove("BASH_ENV")
+            .env("STEP", "triage")
+            .env("REQUEST_ID", "r-1")
+            .env("SUBJECT", subject)
+            .env("TRACKER_URL", tracker_url)
+            .output()
+            .expect("the step runs");
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).expect("UTF-8"),
+        )
+    };
+    let url = "https://tracker.example.test/issue/AB-12?view=1#top";
+    for (subject, tracker_url) in [("AN-001", ""), ("AB-12", url), ("fictional/repo#7", url)] {
+        assert!(check(subject, tracker_url).0, "{subject} {tracker_url}");
+    }
+    for (subject, tracker_url, code) in [
+        ("AN-001\n<!--", "", "agent_step_bad_subject"),
+        ("AN-001 <!--", "", "agent_step_bad_subject"),
+        (
+            "AN-001",
+            "https://x.test/\n<!--",
+            "agent_step_bad_tracker_url",
+        ),
+        (
+            "AN-001",
+            "https://x.test/<!--",
+            "agent_step_bad_tracker_url",
+        ),
+        ("AN-001", "<!--", "agent_step_bad_tracker_url"),
+    ] {
+        let (passed, printed) = check(subject, tracker_url);
+        assert!(!passed, "{subject:?} {tracker_url:?}");
+        assert!(printed.contains(&format!("::error::{code}")), "{printed}");
+    }
+}

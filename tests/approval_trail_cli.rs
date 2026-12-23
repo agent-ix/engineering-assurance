@@ -1688,7 +1688,7 @@ fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
 }
 
 /// Contents a power loss or a bad copy can leave in a ref file.
-const DAMAGED_REFS: [&str; 2] = ["", "garbage\n"];
+const DAMAGED_REFS: [&str; 3] = ["", "garbage\n", "ref: refs/tags/none\n"];
 
 #[test]
 #[trace("FR-043-AC-36", "FR-043-CON-3")]

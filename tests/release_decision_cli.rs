@@ -1817,3 +1817,50 @@ fn presented_again_a_stored_outcome_without_an_acknowledgement_is_withdrawn() {
         "{release}"
     );
 }
+
+/// Leaves each retained presentation of `state` as a version before
+/// `release_id` wrote it.
+fn as_an_earlier_version_left_it(state: &Path) {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(members) => {
+                if let Some(Value::Array(items)) = members.get_mut("release_presentation") {
+                    for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                        item.remove("release_id");
+                        item.remove("record_path");
+                    }
+                }
+                members.values_mut().for_each(strip);
+            }
+            Value::Array(values) => values.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    for (path, bytes) in tree_snapshot(state) {
+        if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
+            strip(&mut value);
+            fs::write(path, value.to_string()).expect("state file");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-048-AC-27")]
+fn a_run_left_open_by_an_earlier_version_is_presented_again_before_a_choice() {
+    let fixture = fixture();
+    let run = "run-earlier";
+    let request = present_request(&fixture, run);
+    let first = ok(&request);
+    as_an_earlier_version_left_it(&fixture.state());
+    assert_eq!(retained(&fixture, run).get("release_id"), None);
+
+    let mut decide = decide_request(&fixture, run, Some("release"));
+    refused(&decide, "release_presentation_outdated");
+    decide["presentation_sha256"] = first["presentation_sha256"].clone();
+    refused(&decide, "release_presentation_outdated");
+
+    let shown = ok(&request);
+    assert!(shown["presentation"]["release_id"].is_string(), "{shown}");
+    decide["presentation_sha256"] = shown["presentation_sha256"].clone();
+    assert_eq!(ok(&decide)["decision"]["choice"], "release");
+}

@@ -1250,7 +1250,7 @@ fn an_unobtainable_github_root_is_not_an_invalid_receipt() {
 }
 
 /// Contents a power loss or a bad copy can leave in a ref file.
-const DAMAGED_REFS: [&str; 2] = ["", "garbage\n"];
+const DAMAGED_REFS: [&str; 3] = ["", "garbage\n", "ref: refs/tags/none\n"];
 
 #[test]
 #[trace("FR-082-AC-16")]

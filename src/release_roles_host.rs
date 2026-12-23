@@ -117,15 +117,10 @@ pub(crate) enum RoleOutcome {
 }
 
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
-    if bytes.len() > MAX_REQUEST_BYTES {
-        return Err(ReleaseRolesError::Request);
-    }
-    let request: Request = serde_json::from_slice(bytes).map_err(|_| ReleaseRolesError::Request)?;
-    validate_request(&request)?;
     let resolver =
         HttpsGitDestinationResolver::new(GITHUB_ORIGIN).map_err(|_| ReleaseRolesError::Policy)?;
-    let outcome = evaluate(
-        &request,
+    execute_with(
+        bytes,
         &RoleSources {
             gh: OsStr::new("gh"),
             resolver: &resolver,
@@ -134,7 +129,20 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseRolesError> {
                     .map(|verifier| Box::new(verifier) as Box<dyn BundleVerifier>)
             },
         },
-    )?;
+    )
+}
+
+/// `release-roles` over the given sources.
+pub(crate) fn execute_with(
+    bytes: &[u8],
+    sources: &RoleSources<'_>,
+) -> Result<Vec<u8>, ReleaseRolesError> {
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(ReleaseRolesError::Request);
+    }
+    let request: Request = serde_json::from_slice(bytes).map_err(|_| ReleaseRolesError::Request)?;
+    validate_request(&request)?;
+    let outcome = evaluate(&request, sources)?;
     encode_result(outcome, request.commit)
 }
 

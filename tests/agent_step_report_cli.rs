@@ -678,3 +678,21 @@ fn no_change_opens_no_draft() {
     let summary = fs::read_to_string(caller.path("summary")).expect("summary");
     assert!(summary.contains("changed no file"), "{summary}");
 }
+
+#[test]
+#[trace("FR-104-AC-15")]
+fn a_long_path_is_named_whole() {
+    let caller = Caller::new();
+    let path = format!("{}/approval.sig", "long".repeat(60));
+    caller.write(&path, "a new signature file\n");
+    caller.write(
+        "spec/name.md",
+        &format!("---\n{}: 1\n---\n", "m".repeat(210)),
+    );
+    let report = text(&caller.report());
+    assert!(
+        report.contains(&format!("- added: `\"{path}\"`\n")),
+        "{report}"
+    );
+    assert!(report.contains(&"m".repeat(210)), "{report}");
+}
