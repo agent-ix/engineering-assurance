@@ -554,10 +554,14 @@ fn without_a_file_the_record_goes_to_the_nearest_evidence_folder_and_to_the_outp
         &mut machine.command(&["--run"]),
         "selftest_destination_missing",
     );
-    machine.assert_refused(
-        &mut machine.command(&["--run", "--out", ".."]),
-        "selftest_destination_missing",
-    );
+    let work = machine.at("work");
+    for folder in ["..", work.to_str().expect("path"), "results/", "results/."] {
+        machine.assert_refused(
+            &mut machine.command(&["--run", "--out", folder]),
+            "selftest_destination_missing",
+        );
+    }
+    assert!(!work.join("results").exists());
 
     let inner = machine.at("work/project");
     fs::create_dir_all(machine.at("work/spec/evidence")).expect("outer evidence");

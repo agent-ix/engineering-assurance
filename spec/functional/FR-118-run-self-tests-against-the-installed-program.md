@@ -111,7 +111,7 @@ retain no record:
 | --- | --- |
 | `selftest_unsupported_platform` | The host is not Linux, or the target has no runner. The message starts with `unsupported-platform`. |
 | `selftest_case_unknown` | A `--case` names a test that is not in the list. The message names it. |
-| `selftest_destination_missing` | No `--out` is given and no ancestor of the working directory has `spec/evidence/`, or `--out` names no file. |
+| `selftest_destination_missing` | No `--out` is given and no ancestor of the working directory has `spec/evidence/`, or `--out` names no file: it names a folder or ends in `/`. |
 | `selftest_cache_unknown` | None of the three cache variables is set. |
 | `selftest_temporary_folder_unwritable` | A folder and a file cannot be made in the caller's temporary folder. The message names that folder. |
 | `selftest_process_cleanup_unavailable` | The system does not let the program find and end the descendants of a test. |
