@@ -26,6 +26,7 @@ see [the regulated assurance path](docs/regulated-assurance-path.md).
 - [Release](docs/how-to-release.md)
 - [Prepare a release assurance package](docs/how-to-prepare-a-release-assurance-package.md)
 - [Check a released assurance package](docs/how-to-check-a-released-assurance-package.md)
+- [Verify evidence offline](docs/how-to-verify-evidence-offline.md)
 
 ## Setup
 

@@ -490,20 +490,24 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, ()> {
         }
         digest.update(&buffer[..bytes_read]);
     }
+    lower_hex(&digest.finalize())
+}
+
+/// Digests the bytes in memory, so that no temporary folder can make a good
+/// statement read as invalid.
+#[implements("FR-114-AC-18")]
+pub(crate) fn sha256_canonical_bytes(canonical: &[u8]) -> Result<String, ()> {
+    lower_hex(&Sha256::digest(canonical))
+}
+
+fn lower_hex(bytes: &[u8]) -> Result<String, ()> {
+    use std::fmt::Write as _;
+
     let mut output = String::with_capacity(64);
-    for byte in digest.finalize() {
-        use std::fmt::Write as _;
+    for byte in bytes {
         write!(output, "{byte:02x}").map_err(|_| ())?;
     }
     Ok(output)
-}
-
-pub(crate) fn sha256_canonical_bytes(canonical: &[u8]) -> Result<String, ()> {
-    use std::io::Write as _;
-
-    let mut file = tempfile::NamedTempFile::new().map_err(|_| ())?;
-    file.write_all(canonical).map_err(|_| ())?;
-    sha256_file(file.path())
 }
 
 pub(crate) fn absolute_file(path: &Path, max_bytes: u64) -> Result<PathBuf, ()> {

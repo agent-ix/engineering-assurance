@@ -45,13 +45,16 @@ use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget, tag_
 use crate::offline_ssh::{UnsupportedEntry, check_signature};
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
-    AllowedSignersSnapshot, AllowedSignersSource, CheckedTag, ENROLLMENT_SUFFIX, Grading,
-    LoadedTag, POLICY_SUFFIX, TagReading, capture_allowed_signers, parse_registry,
+    AllowedSignersSnapshot, AllowedSignersSource, CaptureFailure, CheckedTag, ENROLLMENT_SUFFIX,
+    Grading, LoadedTag, POLICY_SUFFIX, TagReading, capture_allowed_signers, parse_registry,
 };
 use crate::{offline_release_host, offline_signet_host};
 
 /// Largest trusted root, identity registry, policy or approval statement read.
 pub(crate) const MAX_TRUST_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The temporary folder cannot hold the private copy of the signer list.
+const TEMPORARY_FOLDER_UNWRITABLE: Refusal = "temporary_folder_unwritable";
 
 /// The `ssh-keygen -Y` namespace of a Git object signature.
 const GIT_NAMESPACE: &str = "git";
@@ -165,6 +168,7 @@ pub(crate) struct TagSigners {
 
 impl TagSigners {
     /// Captures the signer inputs a request names.
+    #[implements("FR-114-AC-18")]
     pub(crate) fn capture(
         allowed_signers_path: &str,
         gitsign: Option<&GitsignInput>,
@@ -176,9 +180,14 @@ impl TagSigners {
         // The repository argument selects a committed source, which this is not.
         let allowed =
             capture_allowed_signers(path, &AllowedSignersSource::File(path.to_path_buf()))
-                .map_err(|_| "allowed_signers_invalid")?;
+                .map_err(|failure| match failure {
+                    CaptureFailure::TemporaryFolder => TEMPORARY_FOLDER_UNWRITABLE,
+                    CaptureFailure::Invalid | CaptureFailure::Git(_) => "allowed_signers_invalid",
+                })?;
+        // The private copy was written from valid UTF-8, so a failed read back
+        // is the temporary folder's.
         let allowed_text =
-            std::fs::read_to_string(&allowed.path).map_err(|_| "allowed_signers_invalid")?;
+            std::fs::read_to_string(&allowed.path).map_err(|_| TEMPORARY_FOLDER_UNWRITABLE)?;
         let gitsign = gitsign
             .map(|input| {
                 let identity = GitsignIdentity::new(

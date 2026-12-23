@@ -627,6 +627,9 @@ pub(crate) enum ApprovalVerifyError {
         "approval-verify allowed-signers file is not a readable UTF-8 regular file of at most 1 MiB"
     )]
     AllowedSigners,
+    /// The temporary folder cannot hold the private copy of the signer list.
+    #[error("approval-verify cannot write its temporary folder")]
+    TemporaryFolder,
     /// The `gitsign` member names a person, which only the identity registry may do.
     #[error("approval-verify gitsign member must not carry a principal")]
     GitsignPrincipal,
@@ -648,6 +651,7 @@ impl ApprovalVerifyError {
             Self::Unreadable => "approval_verify_request_unreadable",
             Self::Invalid => "approval_verify_request_invalid",
             Self::AllowedSigners => "approval_verify_allowed_signers_invalid",
+            Self::TemporaryFolder => "approval_verify_temporary_folder_unwritable",
             Self::GitsignPrincipal => "approval_verify_gitsign_principal_refused",
             Self::IdentityRegistry => "approval_verify_identity_registry_invalid",
             Self::TimestampTrust(_) => "approval_verify_timestamp_trust_invalid",
@@ -720,6 +724,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ApprovalVerifyError> {
     let allowed_signers = match capture_allowed_signers(&request.repository, &source) {
         Ok(snapshot) => snapshot,
         Err(CaptureFailure::Invalid) => return Err(ApprovalVerifyError::AllowedSigners),
+        Err(CaptureFailure::TemporaryFolder) => return Err(ApprovalVerifyError::TemporaryFolder),
         // Git could not answer while the source was read: no verifier starts,
         // and no trust identity was established.
         Err(CaptureFailure::Git(reason)) => {

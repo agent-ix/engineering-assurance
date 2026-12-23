@@ -7,6 +7,9 @@
 //! program that emits a CMS-shaped block and verified with the FR-040 stand-in
 //! `gitsign`; the identities are fictional.
 
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
+
 use std::{
     ffi::OsStr,
     fs,
@@ -2112,4 +2115,25 @@ fn a_gitsign_style_tag_takes_its_second_principal_from_the_second_key() {
     let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
     assert_eq!(error["code"], CODE, "{output:?}");
     assert_eq!(tags(&fixture), "approve-17\n");
+}
+
+#[test]
+#[trace("FR-037-AC-27", "FR-098-AC-8")]
+fn an_unusable_temporary_folder_stops_a_second_signature_with_its_own_code() {
+    let fixture = companion_fixture("ed25519");
+    let request = second_request(&fixture, "approve-17", "c");
+    for folder in temporary_folder::unusable(fixture.root()) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+        command
+            .args(["approval-tag", "--request", "-"])
+            .current_dir(fixture.repo())
+            .env_clear()
+            .env("PATH", fixture.bin())
+            .env("HOME", fixture.root())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", fixture.global());
+        let output = temporary_folder::run(&mut command, request.to_string().as_bytes(), &folder);
+        temporary_folder::assert_machine_error(&output, "approval_tag_temporary_folder_unwritable");
+        assert_eq!(tags(&fixture), "", "a refusal must not write a tag");
+    }
 }

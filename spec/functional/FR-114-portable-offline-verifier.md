@@ -81,6 +81,11 @@ own contracts.
   registry or policy inside an artifact is never used in their place. For an approval tag,
   the enrollment and verifier policy files beside the allowed-signers file are read as in
   FR-095 and FR-097.
+- A check that reads an allowed-signers file keeps a private copy of it in the temporary
+  folder of the host (`TMPDIR` on Linux and macOS, `TMP` or `TEMP` on Windows). When
+  that copy cannot be created, written or read back, the command SHALL refuse the check
+  with `temporary_folder_unwritable`, never with `allowed_signers_invalid`. No other route
+  writes a temporary file.
 - A check that is refused SHALL keep its slot, and the later checks SHALL still run.
 - The command SHALL start no process and open no network connection.
 - Git objects SHALL be read by id from the local object database. A shallow repository or
@@ -146,6 +151,7 @@ own contracts.
 | FR-114-AC-15 | A tag, commit, note and tree over the limit are each refused before they are loaded. | Test |
 | FR-114-AC-16 | The report states the tool version, the time and, for each check, what the outputs define, with the digests of the supplied files. A line break or control character in a request or artifact value adds no line to the report. | Test |
 | FR-114-AC-17 | An SSH-signed tag is `approved` only when `approval-verify` with Git and OpenSSH also approves it: valid, changed, for another record, by an expired key, for another namespace, and with a message that can be read in two ways. | Test |
+| FR-114-AC-18 | With a temporary folder that does not exist, is not a folder or cannot be written, an `approval-tag` and a `release-attestation` check are each refused `temporary_folder_unwritable` with exit status 1, the other routes keep their results, a damaged allowed-signers file is `allowed_signers_invalid`, and the same checks with a usable temporary folder are positive. | Test |
 
 ## Dependencies
 

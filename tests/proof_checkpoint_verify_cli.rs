@@ -3,6 +3,9 @@
 
 //! Process-boundary tests for the FR-080 exact-object proof checkpoint verifier.
 
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
+
 use std::{
     fmt::Write as _,
     fs,
@@ -871,4 +874,22 @@ fn a_checkpoint_tag_with_a_bad_second_signature_is_never_verified() {
     let output = result(run_request(&request(&fixture, "proof", &object_id)));
     assert_eq!(output["status"], "second_signature_bad", "{output}");
     assert!(output["signer"].is_null(), "{output}");
+}
+
+#[test]
+#[trace("FR-037-AC-27")]
+fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
+    let fixture = fixture();
+    let object_id = signed_tag(&fixture, "v1", &checkpoint_message(&[]));
+    let request = request(&fixture, "v1", &object_id);
+    assert_eq!(result(run_request(&request))["status"], "verified");
+    for folder in temporary_folder::unusable(fixture.root()) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+        command.args(["proof-checkpoint-verify", "--request", "-"]);
+        let output = temporary_folder::run(&mut command, request.to_string().as_bytes(), &folder);
+        temporary_folder::assert_machine_error(
+            &output,
+            "proof_checkpoint_verify_temporary_folder_unwritable",
+        );
+    }
 }

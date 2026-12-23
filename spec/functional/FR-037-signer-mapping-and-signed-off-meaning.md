@@ -147,6 +147,20 @@ answer (`git_failed`).
   `unverifiable` at exit 0 with the FR-036 reason for `signature-verify` and
   `approval-verify`, `approval_trail_repository_unavailable` for
   `approval-trail`, and `release_verify_git_failed` for `release-verify`.
+- When the run cannot create the private temporary folder for those files, or cannot
+  write or read back a file in it, the source has not been judged. The capability SHALL
+  report its own temporary-folder refusal and SHALL NOT report `invalid`. It is
+  `signature_verify_temporary_folder_unwritable`,
+  `approval_verify_temporary_folder_unwritable`,
+  `approval_trail_temporary_folder_unwritable`,
+  `release_verify_temporary_folder_unwritable`,
+  `proof_checkpoint_verify_temporary_folder_unwritable`,
+  `rating_acceptance_temporary_folder_unwritable` or
+  `review_gate_signer_policy_temporary_folder_unwritable`, each a machine error at
+  exit 2, or `temporary_folder_unwritable` for a refused `offline-verify` check. For
+  the companion signer list of FR-098 it is
+  `approval_tag_temporary_folder_unwritable` for `approval-tag` and
+  `release_temporary_folder_unwritable` for `release`.
 
 ## Behavior
 
@@ -233,6 +247,7 @@ answer (`git_failed`).
 | FR-037-AC-15 | A `signed_bad` commit, an `unsigned` commit and a signed annotated tag whose message carry `Formal-rule:` trailers report them in `trailers`, with the tag value read from the tag message and not the tagged commit, and each keeps its status. | Test |
 | FR-037-AC-16 | A `Formal-rule:` line in the message body outside the trailer block is not returned in `trailers`. | Test |
 | FR-037-AC-26 | The path parser accepts native absolute paths with spaces and still accepts `<rev>:<path>` committed addresses. On Windows, drive-qualified and UNC absolute paths use file mode, and drive-relative and root-relative paths are refused. | Test |
+| FR-037-AC-27 | With a temporary folder that does not exist, is not a folder or cannot be written, a usable allowed-signers file is refused with the temporary-folder code of the command, never with its `allowed_signers_invalid` code, and no signature verifier starts; a damaged file keeps `allowed_signers_invalid`. | Test |
 
 ## Dependencies
 

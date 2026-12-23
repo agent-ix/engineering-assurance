@@ -4,6 +4,9 @@
 //! Process-boundary tests for `signature-verify` (FR-036) on real repositories
 //! signed with fictional ed25519 keys generated inside each test.
 
+#[path = "support/temporary_folder.rs"]
+mod temporary_folder;
+
 use std::{
     env, fs,
     io::Write,
@@ -3370,4 +3373,26 @@ fn dated_tag(fixture: &Fixture, key: &str, name: &str, epoch: u64) {
         .status()
         .expect("git");
     assert!(status.success());
+}
+
+#[test]
+#[trace("FR-037-AC-27")]
+fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
+    let fixture = fixture();
+    let id = signed_commit(&fixture, "a", "signed by a");
+    assert_eq!(status(&fixture, &id, "commit")["status"], "signed_valid");
+    let usable = request(&fixture, &id, "commit");
+    let mut damaged = usable.clone();
+    damaged["allowed_signers"] = json!(fixture.root().display().to_string());
+    for folder in temporary_folder::unusable(fixture.root()) {
+        for (body, code) in [
+            (&usable, "signature_verify_temporary_folder_unwritable"),
+            (&damaged, "signature_verify_allowed_signers_invalid"),
+        ] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+            command.args(["signature-verify", "--request", "-"]);
+            let output = temporary_folder::run(&mut command, body.to_string().as_bytes(), &folder);
+            temporary_folder::assert_machine_error(&output, code);
+        }
+    }
 }

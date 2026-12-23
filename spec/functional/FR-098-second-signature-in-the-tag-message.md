@@ -75,6 +75,10 @@ passphrase.
   of its message. When the carrier cannot be made or does not verify after the
   tag is written, `approval-tag` and `release` fail with the machine error code
   `approval_tag_second_signature_failed` or `release_second_signature_failed`.
+  If the temporary folder cannot hold the private copy of the companion signer
+  list, then the command writes no tag and fails instead with
+  `approval_tag_temporary_folder_unwritable` or
+  `release_temporary_folder_unwritable` (FR-037).
 
 ## Behavior
 
@@ -186,7 +190,7 @@ request-only signer.
 | FR-098-AC-5 | A second signature made by the tag signature's own key yields `second_signature_bad`. | Test |
 | FR-098-AC-6 | A gitsign tag whose message carries a valid second signature by the registry principal's enrolled `mldsa44_ed25519` companion yields `tier` `post_quantum_dual`; a carrier added to the message after gitsign signed the tag fails gitsign verification, so the result is not `approved`. | Test (live, ignored by default) |
 | FR-098-AC-7 | A commit whose message holds a `Second-Signature` line is graded on its own signature alone and reports `grading.second_signature` `absent`. | Test |
-| FR-098-AC-8 | When the second signature cannot be made, or the written tag's second signature does not verify, `approval-tag` deletes only the tag it wrote and fails with `approval_tag_second_signature_failed`; `release` does the same with `release_second_signature_failed`. | Test |
+| FR-098-AC-8 | When the second signature cannot be made, or the written tag's second signature does not verify, `approval-tag` deletes only the tag it wrote and fails with `approval_tag_second_signature_failed`; `release` does the same with `release_second_signature_failed`. A temporary folder that cannot hold the private copy of the companion signer list is not this case: no tag is written and the codes are `approval_tag_temporary_folder_unwritable` and `release_temporary_folder_unwritable`. | Test |
 | FR-098-AC-9 | Static inspection shows that the carrier is checked only against its format, rewrapped and passed to `ssh-keygen`, with no signature decoding (CON-2). | Inspection |
 | FR-098-AC-10 | A second-signature run that exits 0 but prints no success record, or two, yields `unverifiable` with reason `unrecognized_output`, never `second_signature_bad` or `signed_valid`. | Test |
 | FR-098-AC-11 | A tag created by `approval-tag` with `second_signature_key` has a tagger line equal byte for byte to the one in the payload its second signature covers. | Test |

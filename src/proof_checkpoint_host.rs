@@ -84,6 +84,9 @@ pub(crate) enum ProofCheckpointError {
     Invalid,
     #[error("proof-checkpoint-verify allowed-signers source is not usable")]
     AllowedSigners,
+    /// The temporary folder cannot hold the private copy of the signer list.
+    #[error("proof-checkpoint-verify cannot write its temporary folder")]
+    TemporaryFolder,
     #[error("proof-checkpoint-verify gitsign member must not carry a principal")]
     GitsignPrincipal,
     #[error("proof-checkpoint-verify identity registry is not a usable committed registry")]
@@ -98,6 +101,7 @@ impl ProofCheckpointError {
             Self::Unreadable => "proof_checkpoint_verify_request_unreadable",
             Self::Invalid => "proof_checkpoint_verify_request_invalid",
             Self::AllowedSigners => "proof_checkpoint_verify_allowed_signers_invalid",
+            Self::TemporaryFolder => "proof_checkpoint_verify_temporary_folder_unwritable",
             Self::GitsignPrincipal => "proof_checkpoint_verify_gitsign_principal_refused",
             Self::IdentityRegistry => "proof_checkpoint_verify_identity_registry_invalid",
             Self::Encoding => "proof_checkpoint_verify_result_encoding_failed",
@@ -133,6 +137,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProofCheckpointError> {
     let allowed_signers = match capture_allowed_signers(&request.repository, &allowed_source) {
         Ok(snapshot) => snapshot,
         Err(CaptureFailure::Invalid) => return Err(ProofCheckpointError::AllowedSigners),
+        Err(CaptureFailure::TemporaryFolder) => return Err(ProofCheckpointError::TemporaryFolder),
         Err(CaptureFailure::Git(reason)) => {
             return encode_result(
                 &request,
