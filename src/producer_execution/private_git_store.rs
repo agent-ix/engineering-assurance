@@ -2196,6 +2196,49 @@ mod tests {
         );
     }
 
+    #[trace("FR-054-AC-19")]
+    #[test]
+    fn a_record_whose_private_form_was_deleted_fails_the_lookup() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let git_executable = fixture_git();
+        let bare = initialized_remote(temp.path(), &git_executable);
+        let resolver = LocalResolver(format!("file://{}", bare.display()));
+        let signatures = FixtureSignatures::default();
+        let store = store(&resolver, &signatures, &git_executable);
+        let kept = approval_record(&signatures, REPOSITORY);
+        let lost = approval_record_with_id(
+            &signatures,
+            REPOSITORY,
+            "0a9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e34",
+        );
+        for record in [&kept, &lost] {
+            persist_record_outcome(
+                &store,
+                &signatures,
+                record,
+                SinkKind::PrivateStore,
+                ApprovalStatementPublishOutcome::Published,
+            );
+        }
+        let found = store
+            .lookup_approval_statements("agent-ix/private-records", exact_lookup())
+            .expect("both records are complete");
+        assert_eq!(found.len(), 2);
+        let lost_path = GitPrivateStore::record_path(lost.id(), REPOSITORY).expect("record path");
+        remove_remote_file(
+            &git_executable,
+            &bare,
+            &format!("{lost_path}private.json"),
+            temp.path(),
+        );
+        assert!(
+            store
+                .lookup_approval_statements("agent-ix/private-records", exact_lookup())
+                .is_err(),
+            "the outcome of the lost approval is still there"
+        );
+    }
+
     #[trace("FR-054-AC-17", "FR-064-AC-24")]
     #[test]
     fn structurally_valid_changed_outcome_field_fails_lookup() {

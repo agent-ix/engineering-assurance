@@ -775,11 +775,33 @@ pub(crate) mod tests {
             Err(SigningFailed)
         }
         fn sign_without_public_log(&self, canonical: &[u8]) -> Result<String, SigningFailed> {
-            Ok(STANDARD.encode(canonical))
+            Ok(fixture_bundle(canonical))
+        }
+        fn sign_record_without_public_log(&self, bytes: &[u8]) -> Result<String, SigningFailed> {
+            Ok(STANDARD.encode(fixture_bundle(bytes)))
         }
         fn signed_payload(&self, bundle: &str) -> Result<Vec<u8>, SigningFailed> {
-            STANDARD.decode(bundle).map_err(|_| SigningFailed)
+            let json = if bundle.starts_with('{') {
+                bundle.to_owned()
+            } else {
+                self.verification_bundle(bundle)?
+            };
+            let bundle: serde_json::Value =
+                serde_json::from_str(&json).map_err(|_| SigningFailed)?;
+            STANDARD
+                .decode(bundle["payload"].as_str().ok_or(SigningFailed)?)
+                .map_err(|_| SigningFailed)
         }
+        fn verification_bundle(&self, bundle: &str) -> Result<String, SigningFailed> {
+            let decoded = STANDARD.decode(bundle).map_err(|_| SigningFailed)?;
+            String::from_utf8(decoded).map_err(|_| SigningFailed)
+        }
+    }
+
+    /// Bundle JSON in the shape boundaries of the real signer: statements keep
+    /// it as is, and a public form keeps its base64.
+    fn fixture_bundle(payload: &[u8]) -> String {
+        json!({"payload": STANDARD.encode(payload)}).to_string()
     }
 
     impl BundleVerifier for FixtureSignatures {
@@ -789,7 +811,7 @@ pub(crate) mod tests {
             bundle: &str,
             policy: &WorkflowIdentityPolicy,
         ) -> Result<(), VerificationFailure> {
-            if policy.repository == REPOSITORY && STANDARD.encode(payload) == bundle {
+            if policy.repository == REPOSITORY && fixture_bundle(payload) == bundle {
                 Ok(())
             } else {
                 Err(VerificationFailure::InvalidSignature)
@@ -813,6 +835,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn approval_record_for(pull_request: &str) -> Record {
+        approval_record_with_id(RECORD_ID, pull_request)
+    }
+
+    fn approval_record_with_id(record_id: &str, pull_request: &str) -> Record {
         let statement = json!({
             "_type": STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {"gitCommit": MERGED_COMMIT}}],
@@ -821,7 +847,7 @@ pub(crate) mod tests {
         });
         let public = PublicRecord::from_json(&serde_json::to_vec(&json!({
             "protocol":"engineering-assurance.record-public/v1",
-            "record_id":RECORD_ID,
+            "record_id":record_id,
             "kind":"approval",
             "subject":{"kind":"repo","id":REPOSITORY},
             "references":[],
@@ -837,18 +863,29 @@ pub(crate) mod tests {
         Record::new(public, private).unwrap()
     }
 
-    pub(crate) fn finish(store: &CloudPrivateStore<'_>, record: &Record) {
+    fn signed_public(record: &Record) -> PublicRecord {
         let mut public = record.public().clone();
-        public.signature =
-            Some(Signature::try_from(STANDARD.encode(public.signed_bytes().unwrap())).unwrap());
-        store.write_public(DESTINATION, &public).unwrap();
+        let signature = FixtureSignatures
+            .sign_record_without_public_log(&public.signed_bytes().unwrap())
+            .unwrap();
+        public.signature = Some(Signature::try_from(signature).unwrap());
+        public
+    }
+
+    pub(crate) fn finish(store: &CloudPrivateStore<'_>, record: &Record) {
+        finish_as(store, record, ApprovalStatementPublishOutcome::Published);
+    }
+
+    pub(crate) fn finish_as(
+        store: &CloudPrivateStore<'_>,
+        record: &Record,
+        outcome: ApprovalStatementPublishOutcome,
+    ) {
         store
-            .write_publish_outcome(
-                DESTINATION,
-                record.id(),
-                SinkKind::PrivateStore,
-                ApprovalStatementPublishOutcome::Published,
-            )
+            .write_public(DESTINATION, &signed_public(record))
+            .unwrap();
+        store
+            .write_publish_outcome(DESTINATION, record.id(), SinkKind::PrivateStore, outcome)
             .unwrap();
     }
 
@@ -1440,5 +1477,46 @@ pub(crate) mod tests {
                 .lookup_approval_statements(DESTINATION, lookup(PULL_REQUEST))
                 .is_err()
         );
+    }
+
+    fn publish(store: &CloudPrivateStore<'_>, record: &Record) {
+        let preparation = store.prepare_record(
+            DESTINATION,
+            record.private(),
+            record.public(),
+            SinkKind::PrivateStore,
+        );
+        assert_eq!(preparation.unwrap(), StorePreparation::NewRecord);
+        finish(store, record);
+    }
+
+    fn delete(store: &CloudPrivateStore<'_>, provider: &InMemory, key: &str) {
+        use object_store::{ObjectStoreExt, path::Path};
+        assert!(store.read(key).unwrap().is_some(), "{key} was stored");
+        store
+            .runtime
+            .block_on(provider.delete(&Path::parse(key).unwrap()))
+            .unwrap();
+    }
+
+    #[test]
+    #[trace("FR-107-AC-3", "FR-107-AC-10")]
+    fn deleted_approval_index_is_not_an_empty_list_of_approvals() {
+        let provider = Arc::new(InMemory::new());
+        let policy = publisher_policy();
+        let store = memory_store(CloudObjects::from_provider(provider.clone()), &policy);
+        let record = approval_record();
+        publish(&store, &record);
+        let count = |pull_request| {
+            store
+                .lookup_approval_statements(DESTINATION, lookup(pull_request))
+                .map(|found| found.len())
+        };
+        assert_eq!(count(PULL_REQUEST), Ok(1));
+        assert_eq!(count("fictional/ledger#43"), Ok(0));
+        let index = store.approval_index_key(record.private()).unwrap().unwrap();
+        delete(&store, &provider, &index);
+        assert!(count(PULL_REQUEST).is_err(), "the claim names a lost index");
+        assert_eq!(count("fictional/ledger#43"), Ok(0));
     }
 }
