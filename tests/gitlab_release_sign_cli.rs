@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Agent-IX
 
 //! Process-boundary tests for `gitlab-release-sign` (FR-111) on a real
-//! repository, with fictional keys and a fictional token issuer made in the test.
+//! repository, with fictional keys and a fictional project. The test signs the job
+//! token in the name of the only issuer the command admits.
 #![cfg(all(feature = "full", unix))]
 
 #[path = "support/key_validity.rs"]
@@ -21,6 +22,7 @@ use aws_lc_rs::{
     signature::{KeyPair as _, RSA_PKCS1_SHA256, RsaKeyPair},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use engineering_assurance::release_provenance::GITLAB_ISSUER;
 use ix_trace_rs::trace;
 use key_validity::{ZONES, hours_from_now};
 use serde_json::{Value, json};
@@ -30,7 +32,6 @@ const OWNER: &str = "owner@example.invalid";
 const APPROVER: &str = "approver@example.invalid";
 const TEST_JOB: &str = "tests@example.invalid";
 const SIGNER: &str = "provider:42:501:7001";
-const ISSUER: &str = concat!("https:", "//gitlab.example.invalid");
 const TAG: &str = "v1.2.3";
 const RECORD: &str = "release.md";
 const SBOM: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#;
@@ -159,7 +160,7 @@ impl Release {
     fn token(&self, jti: &str) -> String {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let claims = json!({
-            "iss": ISSUER, "aud": "urn:release", "exp": now + 300, "nbf": now - 5,
+            "iss": GITLAB_ISSUER, "aud": "urn:release", "exp": now + 300, "nbf": now - 5,
             "iat": now - 5, "jti": jti, "project_id": "42", "project_path": "example/demo",
             "sha": self.commit, "ref_path": format!("refs/tags/{TAG}"), "ref_protected": "true",
             "pipeline_id": "501", "job_id": "7001", "ci_config_ref_uri": "ci-config",
@@ -205,8 +206,8 @@ impl Release {
     /// The test result of the job `jti`, signed by the test job.
     fn test_evidence(&self, jti: &str) -> Value {
         let statement = json!({
-            "_type": concat!("https:", "//in-toto.io/Statement/v1"),
-            "predicateType": concat!("https:", "//in-toto.io/attestation/test-result/v0.1"),
+            "_type": "https://in-toto.io/Statement/v1",
+            "predicateType": "https://in-toto.io/attestation/test-result/v0.1",
             "subject": [{
                 "name": "release.zip", "digest": {"sha256": sha256(b"artifact").to_hex()},
             }],
@@ -232,7 +233,7 @@ impl Release {
         }]});
         json!({
             "run_policy": {
-                "issuer": ISSUER, "audience": "urn:release", "project_id": "42",
+                "issuer": GITLAB_ISSUER, "audience": "urn:release", "project_id": "42",
                 "project_path": "example/demo", "protected_ref": format!("refs/tags/{TAG}"),
                 "config_uri": "ci-config", "config_sha": self.commit,
                 "jwks_json": keys.to_string(),
