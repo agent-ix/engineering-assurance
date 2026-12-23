@@ -10,3 +10,8 @@
 # the program and this list
 selftest_command the_program_under_test_is_the_release_this_test_was_built_for
 selftest_command the_program_under_test_lists_its_shipped_tests
+
+# approval-verify: one accepted case, then refused ones
+approval_verify_command tc_316_a_bound_signed_tag_with_a_meaning_is_approved git ssh-keygen
+approval_verify_command tc_318_a_digest_differing_by_one_character_is_the_wrong_record git ssh-keygen
+approval_verify_command tc_320_a_good_signature_by_an_unlisted_key_is_an_untrusted_signer git ssh-keygen

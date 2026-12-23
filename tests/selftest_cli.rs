@@ -80,3 +80,49 @@ fn the_list_reader_refuses_an_entry_that_is_not_one_traced_test_that_runs() {
         assert!(error.contains(named), "{list}: {error}");
     }
 }
+
+/// The tests of each verification command that expect an accepted and a refused
+/// result.
+const VERIFICATIONS: [(&str, &str, &[&str]); 3] = [
+    (
+        "signature-verify",
+        "tc_250_valid_commit_and_tag_are_signed_valid",
+        &[
+            "tc_251_unsigned_commit_and_tag_are_unsigned",
+            "tc_252_unlisted_key_is_untrusted_and_altered_objects_are_bad",
+        ],
+    ),
+    (
+        "approval-verify",
+        "tc_316_a_bound_signed_tag_with_a_meaning_is_approved",
+        &[
+            "tc_318_a_digest_differing_by_one_character_is_the_wrong_record",
+            "tc_320_a_good_signature_by_an_unlisted_key_is_an_untrusted_signer",
+        ],
+    ),
+    (
+        "release-verify",
+        "tc_380_a_signed_release_of_the_parent_commit_is_released",
+        &[
+            "tc_382_a_mapped_signer_who_is_not_the_decision_owner_does_not_release",
+            "tc_385_a_tag_edited_after_signing_is_signed_bad",
+        ],
+    ),
+];
+
+#[test]
+#[trace("FR-118-AC-3")]
+fn each_verification_command_ships_an_accepted_and_a_refused_case() {
+    let tests = shipped();
+    let shipped = ids(&tests);
+    let missing = VERIFICATIONS
+        .iter()
+        .flat_map(|(command, accepted, refused)| {
+            std::iter::once(accepted)
+                .chain(refused.iter())
+                .map(move |test| (command, test))
+        })
+        .filter(|(_, test)| !shipped.contains(*test))
+        .collect::<Vec<_>>();
+    assert!(missing.is_empty(), "not shipped: {missing:?}");
+}
