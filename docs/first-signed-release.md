@@ -404,3 +404,6 @@ repository's authorized records. File the gap with the team that owns the
 affected behavior or specification, and link it to the release or onboarding
 work that exposed it. Do not add operational evidence, private research, or
 workstation paths to this public repository.
+
+To test this guide with a person who did not build the product, use the
+[session page](session-first-signed-release.md).

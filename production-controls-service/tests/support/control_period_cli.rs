@@ -530,8 +530,7 @@ fn period_confirmed_approval_absence_requires_evidence_and_keys_distinguish_stre
     "FR-110-AC-6"
 )]
 fn period_ea297_replays_change_to_sampled_control_journey() {
-    let mut deploy = deployment();
-    deploy["release"]["changes"][0]["author"]["source_reference"] = json!("REG-2025-014");
+    let deploy = session_deployment();
     let deployed = run("controls-deploy", &deploy, 0);
     assert_eq!(deployed["satisfied"], true);
     assert_eq!(deployed["release"]["changes"][0]["id"], "change-1");
@@ -549,51 +548,16 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
     );
     assert_eq!(deployed["deployment"]["deployer"]["account"]["id"], "103");
 
-    let mut request = period_fixture(deploy);
-    request["events"][0]["facts"]["author_event"] = json!("REG-2025-014");
-    request["events"][0]["evidence"] = artifact(
-        "fictional tracker change REG-2025-014 dated 2025-02-01",
-        b"change REG-2025-014 2025-02-01",
-    );
-    request["receipts"][0]["members"][0]["digest"] =
-        request["events"][0]["evidence"]["digest"].clone();
-    request["changes"][0]["binding"]["evidence_digest"] =
-        request["events"][0]["evidence"]["digest"].clone();
-    request["events"][2]["key"]["id"] = json!("access-004-parent-removal");
-    request["access"][0]["binding"]["event"] = request["events"][2]["key"].clone();
-    request["receipts"][2]["members"][0]["id"] = json!("access-004-parent-removal");
-    request["events"][2]["facts"]["principal"] = json!(APPROVER);
-    request["events"][2]["evidence"] =
-        artifact("fictional removal of parent grant", b"parent grant removed");
-    request["receipts"][2]["members"][0]["digest"] =
-        request["events"][2]["evidence"]["digest"].clone();
-    request["access"][0]["facts"]["principal"] = json!(APPROVER);
-    request["access"][0]["binding"]["evidence_digest"] =
-        request["events"][2]["evidence"]["digest"].clone();
-
-    append_access_event(
-        &mut request,
-        "access-001-parent-grant",
-        APPROVER,
-        OWNER,
-        "grant",
-        "2025-01-10T00:00:00Z",
-        "fictional nested grant event",
-        json!({"decision":"authorized","evidence":artifact("fictional grant authorization",b"grant-a")}),
-    );
-    append_access_event(
-        &mut request,
-        "access-002-nested-grant",
-        DEPLOYER,
-        APPROVER,
-        "grant",
-        "2025-01-20T00:00:00Z",
-        "fictional nested grant event",
-        json!({"decision":"authorized","evidence":artifact("fictional grant authorization",b"grant-b")}),
-    );
-    let review = real_review_acquisition(&request);
-    request["reviews"] = json!([review]);
-    select(&mut request, &[0, 1, 2]);
+    let repository = tempfile::tempdir().unwrap();
+    let Session {
+        complete: request,
+        snapshot_only: unobserved,
+        second_grant,
+        after_removal: corrected,
+        self_deploy,
+        self_approve,
+        ..
+    } = session(repository.path(), deploy);
     let complete = period_run(&request, None);
     assert_eq!(complete["completeness"], "complete");
     let population_keys: Vec<_> = complete["population"]
@@ -720,25 +684,6 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
     );
 
     // A current access snapshot covers only its recent read, not the missing history.
-    let mut unobserved = request.clone();
-    let mut snapshot_read = receipt(
-        &unobserved["definition"]["streams"][2],
-        SNAPSHOT_AT,
-        SNAPSHOT_END,
-        &[],
-    );
-    snapshot_read["read"] = artifact(
-        "fictional current access snapshot read at 2025-02-28",
-        b"current access snapshot only",
-    );
-    snapshot_read["completion"]["finalized_through"] = json!(SNAPSHOT_END);
-    assert!(snapshot_read["members"].as_array().unwrap().is_empty());
-    assert_eq!(
-        snapshot_read["read"]["reference"],
-        "fictional current access snapshot read at 2025-02-28"
-    );
-    unobserved["receipts"][2] = snapshot_read;
-    select(&mut unobserved, &[0, 1, 2]);
     let incomplete = period_run(&unobserved, None);
     assert_eq!(incomplete["completeness"], "incomplete");
     assert_eq!(incomplete["sample"]["verdict"], "pass");
@@ -768,12 +713,161 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
     );
 
     // Replaying an additional surviving nested grant produces a stable corrective-action key.
+    let failed = period_run(&second_grant, None);
+    assert_eq!(failed["sample"]["verdict"], "fail");
+    let directive = failed["deficiencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["event"]["id"] == "access-003-second-survivor")
+        .expect("the surviving grant opens a deficiency");
+    assert_eq!(directive["owner"], OWNER);
+    assert_eq!(directive["route"], "private operations corrective actions");
+    assert_eq!(directive["status"], "open");
+    assert_eq!(directive["evidence"], second_grant["events"][5]["evidence"]);
+    assert_eq!(
+        directive["findings"][0]["evidence"],
+        second_grant["access"][3]["decision"]["evidence"]
+    );
+    let deficiency_id = directive["id"].clone();
+
+    let corrected_report = period_run(&corrected, None);
+    assert_eq!(corrected_report["sample"]["verdict"], "pass");
+    assert_eq!(
+        corrected_report["population"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["key"]["id"] == "access-005-nested-removal")
+            .unwrap()["evidence"],
+        corrected["events"][6]["evidence"]
+    );
+    assert!(
+        corrected_report["deficiencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == deficiency_id),
+        "the report retains the stable directive; the private caller owns closure using later removal evidence"
+    );
+
+    // Replaying either shared duty independently fails the sampled deployment.
+    let self_deploy_report = period_run(&self_deploy, None);
+    assert_eq!(self_deploy_report["sample"]["verdict"], "fail");
+    assert!(deployment_has_overlap(&self_deploy_report, "deployer"));
+
+    let self_approve_report = period_run(&self_approve, None);
+    assert_eq!(self_approve_report["sample"]["verdict"], "fail");
+    assert!(deployment_has_overlap(&self_approve_report, "approver"));
+}
+
+/// The requests of the dated fictional period, from one deployment to a review
+/// signed after the period, and what `docs/session-control-period.md` calls them.
+struct Session {
+    /// The access review, for `controls-access-review-verify`.
+    review: Value,
+    /// Nothing selected yet: the population alone.
+    population: Value,
+    /// Everything collected, three events sampled.
+    complete: Value,
+    /// The history of access replaced by one current snapshot.
+    snapshot_only: Value,
+    /// A second grant that survives the removal of its parent.
+    second_grant: Value,
+    /// The same, with the later removal of that grant.
+    after_removal: Value,
+    /// The author deployed the change.
+    self_deploy: Value,
+    /// The author approved the change.
+    self_approve: Value,
+}
+
+fn session_deployment() -> Value {
+    let mut deploy = deployment();
+    deploy["release"]["changes"][0]["author"]["source_reference"] = json!("REG-2025-014");
+    deploy
+}
+
+/// Builds the session. `repository` gets the signed review tag.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered fictional period with explicit events"
+)]
+fn session(repository: &Path, deploy: Value) -> Session {
+    let mut request = period_fixture(deploy);
+    request["events"][0]["facts"]["author_event"] = json!("REG-2025-014");
+    request["events"][0]["evidence"] = artifact(
+        "fictional tracker change REG-2025-014 dated 2025-02-01",
+        b"change REG-2025-014 2025-02-01",
+    );
+    request["receipts"][0]["members"][0]["digest"] =
+        request["events"][0]["evidence"]["digest"].clone();
+    request["changes"][0]["binding"]["evidence_digest"] =
+        request["events"][0]["evidence"]["digest"].clone();
+    request["events"][2]["key"]["id"] = json!("access-004-parent-removal");
+    request["access"][0]["binding"]["event"] = request["events"][2]["key"].clone();
+    request["receipts"][2]["members"][0]["id"] = json!("access-004-parent-removal");
+    request["events"][2]["facts"]["principal"] = json!(APPROVER);
+    request["events"][2]["evidence"] =
+        artifact("fictional removal of parent grant", b"parent grant removed");
+    request["receipts"][2]["members"][0]["digest"] =
+        request["events"][2]["evidence"]["digest"].clone();
+    request["access"][0]["facts"]["principal"] = json!(APPROVER);
+    request["access"][0]["binding"]["evidence_digest"] =
+        request["events"][2]["evidence"]["digest"].clone();
+
+    append_access_event(
+        &mut request,
+        "access-001-parent-grant",
+        APPROVER,
+        OWNER,
+        "grant",
+        "2025-01-10T00:00:00Z",
+        "fictional nested grant event",
+        json!({"decision":"authorized","evidence":artifact("fictional grant authorization",b"grant-a")}),
+    );
+    append_access_event(
+        &mut request,
+        "access-002-nested-grant",
+        DEPLOYER,
+        APPROVER,
+        "grant",
+        "2025-01-20T00:00:00Z",
+        "fictional nested grant event",
+        json!({"decision":"authorized","evidence":artifact("fictional grant authorization",b"grant-b")}),
+    );
+    let (acquisition, review) = real_review_acquisition(repository, &request);
+    request["reviews"] = json!([acquisition]);
+    let population = request.clone();
+    select(&mut request, &[0, 1, 2]);
+
+    // A current access snapshot covers only its recent read, not the missing history.
+    let mut snapshot_only = request.clone();
+    let mut snapshot_read = receipt(
+        &snapshot_only["definition"]["streams"][2],
+        SNAPSHOT_AT,
+        SNAPSHOT_END,
+        &[],
+    );
+    snapshot_read["read"] = artifact(
+        "fictional current access snapshot read at 2025-02-28",
+        b"current access snapshot only",
+    );
+    snapshot_read["completion"]["finalized_through"] = json!(SNAPSHOT_END);
+    assert!(snapshot_read["members"].as_array().unwrap().is_empty());
+    assert_eq!(
+        snapshot_read["read"]["reference"],
+        "fictional current access snapshot read at 2025-02-28"
+    );
+    snapshot_only["receipts"][2] = snapshot_read;
+    select(&mut snapshot_only, &[0, 1, 2]);
+
     let mut second_grant = request.clone();
     let second_grant_evidence = artifact(
         "fictional second surviving grant evidence",
         b"separate second grant",
     );
-    let second_grant_event = append_access_event(
+    append_access_event(
         &mut second_grant,
         "access-003-second-survivor",
         DEPLOYER,
@@ -787,24 +881,10 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
         }),
     );
     select(&mut second_grant, &[5]);
-    let failed = period_run(&second_grant, None);
-    assert_eq!(failed["sample"]["verdict"], "fail");
-    let directive = failed["deficiencies"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["event"]["id"] == "access-003-second-survivor")
-        .expect("the surviving grant opens a deficiency");
-    assert_eq!(directive["owner"], OWNER);
-    assert_eq!(directive["route"], "private operations corrective actions");
-    assert_eq!(directive["status"], "open");
-    assert_eq!(directive["evidence"], second_grant_event["evidence"]);
-    assert_eq!(directive["findings"][0]["evidence"], second_grant_evidence);
-    let deficiency_id = directive["id"].clone();
 
-    let mut corrected = second_grant.clone();
-    let later_removal = append_access_event(
-        &mut corrected,
+    let mut after_removal = second_grant.clone();
+    append_access_event(
+        &mut after_removal,
         "access-005-nested-removal",
         DEPLOYER,
         OWNER,
@@ -813,44 +893,177 @@ fn period_ea297_replays_change_to_sampled_control_journey() {
         "fictional later removal event for the nested grant",
         json!({"decision":"authorized","evidence":artifact("fictional later removal authorization",b"grant removed")}),
     );
-    select(&mut corrected, &[0, 1, 2, 6]);
-    let corrected_report = period_run(&corrected, None);
-    assert_eq!(corrected_report["sample"]["verdict"], "pass");
-    assert_eq!(
-        corrected_report["population"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|event| event["key"]["id"] == "access-005-nested-removal")
-            .unwrap()["evidence"],
-        later_removal["evidence"]
-    );
-    assert!(
-        corrected_report["deficiencies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["id"] == deficiency_id),
-        "the report retains the stable directive; the private caller owns closure using later removal evidence"
-    );
+    select(&mut after_removal, &[0, 1, 2, 6]);
 
-    // Replaying either shared duty independently fails the sampled deployment.
+    // Either shared duty alone fails the sampled deployment.
     let mut self_deploy = request.clone();
     self_deploy["deployments"][0]["request"]["event"]["deployment"]["creator"]["id"] = json!(101);
     repin_period_deployment(&mut self_deploy);
     select(&mut self_deploy, &[1]);
-    let self_deploy_report = period_run(&self_deploy, None);
-    assert_eq!(self_deploy_report["sample"]["verdict"], "fail");
-    assert!(deployment_has_overlap(&self_deploy_report, "deployer"));
 
     let mut self_approve = request.clone();
     self_approve["deployments"][0]["request"]["release"]["changes"][0]["approvers"] =
         json!([actor("github", "101", APPROVED_AT)]);
     repin_period_deployment(&mut self_approve);
     select(&mut self_approve, &[1]);
-    let self_approve_report = period_run(&self_approve, None);
-    assert_eq!(self_approve_report["sample"]["verdict"], "fail");
-    assert!(deployment_has_overlap(&self_approve_report, "approver"));
+
+    Session {
+        review,
+        population,
+        complete: request,
+        snapshot_only,
+        second_grant,
+        after_removal,
+        self_deploy,
+        self_approve,
+    }
+}
+
+/// The page a control owner works from, and what it says of each request file:
+/// the completeness and the verdict on the sample.
+const SESSION_PAGE: &str = include_str!("../../../docs/session-control-period.md");
+const SESSION_FILES: [(&str, &str, &str); 7] = [
+    ("00-population.json", "complete", "not_sampled"),
+    ("01-complete.json", "complete", "pass"),
+    ("02-snapshot-only.json", "incomplete", "pass"),
+    ("03-second-grant.json", "complete", "fail"),
+    ("04-after-removal.json", "complete", "pass"),
+    ("05-self-deploy.json", "complete", "fail"),
+    ("06-self-approve.json", "complete", "fail"),
+];
+
+/// Writes the files of the session page to `folder`, which must be empty.
+fn write_session(folder: &Path) {
+    assert!(
+        fs::read_dir(folder)
+            .expect("the session folder must exist")
+            .next()
+            .is_none(),
+        "the session folder must be empty"
+    );
+    let folder = folder.canonicalize().unwrap();
+    let repository = folder.join("review-repository");
+    fs::create_dir(&repository).unwrap();
+    let session = session(&repository, session_deployment());
+    // The tags are signed; nobody needs the throwaway keys again.
+    for key in ["owner", "other"] {
+        fs::remove_file(repository.join(key)).unwrap();
+    }
+    let definition = sha(&canonical(&session.complete["definition"]));
+    fs::write(folder.join("definition.sha256"), format!("{definition}\n")).unwrap();
+    let requests = [
+        &session.population,
+        &session.complete,
+        &session.snapshot_only,
+        &session.second_grant,
+        &session.after_removal,
+        &session.self_deploy,
+        &session.self_approve,
+    ];
+    let mut other_signer = session.review.clone();
+    other_signer["tag"] = json!("other");
+    let reviews = [
+        ("review-verify.json", &session.review),
+        ("review-verify-other-signer.json", &other_signer),
+    ];
+    let periods = SESSION_FILES.iter().map(|(name, ..)| *name).zip(requests);
+    for (name, request) in periods.chain(reviews) {
+        fs::write(folder.join(name), canonical(request)).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "writes the files of docs/session-control-period.md to EA_CONTROL_SESSION_DIR"]
+fn write_the_session_files() {
+    let folder = std::env::var_os("EA_CONTROL_SESSION_DIR")
+        .expect("EA_CONTROL_SESSION_DIR must name an existing empty folder");
+    write_session(Path::new(&folder));
+}
+
+fn all_files(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            all_files(&path, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+#[trace("FR-110-AC-9")]
+fn period_session_files_give_the_results_of_the_session_page() {
+    let temporary = tempfile::tempdir().unwrap();
+    let folder = temporary.path();
+    write_session(folder);
+    let approved = fs::read_to_string(folder.join("definition.sha256")).unwrap();
+    let mut reports = Vec::new();
+    for (name, completeness, verdict) in SESSION_FILES {
+        let output = period_command(&fs::read(folder.join(name)).unwrap(), approved.trim());
+        assert!(output.status.success(), "{name}: {output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["completeness"], completeness, "{name}");
+        assert_eq!(report["sample"]["verdict"], verdict, "{name}");
+        let row = format!("| `{name}` | `{completeness}` | `{verdict}` |");
+        assert!(SESSION_PAGE.contains(&row), "the page lacks {row}");
+        reports.push(report);
+    }
+
+    // The lines that the page prints for the population and the missing history.
+    let mut lines = Vec::new();
+    for event in reports[0]["population"].as_array().unwrap() {
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        lines.push(format!(
+            "{} {} {} {}",
+            text(&event["occurred_at"]),
+            text(&event["key"]["kind"]),
+            text(&event["key"]["stream"]),
+            text(&event["key"]["id"])
+        ));
+    }
+    assert_eq!(lines.len(), 5);
+    for issue in reports[2]["collection"]["issues"].as_array().unwrap() {
+        lines.push(format!(
+            "{} {} {} {}",
+            issue["stream"].as_str().unwrap(),
+            issue["reason"].as_str().unwrap(),
+            issue["window"]["start"].as_str().unwrap(),
+            issue["window"]["end"].as_str().unwrap()
+        ));
+    }
+    assert_eq!(lines.len(), 7);
+    for line in lines {
+        assert!(SESSION_PAGE.contains(&line), "the page lacks {line}");
+    }
+    let opened = &reports[3]["deficiencies"];
+    assert_eq!(opened.as_array().unwrap().len(), 1);
+    assert_eq!(&reports[4]["deficiencies"], opened);
+
+    for (name, status) in [
+        ("review-verify.json", "verified"),
+        ("review-verify-other-signer.json", "unverified"),
+    ] {
+        let request = fs::read_to_string(folder.join(name)).unwrap();
+        let result: Value =
+            serde_json::from_slice(&run_raw("controls-access-review-verify", &request, 0)).unwrap();
+        assert_eq!(result["status"], status, "{name}");
+        let row = format!("| `{name}` | `{status}` |");
+        assert!(SESSION_PAGE.contains(&row), "the page lacks {row}");
+    }
+
+    let mut files = Vec::new();
+    all_files(folder, &mut files);
+    for file in files {
+        let text = fs::read(&file).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&text).contains("PRIVATE KEY"),
+            "{}",
+            file.display()
+        );
+    }
+    let refused = std::panic::catch_unwind(|| write_session(folder));
+    assert!(refused.is_err(), "a folder with files is refused");
 }
 
 fn repin_period_deployment(request: &mut Value) {
@@ -959,7 +1172,9 @@ fn review_acquisition(request: &Value, status: &str) -> (Value, Value) {
     (acquisition, verification)
 }
 
-fn real_review_acquisition(request: &Value) -> Value {
+/// Signs the access review in `root`. Returns its acquisition and the request
+/// that verifies it.
+fn real_review_acquisition(root: &Path, request: &Value) -> (Value, Value) {
     let mut prepare = review_request();
     let review = &mut prepare["input"]["review"];
     review["period_end"] = json!(END);
@@ -972,15 +1187,14 @@ fn real_review_acquisition(request: &Value) -> Value {
         "evidence":request["events"][2]["evidence"]["reference"]
     });
     let prepared = run("controls-access-review", &prepare, 0);
-    let root = tempfile::tempdir().unwrap();
     let signers = signed_review_tags_at(
-        root.path(),
+        root,
         prepared["tag_message"].as_str().unwrap(),
         "2025-04-03T00:00:00Z",
     );
     let mut verify = json!({
         "protocol":"engineering-assurance.controls-access-review-verify-request/v1",
-        "input":prepare["input"],"repository":root.path(),"tag":"valid","allowed_signers":signers
+        "input":prepare["input"],"repository":root,"tag":"valid","allowed_signers":signers
     });
     verify["input"]["review"] = prepared["review"].clone();
     let verified = run("controls-access-review-verify", &verify, 0);
@@ -989,16 +1203,17 @@ fn real_review_acquisition(request: &Value) -> Value {
     assert_eq!(verified["approval"]["approver"], OWNER);
     assert!(verified["approval"]["tag_object_id"].as_str().is_some());
     let tag_object_id = verified["approval"]["tag_object_id"].clone();
-    json!({
+    let acquisition = json!({
         "binding":binding(&sha(&canonical(&request["definition"])), &request["events"][2]),
         "acquisition":artifact("fictional retained signed verification invocation", &canonical(&verify)),
         "identity":{
-            "repository":root.path().to_string_lossy(),"tag":"refs/tags/valid",
+            "repository":root.to_string_lossy(),"tag":"refs/tags/valid",
             "tag_object_id":tag_object_id,"review_id":verified["review"]["id"],
             "review_digest":verified["review_digest"]
         },
         "result":retained("fictional retained signed review verification", &verified)
-    })
+    });
+    (acquisition, verify)
 }
 
 #[test]
