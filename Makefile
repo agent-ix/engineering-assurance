@@ -1,4 +1,4 @@
-.PHONY: real-tool-test syft-preflight syft-integration osv-scanner-integration quoin-releases quoin-releases-integration cedar-integration cedar-analysis-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
+.PHONY: real-tool-test syft-preflight syft-integration windows-sbom-step-integration osv-scanner-integration quoin-releases quoin-releases-integration cedar-integration cedar-analysis-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
 
 EVAL_AGENT ?= codex
 EVAL_RUN ?= canary
@@ -44,6 +44,11 @@ quoin-releases-integration:
 	EA_TEST_QUOIN_RELEASES="$(QUOIN_RELEASES)" $(call real_tool_cargo_test,$(CURDIR)/target) --no-fail-fast \
 		--test release_commands_cli --test assurance_package_requests --test agent_workflows \
 		-- --test-threads=4 published_quoin_
+
+# FR-111-AC-13 needs EA_TEST_PWSH, the absolute path of a PowerShell 7.
+windows-sbom-step-integration:
+	$(call real_tool_cargo_test,$(CURDIR)/target) --test release_attestation_workflow \
+		-- --test-threads=4 powershell_runs_the_windows_sbom_step_to_its_end
 
 # FR-084-AC-8 needs a FIDO security key and EA_FIDO_KEY, EA_FIDO_VERIFY_REQUIRED_KEY and
 # EA_FIDO_NO_TOUCH_KEY; see docs/how-to-test-with-a-fido-key.md. One thread,
