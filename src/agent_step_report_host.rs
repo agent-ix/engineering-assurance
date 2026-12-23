@@ -35,7 +35,7 @@ const MAX_PATHS: usize = 1000;
 const MAX_REPORT_BYTES: usize = 60_000;
 const MAX_VALUE_CHARACTERS: usize = 200;
 
-/// Folders at the root whose files decide who signs or what runs.
+/// Paths at the root that decide who signs or what runs, with all below them.
 const PROTECTED_FOLDERS: [&str; 2] = [".github", ".engineering-assurance"];
 /// Files with the same effect in any folder.
 const PROTECTED_NAMES: [&str; 4] = [
@@ -117,11 +117,11 @@ impl ChangedPath {
     }
 
     fn is_protected(&self) -> bool {
-        let folder = self.path.split_once('/').map(|(folder, _)| folder);
+        let first = self.path.split('/').next().unwrap_or(&self.path);
         let name = self.path.rsplit('/').next().unwrap_or(&self.path);
         PROTECTED_FOLDERS
             .iter()
-            .any(|protected| folder.is_some_and(|folder| folder.eq_ignore_ascii_case(protected)))
+            .any(|protected| first.eq_ignore_ascii_case(protected))
             || PROTECTED_NAMES
                 .iter()
                 .any(|protected| name.eq_ignore_ascii_case(protected))
