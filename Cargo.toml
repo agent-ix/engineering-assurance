@@ -46,6 +46,11 @@ required-features = ["full"]
 # still auto-discovered; `default_features` needs no feature and is not listed.
 
 [[test]]
+name = "agent_step_report_cli"
+path = "tests/agent_step_report_cli.rs"
+required-features = ["full"]
+
+[[test]]
 name = "agent_evals_provider_cli"
 path = "tests/agent_evals_provider_cli.rs"
 required-features = ["full"]

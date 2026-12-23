@@ -109,6 +109,7 @@ fn no_script_interpolates_an_expression() {
 }
 
 #[test]
+#[trace("FR-104-AC-1")]
 fn the_agent_step_takes_the_contract_inputs() {
     let text = workflow("agent-step.yml");
     assert!(text.contains("  workflow_call:\n"));
@@ -118,6 +119,7 @@ fn the_agent_step_takes_the_contract_inputs() {
         "tracker_url:",
         "request_id:",
         "claude-code-version:",
+        "ea_tooling_tag:",
         "anthropic_api_key:",
     ] {
         assert!(
