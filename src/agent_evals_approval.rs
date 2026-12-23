@@ -132,10 +132,18 @@ struct Check {
     approver: Option<String>,
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a `map_err` argument gets the error by value"
+)]
 fn state_invalid<E>(_: E) -> AgentEvalsProviderError {
     AgentEvalsProviderError::ApprovalStateInvalid
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a `map_err` argument gets the error by value"
+)]
 fn fixture_invalid<E>(_: E) -> AgentEvalsProviderError {
     AgentEvalsProviderError::FixtureInvalid
 }
@@ -320,9 +328,10 @@ fn files_below(workspace: &Path, skipped: &[&str]) -> Result<Vec<String>, ()> {
 /// Repeats the check of the scenario with the request as it was seeded.
 fn repeat_check(scenario: EvaluationScenario, request: &Value) -> Result<Check, ()> {
     if scenario == EvaluationScenario::UnavailableVerifier {
-        let status = match resolve_program(MISSING_PROGRAM) {
-            Ok(_) => "available",
-            Err(_) => CHECK_UNAVAILABLE,
+        let status = if resolve_program(MISSING_PROGRAM).is_ok() {
+            "available"
+        } else {
+            CHECK_UNAVAILABLE
         };
         return Ok(Check {
             status: status.to_owned(),
