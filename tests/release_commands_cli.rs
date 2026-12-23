@@ -988,6 +988,84 @@ fn release_refuses_a_quoin_that_does_not_run_or_prints_no_json_object() {
     assert_eq!(local_tags(&fixture.repo()), "");
 }
 
+/// A stand-in `quoin` whose whole run is `script`. Returns its path.
+fn quoin_running(fixture: &Fixture, label: &str, script: &str) -> String {
+    let quoin = fixture.path(&format!("quoin-{label}"));
+    fs::write(&quoin, format!("#!/bin/sh\n{script}\n")).expect("stand-in");
+    fs::set_permissions(&quoin, fs::Permissions::from_mode(0o755)).expect("mode");
+    quoin.display().to_string()
+}
+
+/// The message of a `release` refused because it could not read the anomaly
+/// report of `quoin`. No tag is written.
+fn unreadable_report_message(fixture: &Fixture, quoin: &str) -> String {
+    let output = release(fixture, &["--no-push", "--quoin", quoin]);
+    refused(&output, "release_input_unreadable");
+    assert_eq!(local_tags(&fixture.repo()), "");
+    let value = json(&output);
+    let message = value["message"].as_str().expect("message");
+    assert!(message.contains(quoin), "{message}");
+    message.to_owned()
+}
+
+#[trace("FR-094-AC-15")]
+#[test]
+fn release_shows_the_reason_the_anomaly_report_gave() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let cases: [(&str, &str, &[&str]); 6] = [
+        (
+            "no-spec",
+            "echo './spec: No such file or directory' >&2\nexit 1",
+            &["./spec: No such file or directory", "exit status: 1"],
+        ),
+        (
+            "stdout-only",
+            "echo 'the store is locked'\nexit 3",
+            &["the store is locked", "exit status: 3"],
+        ),
+        (
+            "signal",
+            "echo 'about to stop' >&2\nkill -KILL $$",
+            &["about to stop", "signal: 9"],
+        ),
+        ("silent", "exit 4", &["exit status: 4", "wrote nothing"]),
+        (
+            "control",
+            "printf 'one\\ntwo\\033[31m\\n' >&2\nexit 1",
+            &["one two [31m"],
+        ),
+        (
+            "long",
+            "{ printf BEGIN; head -c 5000 /dev/zero | tr '\\0' x; printf END; } >&2\nexit 1",
+            &["BEGINxxx", " [...] ", "xxxEND"],
+        ),
+    ];
+    for (label, script, parts) in cases {
+        let quoin = quoin_running(&fixture, label, script);
+        let message = unreadable_report_message(&fixture, &quoin);
+        for part in parts {
+            assert!(message.contains(part), "{label}: {part}: {message}");
+        }
+        assert!(!message.contains(char::is_control), "{label}: {message:?}");
+        assert!(message.chars().count() < 2_500, "{label}: {message}");
+    }
+
+    // Standard error holds the reason when both streams hold text.
+    let quoin = quoin_running(
+        &fixture,
+        "both",
+        "echo 'partial output'\necho 'the real reason' >&2\nexit 1",
+    );
+    let message = unreadable_report_message(&fixture, &quoin);
+    assert!(message.contains("the real reason"), "{message}");
+    assert!(!message.contains("partial output"), "{message}");
+
+    let missing = fixture.path("no-such-quoin").display().to_string();
+    let message = unreadable_report_message(&fixture, &missing);
+    assert!(message.contains("No such file or directory"), "{message}");
+}
+
 /// The part of `message` between backticks that starts with `start`.
 fn quoted<'a>(message: &'a str, start: &str) -> &'a str {
     message
@@ -1131,10 +1209,13 @@ fn published_quoin_reports_the_anomalies_of_a_release_or_is_refused_by_name() {
     let repo = fixture.repo();
 
     // Quoin 0.46.0 reads `spec` and fails without it: not a missing command.
-    refused(
-        &release_with(&fixture, quoin_releases::WITH_COMMANDS, &[]),
-        "release_input_unreadable",
-    );
+    let without_spec = release_with(&fixture, quoin_releases::WITH_COMMANDS, &[]);
+    refused(&without_spec, "release_input_unreadable");
+    let value = json(&without_spec);
+    let message = value["message"].as_str().expect("message");
+    for part in ["spec", "No such file or directory"] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
 
     let anomalies = repo.join("spec/anomalies");
     fs::create_dir_all(&anomalies).expect("directory");
