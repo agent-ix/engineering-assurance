@@ -160,6 +160,7 @@ signature rule (FR-036, FR-037, FR-040 own them), and any log or store that the 
   error for capability `approval-trail` to stdout and its message to stderr, and
   exits with status 2. The codes are `approval_trail_request_unreadable`,
   `approval_trail_request_invalid`, `approval_trail_allowed_signers_invalid`,
+  `approval_trail_temporary_folder_unwritable`,
   `approval_trail_repository_unavailable` (the repository is not a directory git
   can list, the listing cannot be read, or git fails while the identity registry
   is read, FR-037), `approval_trail_gitsign_principal_refused`,

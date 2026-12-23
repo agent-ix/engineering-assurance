@@ -175,6 +175,9 @@ publication rules.
   tagger line and message this run composed.
 - The command SHALL report a failure to prepare its message file as
   `approval_tag_local_io_failed`.
+- The command SHALL report a failure to store the private copy of the companion
+  signer list (FR-098) in the temporary folder as `approval_tag_local_io_failed`
+  (FR-037), and write no tag.
 - The command SHALL run only `git rev-parse`, `git check-ref-format`,
   `git config --get`, `git var`, `git tag`, `git cat-file tag` and
   `git update-ref -d` of the ref it wrote, and SHALL NOT run `git push`,

@@ -167,6 +167,7 @@ signature.
   machine error and exits 2, with the codes
   `release_verify_request_unreadable`, `release_verify_request_invalid`,
   `release_verify_allowed_signers_invalid`, `release_verify_git_failed`,
+  `release_verify_temporary_folder_unwritable`,
   `release_verify_gitsign_principal_refused`,
   `release_verify_identity_registry_invalid`,
   `release_verify_repository_shallow` and

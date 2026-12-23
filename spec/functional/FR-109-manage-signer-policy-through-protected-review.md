@@ -79,6 +79,10 @@ GitHub records the reviewed head and squash result as distinct revisions, as in
   accept only an approved FR-041 result for the exact record id and digest
   under the capture from the protected base. The tag signer must be authorized
   by that capture.
+- When the temporary folder cannot hold the private copy of a captured signer
+  list, the gate SHALL refuse with
+  `review_gate_signer_policy_temporary_folder_unwritable` (FR-037), not report the
+  policy files invalid.
 - When the three policy entries are unchanged, the gate SHALL evaluate the
   role review without requiring a signer policy tag.
 - When GitHub squash-merges the checked head into the protected base, the

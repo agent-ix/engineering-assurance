@@ -226,6 +226,7 @@ carried by commits, merge commits or notes.
   stderr, and exits with status 2. The codes are
   `approval_verify_request_unreadable`, `approval_verify_request_invalid`,
   `approval_verify_allowed_signers_invalid`,
+  `approval_verify_temporary_folder_unwritable`,
   `approval_verify_gitsign_principal_refused`,
   `approval_verify_identity_registry_invalid`,
   `approval_verify_process_group_unavailable`, `approval_verify_timestamp_trust_invalid` and

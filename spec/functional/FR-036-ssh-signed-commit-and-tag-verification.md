@@ -129,7 +129,8 @@ existing command's delegation behavior or result protocol.
   stderr, and exits with status 2. The codes are
   `signature_verify_request_unreadable`, `signature_verify_request_invalid`,
   `signature_verify_revision_invalid`, `signature_verify_result_encoding_failed`
-  and, from FR-037, `signature_verify_allowed_signers_invalid` and
+  and, from FR-037, `signature_verify_allowed_signers_invalid`,
+  `signature_verify_temporary_folder_unwritable` and
   `signature_verify_trailer_keys_invalid`, and, from FR-040,
   `signature_verify_gitsign_principal_refused` and
   `signature_verify_identity_registry_invalid`.
