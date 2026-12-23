@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::approval_verify::ApprovalStatus;
+use crate::release_history::is_tag_name;
 use crate::signature_verify::SignerAuthority;
 
 /// The release verifier's maximum supported SBOM size.
@@ -183,16 +184,41 @@ fn within_sbom_bound(bytes: &[u8]) -> bool {
 #[implements("FR-047-AC-22", "FR-094-AC-10")]
 #[must_use]
 pub fn is_sbom_path(path: &str, record_path: &str, snapshot_path: &str) -> bool {
+    is_repository_path(path)
+        && [record_path, snapshot_path]
+            .into_iter()
+            .all(|other| !conflict(path, other))
+}
+
+/// Whether two paths are equal or one is a directory of the other.
+fn conflict(path: &str, other: &str) -> bool {
     fn ancestor(path: &str, other: &str) -> bool {
         other
             .strip_prefix(path)
             .is_some_and(|suffix| suffix.starts_with('/'))
     }
 
-    is_repository_path(path)
-        && [record_path, snapshot_path]
-            .into_iter()
-            .all(|other| path != other && !ancestor(path, other) && !ancestor(other, path))
+    path == other || ancestor(path, other) || ancestor(other, path)
+}
+
+/// Whether the optional `previous_release_tag` and `change_report_path` of a
+/// Release record are valid together with the paths of its record, snapshot and
+/// declared SBOM.
+#[implements("FR-103-AC-5")]
+#[must_use]
+pub fn is_change_report_valid(
+    previous_release_tag: Option<&str>,
+    change_report_path: Option<&str>,
+    (record_path, snapshot_path, sbom_path): (&str, &str, Option<&str>),
+) -> bool {
+    previous_release_tag.is_none_or(is_tag_name)
+        && change_report_path.is_none_or(|path| {
+            previous_release_tag.is_some()
+                && is_repository_path(path)
+                && path != record_path
+                && path != snapshot_path
+                && sbom_path.is_none_or(|sbom| !conflict(path, sbom))
+        })
 }
 
 /// Whether `path` is a repository-relative path of a release record, a release
@@ -276,6 +302,12 @@ pub enum Check {
     GitsignSignerNotAccepted,
     /// The tag states a meaning that the request does not list as approving.
     MeaningNotApproving,
+    /// The release commit does not add the named change report as a regular file.
+    ChangeReportMissing,
+    /// The previous release tag gives no release to compare with.
+    ChangeReportPreviousInvalid,
+    /// The change report does not name the baselines of the two releases.
+    ChangeReportMismatch,
 }
 
 /// One reason a release is not a release.

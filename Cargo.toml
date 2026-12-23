@@ -368,6 +368,11 @@ path = "tests/release_assurance_contracts.rs"
 required-features = ["release-assurance-contracts"]
 
 [[test]]
+name = "change_report"
+path = "tests/change_report.rs"
+required-features = ["release"]
+
+[[test]]
 name = "release_changes_cli"
 path = "tests/release_changes_cli.rs"
 required-features = ["full"]
@@ -729,8 +734,16 @@ approval-tag = ["approval-verify"]
 approval-trail = ["approval-verify", "dep:serde"]
 # FR-047, FR-051: pure decision of whether a signed tag is a release of its
 # parent commit and the path and frontmatter rules it reads; the git adapter lives
-# in the binary.
-release = ["approval-verify", "dep:serde", "dep:thiserror", "ix-signet/policy"]
+# in the binary. FR-103: the baseline identifiers of a committed change report,
+# read from its Markdown structure.
+release = [
+  "approval-verify",
+  "release-history",
+  "dep:pulldown-cmark",
+  "dep:serde",
+  "dep:thiserror",
+  "ix-signet/policy",
+]
 # FR-054 to FR-057: record forms, sink selection, the fail-closed leak check and
 # the sink layer. Pure: the log, the store, the visibility source and the
 # delegated signing stack are traits the caller supplies.
@@ -904,6 +917,7 @@ cyclonedx-bom = { version = "0.9", optional = true }
 regex = { version = "1.13", optional = true }
 nix = { version = "0.31", default-features = false, features = ["fs", "signal", "term"], optional = true }
 prost = { version = "0.14", optional = true }
+pulldown-cmark = { version = "0.13", default-features = false, optional = true }
 rustix = { version = "1.1", features = ["fs", "process"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }

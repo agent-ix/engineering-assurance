@@ -5,7 +5,7 @@
 
 use engineering_assurance::approval_verify::ApprovalStatus;
 use engineering_assurance::release::{
-    Changes, Check, Facts, Reason, frontmatter, is_repository_path, reasons,
+    Changes, Check, Facts, Reason, frontmatter, is_change_report_valid, is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::SignatureGrade;
 use engineering_assurance::signature_verify::SignerAuthority;
@@ -329,4 +329,45 @@ fn every_grade_keeps_an_otherwise_releasable_tag_unreleased() {
             serde_json::json!([grade.as_str()])
         );
     }
+}
+
+#[trace("FR-103-AC-5")]
+#[test]
+fn a_change_report_needs_a_previous_tag_and_a_path_of_its_own() {
+    const PATHS: (&str, &str, Option<&str>) = (
+        "release/v2.md",
+        "release/v2.snapshot.json",
+        Some("release/sbom/v2.json"),
+    );
+    let report = Some("release/v2.changes.md");
+    assert!(is_change_report_valid(None, None, PATHS));
+    assert!(is_change_report_valid(Some("v1"), None, PATHS));
+    assert!(is_change_report_valid(Some("v1"), report, PATHS));
+    assert!(!is_change_report_valid(None, report, PATHS));
+    for tag in ["", "-v1", "v1..v2", "v1^{commit}", "v 1"] {
+        assert!(!is_change_report_valid(Some(tag), report, PATHS), "{tag}");
+        assert!(!is_change_report_valid(Some(tag), None, PATHS), "{tag}");
+    }
+    for path in [
+        "",
+        "/release/report.md",
+        "release/../report.md",
+        "release/*.md",
+        "release/v2.md",
+        "release/v2.snapshot.json",
+        "release/sbom/v2.json",
+        "release/sbom",
+        "release/sbom/v2.json/report.md",
+    ] {
+        assert!(
+            !is_change_report_valid(Some("v1"), Some(path), PATHS),
+            "{path}"
+        );
+    }
+    let (record, snapshot, _) = PATHS;
+    assert!(is_change_report_valid(
+        Some("v1"),
+        Some("release/sbom"),
+        (record, snapshot, None)
+    ));
 }

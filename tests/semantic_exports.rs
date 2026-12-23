@@ -641,6 +641,8 @@ fn release_schema_has_no_score_decision_or_approval_member() {
             "baseline_commit",
             "snapshot_path",
             "sbom_artifact",
+            "previous_release_tag",
+            "change_report_path",
             "decision_owner",
             "accepted_anomalies"
         ])

@@ -53,7 +53,7 @@
 //! | `producer-execution` | `producer_execution` | | `rustix`, `serde`, `serde_json`, `serde_json_canonicalizer`, `thiserror` |
 //! | `private-git-store` | `producer_execution::private_git_store` | `producer-execution`, `record-sink`, `attestation-verify` | |
 //! | `record-sink` | `record_sink`, `release_attestation_record` | | `serde`, `serde_json`, `serde_json_canonicalizer`, `thiserror` |
-//! | `release` | `release` | `approval-verify` | `serde` |
+//! | `release` | `change_report`, `release` | `approval-verify`, `release-history` | `pulldown-cmark`, `serde` |
 //! | `release-assurance-contracts` | `release_assurance_contracts` | | `package-membership`, `ix-trace-rs`, `serde`, `serde_json`, `serde_json_canonicalizer`, `sha2`, `time`, `thiserror` |
 //! | `release-assurance-package` | `assurance_package` | `package-membership`, `release-assurance-contracts` | `serde_json_canonicalizer`, `sha2`, `thiserror` |
 //! | `release-history` | `release_changes`, `release_history` | | `ix-trace-rs`, `serde`, `serde_json` |
@@ -100,6 +100,8 @@ pub mod campaign;
 pub mod change_gate;
 #[cfg(feature = "change-record")]
 pub mod change_record;
+#[cfg(feature = "release")]
+pub mod change_report;
 #[cfg(feature = "claim-strength")]
 pub mod claim_strength;
 #[cfg(feature = "content-rights")]
