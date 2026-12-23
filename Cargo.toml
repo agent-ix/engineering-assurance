@@ -38,6 +38,12 @@ test = false
 doc = false
 required-features = ["full"]
 
+# Makes the release asset of `selftest` runner files (`make selftest-runner`).
+[[example]]
+name = "package_selftest_runner"
+path = "examples/package_selftest_runner/main.rs"
+required-features = ["full"]
+
 # Under the empty `default`, a test target builds only when the features it
 # imports are on (each needs at least `serde_json`, which only a capability
 # feature provides), so each declares them; `cargo test --all-features` runs
@@ -236,6 +242,16 @@ path = "tests/scope_footprint.rs"
 required-features = ["full"]
 
 [[test]]
+name = "selftest_cli"
+path = "tests/selftest_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "selftest_command"
+path = "tests/selftest_command.rs"
+required-features = ["full"]
+
+[[test]]
 name = "semantic_exports"
 path = "tests/semantic_exports.rs"
 required-features = ["full"]
@@ -358,6 +374,21 @@ required-features = ["full"]
 [[test]]
 name = "request_schema_cli"
 path = "tests/request_schema_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "signature_verify_command"
+path = "tests/signature_verify_command.rs"
+required-features = ["full"]
+
+[[test]]
+name = "release_verify_command"
+path = "tests/release_verify_command.rs"
+required-features = ["full"]
+
+[[test]]
+name = "approval_verify_command"
+path = "tests/approval_verify_command.rs"
 required-features = ["full"]
 
 [[test]]

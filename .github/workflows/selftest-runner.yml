@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Agent-IX
+
+# A person starts this by hand. It makes the self-test runner asset of one
+# commit and shows that the packaged runners pass with no network, no source and
+# an empty home folder (FR-118-AC-18). It changes no release: a person takes the
+# files from the run.
+name: Self-test runner files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    # The system that the Linux program is built on, so that a runner needs no
+    # newer system library than the program.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the program
+        run: cargo build --release --locked --features full -j 4 --bin engineering-assurance
+      - name: Build, check and archive the runners
+        run: make selftest-runner SELFTEST_OUTPUT="$RUNNER_TEMP/clean/asset"
+      - name: Install both as a user does and remove the source
+        run: |
+          CLEAN="$RUNNER_TEMP/clean"
+          version="$(target/release/engineering-assurance --version | cut -d ' ' -f 2)"
+          runners="$CLEAN/cache/engineering-assurance/selftest/v$version/$TARGET"
+          mkdir -p "$runners" "$CLEAN/home" "$CLEAN/tmp"
+          cp target/release/engineering-assurance "$CLEAN/"
+          tar -xzf "$CLEAN/asset/engineering-assurance-selftest-runner-v$version-$TARGET.tar.gz" -C "$runners"
+          # Everything, .git included: a glob would leave the source there.
+          find "${GITHUB_WORKSPACE:?}" -mindepth 1 -delete
+      - name: Run the self-test with no network interface
+        run: |
+          CLEAN="$RUNNER_TEMP/clean"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          cd "$CLEAN"
+          unshare --map-root-user --net \
+            env -i HOME="$CLEAN/home" TMPDIR="$CLEAN/tmp" PATH=/usr/bin:/bin \
+            EA_SELFTEST_CACHE_DIR="$CLEAN/cache" \
+            ./engineering-assurance selftest --run --out "$CLEAN/asset/selftest-record.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: selftest-runner
+          path: ${{ runner.temp }}/clean/asset/
+          if-no-files-found: error
+          retention-days: 30

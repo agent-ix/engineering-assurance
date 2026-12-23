@@ -72,6 +72,7 @@ mod release_summary_host;
 mod release_tool_host;
 mod request_schemas;
 mod scope_footprint_host;
+mod selftest_host;
 mod signature_verify_host;
 mod signer_policy_host;
 mod tag_receipt_host;
@@ -219,6 +220,7 @@ fn command() -> Command {
         .subcommand(producer_execute_command())
         .subcommand(cedar_analysis_command())
         .subcommand(scope_footprint_command())
+        .subcommand(selftest_host::command())
         .subcommand(signature_verify_command())
         .subcommand(proof_checkpoint_verify_command())
         .subcommand(attestation_verify_command())
@@ -1063,6 +1065,7 @@ fn main() -> ExitCode {
         Some((PRODUCER_EXECUTE_CAPABILITY, arguments)) => run_producer_execute(arguments),
         Some((CEDAR_ANALYSIS_CAPABILITY, arguments)) => run_cedar_analysis(arguments),
         Some((SCOPE_FOOTPRINT_CAPABILITY, arguments)) => run_scope_footprint(arguments),
+        Some((selftest_host::CAPABILITY, arguments)) => selftest_host::run(arguments),
         Some((SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_signature_verify(arguments),
         Some((OFFLINE_VERIFY_CAPABILITY, arguments)) => run_offline_verify(arguments),
         Some((PROOF_CHECKPOINT_VERIFY_CAPABILITY, arguments)) => {
