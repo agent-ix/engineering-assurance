@@ -66,7 +66,7 @@ pub(crate) struct MissingCommand {
 
 /// Whether `output` is the report of a program that it does not have the command
 /// of these `words`.
-#[implements("FR-094-AC-11", "FR-099-AC-25", "FR-099-AC-27")]
+#[implements("FR-094-AC-11", "FR-099-AC-25", "FR-099-AC-32")]
 pub(crate) fn reports_missing(output: &CompletedProcess, words: &[&str]) -> bool {
     // Quoin joins the words of a command with colons in this report.
     let report = format!("command {} not found", words.join(":"));

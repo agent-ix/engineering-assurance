@@ -1226,7 +1226,7 @@ fn renderer_with(path: &Path, command: &str, failure: Option<i32>) {
 
 #[cfg(unix)]
 #[test]
-#[trace("FR-099-AC-27")]
+#[trace("FR-099-AC-32")]
 fn prepare_runs_the_report_command_that_the_renderer_says_it_has() {
     const OF_QUOIN: &str = "dossier assurance-report";
     const OF_DOSSIER: &str = "assurance-report";
@@ -1323,7 +1323,7 @@ fn published_quoin_renders_the_report_of_a_package_or_is_refused_by_name() {
 #[cfg(feature = "real-tool-tests")]
 #[test]
 #[ignore = "needs EA_TEST_REPORT_RENDERER, the absolute path of a renderer"]
-#[trace("FR-099-AC-27")]
+#[trace("FR-099-AC-32")]
 fn the_named_renderer_renders_the_report_of_a_package() {
     let renderer = std::env::var_os("EA_TEST_REPORT_RENDERER").expect("a named renderer");
     assert_renders(&prepare_with(Path::new(&renderer)));

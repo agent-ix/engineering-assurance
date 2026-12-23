@@ -1835,7 +1835,7 @@ fn verify_one_producer_statement(
 /// assurance-report` up to 0.46.0; Dossier has it as `assurance-report`. A
 /// program that reports the first as not found has done nothing yet, so the
 /// second call is the only one that renders.
-#[implements("FR-099-AC-2", "FR-099-AC-25", "FR-099-AC-27")]
+#[implements("FR-099-AC-2", "FR-099-AC-25", "FR-099-AC-32")]
 fn run_report_renderer(
     executable: &Path,
     request: &Path,
