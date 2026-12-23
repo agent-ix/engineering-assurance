@@ -704,6 +704,7 @@ attestation-verify = [
 receipt = [
   "attestation-verify",
   "change-record",
+  "dep:ix-trace-rs",
   "dep:time",
   "dep:serde",
   "dep:serde_json",
@@ -774,6 +775,7 @@ full = [
   "signature-verify",
   "ix-signet/runtime",
   "dep:ssh-key",
+  "dep:sha1",
   "source-audit",
   "structured-yaml",
   "workflow",
@@ -822,6 +824,7 @@ rustix = { version = "1.1", features = ["fs", "process"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 serde_json_canonicalizer = { version = "0.3", optional = true }
+sha1 = { version = "0.10", optional = true }
 sha2 = { version = "0.10", optional = true }
 sigstore-sign = { version = "0.16", default-features = false, features = ["aws-lc-rs", "rustls", "tuf"], optional = true }
 sigstore-types = { version = "0.16", default-features = false, optional = true }

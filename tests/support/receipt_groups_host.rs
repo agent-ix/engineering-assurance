@@ -205,7 +205,7 @@ fn refused_by_both(evidence: &Evidence, lines: &[&str]) -> (ReceiptStatus, Vec<R
     let Ok(repository) = LocalRepository::open(&evidence.repository.path) else {
         panic!("the repository opens");
     };
-    let Ok(offline) = offline_verify_host::receipt(&repository, &trust) else {
+    let Ok(offline) = offline_verify_host::receipt(&repository, &trust, &mut Vec::new()) else {
         panic!("the trust inputs are readable");
     };
     assert_eq!(online, offline);

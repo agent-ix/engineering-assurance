@@ -36,6 +36,7 @@ mod offline_evidence;
 mod offline_fixture;
 mod offline_git;
 mod offline_release_host;
+mod offline_revocation;
 mod offline_signet_host;
 mod offline_ssh;
 #[cfg(test)]

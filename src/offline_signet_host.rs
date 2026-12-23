@@ -7,18 +7,18 @@
 
 use std::path::Path;
 
-use engineering_assurance::offline_verify::SignedResponseTrust;
+use engineering_assurance::offline_verify::{Fact, SignedResponseTrust};
 use ix_signet::{
     Error, ErrorCode, ErrorLayer,
     acceptance::{
         ExpectedContext, ReceiverClock, SelectedPolicy, SignatureInput, SignatureProvider,
         reevaluate_with,
     },
-    grading::{ProviderObservation, PurposeKind, VerifierPolicy},
+    grading::{Grade, ProviderObservation, PurposeKind, VerifierPolicy},
     identity::LocalPolicy,
     keys::KeyType,
     openssh::Flags,
-    statement::Response,
+    statement::{Response, StatementFields},
 };
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -102,9 +102,49 @@ impl SignatureProvider for NativeSshProvider {
     }
 }
 
+/// What an approved response signed, for the report.
+#[implements("FR-114-AC-20")]
+fn signed(fields: &StatementFields) -> Result<Vec<Fact>, &'static str> {
+    let purpose = serde_json::to_value(&fields.purpose).map_err(|_| "result_encoding_failed")?;
+    let members = purpose.as_object().ok_or("result_encoding_failed")?;
+    let mut lines = vec![Fact::new(
+        "signing time",
+        "none; the response states none, and its window is judged at the evaluation time \
+         the request supplies",
+    )];
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned)
+    };
+    lines.extend(
+        members
+            .iter()
+            .map(|(name, value)| Fact::new("signed", format!("{name}: {}", text(value)))),
+    );
+    lines.push(Fact::new(
+        "signed",
+        format!("issued_at: {}", fields.issued_at),
+    ));
+    lines.extend(
+        fields
+            .expires_at
+            .map(|at| Fact::new("signed", format!("expires_at: {at}"))),
+    );
+    lines.push(Fact::new(
+        "revocation",
+        "not checked; a signed response takes no revoked-keys file",
+    ));
+    Ok(lines)
+}
+
 /// Evaluates the response file at `path`, or says why it cannot be evaluated.
 #[implements("FR-114-AC-5")]
-pub(crate) fn verify(path: &Path, trust: &SignedResponseTrust) -> Result<Value, &'static str> {
+pub(crate) fn verify(
+    path: &Path,
+    trust: &SignedResponseTrust,
+    basis: &mut Vec<Fact>,
+) -> Result<Value, &'static str> {
     let directory = Path::new(&trust.policy_directory);
     let purpose: PurposeKind = serde_json::from_value(Value::String(trust.purpose.clone()))
         .map_err(|_| "signet_expected_context_invalid")?;
@@ -140,5 +180,8 @@ pub(crate) fn verify(path: &Path, trust: &SignedResponseTrust) -> Result<Value, 
         &NativeSshProvider { unix_seconds },
     )
     .map_err(|_| "signet_response_refused")?;
+    if verdict.grade() == Grade::Approved {
+        basis.extend(signed(response.request().statement().fields())?);
+    }
     serde_json::to_value(verdict).map_err(|_| "result_encoding_failed")
 }

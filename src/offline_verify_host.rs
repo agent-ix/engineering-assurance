@@ -4,10 +4,12 @@
 //! Runs the checks of one `offline-verify` request (FR-114): no process, no
 //! network, and no trust input other than the ones the request names.
 
+use std::cell::Cell;
 use std::path::Path;
 
 use engineering_assurance::approval_gate::parse_policy;
-use engineering_assurance::approval_statement::ApprovalStatementLookup;
+use engineering_assurance::approval_statement::{self, ApprovalStatementLookup};
+use engineering_assurance::approval_verify::{self, Approval, TrustedAtMissing, TrustedTime};
 use engineering_assurance::attestation_signing::{
     SigstoreBundleVerifier, SourceWorkflowPolicy, WorkflowIdentityPolicy, git_object_sha256,
 };
@@ -16,7 +18,7 @@ use engineering_assurance::offline_verify::{
     Outcome, ReceiptTrust, Request, ResultDocument, RouteInput,
 };
 use engineering_assurance::receipt::{
-    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptVerdict,
+    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus, ReceiptVerdict,
     ReceiptVerificationContext, ReceiptVerifyResult, UnverifiableReason, verify_receipt_groups,
 };
 use engineering_assurance::record_sink::sink::{
@@ -41,6 +43,7 @@ use crate::attestation_verify_host::{
     MAX_ARTIFACT_BYTES, absolute_file, read_bounded, sha256_file,
 };
 use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget, tag_trailers};
+use crate::offline_revocation::RevokedKeys;
 use crate::offline_ssh::{UnsupportedEntry, check_signature};
 use crate::producer_identity::ProducerIdentity;
 use crate::signature_verify_host::{
@@ -75,7 +78,8 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<ResultDocument, ContractError> {
         .map(|check| {
             let files = file_facts(&check);
             let mut facts = check.facts();
-            let outcome = match evaluate(&check, host_seconds, &mut facts) {
+            let mut basis = Vec::new();
+            let outcome = match evaluate(&check, host_seconds, &mut facts, &mut basis) {
                 Ok(result) => Outcome::Domain { result },
                 Err(code) => Outcome::Refused { code },
             };
@@ -85,6 +89,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<ResultDocument, ContractError> {
                 outcome,
                 id: check.id,
                 facts,
+                basis,
             }
         })
         .collect();
@@ -124,8 +129,30 @@ fn file_facts(check: &Check) -> Vec<Fact> {
         .collect()
 }
 
-/// Reaches the result of one check, and adds what it read to `facts`.
-fn evaluate(check: &Check, host_seconds: u64, facts: &mut Vec<Fact>) -> Result<Value, Refusal> {
+/// The report lines of an approval by a signed tag.
+#[implements("FR-114-AC-19")]
+pub(crate) fn tag_approval(signers: &TagSigners, approval: Option<&Approval>) -> Vec<Fact> {
+    let Some(approval) = approval else {
+        return Vec::new();
+    };
+    approval_verify::report_lines(approval)
+        .into_iter()
+        .chain([("revocation", signers.revocation(Some(approval)).to_owned())])
+        .map(|(label, value)| Fact::new(label, value))
+        .collect()
+}
+
+const SIGNING_KEY_REVOKED: &str = "signing_key_revoked";
+
+/// Reaches the result of one check, adds what it read to `facts` and what the
+/// result rests on to `basis`.
+#[implements("FR-114-AC-23")]
+fn evaluate(
+    check: &Check,
+    host_seconds: u64,
+    facts: &mut Vec<Fact>,
+    basis: &mut Vec<Fact>,
+) -> Result<Value, Refusal> {
     let artifact = Path::new(&check.artifact);
     if !artifact.is_absolute() {
         return Err("artifact_path_invalid");
@@ -133,16 +160,30 @@ fn evaluate(check: &Check, host_seconds: u64, facts: &mut Vec<Fact>) -> Result<V
     match &check.input {
         RouteInput::ApprovalTag(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            encode(&approval_tag(&repository, trust, host_seconds, facts)?)
+            let assessment = approval_tag(&repository, trust, host_seconds, facts, basis)?;
+            encode(&assessment)
         }
-        RouteInput::SignedResponse(trust) => offline_signet_host::verify(artifact, trust),
+        RouteInput::SignedResponse(trust) => offline_signet_host::verify(artifact, trust, basis),
         RouteInput::Receipt(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            encode(&receipt(&repository, trust)?)
+            let result = receipt(&repository, trust, basis)?;
+            if matches!(
+                result.status,
+                ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed
+            ) {
+                // No test result is kept only when the signed one is a clean pass.
+                if result.test_results.is_empty() {
+                    basis.push(Fact::new("receipt test result", "PASSED"));
+                }
+                basis.extend(offline_release_host::receipt_test_facts(
+                    &result.test_results,
+                ));
+            }
+            encode(&result)
         }
         RouteInput::ReleaseAttestation(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            offline_release_host::verify(&repository, trust, host_seconds, facts)
+            offline_release_host::verify(&repository, trust, host_seconds, facts, basis)
         }
         RouteInput::SignedPackage(trust) => {
             if !trust.trusted_root_path.is_absolute() {
@@ -176,6 +217,7 @@ fn claimed_time(split: &SplitTag<'_>, host_time: i64) -> i64 {
 pub(crate) struct TagSigners {
     allowed: AllowedSignersSnapshot,
     allowed_text: String,
+    revoked: Option<RevokedKeys>,
     gitsign: Option<(GitsignTrust, String)>,
 }
 
@@ -184,6 +226,7 @@ impl TagSigners {
     #[implements("FR-114-AC-18")]
     pub(crate) fn capture(
         allowed_signers_path: &str,
+        revoked_keys_path: Option<&str>,
         gitsign: Option<&GitsignInput>,
     ) -> Result<Self, Refusal> {
         let path = Path::new(allowed_signers_path);
@@ -201,6 +244,9 @@ impl TagSigners {
         // is the temporary folder's.
         let allowed_text =
             std::fs::read_to_string(&allowed.path).map_err(|_| TEMPORARY_FOLDER_UNWRITABLE)?;
+        let revoked = revoked_keys_path
+            .map(|path| RevokedKeys::read(Path::new(path)))
+            .transpose()?;
         let gitsign = gitsign
             .map(|input| {
                 let identity = GitsignIdentity::new(
@@ -218,8 +264,31 @@ impl TagSigners {
         Ok(Self {
             allowed,
             allowed_text,
+            revoked,
             gitsign,
         })
+    }
+
+    /// What the report says about revocation below an approval by this tag.
+    #[implements("FR-114-AC-24")]
+    pub(crate) fn revocation(&self, approval: Option<&Approval>) -> &'static str {
+        let ssh = approval.is_some_and(|approval| {
+            matches!(
+                approval.trusted_time,
+                TrustedTime::Missing {
+                    trusted_at_missing: TrustedAtMissing::SshSignature
+                }
+            )
+        });
+        match (&self.revoked, ssh) {
+            (None, _) => "not checked; the request names no revoked-keys file",
+            (Some(_), true) => "the signing key is not in the revoked-keys file",
+            (Some(_), false) => "not checked; a revoked-keys file applies to SSH keys only",
+        }
+    }
+
+    fn is_revoked(&self, key: &[u8]) -> bool {
+        self.revoked.as_ref().is_some_and(|keys| keys.contains(key))
     }
 
     /// Verifies and grades one tag, and decides whether it approves the record.
@@ -248,7 +317,8 @@ impl TagSigners {
                     .map_or(host_time, |split| claimed_time(split, host_time));
                 let reading = self.reading(&object, split.as_ref(), signed_time)?;
                 let trailers = tag_trailers(&object);
-                self.allowed.finish_tag(
+                let revoked = Cell::new(false);
+                let checked = self.allowed.finish_tag(
                     Grading {
                         kind: Some(kind),
                         host_seconds,
@@ -257,9 +327,13 @@ impl TagSigners {
                     LoadedTag::new(id, object, trailers),
                     reading,
                     |payload, value, principal| {
-                        self.second_signature(payload, value, principal, signed_time)
+                        self.second_signature(payload, value, principal, signed_time, &revoked)
                     },
-                )
+                );
+                if revoked.get() {
+                    return Err(SIGNING_KEY_REVOKED);
+                }
+                checked
             }
         };
         Ok(assess(&checked, record_id, record_digest, &log))
@@ -306,6 +380,9 @@ impl TagSigners {
                 SshCheck::Rejected,
                 PrincipalLookup::NotRun,
             ))));
+        }
+        if self.is_revoked(&signature.blob) {
+            return Err(SIGNING_KEY_REVOKED);
         }
         let principal = signature
             .principal(&self.allowed_text, GIT_NAMESPACE, signed_time, None)
@@ -375,6 +452,7 @@ impl TagSigners {
         value: &str,
         principal: &str,
         signed_time: i64,
+        revoked: &Cell<bool>,
     ) -> SecondEvidence {
         let armored = armor(value);
         let Some(signature) =
@@ -383,6 +461,10 @@ impl TagSigners {
             return SecondEvidence::Unchecked(Reason::UnsupportedKeyType);
         };
         if !signature.valid {
+            return SecondEvidence::Rejected;
+        }
+        if self.is_revoked(&signature.blob) {
+            revoked.set(true);
             return SecondEvidence::Rejected;
         }
         match signature.principal(
@@ -407,8 +489,13 @@ fn approval_tag(
     trust: &ApprovalTagTrust,
     host_seconds: u64,
     facts: &mut Vec<Fact>,
+    basis: &mut Vec<Fact>,
 ) -> Result<Assessment, Refusal> {
-    let signers = TagSigners::capture(&trust.allowed_signers_path, trust.gitsign.as_ref())?;
+    let signers = TagSigners::capture(
+        &trust.allowed_signers_path,
+        trust.revoked_keys_path.as_deref(),
+        trust.gitsign.as_ref(),
+    )?;
     let target = repository.tag(&trust.tag).map_err(LocalGitError::code)?;
     if let TagTarget::Annotated {
         commit: Some(commit),
@@ -417,25 +504,29 @@ fn approval_tag(
     {
         facts.push(Fact::new("commit", commit));
     }
-    signers.check(
+    let assessment = signers.check(
         target,
         (&trust.record_id, &trust.record_digest),
         ApprovalKind::ChangeApproval,
         host_seconds,
-    )
+    )?;
+    basis.extend(tag_approval(&signers, assessment.approval()));
+    Ok(assessment)
 }
 
-/// The FR-078 result for the receipt note of one commit.
+/// The FR-078 result for the receipt note of one commit, and into `basis` the
+/// approvals behind a verified one.
 #[implements("FR-114-AC-6")]
 pub(crate) fn receipt(
     repository: &LocalRepository,
     trust: &ReceiptTrust,
+    basis: &mut Vec<Fact>,
 ) -> Result<ReceiptVerifyResult, Refusal> {
     let commit = repository
         .commit(&trust.commit)
         .map_err(LocalGitError::code)?;
     let verdict = match receipt_groups(repository, &commit) {
-        Ok(groups) => Ok(receipt_status(&groups, &commit, trust)?),
+        Ok(groups) => Ok(receipt_status(&groups, &commit, trust, basis)?),
         Err(reason) => Err(reason),
     };
     Ok(ReceiptVerifyResult::new(verdict))
@@ -456,6 +547,7 @@ fn receipt_status(
     groups: &[ReceiptBundleSet],
     commit: &Commit,
     trust: &ReceiptTrust,
+    basis: &mut Vec<Fact>,
 ) -> Result<ReceiptVerdict, Refusal> {
     let subject = ExpectedReceiptSubject {
         repository: trust.repository.clone(),
@@ -481,7 +573,12 @@ fn receipt_status(
             })
         })
         .collect::<Result<Vec<_>, Refusal>>()?;
-    Ok(verify_receipt_groups(
+    // A verified receipt has verified every one of these statements.
+    let stated = statements
+        .iter()
+        .map(|statement| approval_statement::report_lines(&statement.statement_bytes))
+        .collect::<Vec<_>>();
+    let verdict = verify_receipt_groups(
         groups,
         &ReceiptVerificationContext {
             subject: &subject,
@@ -493,7 +590,21 @@ fn receipt_status(
             private_destination: "supplied with the request",
             verifier: &bundle_verifier(&trust.trusted_root_path)?,
         },
-    ))
+    );
+    if matches!(
+        verdict.status,
+        ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed
+    ) {
+        for lines in stated {
+            let lines = lines.ok_or("approval_statement_unavailable")?;
+            basis.extend(
+                lines
+                    .into_iter()
+                    .map(|(label, value)| Fact::new(label, value)),
+            );
+        }
+    }
+    Ok(verdict)
 }
 
 /// The approval statements the receiver supplied. Every one is verified against

@@ -15,6 +15,9 @@
         "allowed_signers_path": {
             "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
         },
+        "revoked_keys_path": {
+            "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/NonBlankText.json"
+        },
         "gitsign": {
             "$ref": "https://schemas.agent-ix.org/agent-ix/offline-evidence/GitsignInput.json"
         }

@@ -38,8 +38,10 @@ any role of the role policy [FR-061](./FR-061-role-policy-and-distinct-individua
 
 Notes refs. The two notes refs, `refs/notes/assurance-receipts` and `refs/notes/assurance-tag-receipts`, are neither
 branches nor tags, and a ruleset cannot target them. The documentation says so plainly: no ruleset protects the notes
-refs, and for them detection and not protection is what exists. A deleted or rewritten note shows as `no_note`
-([FR-077](./FR-077-missing-receipt-check.md)) for a commit, and a deleted tag note leaves its tag unreceipted
+refs, and for them detection and not protection is what exists. For a commit, the missing-receipt check
+([FR-077](./FR-077-missing-receipt-check.md)) lists a deleted note as `no_note` and a rewritten one as
+`status_unknown` when it does not read as a receipt or `invalid_receipt` when it reads as one that does not verify; a
+note replaced with another receipt that verifies for that commit is not detected. A deleted tag note leaves its tag unreceipted
 (`tag_no_receipt`, FR-082); a tag deleted at the same time as its receipt is not detectable by the tool, and the
 documentation states that as a residual risk that a person accepts or addresses with platform controls it names
 only in general terms (restricting who holds write access). The workflow identity that writes receipts needs only to create and

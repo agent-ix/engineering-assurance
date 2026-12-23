@@ -26,6 +26,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use engineering_assurance::approval_verify::{one_line, report_lines};
+
 use crate::approval_verify_host::{GitsignEcho, ResultLine as ApprovalLine, Trust, TrustReading};
 use crate::process_host::CompletedProcess;
 use crate::producer_identity::ProducerIdentity;
@@ -281,6 +283,7 @@ struct ReleaseInfo<'a> {
     id: &'a str,
     name: &'a str,
     snapshot_path: &'a str,
+    snapshot_contents: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     sbom_artifact: Option<&'a SbomArtifact>,
 }
@@ -361,6 +364,7 @@ impl<'a> ResultLine<'a> {
             id: &record.id,
             name: &record.name,
             snapshot_path: &record.snapshot_path,
+            snapshot_contents: "not_read",
             sbom_artifact: record.sbom_artifact.as_ref(),
         });
         self.release_commit = Some(release_commit);
@@ -425,7 +429,7 @@ pub(crate) fn refusal_lines(result: &Value) -> Vec<String> {
 }
 
 /// Runs one request and returns its machine line and report from the same typed verdict.
-#[implements("FR-047-AC-20")]
+#[implements("FR-047-AC-20", "FR-047-AC-35")]
 pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), ReleaseVerifyError> {
     let producer = ProducerIdentity::sample().ok_or(ReleaseVerifyError::ResultEncoding)?;
     let value: Value = serde_json::from_slice(bytes).map_err(|_| ReleaseVerifyError::Unreadable)?;
@@ -497,7 +501,7 @@ impl From<GitFailure> for VerifyError {
     }
 }
 
-#[implements("FR-047-AC-20")]
+#[implements("FR-047-AC-20", "FR-047-AC-35")]
 fn encode_with_report(result: &ResultLine<'_>) -> Result<(Vec<u8>, String), VerifyError> {
     use std::fmt::Write as _;
 
@@ -509,10 +513,26 @@ fn encode_with_report(result: &ResultLine<'_>) -> Result<(Vec<u8>, String), Veri
     };
     writeln!(report, "Engineering Assurance release verification")
         .map_err(|_| VerifyError::Encoding)?;
-    writeln!(report, "Tag: {}", result.tag).map_err(|_| VerifyError::Encoding)?;
+    writeln!(report, "Tag: {}", one_line(result.tag)).map_err(|_| VerifyError::Encoding)?;
     writeln!(report, "Verdict: {status}").map_err(|_| VerifyError::Encoding)?;
     writeln!(report, "Generated at: {}", result.producer.generated_at())
         .map_err(|_| VerifyError::Encoding)?;
+    let approval = result.approval.as_ref();
+    let approval = approval.and_then(|line| line.assessment().approval());
+    for (label, value) in approval.into_iter().flat_map(report_lines) {
+        let (first, rest) = label.split_at(1);
+        let first = first.to_ascii_uppercase();
+        writeln!(report, "{first}{rest}: {}", one_line(&value))
+            .map_err(|_| VerifyError::Encoding)?;
+    }
+    if let Some(release) = &result.release {
+        writeln!(
+            report,
+            "Release snapshot: {} (contents not read)",
+            one_line(release.snapshot_path)
+        )
+        .map_err(|_| VerifyError::Encoding)?;
+    }
     if result.reasons.is_empty() {
         writeln!(report, "Failure reasons: none").map_err(|_| VerifyError::Encoding)?;
     } else {

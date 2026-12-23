@@ -37,7 +37,7 @@ use crate::attestation_verify_host::{
 };
 use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget};
 use crate::offline_verify_host::{
-    MAX_TRUST_BYTES, Refusal, TagSigners, bundle_verifier, encode, receipt, signer,
+    MAX_TRUST_BYTES, Refusal, TagSigners, bundle_verifier, encode, receipt, signer, tag_approval,
 };
 use crate::receipt_host::{valid_branch, valid_github_repository};
 use crate::release_host::{RELEASE_SCHEMA, ReleaseDocument, document};
@@ -53,6 +53,7 @@ pub(crate) fn verify(
     trust: &ReleaseAttestationTrust,
     host_seconds: u64,
     facts: &mut Vec<Fact>,
+    basis: &mut Vec<Fact>,
 ) -> Result<Value, Refusal> {
     let [signer_ref] = trust.signer.references.as_slice() else {
         return Err("signer_identity_invalid");
@@ -68,7 +69,7 @@ pub(crate) fn verify(
         return Err("release_input_invalid");
     }
 
-    let (commit, failed) = release(repository, trust, host_seconds, facts)?;
+    let (commit, failed) = release(repository, trust, host_seconds, facts, basis)?;
     if !failed.is_empty() {
         return Ok(json!({
             "status": "not_released",
@@ -76,7 +77,7 @@ pub(crate) fn verify(
             "reasons": encode(&failed)?,
         }));
     }
-    let (approval_source, receipt_tests) = approval_source(repository, trust, &commit)?;
+    let (approval_source, receipt_tests) = approval_source(repository, trust, &commit, basis)?;
 
     let provenance = Statement::read(&trust.statements.provenance)?;
     let sbom = Statement::read(&trust.statements.sbom)?;
@@ -121,6 +122,8 @@ pub(crate) fn verify(
         }
         failure_code(&error)
     })?;
+    // A set over any other test result is refused.
+    basis.push(Fact::new("release test result", "PASSED"));
     let mut result = json!({
         "status": "verified",
         "tag": trust.tag,
@@ -138,7 +141,7 @@ pub(crate) fn verify(
 /// The report lines for the test results of the receipt, within the bounds of
 /// a refused release test result.
 #[implements("FR-114-AC-22")]
-fn receipt_test_facts(tests: &[Value]) -> Vec<Fact> {
+pub(crate) fn receipt_test_facts(tests: &[Value]) -> Vec<Fact> {
     tests
         .iter()
         .filter_map(|test| check_test_result(|name| test.get(name)).err())
@@ -166,9 +169,14 @@ fn release(
     trust: &ReleaseAttestationTrust,
     host_seconds: u64,
     checked: &mut Vec<Fact>,
+    basis: &mut Vec<Fact>,
 ) -> Result<(Commit, Vec<Reason>), Refusal> {
     let git = LocalGitError::code;
-    let signers = TagSigners::capture(&trust.allowed_signers_path, trust.gitsign.as_ref())?;
+    let signers = TagSigners::capture(
+        &trust.allowed_signers_path,
+        trust.revoked_keys_path.as_deref(),
+        trust.gitsign.as_ref(),
+    )?;
     let target = repository.tag(&trust.tag).map_err(git)?;
     let TagTarget::Annotated {
         commit: Some(commit),
@@ -204,6 +212,7 @@ fn release(
         ApprovalKind::Release,
         host_seconds,
     )?;
+    basis.extend(tag_approval(&signers, approval.approval()));
     let facts = facts(repository, trust, &commit, &record, &approval)?;
     Ok((commit, reasons(&facts)))
 }
@@ -301,6 +310,7 @@ fn approval_source(
     repository: &LocalRepository,
     trust: &ReleaseAttestationTrust,
     commit: &Commit,
+    basis: &mut Vec<Fact>,
 ) -> Result<(ApprovalSource, Vec<Value>), Refusal> {
     let visibility = match trust.signer.transparency {
         Transparency::PublicLog => Visibility::Public,
@@ -320,7 +330,7 @@ fn approval_source(
     if input.repository != trust.repository || input.commit != commit.id {
         return Err("release_receipt_subject_mismatch");
     }
-    let receipt = receipt(repository, input)?;
+    let receipt = receipt(repository, input, basis)?;
     if receipt.status == ReceiptStatus::Verified {
         Ok((ApprovalSource::PerPrStatements, receipt.test_results))
     } else {
