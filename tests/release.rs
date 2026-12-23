@@ -23,10 +23,11 @@ const STATUSES: [ApprovalStatus; 7] = [
 
 const TRI: [Option<bool>; 3] = [None, Some(false), Some(true)];
 const BOOL: [bool; 2] = [false, true];
-const AUTHORITIES: [Option<SignerAuthority>; 5] = [
+const AUTHORITIES: [Option<SignerAuthority>; 6] = [
     None,
     Some(SignerAuthority::Current),
     Some(SignerAuthority::NotCurrent),
+    Some(SignerAuthority::ExpiresSoon),
     Some(SignerAuthority::WithoutEntry),
     Some(SignerAuthority::Unchecked),
 ];
@@ -167,7 +168,8 @@ fn tc_417_frontmatter_is_the_block_between_the_first_two_fences() {
     "FR-047-AC-6",
     "FR-047-AC-12",
     "FR-047-AC-27",
-    "FR-047-AC-31"
+    "FR-047-AC-31",
+    "FR-047-AC-33"
 )]
 fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
     let passing = Facts {
@@ -261,6 +263,13 @@ fn tc_418_each_failed_fact_gives_its_own_reason_and_no_other() {
                 ..passing
             },
             Check::SignerNotCurrent,
+        ),
+        (
+            Facts {
+                signer_authority: Some(SignerAuthority::ExpiresSoon),
+                ..passing
+            },
+            Check::SignerExpiresSoon,
         ),
         (
             Facts {

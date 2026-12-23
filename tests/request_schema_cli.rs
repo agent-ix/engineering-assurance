@@ -83,7 +83,8 @@ fn request_schemas_accept_their_contract_shapes_and_refuse_unknown_members() {
                 "certificate_oidc_issuer": "fictional-issuer"
             },
             "identity_registry": "HEAD:.engineering-assurance/identities.json",
-            "require_current_signer": true
+            "require_current_signer": true,
+            "current_signer_for_seconds": 3600
         }),
         json!({
             "protocol": "engineering-assurance.approval-tag-request/v1",
@@ -164,6 +165,13 @@ fn assert_release_verify_schema(sample: &Value, validator: &jsonschema::Validato
         !validator.is_valid(&worded),
         "release-verify accepted a require_current_signer that is no boolean"
     );
+
+    for (question, seconds) in [(true, 0), (true, 86401), (false, 3600)] {
+        let mut later = sample.clone();
+        later["require_current_signer"] = json!(question);
+        later["current_signer_for_seconds"] = json!(seconds);
+        assert!(!validator.is_valid(&later), "{question}, {seconds}");
+    }
 }
 
 fn assert_release_decision_schema(protocol: &str, validator: &jsonschema::Validator) {

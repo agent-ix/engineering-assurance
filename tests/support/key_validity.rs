@@ -36,7 +36,12 @@ pub const UTC_SUFFIXES: [&str; 2] = ["", "Z"];
 
 /// The time `hours` from now in UTC, as an allowed-signers entry holds it.
 pub fn hours_from_now(hours: i64) -> String {
-    let limit = time::OffsetDateTime::now_utc() + time::Duration::hours(hours);
+    minutes_from_now(60 * hours)
+}
+
+/// As [`hours_from_now`], in minutes.
+pub fn minutes_from_now(minutes: i64) -> String {
+    let limit = time::OffsetDateTime::now_utc() + time::Duration::minutes(minutes);
     let (date, time) = (limit.date(), limit.time());
     format!(
         "{:04}{:02}{:02}{:02}{:02}{:02}",

@@ -90,7 +90,7 @@ fn release_verification_reads_allowed_signers_from_the_protected_base() {
              let args = env::args().collect::<Vec<_>>();\n\
              let request_index = args.iter().position(|arg| arg == \"--request\").expect(\"request flag\");\n\
              fs::write(env::var_os(\"OBSERVED_REQUEST\").expect(\"observed request path\"), &args[request_index + 1]).expect(\"write request\");\n\
-             println!(\"{{\\\"status\\\":\\\"released\\\"}}\");\n\
+             println!(\"{{\\\"status\\\":\\\"released\\\",\\\"signer_current_until\\\":\\\"2030-01-02T03:04:05Z\\\"}}\");\n\
          }\n",
     )
     .expect("Rust fake verifier source");

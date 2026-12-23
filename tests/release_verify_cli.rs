@@ -39,7 +39,7 @@ use engineering_assurance::{
     },
 };
 use ix_trace_rs::trace;
-use key_validity::{git_judges_at_claimed_date, hours_from_now, keygen_path};
+use key_validity::{git_judges_at_claimed_date, hours_from_now, keygen_path, minutes_from_now};
 use serde_json::{Value, json};
 
 #[path = "support/verifier_marker.rs"]
@@ -1900,6 +1900,18 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
             "signer question in words",
             json!({"require_current_signer": "yes"}),
         ),
+        (
+            "no seconds",
+            json!({"require_current_signer": true, "current_signer_for_seconds": 0}),
+        ),
+        (
+            "more than a day",
+            json!({"require_current_signer": true, "current_signer_for_seconds": 86401}),
+        ),
+        (
+            "seconds without the signer question",
+            json!({"current_signer_for_seconds": 3600}),
+        ),
     ];
     for (label, mutation) in mutations {
         let mut body = request(&fixture, "v1");
@@ -2466,6 +2478,95 @@ fn a_release_to_issue_needs_a_second_key_that_is_valid_now() {
     }
 }
 
+/// The verdict on `v1` for a caller whose later steps issue within an hour.
+fn verdict_for_an_hour(fixture: &Fixture) -> Value {
+    let mut asked = request(fixture, "v1");
+    asked["require_current_signer"] = json!(true);
+    asked["current_signer_for_seconds"] = json!(3600);
+    result_on(&asked, None)
+}
+
+/// Asserts what a caller learns about a signer who is valid now and, when
+/// `lasts`, in an hour too.
+fn assert_lasts_an_hour(fixture: &Fixture, lasts: bool, label: &str) {
+    let now = verdict_for_issuance(fixture);
+    assert_eq!(now["status"], "released", "{label}: {now}");
+    assert!(now.get("signer_current_until").is_none(), "{label}: {now}");
+    let result = verdict_for_an_hour(fixture);
+    if !lasts {
+        assert_not_released(&result, &["signer_expires_soon"]);
+        assert!(result.get("signer_current_until").is_none(), "{result}");
+        return;
+    }
+    assert_eq!(result["status"], "released", "{label}: {result}");
+    let instant = |name: &str| {
+        let text = result[name].as_str().expect(name);
+        let format = &time::format_description::well_known::Rfc3339;
+        time::OffsetDateTime::parse(text, format).expect(name)
+    };
+    assert_eq!(
+        instant("signer_current_until") - instant("generated_at"),
+        time::Duration::hours(1),
+        "{label}: {result}"
+    );
+}
+
+#[test]
+#[trace("FR-047-AC-33")]
+fn a_later_issuing_step_needs_keys_that_are_valid_until_then() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let release = Release::standard(&baseline).commit(&fixture);
+    second::generate(fixture.root(), "companion", "ed25519");
+    second::dual_tag_at(
+        &fixture.repo(),
+        ("v1", &release),
+        (&fixture.root().join("a"), &fixture.root().join("companion")),
+        &format!("{}\n", message(&digest_at(&fixture, &release))),
+        SECONDS_IN_2019,
+    );
+    let until = |minutes| format!("valid-before=\"{}Z\"", minutes_from_now(minutes));
+    for (first, companion, lasts) in [
+        (until(30), String::new(), false),
+        (String::new(), until(30), false),
+        (until(120), until(120), true),
+        (String::new(), String::new(), true),
+    ] {
+        let companion = second::limited_line(ALICE, fixture.root(), "companion", &companion);
+        let signers = format!("{}{companion}", limited_alice(&fixture, &first));
+        fs::write(fixture.allowed(), &signers).expect("signers");
+        assert_lasts_an_hour(&fixture, lasts, &signers);
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-33")]
+fn a_later_issuing_step_needs_a_certificate_that_is_valid_until_then() {
+    for (validity, lasts) in [("-1h:+30m", false), ("-1h:+2h", true)] {
+        let fixture = fixture();
+        // The key `m` is the certificate authority that certifies the key `a`.
+        run_program(
+            "ssh-keygen",
+            fixture.root(),
+            &[
+                "-q", "-s", "m", "-I", "a", "-n", ALICE, "-V", validity, "a.pub",
+            ],
+            None,
+        );
+        let authority = fs::read_to_string(fixture.public("m")).expect("authority");
+        fs::write(
+            fixture.allowed(),
+            format!("{ALICE} cert-authority {authority}"),
+        )
+        .expect("signers");
+        let baseline = commit_baseline(&fixture, &[]);
+        let release = Release::standard(&baseline).commit(&fixture);
+        let decision = message(&digest_at(&fixture, &release));
+        sign(&fixture, "a-cert", "v1", &release, &decision);
+        assert_lasts_an_hour(&fixture, lasts, validity);
+    }
+}
+
 #[test]
 #[trace("FR-047-AC-31")]
 fn a_check_that_ends_without_an_answer_says_nothing_about_the_key() {
@@ -3000,6 +3101,43 @@ fn the_workflow_step_explains_a_tag_signed_after_its_key_expired() {
             ] {
                 assert!(rendered.contains(part), "{part}: {rendered}");
             }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-067-AC-19")]
+fn the_workflow_step_needs_a_signer_who_is_valid_for_another_hour() {
+    for (minutes, lasts) in [(30, false), (120, true)] {
+        let fixture = fixture();
+        let limit = format!("valid-before=\"{}Z\"", minutes_from_now(minutes));
+        let signers = limited_alice(&fixture, &limit);
+        let baseline = commit_baseline(&fixture, &[("allowed_signers", &signers)]);
+        commit_signed_release(&fixture, &Release::standard(&baseline), "v1");
+        let started = time::OffsetDateTime::now_utc().unix_timestamp();
+        let output = run_verify_step(&fixture, &signers, &signers);
+        if lasts {
+            assert!(output.status.success(), "{output:?}");
+            let outputs =
+                fs::read_to_string(fixture.root().join("github-output")).expect("step outputs");
+            let until: i64 = outputs
+                .lines()
+                .find_map(|line| line.strip_prefix("signer_current_until="))
+                .expect("the later instant")
+                .parse()
+                .expect("Unix seconds");
+            let ended = time::OffsetDateTime::now_utc().unix_timestamp();
+            assert!(
+                (started + 3600..=ended + 3600).contains(&until),
+                "{outputs}"
+            );
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let rendered = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                rendered.contains("::error::signer_expires_soon: "),
+                "{rendered}"
+            );
         }
     }
 }
