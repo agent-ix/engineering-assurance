@@ -16,9 +16,8 @@ use engineering_assurance::offline_verify::{
     Outcome, ReceiptTrust, Request, ResultDocument, RouteInput,
 };
 use engineering_assurance::receipt::{
-    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus,
-    ReceiptVerificationContext, ReceiptVerificationError, ReceiptVerifyResult, UnverifiableReason,
-    VERIFY_RESULT_PROTOCOL, verify_receipt_groups,
+    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus, ReceiptVerdict,
+    ReceiptVerificationContext, ReceiptVerifyResult, UnverifiableReason, verify_receipt_groups,
 };
 use engineering_assurance::record_sink::sink::{
     ApprovalStatementPublishOutcome, ApprovalStatementReadError, ApprovalStatementReader,
@@ -435,21 +434,11 @@ pub(crate) fn receipt(
     let commit = repository
         .commit(&trust.commit)
         .map_err(LocalGitError::code)?;
-    let (status, reason) = match receipt_groups(repository, &commit) {
-        Ok(groups) => match receipt_status(&groups, &commit, trust)? {
-            ReceiptStatus::Unverifiable => (
-                ReceiptStatus::Unverifiable,
-                Some(UnverifiableReason::StatementsNotRetained),
-            ),
-            status => (status, None),
-        },
-        Err(reason) => (ReceiptStatus::Unverifiable, Some(reason)),
+    let verdict = match receipt_groups(repository, &commit) {
+        Ok(groups) => Ok(receipt_status(&groups, &commit, trust)?),
+        Err(reason) => Err(reason),
     };
-    Ok(ReceiptVerifyResult {
-        protocol: VERIFY_RESULT_PROTOCOL.to_owned(),
-        status,
-        reason,
-    })
+    Ok(ReceiptVerifyResult::new(verdict))
 }
 
 fn receipt_groups(
@@ -467,7 +456,7 @@ fn receipt_status(
     groups: &[ReceiptBundleSet],
     commit: &Commit,
     trust: &ReceiptTrust,
-) -> Result<ReceiptStatus, Refusal> {
+) -> Result<ReceiptVerdict, Refusal> {
     let subject = ExpectedReceiptSubject {
         repository: trust.repository.clone(),
         commit: commit.id.clone(),
@@ -492,7 +481,7 @@ fn receipt_status(
             })
         })
         .collect::<Result<Vec<_>, Refusal>>()?;
-    let result = verify_receipt_groups(
+    Ok(verify_receipt_groups(
         groups,
         &ReceiptVerificationContext {
             subject: &subject,
@@ -504,15 +493,7 @@ fn receipt_status(
             private_destination: "supplied with the request",
             verifier: &bundle_verifier(&trust.trusted_root_path)?,
         },
-    );
-    Ok(match result {
-        Ok(status) => status,
-        Err(ReceiptVerificationError::BundleInvalid) => ReceiptStatus::SignatureInvalid,
-        Err(
-            ReceiptVerificationError::PredicateInvalid
-            | ReceiptVerificationError::DigestUnavailable,
-        ) => ReceiptStatus::PredicateInvalid,
-    })
+    ))
 }
 
 /// The approval statements the receiver supplied. Every one is verified against

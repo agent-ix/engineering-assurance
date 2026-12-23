@@ -567,7 +567,7 @@ impl CheckResult {
     }
 
     /// The report lines of this check. Every value goes through [`one_line`].
-    #[implements("FR-114-AC-16")]
+    #[implements("FR-114-AC-16", "FR-114-AC-21")]
     fn write_report(&self, report: &mut String) -> std::fmt::Result {
         write!(report, "{} [{}] ", one_line(&self.id), self.route.as_str())?;
         match &self.outcome {
@@ -593,6 +593,15 @@ impl CheckResult {
         }
         if result.get("window_open") == Some(&Value::Bool(false)) {
             writeln!(report, "  reason: request window closed")?;
+        }
+        let refused = result.get("refused_groups").and_then(Value::as_array);
+        for group in refused.into_iter().flatten() {
+            let [summary, status, time] = ["summary", "status", "claimed_time"]
+                .map(|member| one_line(text(group, member).unwrap_or("none")));
+            writeln!(
+                report,
+                "  refused group: {summary}, {status}, states the time {time}"
+            )?;
         }
         let checks = result.get("checks").and_then(Value::as_array);
         for check in checks.into_iter().flatten() {

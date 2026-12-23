@@ -26,10 +26,22 @@ mod feature_risk_rating_host;
 mod github_trust_root_host;
 mod integration_evidence_host;
 mod manifest_host;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_evidence.rs"]
+mod offline_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_fixture.rs"]
+mod offline_fixture;
 mod offline_git;
 mod offline_release_host;
 mod offline_signet_host;
 mod offline_ssh;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_ssh_key.rs"]
+mod offline_ssh_key;
 mod offline_verify_host;
 mod onboard_report;
 mod onboarding_host;
@@ -50,18 +62,6 @@ mod release_evidence_host;
 mod release_history_host;
 mod release_host;
 mod release_input_host;
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../tests/support/offline_evidence.rs"]
-mod offline_evidence;
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../tests/support/offline_fixture.rs"]
-mod offline_fixture;
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../tests/support/offline_ssh_key.rs"]
-mod offline_ssh_key;
 #[cfg(test)]
 mod release_outcome_tests;
 mod release_provenance_host;

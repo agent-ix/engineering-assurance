@@ -74,7 +74,11 @@ pub fn damaged(line: &str) -> String {
         .pointer_mut("/dsseEnvelope/signatures/0/sig")
         .expect("bundle has a signature");
     let mut text = signature.as_str().expect("signature is text").to_owned();
-    let changed = if text.as_bytes()[40] == b'A' { "B" } else { "A" };
+    let changed = if text.as_bytes()[40] == b'A' {
+        "B"
+    } else {
+        "A"
+    };
     text.replace_range(40..=40, changed);
     *signature = text.into();
     bundle.to_string()

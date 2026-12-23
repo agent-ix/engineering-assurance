@@ -400,15 +400,15 @@ fn the_newest_receipt_of_a_note_is_the_only_one_that_counts() {
     let newer = evidence.receipt_lines(commit, NEWER, false, true);
     let note: Vec<&str> = older.iter().chain(&newer).map(String::as_str).collect();
     evidence.note_receipts(commit, &note);
-    assert_status(&check, 0, "verified_failed");
+    assert_status(&check, 1, "verified_failed");
 
-    for (line, code, expected) in [
-        (0, 0, "verified_failed"),
-        (1, 0, "verified_failed"),
-        (2, 1, "unverified_group"),
-        (3, 1, "signature_invalid"),
-        (4, 1, "signature_invalid"),
-        (5, 1, "unverified_group"),
+    for (line, expected) in [
+        (0, "verified_failed"),
+        (1, "verified_failed"),
+        (2, "unverified_group"),
+        (3, "signature_invalid"),
+        (4, "signature_invalid"),
+        (5, "unverified_group"),
     ] {
         let altered = damaged(note[line]);
         let mut lines = note.clone();
@@ -416,11 +416,11 @@ fn the_newest_receipt_of_a_note_is_the_only_one_that_counts() {
         for turn in 0..lines.len() {
             lines.rotate_left(1);
             evidence.note_receipts(commit, &lines);
-            let (actual_code, actual, slot) = verify(&check);
+            let (code, status, slot) = verify(&check);
             let context = format!("line {line}, turn {turn}: {slot}");
-            assert_eq!((actual_code, actual.as_str()), (code, expected), "{context}");
+            assert_eq!((code, status.as_str()), (1, expected), "{context}");
             let groups = &slot["outcome"]["result"]["refused_groups"];
-            if code == 0 {
+            if expected == "verified_failed" {
                 assert_eq!(groups, &Value::Null, "{context}");
                 continue;
             }

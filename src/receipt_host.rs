@@ -24,8 +24,8 @@ use engineering_assurance::{
     },
     receipt::{
         ExpectedReceiptSubject, MissingReceipt, RECEIPT_NOTES_REF, ReceiptBundleSet,
-        ReceiptHistoryEntry, ReceiptNoteError, ReceiptStatus, ReceiptVerificationContext,
-        ReceiptVerifyResult, UnverifiableReason, VERIFY_RESULT_PROTOCOL, find_missing_receipts,
+        ReceiptHistoryEntry, ReceiptNoteError, ReceiptStatus, ReceiptVerdict,
+        ReceiptVerificationContext, ReceiptVerifyResult, UnverifiableReason, find_missing_receipts,
         is_valid_verify_result, receipt_status_allows_idempotent_skip, verify_receipt_groups,
     },
     receipt_record::{
@@ -1170,7 +1170,7 @@ fn receipt_state_for_commit<'a>(
     };
     let groups = ReceiptBundleSet::parse_note_groups(&note)
         .map_err(|_| UnverifiableReason::NoteUnreadable)?;
-    match verify_groups_for_commit(&verify, commit, &groups, setup) {
+    match verify_groups_for_commit(&verify, commit, &groups, setup).map(|verdict| verdict.status) {
         Ok(ReceiptStatus::Verified) => Ok(ReceiptCheckState::Verified),
         Ok(ReceiptStatus::VerifiedFailed) => Ok(ReceiptCheckState::VerifiedFailed),
         Ok(ReceiptStatus::Unverifiable) | Err(_) => Ok(ReceiptCheckState::StatusUnknown),
@@ -1363,16 +1363,7 @@ pub(crate) fn execute_verify(bytes: &[u8]) -> Result<Vec<u8>, ReceiptHostError> 
     {
         return Err(ReceiptHostError::VerifyInvalid);
     }
-    let status = verify_request(&request);
-    let (status, reason) = match status {
-        Ok(status) => (status, None),
-        Err(reason) => (ReceiptStatus::Unverifiable, Some(reason)),
-    };
-    let result = ReceiptVerifyResult {
-        protocol: VERIFY_RESULT_PROTOCOL.to_owned(),
-        status,
-        reason,
-    };
+    let result = ReceiptVerifyResult::new(verify_request(&request));
     if !is_valid_verify_result(&result) {
         return Err(ReceiptHostError::Encoding);
     }
@@ -1381,7 +1372,7 @@ pub(crate) fn execute_verify(bytes: &[u8]) -> Result<Vec<u8>, ReceiptHostError> 
     Ok(line)
 }
 
-fn verify_request(request: &VerifyRequest) -> Result<ReceiptStatus, UnverifiableReason> {
+fn verify_request(request: &VerifyRequest) -> Result<ReceiptVerdict, UnverifiableReason> {
     let commit = verify_commit(&request.repository, &request.commit)
         .map_err(|_| UnverifiableReason::NoteUnreadable)?;
     let note = match git_output(
@@ -1575,7 +1566,7 @@ fn verify_groups_for_commit(
     commit: &str,
     groups: &[ReceiptBundleSet],
     setup: &VerificationSetup,
-) -> Result<ReceiptStatus, UnverifiableReason> {
+) -> Result<ReceiptVerdict, UnverifiableReason> {
     let tree = git_output(
         &request.repository,
         &[
@@ -1611,17 +1602,7 @@ fn verify_groups_for_commit(
         private_destination: &setup.private_destination,
         verifier: &setup.verifier,
     };
-    match verify_receipt_groups(groups, &context) {
-        Ok(ReceiptStatus::Unverifiable) => Err(UnverifiableReason::StatementsNotRetained),
-        Ok(status) => Ok(status),
-        Err(engineering_assurance::receipt::ReceiptVerificationError::BundleInvalid) => {
-            Ok(ReceiptStatus::SignatureInvalid)
-        }
-        Err(
-            engineering_assurance::receipt::ReceiptVerificationError::PredicateInvalid
-            | engineering_assurance::receipt::ReceiptVerificationError::DigestUnavailable,
-        ) => Ok(ReceiptStatus::PredicateInvalid),
-    }
+    Ok(verify_receipt_groups(groups, &context))
 }
 
 struct StatementsNotRetainedReader;
@@ -1876,6 +1857,7 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReceiptHostError> {
                             },
                         )?;
                     verify_groups_for_commit(&verify_request, &commit, existing_groups, &setup)
+                        .map(|verdict| verdict.status)
                         .map_err(|_| None)
                 })?;
             (

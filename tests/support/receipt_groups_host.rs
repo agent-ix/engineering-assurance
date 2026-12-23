@@ -7,9 +7,7 @@
 use std::{collections::BTreeSet, fs};
 
 use engineering_assurance::{
-    attestation_signing::{
-        SourceWorkflowPolicy, TransparencyRequirement, WorkflowIdentityPolicy,
-    },
+    attestation_signing::{SourceWorkflowPolicy, TransparencyRequirement, WorkflowIdentityPolicy},
     receipt::{
         RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptCheckState, ReceiptStatus, ReceiptVerifyResult,
     },
@@ -116,7 +114,13 @@ fn routes(
     let setup = setup(evidence);
     let request = request(evidence);
     let repository = &evidence.repository.path;
-    let show = ["notes", "--ref", RECEIPT_NOTES_REF, "show", &evidence.merged];
+    let show = [
+        "notes",
+        "--ref",
+        RECEIPT_NOTES_REF,
+        "show",
+        &evidence.merged,
+    ];
     let Ok(note) = git_output(repository, &show) else {
         panic!("the note is readable");
     };
@@ -135,11 +139,9 @@ fn routes(
     let unchanged = git_output(repository, &show);
     assert!(unchanged.is_ok_and(|after| after == note), "note changed");
     let loaded: Result<VerificationSetup, SetupFailure> = Ok(setup);
-    let Ok(state) = receipt_state_for_commit(
-        &missing_request(evidence),
-        &evidence.merged,
-        || &loaded,
-    ) else {
+    let Ok(state) =
+        receipt_state_for_commit(&missing_request(evidence), &evidence.merged, || &loaded)
+    else {
         panic!("the state is known");
     };
     (verified, state, stored.map_err(|error| error.code()))

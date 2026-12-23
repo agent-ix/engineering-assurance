@@ -56,6 +56,40 @@ After version 0.20.0, the other commands that read a signer list report the same
 temporary-folder condition as their own code, for example
 `approval_verify_temporary_folder_unwritable`.
 
+## A commit with more than one receipt
+
+The receipt note of a commit can hold more than one receipt, for example after the
+workflow ran again. The newest one counts: the one whose signed summary states the
+latest time. If its change record or test result is damaged, the result is
+`signature_invalid`. The command does not fall back to an older receipt. Versions up to
+0.20.0 do, so check a receipt again that such a version reported as `verified` or
+`verified_failed`.
+
+`unverified_group` means that the note holds a verified receipt and another one whose
+summary does not verify. The time in that summary is not proven, so nobody can tell
+whether it is newer. The report names it:
+
+```text
+receipt [receipt] unverified_group
+  refused group: sha256:<digest>, signature_invalid, states the time <time>
+```
+
+1. Fetch `refs/notes/assurance-receipts` from the project again, and read a fresh trusted
+   root. A trusted root that lacks a newer certificate authority refuses the receipts
+   signed under it.
+2. If the result stays, ask the project where the named receipt comes from. A receipt
+   made before the repository was renamed, or before a private repository became public,
+   does not verify under the present identity.
+3. Do not remove the lines yourself to get a positive result.
+
+Two limits follow from how a note is stored:
+
+- Whoever can write the note can add a receipt that does not verify, and so stop a good
+  receipt from verifying. The check fails closed.
+- Whoever can write the note can also remove a whole receipt. The note alone does not
+  show that, neither to this command nor to `receipt-verify`. If it matters which receipt
+  is the last one, compare with the workflow runs of the project.
+
 ## What the signature does not show
 
 The released command signs approval tags and release tags with the signer's Git SSH
