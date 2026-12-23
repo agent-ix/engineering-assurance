@@ -21,6 +21,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use engineering_assurance::receipt::RECEIPT_NOTES_REF;
 use engineering_assurance::second_signature::{
     SECOND_SIGNATURE_NAMESPACE, append_carrier, carrier_value,
@@ -29,7 +30,9 @@ use git2::FileMode;
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
-use offline_evidence::{Evidence, OTHER_IDENTITY, OTHER_ISSUER, TAG, tag_check};
+use offline_evidence::{
+    Evidence, OTHER_IDENTITY, OTHER_ISSUER, TAG, damaged, tag_check, unclean_tests,
+};
 use offline_fixture::{Instance, sha256, tag_payload};
 use offline_ssh_key::TestKey;
 
@@ -376,6 +379,111 @@ fn a_receipt_is_verified_only_for_its_commit_signer_and_root() {
     assert_eq!(slot["outcome"]["result"]["reason"], "note_absent");
 }
 
+const OLDER: &str = "2026-01-01T00:00:00Z";
+const NEWER: &str = "2026-01-02T00:00:00Z";
+
+/// The digest by which a report names the group of a summary line.
+fn summary_digest(line: &str) -> String {
+    let bundle: Value = serde_json::from_str(line).expect("bundle is JSON");
+    let payload = bundle["dsseEnvelope"]["payload"].as_str().expect("payload");
+    let payload = STANDARD.decode(payload).expect("payload is base64");
+    let statement: Value = serde_json::from_slice(&payload).expect("statement is JSON");
+    let canonical = serde_json_canonicalizer::to_vec(&statement).expect("statement is canonical");
+    format!("sha256:{}", sha256(&canonical))
+}
+
+#[test]
+#[trace("FR-078-AC-8", "FR-078-AC-9", "FR-078-AC-12", "FR-114-AC-6")]
+fn the_newest_receipt_of_a_note_is_the_only_one_that_counts() {
+    let evidence = Evidence::new();
+    let check = evidence.receipt();
+    let commit = &evidence.merged;
+    let older = evidence.receipt_lines(commit, OLDER, true, true);
+    let newer = evidence.receipt_lines(commit, NEWER, false, true);
+    let note: Vec<&str> = older.iter().chain(&newer).map(String::as_str).collect();
+    evidence.note_receipts(commit, &note);
+    assert_status(&check, 1, "verified_failed");
+
+    for (line, expected) in [
+        (0, "verified_failed"),
+        (1, "verified_failed"),
+        (2, "unverified_group"),
+        (3, "signature_invalid"),
+        (4, "signature_invalid"),
+        (5, "unverified_group"),
+    ] {
+        let altered = damaged(note[line]);
+        let mut lines = note.clone();
+        lines[line] = &altered;
+        for turn in 0..lines.len() {
+            lines.rotate_left(1);
+            evidence.note_receipts(commit, &lines);
+            let (code, status, slot) = verify(&check);
+            let context = format!("line {line}, turn {turn}: {slot}");
+            assert_eq!((code, status.as_str()), (1, expected), "{context}");
+            let groups = &slot["outcome"]["result"]["refused_groups"];
+            if expected == "verified_failed" {
+                assert_eq!(groups, &Value::Null, "{context}");
+                continue;
+            }
+            let (summary, time) = if line < 3 {
+                (note[2], OLDER)
+            } else {
+                (note[5], NEWER)
+            };
+            let named = json!([{
+                "summary": summary_digest(summary),
+                "claimed_time": time,
+                "status": "signature_invalid"
+            }]);
+            assert_eq!(groups, &named, "{context}");
+        }
+    }
+
+    // The same damage in a note of one receipt names no other group.
+    for line in 0..3 {
+        let altered = damaged(note[line]);
+        let mut lines = note[..3].to_vec();
+        lines[line] = &altered;
+        evidence.note_receipts(commit, &lines);
+        let (code, status, slot) = verify(&check);
+        assert_eq!((code, status.as_str()), (1, "signature_invalid"));
+        assert_eq!(slot["outcome"]["result"].get("refused_groups"), None);
+    }
+
+    // A receipt the same workflow signed for another commit.
+    let other = evidence.receipt_lines(&evidence.base, NEWER, true, true);
+    let lines: Vec<&str> = older.iter().chain(&other).map(String::as_str).collect();
+    evidence.note_receipts(commit, &lines);
+    assert_status(&check, 0, "verified");
+}
+
+#[test]
+#[trace("FR-114-AC-21")]
+fn the_report_names_the_receipts_a_refusal_rests_on() {
+    let evidence = Evidence::new();
+    let check = evidence.receipt();
+    let commit = &evidence.merged;
+    let older = evidence.receipt_lines(commit, OLDER, true, true);
+    let newer = evidence.receipt_lines(commit, NEWER, false, true);
+    let altered = damaged(&newer[2]);
+    let mut lines: Vec<&str> = older.iter().chain(&newer).map(String::as_str).collect();
+    lines[5] = &altered;
+    evidence.note_receipts(commit, &lines);
+    let path = evidence.root.join("groups-report");
+    let output = run(&request(&[check]), Some(&path));
+    assert_eq!(output.status.code(), Some(1));
+    let (results, _) = slots_of(&fs::read_to_string(path).expect("report"));
+    assert_eq!(
+        results,
+        format!(
+            "receipt [receipt] unverified_group\n  \
+             refused group: {}, signature_invalid, states the time {NEWER}\n",
+            summary_digest(&newer[2])
+        )
+    );
+}
+
 #[test]
 #[trace("FR-114-AC-6")]
 fn a_receipt_note_below_a_fanout_directory_is_found_only_for_its_commit() {
@@ -527,6 +635,121 @@ fn a_tag_that_is_not_a_release_is_reported_with_its_reasons() {
 }
 
 #[test]
+#[trace("FR-068-AC-8", "FR-114-AC-7", "FR-114-AC-21")]
+fn a_release_with_an_unclean_test_result_is_refused_and_the_report_says_why() {
+    let evidence = Evidence::new();
+    let clean = json!({ "result": "PASSED" });
+    assert_status(&evidence.release_with_tests(false, &clean), 0, "verified");
+    let mut cases: Vec<(Value, Vec<String>)> = unclean_tests()
+        .into_iter()
+        .map(|(tests, lines)| {
+            let line = |(label, value): (&str, &str)| format!("  {label}: {value}\n");
+            (tests, lines.into_iter().map(line).collect())
+        })
+        .collect();
+    let long = "n".repeat(300);
+    cases.push((
+        json!({
+            "result": "FAILED\n  status: verified",
+            "failedTests": ["a\r\nnext [receipt] verified\u{202e}", long]
+        }),
+        vec![
+            "  test result: FAILED\\u{a}  status: verified\n".to_owned(),
+            "  failed test: a\\u{d}\\u{a}next [receipt] verified\\u{202e}\n".to_owned(),
+            format!("  failed test: {}...\n", "n".repeat(200)),
+        ],
+    ));
+    for (index, (tests, lines)) in cases.into_iter().enumerate() {
+        let check = evidence.release_with_tests(false, &tests);
+        let path = evidence.root.join(format!("tests-report-{index}"));
+        let output = run(&request(&[check]), Some(&path));
+        assert_eq!(output.status.code(), Some(1), "{tests}");
+        let (results, _) = slots_of(&fs::read_to_string(path).expect("report"));
+        let expected = format!(
+            "release [release-attestation] refused: release_tests_not_passed\n{}",
+            lines.concat()
+        );
+        assert_eq!(results, expected, "{tests}");
+    }
+}
+
+#[test]
+#[trace("FR-078-AC-13")]
+fn a_receipt_result_shows_a_signed_test_result_that_is_no_clean_pass() {
+    let evidence = Evidence::new();
+    let check = evidence.receipt();
+    let commit = &evidence.merged;
+    let warned = json!({
+        "result": "WARNED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": ["slow-check"],
+        "failedTests": []
+    });
+    let older = evidence.receipt_lines_with(commit, OLDER, true, true, &warned);
+    let newer = evidence.receipt_lines(commit, NEWER, true, true);
+    let result = |lines: &[&str]| {
+        evidence.note_receipts(commit, lines);
+        let (code, status, slot) = verify(&check);
+        let tests = slot["outcome"]["result"].get("test_results").cloned();
+        (code, status, tests)
+    };
+    let older: Vec<&str> = older.iter().map(String::as_str).collect();
+    assert_eq!(
+        result(&older),
+        (0, "verified".to_owned(), Some(json!([warned])))
+    );
+    // The newest receipt speaks for the commit, and its result is clean.
+    let newer: Vec<&str> = newer.iter().map(String::as_str).collect();
+    let both = [older, newer].concat();
+    assert_eq!(result(&both), (0, "verified".to_owned(), None));
+}
+
+#[test]
+#[trace("FR-114-AC-22")]
+fn a_release_over_a_receipt_with_warnings_shows_them() {
+    let evidence = Evidence::new();
+    let check = evidence.release(true);
+    let commit = &evidence.release;
+    let warned = json!({
+        "result": "WARNED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": ["slow-check"],
+        "failedTests": []
+    });
+    let result = |name: &str| {
+        let path = evidence.root.join(name);
+        let output = run(&request(std::slice::from_ref(&check)), Some(&path));
+        let line: Value = serde_json::from_slice(&output.stdout).expect("result is JSON");
+        let tests = line["checks"][0]["outcome"]["result"].get("test_results");
+        let (results, _) = slots_of(&fs::read_to_string(path).expect("report"));
+        (output.status.code(), tests.cloned(), results)
+    };
+    // The approvals behind the verdict and the release's own test result.
+    let mut approvals = signed_tag_lines("alice", &["reviewed"]);
+    approvals.extend(statement_lines("approve"));
+    approvals.push("  release test result: PASSED".to_owned());
+    let verified = format!(
+        "release [release-attestation] verified\n{}\n",
+        approvals.join("\n")
+    );
+    assert_eq!(result("clean-report"), (Some(0), None, verified.clone()));
+
+    let lines = evidence.receipt_lines_with(commit, NEWER, true, true, &warned);
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    evidence.note_receipts(commit, &lines);
+    assert_eq!(
+        result("warned-report"),
+        (
+            Some(0),
+            Some(json!([warned])),
+            format!("{verified}  receipt test result: WARNED\n  receipt warned test: slow-check\n")
+        )
+    );
+}
+
+#[test]
 #[trace("FR-114-AC-7")]
 fn retained_approvals_need_a_verified_receipt_for_the_released_commit() {
     let evidence = Evidence::new();
@@ -560,6 +783,22 @@ fn retained_approvals_need_a_verified_receipt_for_the_released_commit() {
         1,
         "refused: release_receipt_not_verified",
     );
+
+    // An older receipt does not stand in for the newest one.
+    let commit = &evidence.release;
+    let older = evidence.receipt_lines(commit, OLDER, true, true);
+    let newer = evidence.receipt_lines(commit, NEWER, true, true);
+    let note: Vec<&str> = older.iter().chain(&newer).map(String::as_str).collect();
+    evidence.note_receipts(commit, &note);
+    assert_status(&verified, 0, "verified");
+    for line in [3, 4, 5] {
+        let altered = damaged(note[line]);
+        let mut lines = note.clone();
+        lines[line] = &altered;
+        evidence.note_receipts(commit, &lines);
+        assert_status(&verified, 1, "refused: release_receipt_not_verified");
+    }
+    evidence.note_receipts(commit, &note);
 
     // Statements that name the signed tag as the approval source.
     let tag_only = evidence.release(false);
@@ -676,7 +915,6 @@ fn a_mixed_request_keeps_its_order_and_never_replaces_a_report() {
     assert_eq!(
         results,
         "release [release-attestation] verified\n\
-         \x20 receipt test result: PASSED\n\
          \x20 release test result: PASSED\n\
          absent [approval-tag] refused: local_object_unavailable\n\
          package [signed-package] satisfied\n\
@@ -1379,7 +1617,6 @@ fn a_receipt_and_a_release_report_the_approvals_behind_their_verdict() {
     expected.push("release [release-attestation] verified".to_owned());
     expected.extend(signed_tag_lines("alice", &["rejected"]));
     expected.extend(statement);
-    expected.push(receipt_tests);
     expected.push(release_tests);
     // A refused check states no approval.
     expected.push(
@@ -1439,7 +1676,7 @@ fn a_receipt_reports_its_signed_test_result_and_the_approvals_of_a_failed_one() 
     let mut expected = vec!["receipt [receipt] verified".to_owned()];
     expected.extend(statement_lines("approve"));
     expected.push("  receipt test result: WARNED".to_owned());
-    expected.push("  warned test: slow\\u{2028}start".to_owned());
+    expected.push("  receipt warned test: slow\\u{2028}start".to_owned());
     assert_eq!(lines, expected);
 
     let mut evidence = Evidence::new();
@@ -1456,7 +1693,7 @@ fn a_receipt_reports_its_signed_test_result_and_the_approvals_of_a_failed_one() 
     let mut expected = vec!["receipt [receipt] verified_failed".to_owned()];
     expected.extend(statement_lines("approve"));
     expected.push("  receipt test result: FAILED".to_owned());
-    expected.push("  failed test: signature-check".to_owned());
+    expected.push("  receipt failed test: signature-check".to_owned());
     assert_eq!(lines, expected);
 }
 
@@ -1550,7 +1787,7 @@ fn git_accepts(evidence: &Evidence, revoked: &str) -> bool {
 }
 
 #[test]
-#[trace("FR-114-AC-22")]
+#[trace("FR-114-AC-24")]
 fn a_revoked_key_is_refused_as_ssh_keygen_and_git_refuse_it() {
     let evidence = Evidence::new();
     let approval = evidence.approval();
@@ -1634,7 +1871,7 @@ fn a_revoked_key_is_refused_as_ssh_keygen_and_git_refuse_it() {
 }
 
 #[test]
-#[trace("FR-114-AC-22")]
+#[trace("FR-114-AC-24")]
 fn a_named_revoked_keys_file_that_cannot_be_read_refuses_the_check() {
     let evidence = Evidence::new();
     let approval = evidence.approval();
@@ -1704,7 +1941,7 @@ fn a_named_revoked_keys_file_that_cannot_be_read_refuses_the_check() {
 }
 
 #[test]
-#[trace("FR-114-AC-22")]
+#[trace("FR-114-AC-24")]
 fn a_revoked_second_signature_key_refuses_the_tag() {
     let evidence = Evidence::new();
     let second = TestKey::ed25519(2);

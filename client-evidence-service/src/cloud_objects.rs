@@ -325,7 +325,7 @@ impl CloudObjects {
         }
     }
 
-    #[implements("FR-107-AC-2", "FR-107-CON-1")]
+    #[implements("FR-107-AC-2", "FR-107-AC-15", "FR-107-CON-1")]
     pub(crate) async fn create(&self, key: &str, bytes: &[u8]) -> Result<Creation, CloudError> {
         let location = key_path(key)?;
         if bytes.len() > MAX_OBJECT_BYTES {
@@ -347,6 +347,13 @@ impl CloudObjects {
         match result {
             Ok(_) => Ok(Creation::Created),
             Err(Error::AlreadyExists { .. }) => Ok(Creation::Existing),
+            // Azure documents a permission refusal for an identity that may
+            // create but not overwrite. It can stand for an existing object,
+            // which the caller then compares.
+            Err(Error::PermissionDenied { .. }) => match self.read(key).await? {
+                Some(_) => Ok(Creation::Existing),
+                None => Err(CloudError::Unavailable),
+            },
             // An unknown write result cannot authorize a new invocation. A
             // subsequent caller may inspect the retained state and replay it.
             Err(_) => Err(CloudError::Unavailable),
@@ -395,26 +402,36 @@ impl CloudObjects {
 
     #[implements("FR-107-AC-3")]
     pub(crate) async fn list(&self, prefix: &str) -> Result<Vec<String>, CloudError> {
+        let mut objects = Vec::new();
+        self.visit(prefix, |key, _| objects.push(key.to_owned()))
+            .await?;
+        objects.sort_unstable();
+        Ok(objects)
+    }
+
+    /// Visit the key and size of every object below `prefix`. The deadline
+    /// applies to each step of the listing, so the number of objects has no
+    /// ceiling.
+    #[implements("FR-107-AC-3", "FR-107-AC-10")]
+    pub(crate) async fn visit(
+        &self,
+        prefix: &str,
+        mut visitor: impl FnMut(&str, u64),
+    ) -> Result<(), CloudError> {
         let path = key_path(prefix.trim_end_matches('/'))?;
-        tokio::time::timeout(OPERATION_TIMEOUT, async {
-            let mut listing = self.provider.list(Some(&path));
-            let mut objects = Vec::new();
-            while let Some(meta) = listing
-                .try_next()
-                .await
-                .map_err(|_| CloudError::Unavailable)?
-            {
-                let key = meta.location.to_string();
-                if !key.starts_with(prefix) {
-                    return Err(CloudError::InvalidObject);
-                }
-                objects.push(key);
+        let mut listing = self.provider.list(Some(&path));
+        while let Some(meta) = tokio::time::timeout(OPERATION_TIMEOUT, listing.try_next())
+            .await
+            .map_err(|_| CloudError::Unavailable)?
+            .map_err(|_| CloudError::Unavailable)?
+        {
+            let key = meta.location.as_ref();
+            if !key.starts_with(prefix) {
+                return Err(CloudError::InvalidObject);
             }
-            objects.sort_unstable();
-            Ok(objects)
-        })
-        .await
-        .map_err(|_| CloudError::Unavailable)?
+            visitor(key, meta.size);
+        }
+        Ok(())
     }
 }
 
@@ -488,6 +505,9 @@ pub(crate) mod tests {
             barrier: Barrier,
             reads: AtomicUsize,
         },
+        /// Answer creates with a permission refusal: of existing objects, or
+        /// of every object.
+        DenyCreate { existing_only: bool },
     }
 
     #[derive(Debug)]
@@ -516,6 +536,13 @@ pub(crate) mod tests {
                     barrier: Barrier::new(2),
                     reads: AtomicUsize::new(0),
                 },
+                private_creates: AtomicUsize::new(0),
+            }
+        }
+        fn deny_creates(existing_only: bool) -> Self {
+            Self {
+                inner: InMemory::new(),
+                interaction: StoreInteraction::DenyCreate { existing_only },
                 private_creates: AtomicUsize::new(0),
             }
         }
@@ -560,6 +587,14 @@ pub(crate) mod tests {
             };
             if matches!(inject, Some(CreateFault::Before)) {
                 return Err(injected_failure());
+            }
+            if let StoreInteraction::DenyCreate { existing_only } = self.interaction
+                && (!existing_only || self.inner.head(location).await.is_ok())
+            {
+                return Err(Error::PermissionDenied {
+                    path: location.to_string(),
+                    source: Box::new(std::io::Error::other("injected permission refusal")),
+                });
             }
             let result = self.inner.put_opts(location, payload, opts).await?;
             if private {
@@ -905,6 +940,25 @@ pub(crate) mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[tokio::test]
+    #[trace("FR-107-AC-15")]
+    async fn a_permission_refusal_for_an_existing_object_permits_only_an_exact_replay() {
+        let key = "records/61/62/first/private.json";
+        let objects = CloudObjects::from_provider(Arc::new(FaultStore::deny_creates(true)));
+        assert_eq!(objects.create(key, b"one").await, Ok(Creation::Created));
+        assert_eq!(objects.create(key, b"one").await, Ok(Creation::Existing));
+        assert_eq!(objects.write_exact(key, b"one").await, Ok(()));
+        assert_eq!(
+            objects.write_exact(key, b"two").await,
+            Err(CloudError::Conflict)
+        );
+        let objects = CloudObjects::from_provider(Arc::new(FaultStore::deny_creates(false)));
+        assert_eq!(
+            objects.write_exact(key, b"one").await,
+            Err(CloudError::Unavailable)
+        );
     }
 
     #[tokio::test]

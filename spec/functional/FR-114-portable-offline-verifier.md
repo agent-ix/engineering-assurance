@@ -99,12 +99,13 @@ For each approval a check established, the report states, in this order:
 | `signed-response` | when the grade is `approved`: that the response states no signing time, that its window is judged at the evaluation time of the request, each member of the signed purpose with the issue and expiry times the request inside the response states, and that revocation was not checked |
 | `signed-package` | nothing: a package signature is not a human approval ([FR-099](./FR-099-assurance-package-operations.md)) |
 
-The report also states every signed test result behind a `verified` or `verified_failed`
-verdict: the result of the test-result statement as written, and each warned and failed
-test it names. For a receipt these are the statements of the groups of the note that
-verify. When a signed test result is not a `PASSED` that names no warned or failed test,
-the domain result of the JSON line also holds it, as `test_results`; a `WARNED` receipt
-stays `verified`.
+The report also states the signed test results behind a `verified` or `verified_failed`
+verdict. For a receipt these are the results of its newest receipts
+([FR-078](./FR-078-receipt-verify.md)): `PASSED` when the JSON result has no
+`test_results`, and otherwise the result of the test-result statement as written with each
+warned and failed test it names, within the bounds of FR-068. A `verified` release states
+its own test result, which is a clean `PASSED`, and the receipt's when the receipt has
+`test_results`. A `WARNED` receipt stays `verified`.
 
 A refused check states no approval.
 
@@ -192,6 +193,15 @@ sections. A certificate section revokes no plain key.
   record and the commit. It SHALL take the approval source from the supplied sink
   configuration: the signed tag when the repository retains no approval statements, and
   otherwise a `verified` receipt for the same repository and commit.
+- The `release-attestation` route SHALL refuse a set whose signed Test Result is not a clean
+  pass under [FR-068](./FR-068-verification-summary-signed-by-the-pinned-workflow.md) with
+  `release_tests_not_passed`, whatever the summary states.
+- When the receipt that gives the approval source has `test_results`
+  ([FR-078](./FR-078-receipt-verify.md)), the `verified` result of the `release-attestation`
+  route SHALL hold them as `test_results`, and the report SHALL state them as the receipt's.
+- Below the status the report SHALL name each refused group of a receipt note
+  ([FR-078](./FR-078-receipt-verify.md)), and below the refusal `release_tests_not_passed`
+  the signed result and the failed tests.
 
 ## Acceptance Criteria
 
@@ -203,7 +213,7 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-4 | A gitsign tag is `approved` with the expected identity and trusted root. A changed payload, another identity, another issuer, another trusted root and a missing log entry are not, also when the identity registry names the other identity and issuer. | Test |
 | FR-114-AC-5 | A Signet response is graded `approved` for the enrolled key and expected context. A changed response, another subject, another enrolled key and a closed window are not positive. | Test |
 | FR-114-AC-6 | A receipt is `verified` for its commit. Altered statements, another signer identity, another trusted root, another commit and an absent note are not. | Test |
-| FR-114-AC-7 | A release attestation set is `verified` for its tag, commit and artifacts. An altered artifact, another signer identity, another trusted root, a tag object that names another tag, a tag that is not a release and a receipt for another commit are not. | Test |
+| FR-114-AC-7 | A release attestation set is `verified` for its tag, commit and artifacts. An altered artifact, another signer identity, another trusted root, a tag object that names another tag, a tag that is not a release, a receipt for another commit and a signed test result that is not a clean pass are not. | Test |
 | FR-114-AC-8 | A sealed package is `satisfied` with the expected identity, digests and trusted root. An altered member, another signer identity and another trusted root are not. | Test |
 | FR-114-AC-9 | A mixed request keeps every slot in request order in the result and in the report, with exact statuses and refusal codes. An existing report file is not replaced. | Test |
 | FR-114-AC-10 | The exit status is 0, 1 or 2 as the outputs define. | Test |
@@ -217,8 +227,10 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-18 | With a temporary folder that does not exist, is not a folder or cannot be written, an `approval-tag` and a `release-attestation` check are each refused `temporary_folder_unwritable` with exit status 1, the other routes keep their results, a damaged allowed-signers file is `allowed_signers_invalid`, and the same checks with a usable temporary folder are positive. | Test |
 | FR-114-AC-19 | For an `approved` approval tag, also of a release that is not released, the report states the approver, every meaning as written and in order, whatever the meaning says, the claimed time with its source, and the trusted time with its source or that the claimed time is not attested; a tag with no readable tagger date is reported with no claimed time and why. An approver or meaning with line separators, control characters, text-direction marks, zero-width or tag characters, or a very long one, stays on its own line with those characters written as escapes. | Test |
 | FR-114-AC-20 | A `verified` or `verified_failed` receipt and a `verified` release report the approvals behind the verdict, a release its tag's approval and, when approvals are retained, its statements' approvals; a signed response graded `approved` reports what was signed and that it states no signing time; a refused check reports no approval. | Test |
-| FR-114-AC-22 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid or unknown file, and a KRL truncated inside a header or a section, refuse the check with their codes. | Test |
-| FR-114-AC-23 | The report of a `verified` receipt and release states each signed test result and each warned test; a receipt whose signed result is `WARNED` stays `verified`, and its JSON result and report name the result and the warned tests. | Test |
+| FR-114-AC-21 | For a receipt note with a refused group the report names the group by summary digest, claimed time and status, and for a set refused with `release_tests_not_passed` it states the signed result and the failed tests. A line break or control character in a test name adds no line, and a long name or list is cut at the bounds of FR-068. | Test |
+| FR-114-AC-22 | A release set verified over a receipt whose signed test result is `WARNED` is `verified`, its result holds that test result as `test_results`, and the report names the receipt's test result and warned tests. Over a receipt with a clean `PASSED` it has no `test_results` and no such line. | Test |
+| FR-114-AC-23 | The report of a `verified` receipt and release states the signed test results, as Report lines defines, with each warned test; a receipt whose signed result is `WARNED` stays `verified`, and its JSON result and report name the result and the warned tests. | Test |
+| FR-114-AC-24 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid or unknown file, and a KRL truncated inside a header or a section, refuse the check with their codes. | Test |
 
 ## Dependencies
 

@@ -194,7 +194,7 @@ async fn identity(State(state): State<Arc<ViewState>>, headers: HeaderMap) -> Re
     }
 }
 
-#[implements("FR-107-AC-5")]
+#[implements("FR-107-AC-5", "FR-107-AC-8", "FR-107-AC-9")]
 async fn evidence(
     State(state): State<Arc<ViewState>>,
     headers: HeaderMap,
@@ -222,9 +222,12 @@ async fn evidence(
             state.config.store.publisher_policy(),
         )
         .map_err(|_| EvidenceViewError::Unavailable)?;
-        let record = store
-            .read_record(&record_id)
-            .map_err(|_| EvidenceViewError::Unavailable)?;
+        let record = store.read_record(&record_id).map_err(|error| {
+            // Only the operator learns which object is lost or altered. The
+            // requester gets a refusal without detail.
+            eprintln!("evidence record {} refused: {error}", record_id.as_str());
+            EvidenceViewError::Unavailable
+        })?;
         Ok::<_, EvidenceViewError>(json!({"identity": person, "record": record}))
     })
     .await;
@@ -243,7 +246,7 @@ mod tests {
             tests::{claims, policy_document, signing_keys, token},
         },
         private_store::tests::{
-            DESTINATION, FixtureSignatures, RECORD_ID, approval_record, finish, memory_store,
+            DESTINATION, FixtureSignatures, RECORD_ID, approval_record, finish_as, memory_store,
             publisher_policy,
         },
         publisher::tests::store_config_document,
@@ -254,10 +257,13 @@ mod tests {
     };
     use engineering_assurance::record_sink::{
         config::SinkKind,
-        sink::{PrivateStore, StorePreparation},
+        form::{PublicRecord, Signature},
+        sink::{ApprovalStatementPublishOutcome, PrivateStore, Signer, StorePreparation},
     };
     use ix_trace_rs::trace;
-    use object_store::memory::InMemory;
+    use object_store::{ObjectStoreExt, memory::InMemory};
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
     use tower::ServiceExt;
 
     async fn request(app: &Router, path: &str, bearer: Option<&str>) -> Response {
@@ -291,7 +297,7 @@ mod tests {
                     .unwrap(),
                 StorePreparation::NewRecord
             );
-            finish(&store, &record);
+            finish_as(&store, &record, ApprovalStatementPublishOutcome::Published);
         })
         .await
         .unwrap();
@@ -367,6 +373,351 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
+        }
+    }
+
+    const RECORD_KEYS: &str =
+        "stores/66696374696f6e616c/65766964656e6365/records/66696374696f6e616c/6c6564676572";
+
+    /// The stored objects of one record, by file name.
+    type Stored = BTreeMap<&'static str, Vec<u8>>;
+
+    /// How the fixture record was finished before somebody changed the store.
+    #[derive(Clone, Copy, Debug)]
+    enum Finished {
+        Published,
+        Refused,
+        RefusedWithPublicForm,
+    }
+
+    fn seed(objects: CloudObjects, finished: Finished) {
+        let policy = publisher_policy();
+        let store = memory_store(objects, &policy);
+        let record = approval_record();
+        let preparation = store.prepare_record(
+            DESTINATION,
+            record.private(),
+            record.public(),
+            SinkKind::PrivateStore,
+        );
+        assert_eq!(preparation.unwrap(), StorePreparation::NewRecord);
+        match finished {
+            Finished::Published => {
+                finish_as(&store, &record, ApprovalStatementPublishOutcome::Published);
+            }
+            Finished::RefusedWithPublicForm => {
+                finish_as(&store, &record, ApprovalStatementPublishOutcome::Refused);
+            }
+            Finished::Refused => store
+                .write_publish_outcome(
+                    DESTINATION,
+                    record.id(),
+                    SinkKind::PrivateStore,
+                    ApprovalStatementPublishOutcome::Refused,
+                )
+                .unwrap(),
+        }
+    }
+
+    /// Finish a record, change its stored objects with `alter`, and return the
+    /// answer of the authenticated view.
+    async fn view_after(
+        finished: Finished,
+        alter: impl FnOnce(&mut Stored),
+    ) -> (StatusCode, Value) {
+        let provider = Arc::new(InMemory::new());
+        let objects = CloudObjects::from_provider(provider.clone());
+        let seeded = objects.clone();
+        tokio::task::spawn_blocking(move || seed(seeded, finished))
+            .await
+            .unwrap();
+        let key = |name: &str| {
+            object_store::path::Path::parse(format!("{RECORD_KEYS}/{RECORD_ID}/{name}")).unwrap()
+        };
+        let names = ["claim.json", "private.json", "public.json", "outcome.json"];
+        let mut stored = Stored::new();
+        for name in names {
+            if let Ok(object) = provider.get(&key(name)).await {
+                stored.insert(name, object.bytes().await.unwrap().to_vec());
+            }
+        }
+        alter(&mut stored);
+        for name in names {
+            match stored.remove(name) {
+                Some(bytes) => drop(provider.put(&key(name), bytes.into()).await.unwrap()),
+                None => provider.delete(&key(name)).await.unwrap(),
+            }
+        }
+        let keys = tempfile::tempdir().unwrap();
+        let (signing_key, public_key) = signing_keys(keys.path());
+        let issuer = "https://idp.example.test";
+        let app = router(Arc::new(ViewState {
+            config: EvidenceViewConfig::parse(&serde_json::to_vec(&json!({
+                "protocol":"engineering-assurance.client-evidence-view/v1", "port":8080,
+                "store":store_config_document(), "identity_policy":policy_document(issuer, &public_key, Federation::Oidc)
+            })).unwrap()).unwrap(),
+            verifier: Arc::new(FixtureSignatures),
+            objects,
+            slots: Arc::new(tokio::sync::Semaphore::new(8)),
+        }));
+        let bearer = token(&signing_key, &claims(issuer));
+        let response = request(&app, &format!("/evidence/{RECORD_ID}"), Some(&bearer)).await;
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        if status != StatusCode::OK {
+            assert!(body.is_empty(), "a refusal carries no detail");
+            return (status, Value::Null);
+        }
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    fn edit(stored: &mut Stored, name: &'static str, change: impl FnOnce(&mut Value)) {
+        let mut document = serde_json::from_slice(&stored[name]).unwrap();
+        change(&mut document);
+        stored.insert(name, serde_json_canonicalizer::to_vec(&document).unwrap());
+    }
+
+    fn alter_private(stored: &mut Stored) {
+        edit(stored, "private.json", |private| {
+            private["ticket_text"] = json!("ALTERED BY STORAGE WRITER");
+        });
+    }
+
+    fn alter_private_and_claim(stored: &mut Stored) {
+        alter_private(stored);
+        let digest = format!("{:x}", Sha256::digest(&stored["private.json"]));
+        edit(stored, "claim.json", |claim| {
+            claim["private_sha256"] = json!(digest);
+        });
+    }
+
+    fn alter_statement_and_claim(stored: &mut Stored) {
+        edit(stored, "private.json", |private| {
+            private["statement"]["statement"]["predicate"]["meaning"] = json!("ALTERED");
+        });
+        alter_private_and_claim(stored);
+    }
+
+    fn alter_public(stored: &mut Stored) {
+        edit(stored, "public.json", |public| {
+            public["verdicts"] = json!({"approval": "unsatisfied"});
+            public["signature"] = json!("Zm9yZ2Vk");
+        });
+    }
+
+    fn plant_public(stored: &mut Stored, signature: Option<&str>) {
+        let mut public = approval_record().public().clone();
+        public.signature = signature.map(|text| Signature::try_from(text).unwrap());
+        assert_eq!(
+            stored.insert("public.json", public.entry_bytes().unwrap()),
+            None
+        );
+    }
+
+    /// Another public form of the same record that the publisher did sign.
+    fn signed_public(verdict: &str) -> Vec<u8> {
+        let mut document = serde_json::to_value(approval_record().public()).unwrap();
+        document["verdicts"] = json!({"approval": verdict});
+        let mut public = PublicRecord::from_json(&serde_json::to_vec(&document).unwrap()).unwrap();
+        let signature = FixtureSignatures
+            .sign_record_without_public_log(&public.signed_bytes().unwrap())
+            .unwrap();
+        public.signature = Some(Signature::try_from(signature).unwrap());
+        public.entry_bytes().unwrap()
+    }
+
+    /// Change the signed statement and sign it again as the publisher.
+    fn sign_outcome_again(stored: &mut Stored, change: impl FnOnce(&mut Value)) {
+        edit(stored, "outcome.json", |envelope| {
+            change(&mut envelope["evidence"]);
+            let statement = serde_json_canonicalizer::to_vec(&envelope["evidence"]).unwrap();
+            envelope["signature_bundle"] = json!(
+                FixtureSignatures
+                    .sign_without_public_log(&statement)
+                    .unwrap()
+            );
+        });
+    }
+
+    fn as_v1(statement: &mut Value) {
+        statement["protocol"] = json!("engineering-assurance.cloud-terminal-outcome/v1");
+        statement.as_object_mut().unwrap().remove("forms");
+    }
+
+    #[tokio::test]
+    #[trace("FR-107-AC-5", "FR-107-AC-8")]
+    async fn altered_forms_are_never_shown_beside_the_original_signed_outcome() {
+        type Case = (&'static str, Finished, fn(&mut Stored));
+        let refused: [Case; 12] = [
+            (
+                "control: claim not updated",
+                Finished::Published,
+                alter_private,
+            ),
+            (
+                "control: signed outcome altered",
+                Finished::Published,
+                |stored| {
+                    edit(stored, "outcome.json", |outcome| {
+                        outcome["evidence"]["status"] = json!("refused");
+                    });
+                },
+            ),
+            (
+                "private form and claim altered",
+                Finished::Published,
+                alter_private_and_claim,
+            ),
+            (
+                "public form altered, signature forged",
+                Finished::Published,
+                alter_public,
+            ),
+            ("all forms altered", Finished::Published, |stored| {
+                alter_private_and_claim(stored);
+                alter_public(stored);
+            }),
+            ("forged public form added", Finished::Refused, |stored| {
+                plant_public(stored, Some("Zm9yZ2Vk"));
+            }),
+            ("unsigned public form added", Finished::Refused, |stored| {
+                plant_public(stored, None);
+            }),
+            ("signed public form added", Finished::Refused, |stored| {
+                stored.insert("public.json", signed_public("satisfied"));
+            }),
+            ("other signed public form", Finished::Published, |stored| {
+                stored.insert("public.json", signed_public("unsatisfied"));
+            }),
+            ("public form removed", Finished::Published, |stored| {
+                stored.remove("public.json");
+            }),
+            (
+                "public form of a refusal removed",
+                Finished::RefusedWithPublicForm,
+                |stored| {
+                    stored.remove("public.json");
+                },
+            ),
+            ("claim removed", Finished::Published, |stored| {
+                stored.remove("claim.json");
+            }),
+        ];
+        let mut served = Vec::new();
+        for (name, finished, alter) in refused {
+            if view_after(finished, alter).await.0 != StatusCode::BAD_GATEWAY {
+                served.push(name);
+            }
+        }
+        assert_eq!(served, [""; 0], "altered records were served");
+        for finished in [
+            Finished::Published,
+            Finished::Refused,
+            Finished::RefusedWithPublicForm,
+        ] {
+            let (status, body) = view_after(finished, |_| {}).await;
+            assert_eq!(status, StatusCode::OK, "{finished:?}");
+            assert_eq!(body["record"]["integrity"]["state"], "verified");
+        }
+    }
+
+    #[tokio::test]
+    #[trace("FR-107-AC-9", "FR-107-AC-12")]
+    async fn a_record_signed_without_form_digests_is_shown_as_not_provable() {
+        type Case = (&'static str, Finished, fn(&mut Stored));
+        let shown: [Case; 3] = [
+            ("published", Finished::Published, |_| {}),
+            ("refused", Finished::Refused, |_| {}),
+            // Nothing in an old record reveals a change of this text, so the
+            // answer has to say that its integrity is not provable.
+            (
+                "private form and claim altered",
+                Finished::Published,
+                alter_private_and_claim,
+            ),
+        ];
+        for (name, finished, alter) in shown {
+            let (status, body) = view_after(finished, |stored| {
+                sign_outcome_again(stored, as_v1);
+                alter(stored);
+            })
+            .await;
+            assert_eq!(status, StatusCode::OK, "{name}");
+            let integrity = &body["record"]["integrity"];
+            assert_eq!(integrity["state"], "not_provable", "{name}");
+            assert!(
+                integrity["explanation"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("cannot be proven")),
+                "{name}"
+            );
+        }
+        let refused: [Case; 5] = [
+            ("claim not updated", Finished::Published, alter_private),
+            (
+                "approval statement and claim altered",
+                Finished::Published,
+                alter_statement_and_claim,
+            ),
+            (
+                "public form altered, signature forged",
+                Finished::Published,
+                alter_public,
+            ),
+            ("forged public form added", Finished::Refused, |stored| {
+                plant_public(stored, Some("Zm9yZ2Vk"));
+            }),
+            ("public form removed", Finished::Published, |stored| {
+                stored.remove("public.json");
+            }),
+        ];
+        for (name, finished, alter) in refused {
+            let (status, _) = view_after(finished, |stored| {
+                sign_outcome_again(stored, as_v1);
+                alter(stored);
+            })
+            .await;
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    #[trace("FR-107-AC-9")]
+    async fn a_store_writer_cannot_turn_a_new_record_into_an_old_one() {
+        type Case = (&'static str, fn(&mut Stored));
+        let attempts: [Case; 5] = [
+            ("rewritten as v1 without a signing identity", |stored| {
+                edit(stored, "outcome.json", |outcome| {
+                    as_v1(&mut outcome["evidence"]);
+                });
+            }),
+            ("only the protocol rewritten", |stored| {
+                edit(stored, "outcome.json", |outcome| {
+                    outcome["evidence"]["protocol"] =
+                        json!("engineering-assurance.cloud-terminal-outcome/v1");
+                });
+            }),
+            ("signed v1 outcome of another record", |stored| {
+                sign_outcome_again(stored, |statement| {
+                    as_v1(statement);
+                    statement["record_id"] = json!("0b9d6a3e-4f1c-4a52-9d0e-6c1f7a2b8e35");
+                });
+            }),
+            ("signed v1 statement with digests", |stored| {
+                sign_outcome_again(stored, |statement| {
+                    statement["protocol"] =
+                        json!("engineering-assurance.cloud-terminal-outcome/v1");
+                });
+            }),
+            ("signed v2 statement without digests", |stored| {
+                sign_outcome_again(stored, |statement| {
+                    statement.as_object_mut().unwrap().remove("forms");
+                });
+            }),
+        ];
+        for (name, alter) in attempts {
+            let (status, _) = view_after(Finished::Published, alter).await;
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "{name}");
         }
     }
 }

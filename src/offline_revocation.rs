@@ -46,7 +46,7 @@ pub(crate) struct RevokedKeys {
 
 impl RevokedKeys {
     /// Reads the file at `path`, or says why it cannot be used.
-    #[implements("FR-114-AC-22")]
+    #[implements("FR-114-AC-24")]
     pub(crate) fn read(path: &Path) -> Result<Self, &'static str> {
         if !path.is_absolute() {
             return Err(UNREADABLE);
@@ -62,7 +62,7 @@ impl RevokedKeys {
     }
 
     /// Whether the key with this SSH wire form is revoked.
-    #[implements("FR-114-AC-22")]
+    #[implements("FR-114-AC-24")]
     pub(crate) fn contains(&self, blob: &[u8]) -> bool {
         self.keys.contains(blob)
             || self.sha256.contains(sha256(blob).as_bytes().as_slice())

@@ -139,6 +139,10 @@ impl Signer for Outcomes<'_> {
     fn signed_payload(&self, _: &str) -> Result<Vec<u8>, SigningFailed> {
         Ok(self.last.borrow().clone())
     }
+
+    fn verification_bundle(&self, bundle: &str) -> Result<String, SigningFailed> {
+        engineering_assurance::attestation_signing::record_signature_bundle(bundle)
+    }
 }
 
 struct LocalStore(String);
@@ -426,22 +430,6 @@ impl Release {
             "git",
         )
         .expect("publisher is listed");
-        let id = RecordId::from_random_bytes([index + 1; 16]);
-        let public = PublicRecord::from_json(
-            json!({
-                "protocol": "engineering-assurance.record-public/v1",
-                "record_id": id.as_str(),
-                "kind": "approval",
-                "subject": {"kind": "repo", "id": REPOSITORY},
-                "references": [],
-                "hashes": {"statement": format!("sha256:{}", "0".repeat(64))},
-                "verdicts": {"approval": "satisfied"},
-                "timestamps": {"created": "2026-11-14T10:00:00Z"}
-            })
-            .to_string()
-            .as_bytes(),
-        )
-        .expect("public form");
         let statement = json!({
             "_type": engineering_assurance::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {
@@ -460,6 +448,23 @@ impl Release {
             }
         });
         let canonical = serde_json_canonicalizer::to_vec(&statement).expect("canonical");
+        let digest = sigstore_verify::crypto::sha256(&canonical).to_hex();
+        let id = RecordId::from_random_bytes([index + 1; 16]);
+        let public = PublicRecord::from_json(
+            json!({
+                "protocol": "engineering-assurance.record-public/v1",
+                "record_id": id.as_str(),
+                "kind": "approval",
+                "subject": {"kind": "repo", "id": REPOSITORY},
+                "references": [],
+                "hashes": {"statement": format!("sha256:{digest}")},
+                "verdicts": {"approval": "satisfied"},
+                "timestamps": {"created": "2026-11-14T10:00:00Z"}
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .expect("public form");
         let mut private = PrivateRecord::new(public.record_id.clone());
         private.statement = Some(json!({
             "statement": statement,
@@ -471,8 +476,9 @@ impl Release {
             .expect("record prepares");
         let mut signed = public.clone();
         let public_bytes = public.signed_bytes().expect("public bytes");
-        signed.signature =
-            Some(Signature::try_from(signature_of(&public_bytes, REPOSITORY)).expect("bundle"));
+        // The production signer stores the base64 of the bundle in this member.
+        let bundle = STANDARD.encode(signature_of(&public_bytes, REPOSITORY));
+        signed.signature = Some(Signature::try_from(bundle).expect("bundle"));
         store
             .write_public(destination, &signed)
             .expect("public form");
@@ -629,6 +635,36 @@ impl Release {
         .into_bytes()
     }
 
+    /// Signs another test result into the written set, and a summary that
+    /// states `PASSED` over it.
+    fn replace_test_result(&self, predicate: &Value) {
+        let root = self.root.path();
+        let read = |name: &str| -> Value {
+            let bytes = fs::read(root.join(format!("{name}.json"))).expect("statement");
+            serde_json::from_slice(&bytes).expect("statement JSON")
+        };
+        let write = |name: &str, statement: &Value| {
+            let payload = serde_json_canonicalizer::to_vec(statement).expect("canonical");
+            fs::write(root.join(format!("{name}.json")), &payload).expect("payload");
+            fs::write(root.join(format!("{name}.bundle")), dsse(&payload)).expect("bundle");
+            sigstore_verify::crypto::sha256(&payload).to_hex()
+        };
+        let mut tests = read("test_result");
+        tests["predicate"] = predicate.clone();
+        let digest = write("test_result", &tests);
+        let mut summary = read("summary");
+        assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
+        summary["predicate"]["inputAttestations"][2]["digest"]["sha256"] = json!(digest);
+        write("summary", &summary);
+    }
+
+    fn refusal(&self, request: &[u8]) -> (&'static str, String) {
+        let gh = self.gh(Some(self.merged()));
+        let error = attestation_verify_host::execute_with(request, &self.sources(&gh))
+            .expect_err("the set is refused");
+        (error.code(), error.to_string())
+    }
+
     fn verify_set(&self, request: &[u8]) -> Result<Value, &'static str> {
         self.verify_set_with(request, Some(self.merged()))
     }
@@ -688,6 +724,35 @@ fn statements_pending_then_the_same_release_attests_and_verifies() {
     assert_eq!(summary["subject"][2]["digest"]["gitCommit"], release.commit);
     assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
     assert!(!summary.to_string().contains("snapshot-bytes"));
+}
+
+#[trace("FR-068-AC-8")]
+#[test]
+fn a_set_with_an_unclean_test_result_is_refused_whatever_its_summary_says() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    let request = release.attestation_set();
+    for clean in [
+        json!({"result": "PASSED"}),
+        json!({"result": "PASSED", "failedTests": [], "warnedTests": []}),
+    ] {
+        release.replace_test_result(&clean);
+        assert_eq!(
+            release.verify_set(&request).expect("set verifies")["status"],
+            "verified"
+        );
+    }
+    for (tests, lines) in crate::offline_evidence::unclean_tests() {
+        release.replace_test_result(&tests);
+        let (code, message) = release.refusal(&request);
+        assert_eq!(code, "release_tests_not_passed", "{tests}");
+        for (label, value) in lines {
+            assert!(message.contains(&format!("{label} {value:?}")), "{message}");
+        }
+    }
+    release.replace_test_result(&json!({"result": "FAILED", "failedTests": ["a\n\u{1b}[2Kb"]}));
+    let (_, message) = release.refusal(&request);
+    assert!(message.contains(r"a\n\u{1b}[2Kb"), "{message}");
 }
 
 #[trace("FR-067-AC-4")]

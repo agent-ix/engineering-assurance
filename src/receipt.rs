@@ -14,9 +14,9 @@ use thiserror::Error;
 
 use crate::attestation_signing::{
     BundleVerifier, ExpectedSubject, SourceWorkflowPolicy, StatementV1, SubjectKind,
-    VerificationFailure, VerificationStatus, WorkflowIdentityPolicy, verify_statement_with_source,
+    VerificationFailure, WorkflowIdentityPolicy, verify_statement_with_source,
 };
-use crate::attestation_verify::VerificationSummaryStatement;
+use crate::attestation_verify::{VerificationSummaryStatement, check_test_result};
 use crate::change_record::predicate::validate_predicate;
 use crate::change_record::{ChangeStatement, PREDICATE_TYPE, Status};
 use crate::{
@@ -49,14 +49,21 @@ pub struct ReceiptBundleSet {
     pub summary: Value,
 }
 
-/// A closed status returned by `receipt-verify` (FR-078).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// A closed status returned by `receipt-verify` (FR-078). Of two results for
+/// one receipt the later variant stands: a refusal that the note alone shows
+/// stands over missing or mismatched approval statements, which only a command
+/// that reads them can tell apart.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReceiptStatus {
     /// A passed receipt verified completely.
     Verified,
     /// A failed receipt verified completely.
     VerifiedFailed,
+    /// The receipt's claimed roles do not match verified approval statements.
+    ApprovalsMismatch,
+    /// Required note or trust material could not be read.
+    Unverifiable,
     /// The certificate does not match the protected receipt workflow identity.
     UntrustedSigner,
     /// A bundle signature or certificate proof is invalid.
@@ -65,10 +72,16 @@ pub enum ReceiptStatus {
     WrongSubject,
     /// A statement or predicate violates its closed contract.
     PredicateInvalid,
-    /// The receipt's claimed roles do not match verified approval statements.
-    ApprovalsMismatch,
-    /// Required note or trust material could not be read.
-    Unverifiable,
+    /// The note holds a verified receipt and one whose summary does not verify.
+    UnverifiedGroup,
+}
+
+impl ReceiptStatus {
+    /// Whether the status says no more than that the approval statements are
+    /// missing or do not match.
+    const fn rests_on_approvals(self) -> bool {
+        matches!(self, Self::ApprovalsMismatch | Self::Unverifiable)
+    }
 }
 
 /// Whether a verified receipt makes a repeated note write idempotent.
@@ -96,6 +109,31 @@ pub enum UnverifiableReason {
     StatementsNotRetained,
 }
 
+/// A receipt of a note that a refusal rests on.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefusedGroup {
+    /// SHA-256 of the canonical bytes of the summary statement.
+    pub summary: String,
+    /// The time the summary states. It is not proven when the summary does not
+    /// verify, and absent when it is not an RFC 3339 time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_time: Option<String>,
+    /// Why the receipt was refused.
+    pub status: ReceiptStatus,
+}
+
+/// What the receipts of one note say about its commit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReceiptVerdict {
+    /// Verification status.
+    pub status: ReceiptStatus,
+    /// The receipts a refusal rests on, when the note holds more than one.
+    pub refused_groups: Vec<RefusedGroup>,
+    /// The signed test results of a verified receipt that are not a clean pass.
+    pub test_results: Vec<Value>,
+}
+
 /// One machine-readable receipt verification result.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +145,51 @@ pub struct ReceiptVerifyResult {
     /// Present only when status is `unverifiable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<UnverifiableReason>,
+    /// The receipts a refusal rests on, when the note holds more than one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_groups: Vec<RefusedGroup>,
+    /// The signed test results of a verified receipt that are not a clean pass,
+    /// as signed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_results: Vec<Value>,
+}
+
+impl ReceiptVerifyResult {
+    /// The result for a note, or for the reason why none was reached.
+    #[must_use]
+    #[implements("FR-078-AC-5", "FR-078-AC-12", "FR-078-AC-13")]
+    pub fn new(outcome: Result<ReceiptVerdict, UnverifiableReason>) -> Self {
+        let (status, reason, refused_groups, test_results) = match outcome {
+            Ok(ReceiptVerdict {
+                status: ReceiptStatus::Unverifiable,
+                ..
+            }) => (
+                ReceiptStatus::Unverifiable,
+                Some(UnverifiableReason::StatementsNotRetained),
+                Vec::new(),
+                Vec::new(),
+            ),
+            Ok(verdict) => (
+                verdict.status,
+                None,
+                verdict.refused_groups,
+                verdict.test_results,
+            ),
+            Err(reason) => (
+                ReceiptStatus::Unverifiable,
+                Some(reason),
+                Vec::new(),
+                Vec::new(),
+            ),
+        };
+        Self {
+            protocol: VERIFY_RESULT_PROTOCOL.to_owned(),
+            status,
+            reason,
+            refused_groups,
+            test_results,
+        }
+    }
 }
 
 /// A reason why a commit is reported by the missing-receipt check (FR-077).
@@ -492,19 +575,8 @@ fn verify_receipt_inner(
     let test = extract_statement(&bundles.test_result)?;
     let summary = extract_statement(&bundles.summary)?;
     for statement in [&change, &test, &summary] {
-        match verify_statement_with_source(
-            context.verifier,
-            &statement.payload,
-            &statement.bundle_json,
-            context.receipt_signer,
-            Some(context.receipt_source),
-            ExpectedSubject {
-                kind: SubjectKind::Commit,
-                value: &context.subject.commit,
-            },
-        ) {
-            Ok(VerificationStatus::Verified) => {}
-            Err(error) => return Ok(status_for_verification_failure(error)),
+        if let Err(status) = verify_receipt_statement(statement, context) {
+            return Ok(status);
         }
     }
 
@@ -684,68 +756,235 @@ fn verify_receipt_approvals(
     })
 }
 
-/// Verify grouped receipt history and choose the newest fully verified group.
-/// If every group fails verification, report the result belonging to the
-/// summary with the latest valid `timeVerified` value.
+/// One receipt of a note with what each statement alone establishes.
+struct Group<'a> {
+    bundles: &'a ReceiptBundleSet,
+    /// Digest of the change record and of the test result, and why it is not a
+    /// statement of the trusted signer for this commit.
+    inputs: [(Option<String>, Option<ReceiptStatus>); 2],
+    summary_digest: String,
+    claimed_time: Option<time::OffsetDateTime>,
+    /// Why the summary is not one of the trusted signer for this commit.
+    refusal: Option<ReceiptStatus>,
+}
+
+impl<'a> Group<'a> {
+    fn read(bundles: &'a ReceiptBundleSet, context: &ReceiptVerificationContext<'_>) -> Self {
+        let payload = statement_payload(&bundles.summary).unwrap_or_default();
+        let claimed_time = serde_json::from_slice::<VerificationSummaryStatement>(&payload)
+            .ok()
+            .and_then(|summary| {
+                time::OffsetDateTime::parse(
+                    &summary.predicate.time_verified,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .ok()
+            });
+        Self {
+            bundles,
+            inputs: [&bundles.change_record, &bundles.test_result].map(|bundle| {
+                (
+                    statement_payload(bundle).and_then(|payload| canonical_json_digest(&payload)),
+                    statement_refusal(bundle, context),
+                )
+            }),
+            summary_digest: canonical_json_digest(&payload).unwrap_or_default(),
+            claimed_time,
+            refusal: statement_refusal(&bundles.summary, context),
+        }
+    }
+
+    fn refused(&self, status: ReceiptStatus) -> RefusedGroup {
+        RefusedGroup {
+            summary: self.summary_digest.clone(),
+            claimed_time: self.claimed_time.and_then(|time| {
+                time.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            }),
+            status,
+        }
+    }
+}
+
+/// Decide what the receipts of one note say about its commit. This is the one
+/// rule for every command that reads a receipt note.
 ///
-/// # Errors
-///
-/// Returns an error when no groups are supplied or a summary cannot be parsed
-/// or does not contain a valid `timeVerified` value.
+/// The time that orders the receipts is proven only by the signature of its
+/// summary. The newest receipt is therefore known only when every summary
+/// verifies. An older one never replaces it.
+#[implements("FR-078-AC-8", "FR-078-AC-9", "FR-078-AC-11")]
+#[must_use]
 pub fn verify_receipt_groups(
     groups: &[ReceiptBundleSet],
     context: &ReceiptVerificationContext<'_>,
-) -> Result<ReceiptStatus, ReceiptVerificationError> {
-    verify_receipt_groups_inner(groups, context)
-}
-
-/// The predicate of the signed test result of one group, as written. It
-/// verifies nothing: the caller passes only a group that verified.
-#[implements("FR-114-AC-23")]
-#[must_use]
-pub fn signed_test_result(bundles: &ReceiptBundleSet) -> Option<Value> {
-    let statement = extract_statement(&bundles.test_result).ok()?;
-    let statement: StatementV1 = serde_json::from_slice(&statement.payload).ok()?;
-    Some(Value::Object(statement.predicate.into_iter().collect()))
-}
-
-fn verify_receipt_groups_inner(
-    groups: &[ReceiptBundleSet],
-    context: &ReceiptVerificationContext<'_>,
-) -> Result<ReceiptStatus, ReceiptVerificationError> {
-    if groups.is_empty() {
-        return Err(ReceiptVerificationError::PredicateInvalid);
-    }
-    let mut results = Vec::with_capacity(groups.len());
-    for group in groups {
-        let summary = extract_statement(&group.summary)?;
-        let statement: VerificationSummaryStatement = serde_json::from_slice(&summary.payload)
-            .map_err(|_| ReceiptVerificationError::PredicateInvalid)?;
-        let time = time::OffsetDateTime::parse(
-            &statement.predicate.time_verified,
-            &time::format_description::well_known::Rfc3339,
-        )
-        .map_err(|_| ReceiptVerificationError::PredicateInvalid)?
-        .unix_timestamp_nanos();
-        let status = match verify_receipt_inner(group, context) {
-            Ok(status) => status,
-            Err(error) => status_from_verification_error(error),
-        };
-        results.push((time, status));
-    }
-    let verified = results
+) -> ReceiptVerdict {
+    let groups: Vec<Group<'_>> = groups
         .iter()
-        .filter(|(_, status)| {
-            matches!(
-                status,
-                ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed
-            )
+        .map(|bundles| Group::read(bundles, context))
+        .collect();
+    let (verified, unverified): (Vec<&Group<'_>>, Vec<&Group<'_>>) =
+        groups.iter().partition(|group| group.refusal.is_none());
+    if verified.is_empty() {
+        return latest_verdict(&unverified, &groups, context);
+    }
+    // The trusted signer itself says that such a group is for another commit.
+    let mut refused: Vec<RefusedGroup> = unverified
+        .iter()
+        .filter_map(|group| group.refusal.map(|status| (group, status)))
+        .filter(|(_, status)| *status != ReceiptStatus::WrongSubject)
+        .map(|(group, status)| group.refused(status))
+        .collect();
+    if !refused.is_empty() {
+        sort_refused(&mut refused);
+        return ReceiptVerdict {
+            status: ReceiptStatus::UnverifiedGroup,
+            refused_groups: refused,
+            test_results: Vec::new(),
+        };
+    }
+    let undated: Vec<RefusedGroup> = verified
+        .iter()
+        .filter(|group| group.claimed_time.is_none())
+        .map(|group| group.refused(ReceiptStatus::PredicateInvalid))
+        .collect();
+    if !undated.is_empty() {
+        return verdict(ReceiptStatus::PredicateInvalid, undated, groups.len());
+    }
+    latest_verdict(&verified, &groups, context)
+}
+
+/// The result of the receipts with the latest time in `candidates`.
+#[implements("FR-078-AC-7", "FR-078-AC-10", "FR-078-AC-13")]
+fn latest_verdict(
+    candidates: &[&Group<'_>],
+    note: &[Group<'_>],
+    context: &ReceiptVerificationContext<'_>,
+) -> ReceiptVerdict {
+    let latest = candidates.iter().map(|group| group.claimed_time).max();
+    let results: Vec<(&Group<'_>, ReceiptStatus)> = candidates
+        .iter()
+        .filter(|group| Some(group.claimed_time) == latest)
+        .map(|group| (*group, group_status(group, note, context)))
+        .collect();
+    let status = results
+        .iter()
+        .map(|(_, status)| *status)
+        .max()
+        // A note without receipts proves nothing.
+        .unwrap_or(ReceiptStatus::PredicateInvalid);
+    let test_results = if receipt_status_allows_idempotent_skip(status) {
+        let mut stated: Vec<Value> = Vec::new();
+        for test in results
+            .iter()
+            .filter_map(|(group, _)| unclean_test_result(group.bundles))
+        {
+            if !stated.contains(&test) {
+                stated.push(test);
+            }
+        }
+        // Not in the order of the lines.
+        stated.sort_by_cached_key(Value::to_string);
+        stated
+    } else {
+        Vec::new()
+    };
+    let refused = results
+        .into_iter()
+        .filter(|(_, refusal)| {
+            !receipt_status_allows_idempotent_skip(*refusal)
+                && (status.rests_on_approvals() || !refusal.rests_on_approvals())
         })
-        .max_by_key(|(time, _)| *time);
-    Ok(verified
-        .or_else(|| results.iter().max_by_key(|(time, _)| *time))
-        .expect("nonempty group list has a result")
-        .1)
+        .map(|(group, status)| group.refused(status))
+        .collect();
+    ReceiptVerdict {
+        test_results,
+        ..verdict(status, refused, note.len())
+    }
+}
+
+/// A verdict that names its refused receipts only where the reader has more
+/// than one to tell apart.
+fn verdict(
+    status: ReceiptStatus,
+    mut refused_groups: Vec<RefusedGroup>,
+    groups_in_note: usize,
+) -> ReceiptVerdict {
+    sort_refused(&mut refused_groups);
+    ReceiptVerdict {
+        status,
+        refused_groups: if groups_in_note > 1 {
+            refused_groups
+        } else {
+            Vec::new()
+        },
+        test_results: Vec::new(),
+    }
+}
+
+/// Orders named receipts by what they are, not by the lines of the note.
+fn sort_refused(groups: &mut [RefusedGroup]) {
+    groups.sort_by(|a, b| {
+        (&a.summary, &a.claimed_time, a.status).cmp(&(&b.summary, &b.claimed_time, b.status))
+    });
+}
+
+/// The test result of a receipt, as signed, when it is not a clean pass.
+fn unclean_test_result(bundles: &ReceiptBundleSet) -> Option<Value> {
+    let statement: StatementV1 =
+        serde_json::from_slice(&statement_payload(&bundles.test_result)?).ok()?;
+    check_test_result(|name| statement.predicate.get(name))
+        .is_err()
+        .then(|| statement.predicate.into_iter().collect())
+}
+
+/// The result of one receipt. A note can hold several signed copies of a
+/// statement the receipt names, and the order of the lines decides which one
+/// was grouped with it, so every copy counts. A copy that does not verify
+/// decides the result, whatever the grouped one gives.
+fn group_status(
+    group: &Group<'_>,
+    note: &[Group<'_>],
+    context: &ReceiptVerificationContext<'_>,
+) -> ReceiptStatus {
+    note.iter()
+        .flat_map(|other| &other.inputs)
+        .filter(|(digest, _)| group.inputs.iter().any(|(named, _)| named == digest))
+        .filter_map(|(_, refusal)| *refusal)
+        .chain(group.refusal)
+        .max()
+        .unwrap_or_else(|| {
+            verify_receipt(group.bundles, context).unwrap_or_else(status_from_verification_error)
+        })
+}
+
+/// Why `bundle` is not a statement of the receipt signer about the commit.
+fn statement_refusal(
+    bundle: &Value,
+    context: &ReceiptVerificationContext<'_>,
+) -> Option<ReceiptStatus> {
+    match extract_statement(bundle) {
+        Ok(statement) => verify_receipt_statement(&statement, context).err(),
+        Err(error) => Some(status_from_verification_error(error)),
+    }
+}
+
+fn verify_receipt_statement(
+    statement: &ExtractedStatement,
+    context: &ReceiptVerificationContext<'_>,
+) -> Result<(), ReceiptStatus> {
+    verify_statement_with_source(
+        context.verifier,
+        &statement.payload,
+        &statement.bundle_json,
+        context.receipt_signer,
+        Some(context.receipt_source),
+        ExpectedSubject {
+            kind: SubjectKind::Commit,
+            value: &context.subject.commit,
+        },
+    )
+    .map(|_| ())
+    .map_err(status_for_verification_failure)
 }
 
 fn status_from_verification_error(error: ReceiptVerificationError) -> ReceiptStatus {
@@ -876,17 +1115,22 @@ impl ApprovalStatementReader for SnapshotApprovalReader {
     }
 }
 
-/// Validate the protocol and the conditional reason field of a result.
+/// Validate the protocol and the conditional members of a result.
 ///
 /// # Errors
 ///
-/// Returns `false` for a protocol mismatch or a reason/status mismatch.
+/// Returns `false` for a protocol mismatch or a member that the status does
+/// not allow or lacks.
 #[must_use]
 pub fn is_valid_verify_result(result: &ReceiptVerifyResult) -> bool {
     result.protocol == VERIFY_RESULT_PROTOCOL
+        && result.reason.is_some() == (result.status == ReceiptStatus::Unverifiable)
         && match result.status {
-            ReceiptStatus::Unverifiable => result.reason.is_some(),
-            _ => result.reason.is_none(),
+            ReceiptStatus::Verified
+            | ReceiptStatus::VerifiedFailed
+            | ReceiptStatus::Unverifiable => result.refused_groups.is_empty(),
+            ReceiptStatus::UnverifiedGroup => !result.refused_groups.is_empty(),
+            _ => true,
         }
 }
 
@@ -1066,6 +1310,20 @@ mod tests {
     }
 
     fn valid_receipt_fixture(status: Status) -> (ReceiptBundleSet, OneApprovalReader, RolePolicy) {
+        let tests = json!({
+            "result": if status == Status::Passed { "PASSED" } else { "FAILED" },
+            "configuration": {},
+            "passedTests": if status == Status::Passed { vec!["fixture"] } else { vec![] },
+            "warnedTests": [],
+            "failedTests": if status == Status::Passed { vec![] } else { vec!["fixture"] }
+        });
+        valid_receipt_fixture_with(status, &tests)
+    }
+
+    fn valid_receipt_fixture_with(
+        status: Status,
+        tests: &Value,
+    ) -> (ReceiptBundleSet, OneApprovalReader, RolePolicy) {
         let repository = FIXTURE_REPOSITORY;
         let commit = "a".repeat(40);
         let tree = "b".repeat(40);
@@ -1095,13 +1353,7 @@ mod tests {
                 "digest": {"gitCommit": commit, "gitTree": tree, "sha256": "e".repeat(64)}
             }],
             "predicateType": crate::attestation_verify::TEST_RESULT_PREDICATE,
-            "predicate": {
-                "result": if status == Status::Passed { "PASSED" } else { "FAILED" },
-                "configuration": {},
-                "passedTests": if status == Status::Passed { vec!["fixture"] } else { vec![] },
-                "warnedTests": [],
-                "failedTests": if status == Status::Passed { vec![] } else { vec!["fixture"] }
-            }
+            "predicate": tests
         });
         let test_payload = serde_json::to_vec(&test_statement).unwrap();
         let test_digest = canonical_statement_digest(&test_payload).unwrap();
@@ -1385,9 +1637,338 @@ mod tests {
         let context =
             verification_context(&verifier, &reader, &subject, &signer, &source, &role_policy);
         assert_eq!(
-            verify_receipt_groups(&[older, newer], &context),
-            Ok(ReceiptStatus::UntrustedSigner)
+            verify_receipt_groups(&[older, newer], &context).status,
+            ReceiptStatus::UntrustedSigner
         );
+    }
+
+    /// The bundle with another signature over the same payload.
+    fn damaged(bundle: &Value) -> Value {
+        let mut bundle = bundle.clone();
+        *bundle
+            .pointer_mut("/dsseEnvelope/signatures/0/sig")
+            .expect("fixture signature") = json!("AQ==");
+        bundle
+    }
+
+    /// The group with a summary that has `value` at `pointer`.
+    fn resummarized(group: &ReceiptBundleSet, pointer: &str, value: &str) -> ReceiptBundleSet {
+        let mut summary: Value =
+            serde_json::from_slice(&statement_payload(&group.summary).unwrap()).unwrap();
+        *summary.pointer_mut(pointer).expect("summary member") = json!(value);
+        ReceiptBundleSet {
+            summary: signed_bundle_payload(serde_json::to_vec(&summary).unwrap()),
+            ..group.clone()
+        }
+    }
+
+    const OLDER: &str = "2026-11-13T00:00:00Z";
+    const NEWER: &str = "2026-11-14T00:00:00Z";
+
+    fn receipt_at(status: Status, time_verified: &str) -> ReceiptBundleSet {
+        let group = valid_receipt_fixture(status).0;
+        resummarized(&group, "/predicate/timeVerified", time_verified)
+    }
+
+    /// Every order of `count` lines.
+    fn orders(count: usize) -> Vec<Vec<usize>> {
+        if count == 0 {
+            return vec![Vec::new()];
+        }
+        orders(count - 1)
+            .into_iter()
+            .flat_map(|order| {
+                (0..count).map(move |place| {
+                    let mut order = order.clone();
+                    order.insert(place, count - 1);
+                    order
+                })
+            })
+            .collect()
+    }
+
+    /// The verdict on a note of `groups`, whose `invalid` bundles have a bad
+    /// signature and whose `rejected` ones an untrusted signer. It is the same
+    /// in every order of the lines.
+    #[track_caller]
+    fn verdict_of(
+        groups: &[&ReceiptBundleSet],
+        invalid: &[&Value],
+        rejected: &[&Value],
+    ) -> ReceiptVerdict {
+        let text = |bundles: &[&Value]| bundles.iter().map(ToString::to_string).collect();
+        let verifier = FixtureVerifier {
+            rejected_bundles: text(rejected),
+            invalid_bundles: text(invalid),
+            mismatched_claims: false,
+        };
+        let (_, reader, role_policy) = valid_receipt_fixture(Status::Passed);
+        let subject = ExpectedReceiptSubject {
+            repository: FIXTURE_REPOSITORY.to_owned(),
+            commit: "a".repeat(40),
+            tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
+            merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
+        };
+        let signer = WorkflowIdentityPolicy {
+            repository: FIXTURE_REPOSITORY.to_owned(),
+            workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
+            references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: BTreeSet::new(),
+            issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
+            transparency: TransparencyRequirement::PublicLog,
+        };
+        let source = fixture_source_policy();
+        let context =
+            verification_context(&verifier, &reader, &subject, &signer, &source, &role_policy);
+        let lines: Vec<String> = groups
+            .iter()
+            .flat_map(|group| [&group.change_record, &group.test_result, &group.summary])
+            .map(ToString::to_string)
+            .collect();
+        // Many orders give the same groups; each result is verified once.
+        let mut readings: Vec<Vec<ReceiptBundleSet>> = Vec::new();
+        for order in orders(lines.len()) {
+            let note: String = order
+                .iter()
+                .flat_map(|line| [lines[*line].as_str(), "\n"])
+                .collect();
+            let groups = ReceiptBundleSet::parse_note_groups(note.as_bytes()).unwrap();
+            if !readings.contains(&groups) {
+                readings.push(groups);
+            }
+        }
+        let mut verdicts = readings
+            .iter()
+            .map(|groups| verify_receipt_groups(groups, &context));
+        let first = verdicts.next().expect("a note has a reading");
+        for verdict in verdicts {
+            assert_eq!(verdict, first);
+        }
+        first
+    }
+
+    #[trace("FR-078-AC-8")]
+    #[test]
+    fn the_newest_group_is_the_receipt_and_no_older_one_replaces_it() {
+        let older = receipt_at(Status::Passed, OLDER);
+        let newer = receipt_at(Status::Failed, NEWER);
+        let intact = verdict_of(&[&older, &newer], &[], &[]);
+        assert_eq!(intact.status, ReceiptStatus::VerifiedFailed);
+        assert_eq!(intact.refused_groups, []);
+
+        for damage_older in [false, true] {
+            let group = if damage_older { &older } else { &newer };
+            let change = ReceiptBundleSet {
+                change_record: damaged(&group.change_record),
+                ..group.clone()
+            };
+            let test = ReceiptBundleSet {
+                test_result: damaged(&group.test_result),
+                ..group.clone()
+            };
+            for (altered, bundle) in [(&change, &change.change_record), (&test, &test.test_result)]
+            {
+                let (groups, expected) = if damage_older {
+                    ([altered, &newer], ReceiptStatus::VerifiedFailed)
+                } else {
+                    ([&older, altered], ReceiptStatus::SignatureInvalid)
+                };
+                assert_eq!(verdict_of(&groups, &[bundle], &[]).status, expected);
+            }
+        }
+    }
+
+    #[trace("FR-078-AC-9", "FR-078-AC-11")]
+    #[test]
+    fn a_group_with_an_unverified_summary_is_named_and_no_good_result_stands() {
+        let older = receipt_at(Status::Passed, OLDER);
+        let newer = receipt_at(Status::Failed, NEWER);
+        for (group, other, time) in [(&older, &newer, OLDER), (&newer, &older, NEWER)] {
+            let altered = ReceiptBundleSet {
+                summary: damaged(&group.summary),
+                ..group.clone()
+            };
+            let payload = statement_payload(&group.summary).unwrap();
+            for (invalid, rejected, status) in [
+                (
+                    vec![&altered.summary],
+                    vec![],
+                    ReceiptStatus::SignatureInvalid,
+                ),
+                (
+                    vec![],
+                    vec![&altered.summary],
+                    ReceiptStatus::UntrustedSigner,
+                ),
+            ] {
+                let verdict = verdict_of(&[&altered, other], &invalid, &rejected);
+                assert_eq!(verdict.status, ReceiptStatus::UnverifiedGroup);
+                assert_eq!(
+                    verdict.refused_groups,
+                    [RefusedGroup {
+                        summary: canonical_statement_digest(&payload).unwrap(),
+                        claimed_time: Some(time.to_owned()),
+                        status,
+                    }]
+                );
+                // Alone it is refused as itself, and there is no group to name.
+                let alone = verdict_of(&[&altered], &invalid, &rejected);
+                assert_eq!((alone.status, alone.refused_groups), (status, vec![]));
+            }
+        }
+    }
+
+    #[trace("FR-078-AC-9")]
+    #[test]
+    fn a_receipt_signed_for_another_commit_is_not_a_group_of_this_one() {
+        let receipt = receipt_at(Status::Passed, OLDER);
+        let other = receipt_at(Status::Failed, NEWER);
+        let commit = "/subject/0/digest/gitCommit";
+        let other = resummarized(&other, commit, &"c".repeat(40));
+        assert_eq!(
+            verdict_of(&[&receipt, &other], &[], &[]).status,
+            ReceiptStatus::Verified
+        );
+        assert_eq!(
+            verdict_of(&[&other], &[], &[]).status,
+            ReceiptStatus::WrongSubject
+        );
+        // Only a signature of the trusted signer proves that.
+        for (invalid, rejected) in [
+            (vec![&other.summary], vec![]),
+            (vec![], vec![&other.summary]),
+        ] {
+            assert_eq!(
+                verdict_of(&[&receipt, &other], &invalid, &rejected).status,
+                ReceiptStatus::UnverifiedGroup
+            );
+        }
+    }
+
+    #[trace("FR-078-AC-10")]
+    #[test]
+    fn groups_of_one_time_and_copies_of_a_statement_need_one_good_answer() {
+        let passed = receipt_at(Status::Passed, NEWER);
+        let failed = receipt_at(Status::Failed, NEWER);
+        assert_eq!(
+            verdict_of(&[&passed, &failed], &[], &[]).status,
+            ReceiptStatus::VerifiedFailed
+        );
+        // One of the two does not verify: it alone is named.
+        let altered = ReceiptBundleSet {
+            change_record: damaged(&failed.change_record),
+            ..failed
+        };
+        let verdict = verdict_of(&[&passed, &altered], &[&altered.change_record], &[]);
+        assert_eq!(verdict.status, ReceiptStatus::SignatureInvalid);
+        assert_eq!(verdict.refused_groups.len(), 1);
+
+        // Both groups name the same change record and test result.
+        let older = receipt_at(Status::Passed, OLDER);
+        assert_eq!(
+            verdict_of(&[&older, &passed], &[], &[]).status,
+            ReceiptStatus::Verified
+        );
+        let copy = ReceiptBundleSet {
+            test_result: damaged(&older.test_result),
+            ..older
+        };
+        assert_eq!(
+            verdict_of(&[&copy, &passed], &[&copy.test_result], &[]).status,
+            ReceiptStatus::SignatureInvalid
+        );
+    }
+
+    #[trace("FR-078-AC-8")]
+    #[test]
+    fn a_signed_summary_without_a_readable_time_gives_no_good_result() {
+        let receipt = receipt_at(Status::Passed, NEWER);
+        let undated = receipt_at(Status::Failed, "yesterday");
+        for groups in [vec![&undated], vec![&receipt, &undated]] {
+            let verdict = verdict_of(&groups, &[], &[]);
+            assert_eq!(verdict.status, ReceiptStatus::PredicateInvalid);
+        }
+    }
+
+    #[trace("FR-078-AC-13")]
+    #[test]
+    fn a_verified_receipt_with_warnings_shows_them_and_stays_verified() {
+        let tests = json!({
+            "result": "WARNED", "configuration": {}, "passedTests": [],
+            "warnedTests": ["slow-check"], "failedTests": []
+        });
+        let group = valid_receipt_fixture_with(Status::Passed, &tests).0;
+        let verdict = verdict_of(&[&group], &[], &[]);
+        assert_eq!(verdict.status, ReceiptStatus::Verified);
+        assert_eq!(verdict.test_results, std::slice::from_ref(&tests));
+        let result = ReceiptVerifyResult::new(Ok(verdict));
+        assert!(is_valid_verify_result(&result));
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!({
+                "protocol": VERIFY_RESULT_PROTOCOL, "status": "verified", "test_results": [tests]
+            })
+        );
+
+        let clean = valid_receipt_fixture(Status::Passed).0;
+        assert_eq!(
+            verdict_of(&[&clean], &[], &[]).test_results,
+            [] as [Value; 0]
+        );
+        let altered = ReceiptBundleSet {
+            change_record: damaged(&group.change_record),
+            ..group
+        };
+        let refused = verdict_of(&[&altered], &[&altered.change_record], &[]);
+        assert_eq!(refused.test_results, [] as [Value; 0]);
+    }
+
+    #[trace("FR-078-AC-5", "FR-078-AC-11")]
+    #[test]
+    fn a_result_names_refused_groups_only_when_it_rests_on_them() {
+        let group = RefusedGroup {
+            summary: format!("sha256:{}", "a".repeat(64)),
+            claimed_time: None,
+            status: ReceiptStatus::SignatureInvalid,
+        };
+        let result = |status, refused_groups: &[RefusedGroup]| {
+            ReceiptVerifyResult::new(Ok(ReceiptVerdict {
+                status,
+                refused_groups: refused_groups.to_vec(),
+                test_results: Vec::new(),
+            }))
+        };
+        let named = std::slice::from_ref(&group);
+        let unverified = result(ReceiptStatus::UnverifiedGroup, named);
+        assert!(is_valid_verify_result(&unverified));
+        assert_eq!(
+            serde_json::to_value(unverified).unwrap(),
+            json!({
+                "protocol": VERIFY_RESULT_PROTOCOL,
+                "status": "unverified_group",
+                "refused_groups": [{"summary": group.summary, "status": "signature_invalid"}]
+            })
+        );
+        assert!(!is_valid_verify_result(&result(
+            ReceiptStatus::UnverifiedGroup,
+            &[]
+        )));
+        assert!(!is_valid_verify_result(&result(
+            ReceiptStatus::Verified,
+            named
+        )));
+        assert_eq!(
+            serde_json::to_value(result(ReceiptStatus::Verified, &[])).unwrap(),
+            json!({"protocol": VERIFY_RESULT_PROTOCOL, "status": "verified"})
+        );
+        // Missing approval statements are a reason, not a refused group.
+        let unverifiable = result(ReceiptStatus::Unverifiable, named);
+        assert_eq!(
+            unverifiable,
+            ReceiptVerifyResult::new(Err(UnverifiableReason::StatementsNotRetained))
+        );
+        assert!(is_valid_verify_result(&unverifiable));
     }
 
     #[trace("FR-078-AC-1")]
@@ -1851,6 +2432,8 @@ mod tests {
             protocol: VERIFY_RESULT_PROTOCOL.to_owned(),
             status: ReceiptStatus::Unverifiable,
             reason: None,
+            refused_groups: Vec::new(),
+            test_results: Vec::new(),
         };
         assert!(!is_valid_verify_result(&missing_reason));
         let valid = ReceiptVerifyResult {

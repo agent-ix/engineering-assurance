@@ -18,9 +18,8 @@ use engineering_assurance::offline_verify::{
     Outcome, ReceiptTrust, Request, ResultDocument, RouteInput,
 };
 use engineering_assurance::receipt::{
-    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus,
-    ReceiptVerificationContext, ReceiptVerificationError, ReceiptVerifyResult, UnverifiableReason,
-    VERIFY_RESULT_PROTOCOL, signed_test_result, verify_receipt_groups,
+    ExpectedReceiptSubject, RECEIPT_NOTES_REF, ReceiptBundleSet, ReceiptStatus, ReceiptVerdict,
+    ReceiptVerificationContext, ReceiptVerifyResult, UnverifiableReason, verify_receipt_groups,
 };
 use engineering_assurance::record_sink::sink::{
     ApprovalStatementPublishOutcome, ApprovalStatementReadError, ApprovalStatementReader,
@@ -166,22 +165,24 @@ fn evaluate(
         RouteInput::SignedResponse(trust) => offline_signet_host::verify(artifact, trust, basis),
         RouteInput::Receipt(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            let mut unclean = Vec::new();
-            let result = encode(&receipt(&repository, trust, basis, &mut unclean)?)?;
-            Ok(with_test_results(result, unclean))
+            let result = receipt(&repository, trust, basis)?;
+            if matches!(
+                result.status,
+                ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed
+            ) {
+                // No test result is kept only when the signed one is a clean pass.
+                if result.test_results.is_empty() {
+                    basis.push(Fact::new("receipt test result", "PASSED"));
+                }
+                basis.extend(offline_release_host::receipt_test_facts(
+                    &result.test_results,
+                ));
+            }
+            encode(&result)
         }
         RouteInput::ReleaseAttestation(trust) => {
             let repository = LocalRepository::open(artifact).map_err(LocalGitError::code)?;
-            let mut unclean = Vec::new();
-            let result = offline_release_host::verify(
-                &repository,
-                trust,
-                host_seconds,
-                facts,
-                basis,
-                &mut unclean,
-            )?;
-            Ok(with_test_results(result, unclean))
+            offline_release_host::verify(&repository, trust, host_seconds, facts, basis)
         }
         RouteInput::SignedPackage(trust) => {
             if !trust.trusted_root_path.is_absolute() {
@@ -268,7 +269,7 @@ impl TagSigners {
     }
 
     /// What the report says about revocation below an approval by this tag.
-    #[implements("FR-114-AC-22")]
+    #[implements("FR-114-AC-24")]
     pub(crate) fn revocation(&self, approval: Option<&Approval>) -> &'static str {
         let ssh = approval.is_some_and(|approval| {
             matches!(
@@ -512,81 +513,22 @@ fn approval_tag(
     Ok(assessment)
 }
 
-/// The report lines of a signed test result, as written. One that is not a
-/// `PASSED` naming no warned or failed test is kept for the JSON result too.
-#[implements("FR-114-AC-23")]
-pub(crate) fn state_test_result(
-    label: &'static str,
-    predicate: &Value,
-    basis: &mut Vec<Fact>,
-    unclean: &mut Vec<Value>,
-) {
-    let written = |value: &Value| {
-        value
-            .as_str()
-            .map_or_else(|| value.to_string(), str::to_owned)
-    };
-    let result = predicate.get("result");
-    basis.push(Fact::new(
-        label,
-        result.map_or_else(|| "none stated".to_owned(), written),
-    ));
-    let mut clean = result.and_then(Value::as_str) == Some("PASSED");
-    for (member, line) in [
-        ("warnedTests", "warned test"),
-        ("failedTests", "failed test"),
-    ] {
-        for test in predicate
-            .get(member)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            clean = false;
-            basis.push(Fact::new(line, written(test)));
-        }
-    }
-    if !clean {
-        unclean.push(predicate.clone());
-    }
-}
-
-/// The domain result, with the signed test results that were not clean.
-fn with_test_results(mut result: Value, unclean: Vec<Value>) -> Value {
-    if let Some(members) = result.as_object_mut()
-        && !unclean.is_empty()
-    {
-        members.insert("test_results".to_owned(), Value::Array(unclean));
-    }
-    result
-}
-
-/// The FR-078 result for the receipt note of one commit.
+/// The FR-078 result for the receipt note of one commit, and into `basis` the
+/// approvals behind a verified one.
 #[implements("FR-114-AC-6")]
 pub(crate) fn receipt(
     repository: &LocalRepository,
     trust: &ReceiptTrust,
     basis: &mut Vec<Fact>,
-    unclean: &mut Vec<Value>,
 ) -> Result<ReceiptVerifyResult, Refusal> {
     let commit = repository
         .commit(&trust.commit)
         .map_err(LocalGitError::code)?;
-    let (status, reason) = match receipt_groups(repository, &commit) {
-        Ok(groups) => match receipt_status(&groups, &commit, trust, basis, unclean)? {
-            ReceiptStatus::Unverifiable => (
-                ReceiptStatus::Unverifiable,
-                Some(UnverifiableReason::StatementsNotRetained),
-            ),
-            status => (status, None),
-        },
-        Err(reason) => (ReceiptStatus::Unverifiable, Some(reason)),
+    let verdict = match receipt_groups(repository, &commit) {
+        Ok(groups) => Ok(receipt_status(&groups, &commit, trust, basis)?),
+        Err(reason) => Err(reason),
     };
-    Ok(ReceiptVerifyResult {
-        protocol: VERIFY_RESULT_PROTOCOL.to_owned(),
-        status,
-        reason,
-    })
+    Ok(ReceiptVerifyResult::new(verdict))
 }
 
 fn receipt_groups(
@@ -605,8 +547,7 @@ fn receipt_status(
     commit: &Commit,
     trust: &ReceiptTrust,
     basis: &mut Vec<Fact>,
-    unclean: &mut Vec<Value>,
-) -> Result<ReceiptStatus, Refusal> {
+) -> Result<ReceiptVerdict, Refusal> {
     let subject = ExpectedReceiptSubject {
         repository: trust.repository.clone(),
         commit: commit.id.clone(),
@@ -636,20 +577,22 @@ fn receipt_status(
         .iter()
         .map(|statement| approval_statement::report_lines(&statement.statement_bytes))
         .collect::<Vec<_>>();
-    let context = ReceiptVerificationContext {
-        subject: &subject,
-        receipt_signer: &signer(&trust.receipt_signer)?,
-        receipt_source: &SourceWorkflowPolicy::from(&trust.receipt_source),
-        approval_signer: &signer(&trust.approval_signer)?,
-        role_policy: &role_policy,
-        approval_reader: &SuppliedStatements(statements),
-        private_destination: "supplied with the request",
-        verifier: &bundle_verifier(&trust.trusted_root_path)?,
-    };
-    let result = verify_receipt_groups(groups, &context);
+    let verdict = verify_receipt_groups(
+        groups,
+        &ReceiptVerificationContext {
+            subject: &subject,
+            receipt_signer: &signer(&trust.receipt_signer)?,
+            receipt_source: &SourceWorkflowPolicy::from(&trust.receipt_source),
+            approval_signer: &signer(&trust.approval_signer)?,
+            role_policy: &role_policy,
+            approval_reader: &SuppliedStatements(statements),
+            private_destination: "supplied with the request",
+            verifier: &bundle_verifier(&trust.trusted_root_path)?,
+        },
+    );
     if matches!(
-        result,
-        Ok(ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed)
+        verdict.status,
+        ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed
     ) {
         for lines in stated {
             let lines = lines.ok_or("approval_statement_unavailable")?;
@@ -659,24 +602,8 @@ fn receipt_status(
                     .map(|(label, value)| Fact::new(label, value)),
             );
         }
-        for group in groups {
-            let verified = matches!(
-                verify_receipt_groups(std::slice::from_ref(group), &context),
-                Ok(ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed)
-            );
-            if let Some(predicate) = signed_test_result(group).filter(|_| verified) {
-                state_test_result("receipt test result", &predicate, basis, unclean);
-            }
-        }
     }
-    Ok(match result {
-        Ok(status) => status,
-        Err(ReceiptVerificationError::BundleInvalid) => ReceiptStatus::SignatureInvalid,
-        Err(
-            ReceiptVerificationError::PredicateInvalid
-            | ReceiptVerificationError::DigestUnavailable,
-        ) => ReceiptStatus::PredicateInvalid,
-    })
+    Ok(verdict)
 }
 
 /// The approval statements the receiver supplied. Every one is verified against

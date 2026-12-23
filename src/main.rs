@@ -26,11 +26,21 @@ mod feature_risk_rating_host;
 mod github_trust_root_host;
 mod integration_evidence_host;
 mod manifest_host;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_evidence.rs"]
+mod offline_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_fixture.rs"]
+mod offline_fixture;
 mod offline_git;
 mod offline_release_host;
 mod offline_revocation;
 mod offline_signet_host;
 mod offline_ssh;
+#[cfg(test)]
+use offline_ssh::ssh_key_fixture as offline_ssh_key;
 mod offline_verify_host;
 mod onboard_report;
 mod onboarding_host;
