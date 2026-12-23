@@ -96,7 +96,7 @@ jobs:
 
 The workflow writes `subject` and `tracker_url` into the draft, so it checks them before the agent starts. `subject` is a
 record id or tracker issue of at most 128 characters: letters, digits, spaces and `. _ # / : -`, starting with a letter
-or digit (`agent_step_bad_subject`). `tracker_url` is empty or an `https://` URL without white space, angle or square
+or digit (`agent_step_bad_subject`). `tracker_url` is empty or an `https` URL without white space, angle or square
 brackets, backticks or quotes (`agent_step_bad_tracker_url`).
 
 The engine starts a step with the GitHub API (`startAgentStep` in the contract), using a token that may dispatch

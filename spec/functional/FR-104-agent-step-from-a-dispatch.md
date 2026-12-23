@@ -69,7 +69,7 @@ agents are never approvers ([FR-062](./FR-062-ai-agents-are-never-approvers.md))
   member. A value longer than 200 characters is cut and marked as cut. A path and a member name are never cut.
 - Before it installs the agent, the workflow SHALL refuse with `agent_step_bad_subject` a `subject` outside
   `^[A-Za-z0-9][A-Za-z0-9 ._#/:-]{0,127}$`, and with `agent_step_bad_tracker_url` a `tracker_url` that is neither
-  empty nor an `https://` URL without white space, `<`, `>`, `[`, `]`, a backtick or a quote. Both are written into the
+  empty nor an `https` URL without white space, `<`, `>`, `[`, `]`, a backtick or a quote. Both are written into the
   draft above the report, where a line break or markup could hide it.
 - The report SHALL name a `.md` file whose frontmatter cannot be read on either side, a symbolic link and a submodule as
   not compared.
