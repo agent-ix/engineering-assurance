@@ -12,7 +12,7 @@ use std::{
 };
 
 use engineering_assurance::{
-    release::frontmatter,
+    release::{frontmatter, may_open_frontmatter},
     signature_grade::SignatureGrade,
     structured_yaml::parse_unambiguous_yaml_json,
     workflow::{
@@ -914,6 +914,7 @@ fn acceptance_results(
                 commit: None,
                 status: "not_accepted",
                 reason: Some("unreadable"),
+                signing_time: None,
             }),
         })
         .collect()
@@ -930,8 +931,9 @@ enum RatingFile {
 
 /// Whether the document `bytes` is a rating; `None` when that cannot be read.
 fn is_rating(bytes: &[u8]) -> Option<bool> {
-    let Some(frontmatter) = frontmatter(std::str::from_utf8(bytes).ok()?) else {
-        return Some(false);
+    let text = std::str::from_utf8(bytes).ok()?;
+    let Some(frontmatter) = frontmatter(text) else {
+        return (!may_open_frontmatter(text)).then_some(false);
     };
     let data = parse_unambiguous_yaml_json(frontmatter.as_bytes())?;
     Some(data.get("type").and_then(Value::as_str) == Some("FeatureRiskRating"))

@@ -115,7 +115,8 @@ no trusted time, so the result does not prove when the rating was signed.
 
 The reason `unreadable` names a file that can hold a rating but was not read: a
 symbolic link, a file larger than 1 MiB, text that is not UTF-8, or frontmatter
-that repeats a member. Replace it with a regular, readable file.
+that repeats a member, has no closing `---` line or stands after a byte order
+mark. Replace it with a regular, readable file.
 
 The commit is also graded under the verifier policy's rule for `risk_rating`. A
 key that falls short gives the grade, such as `weak_algorithm`, as the reason; see

@@ -212,6 +212,16 @@ pub fn frontmatter(document: &str) -> Option<&str> {
     None
 }
 
+/// Whether a more tolerant reader could find frontmatter in a document in which
+/// [`frontmatter`] finds none: the block has no end, or a byte order mark or
+/// white space stands before it.
+#[must_use]
+pub fn may_open_frontmatter(document: &str) -> bool {
+    document
+        .trim_start_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
+        .starts_with("---")
+}
+
 /// A failed check of a release other than the FR-041 status.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]

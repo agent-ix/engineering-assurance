@@ -14,7 +14,10 @@ use std::{
     time::Duration,
 };
 
-use engineering_assurance::{release::frontmatter, structured_yaml::parse_unambiguous_yaml_json};
+use engineering_assurance::{
+    release::{frontmatter, may_open_frontmatter},
+    structured_yaml::parse_unambiguous_yaml_json,
+};
 use ix_trace_rs::implements;
 use serde_json::Value;
 use thiserror::Error;
@@ -232,7 +235,7 @@ fn encoded(value: &Value) -> String {
             || character.is_control()
             || matches!(
                 character,
-                '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
+                '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
             )
         {
             let _ = write!(out, "\\u{:04x}", u32::from(character));
@@ -256,11 +259,7 @@ fn code(value: &Value) -> String {
 fn parse_members(bytes: &[u8]) -> Option<Members> {
     let text = std::str::from_utf8(bytes).ok()?;
     let Some(block) = frontmatter(text) else {
-        let start = text.trim_start_matches(|character: char| {
-            character.is_whitespace() || character == '\u{feff}'
-        });
-        // A block that a more tolerant reader could still find.
-        return (!start.starts_with("---")).then(Members::new);
+        return (!may_open_frontmatter(text)).then(Members::new);
     };
     match parse_unambiguous_yaml_json(block.as_bytes())? {
         Value::Object(members) => Some(members.into_iter().collect()),
