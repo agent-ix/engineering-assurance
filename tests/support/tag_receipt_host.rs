@@ -751,6 +751,49 @@ fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
     assert_eq!(rev_opt(&remote, TAG_RECEIPT_NOTES_REF), before);
 }
 
+#[cfg(unix)]
+#[test]
+#[trace("FR-120-AC-6")]
+fn a_retried_note_push_explains_only_its_final_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (remote, clone) = remote_and_clone(directory.path(), "work");
+    let commit = rev(&clone, "HEAD");
+    // The transport of a push, which git ends with status 128 when it fails.
+    let transport = directory.path().join("receive-pack");
+    git(
+        &clone,
+        &[
+            "config",
+            "remote.origin.receivepack",
+            transport.to_str().expect("utf-8"),
+        ],
+    );
+    let install = |body: &str| {
+        std::fs::write(&transport, format!("#!/bin/sh\n{body}")).expect("transport");
+        std::fs::set_permissions(&transport, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+    };
+
+    // Only the first push fails.
+    install(
+        "if [ ! -e \"$0.failed\" ]; then : > \"$0.failed\"; echo TRANSPORT-DOWN >&2; exit 1; fi\nexec git-receive-pack \"$@\"\n",
+    );
+    let bundle = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    crate::process_host::take_reports();
+    execute_note(&note_request(&clone, &commit, &bundle)).expect("stored on the second try");
+    assert_eq!(crate::process_host::take_reports(), "");
+    assert_eq!(remote_note(&remote, &commit).len(), 1);
+
+    // Every push fails.
+    install("echo TRANSPORT-DOWN >&2\nexit 1\n");
+    let other = statement_bundle("refs/tags/approve-1", &"b".repeat(40), &commit);
+    execute_note(&note_request(&clone, &commit, &other)).expect_err("never pushed");
+    let reports = crate::process_host::take_reports();
+    assert_eq!(reports.matches("TRANSPORT-DOWN").count(), 1, "{reports}");
+}
+
 #[test]
 #[trace("FR-081-AC-6")]
 fn two_runs_for_two_tags_on_one_commit_both_end_with_their_entries() {

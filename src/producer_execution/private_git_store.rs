@@ -182,6 +182,8 @@ pub struct GitPrivateStore<'a> {
     publishing_repository: String,
     git_executable: PathBuf,
     report: Option<&'a GitFailureReport>,
+    /// While a write is being tried again: its last failed git run.
+    held: RefCell<Option<Vec<Result<Output, String>>>>,
     /// Digest of each private form this instance prepared, by record
     /// identifier. An outcome is signed for these bytes only.
     prepared: RefCell<BTreeMap<String, String>>,
@@ -235,6 +237,7 @@ impl<'a> GitPrivateStore<'a> {
             publishing_repository: publishing_repository.to_owned(),
             git_executable: git_executable.into(),
             report: None,
+            held: RefCell::default(),
             prepared: RefCell::default(),
         })
     }
@@ -249,14 +252,38 @@ impl<'a> GitPrivateStore<'a> {
 
     #[implements("FR-120-AC-5")]
     fn failed(&self, output: &Output) -> StoreError {
-        if let Some(report) = self.report {
-            report(Ok(&Output {
-                status: output.status,
-                stdout: Vec::new(),
-                stderr: output.stderr.clone(),
-            }));
-        }
+        self.explain(Ok(Output {
+            status: output.status,
+            stdout: Vec::new(),
+            stderr: output.stderr.clone(),
+        }));
         StoreError
+    }
+
+    /// Hands a failed run to the host, or keeps it while the write it belongs
+    /// to may still be tried again.
+    fn explain(&self, outcome: Result<Output, String>) {
+        if let Some(held) = self.held.borrow_mut().as_mut() {
+            held.clear();
+            held.push(outcome);
+        } else if let Some(report) = self.report {
+            report(outcome.as_ref().map_err(String::as_str));
+        }
+    }
+
+    /// Runs the tries of one write and explains only its final failure.
+    #[implements("FR-120-AC-6")]
+    fn explaining_last_try<T>(
+        &self,
+        tries: impl FnOnce() -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        self.held.replace(Some(Vec::new()));
+        let result = tries();
+        let last = self.held.take().and_then(|mut held| held.pop());
+        if let (true, Some(outcome)) = (result.is_err(), last) {
+            self.explain(outcome);
+        }
+        result
     }
 
     fn succeeded(&self, output: &Output) -> Result<(), StoreError> {
@@ -351,9 +378,7 @@ impl<'a> GitPrivateStore<'a> {
             command.arg("-C").arg(repository);
         }
         run_bounded_git(command.args(args).env("GIT_TERMINAL_PROMPT", "0")).map_err(|reason| {
-            if let Some(report) = self.report {
-                report(Err(&reason));
-            }
+            self.explain(Err(reason));
             StoreError
         })
     }
@@ -424,23 +449,25 @@ impl<'a> GitPrivateStore<'a> {
         bytes: &[u8],
         identical_is_success: bool,
     ) -> Result<(), StoreError> {
-        for _ in 0..MAX_PUSH_ATTEMPTS {
-            let attempt = self.with_repository(destination, |repository| {
-                if let Some(stored) = self.read_file(repository, path)? {
-                    if identical_is_success && stored == bytes {
-                        return Ok(true);
+        self.explaining_last_try(|| {
+            for _ in 0..MAX_PUSH_ATTEMPTS {
+                let attempt = self.with_repository(destination, |repository| {
+                    if let Some(stored) = self.read_file(repository, path)? {
+                        if identical_is_success && stored == bytes {
+                            return Ok(true);
+                        }
+                        return Err(StoreError);
                     }
-                    return Err(StoreError);
+                    self.write_file(repository, path, bytes)?;
+                    self.push(repository)?;
+                    Ok(false)
+                });
+                if attempt.is_ok() {
+                    return Ok(());
                 }
-                self.write_file(repository, path, bytes)?;
-                self.push(repository)?;
-                Ok(false)
-            });
-            if attempt.is_ok() {
-                return Ok(());
             }
-        }
-        Err(StoreError)
+            Err(StoreError)
+        })
     }
 
     fn verified_outcome(
@@ -509,60 +536,63 @@ impl<'a> GitPrivateStore<'a> {
         let record_path = Self::record_path(record_id, &self.publishing_repository)?;
         let mut signed: Option<(OutcomeStatement, Vec<u8>)> = None;
         let mut signing_failed = false;
-        for _ in 0..MAX_PUSH_ATTEMPTS {
-            let result = self.with_repository(destination, |repository| {
-                let private = self
-                    .read_file(repository, &format!("{record_path}private.json"))?
-                    .ok_or(StoreError)?;
-                let public = self.read_file(repository, &format!("{record_path}public.json"))?;
-                let forms = RecordForms::of(&private, public.as_deref());
-                // The retained bytes are signed only when they are the bytes
-                // this publisher was given.
-                let prepared =
-                    self.prepared.borrow().get(record_id.as_str()) == Some(&forms.private_sha256);
-                let expected = OutcomeStatement {
-                    protocol: OutcomeProtocol::V2,
-                    record_id: record_id.as_str().to_owned(),
-                    sink,
-                    outcome,
-                    forms: Some(forms),
-                };
-                self.validate_forms(repository, &record_path, &private, &expected)?;
-                if let Some(current) = self
-                    .verified_outcome(repository, &record_path, record_id)
-                    .map_err(|_| StoreError)?
-                {
-                    self.validate_forms(repository, &record_path, &private, &current)?;
-                    return if current.agrees_with(&expected) {
-                        Ok(())
-                    } else {
-                        Err(StoreError)
+        self.explaining_last_try(|| {
+            for _ in 0..MAX_PUSH_ATTEMPTS {
+                let result = self.with_repository(destination, |repository| {
+                    let private = self
+                        .read_file(repository, &format!("{record_path}private.json"))?
+                        .ok_or(StoreError)?;
+                    let public =
+                        self.read_file(repository, &format!("{record_path}public.json"))?;
+                    let forms = RecordForms::of(&private, public.as_deref());
+                    // The retained bytes are signed only when they are the bytes
+                    // this publisher was given.
+                    let prepared = self.prepared.borrow().get(record_id.as_str())
+                        == Some(&forms.private_sha256);
+                    let expected = OutcomeStatement {
+                        protocol: OutcomeProtocol::V2,
+                        record_id: record_id.as_str().to_owned(),
+                        sink,
+                        outcome,
+                        forms: Some(forms),
                     };
-                }
-                if !prepared {
-                    return Err(StoreError);
-                }
-                let bytes = match &signed {
-                    Some((statement, bytes)) if *statement == expected => bytes.clone(),
-                    _ => {
-                        let bytes = self
-                            .signed_outcome(&expected)
-                            .inspect_err(|_| signing_failed = true)?;
-                        signed = Some((expected, bytes.clone()));
-                        bytes
+                    self.validate_forms(repository, &record_path, &private, &expected)?;
+                    if let Some(current) = self
+                        .verified_outcome(repository, &record_path, record_id)
+                        .map_err(|_| StoreError)?
+                    {
+                        self.validate_forms(repository, &record_path, &private, &current)?;
+                        return if current.agrees_with(&expected) {
+                            Ok(())
+                        } else {
+                            Err(StoreError)
+                        };
                     }
-                };
-                self.write_file(repository, &format!("{record_path}outcome.json"), &bytes)?;
-                self.push(repository)
-            });
-            if result.is_ok() {
-                return Ok(());
+                    if !prepared {
+                        return Err(StoreError);
+                    }
+                    let bytes = match &signed {
+                        Some((statement, bytes)) if *statement == expected => bytes.clone(),
+                        _ => {
+                            let bytes = self
+                                .signed_outcome(&expected)
+                                .inspect_err(|_| signing_failed = true)?;
+                            signed = Some((expected, bytes.clone()));
+                            bytes
+                        }
+                    };
+                    self.write_file(repository, &format!("{record_path}outcome.json"), &bytes)?;
+                    self.push(repository)
+                });
+                if result.is_ok() {
+                    return Ok(());
+                }
+                if signing_failed {
+                    break;
+                }
             }
-            if signing_failed {
-                break;
-            }
-        }
-        Err(StoreError)
+            Err(StoreError)
+        })
     }
 
     fn signed_outcome(&self, statement: &OutcomeStatement) -> Result<Vec<u8>, StoreError> {
@@ -862,27 +892,31 @@ impl PrivateStore for GitPrivateStore<'_> {
         let repository = Self::record_path(&private.record_id, public.subject.reference().id())?;
         let private_path = format!("{repository}private.json");
         let bytes = serde_json_canonicalizer::to_vec(private).map_err(|_| StoreError)?;
-        for attempt in 0..MAX_PUSH_ATTEMPTS {
-            let mut preparation = StorePreparation::OutcomeIncomplete;
-            let result = self.with_repository(destination, |repo| {
-                match self.read_file(repo, &private_path)? {
-                    None => {
-                        for later in ["public.json", "outcome.json"] {
-                            if self
-                                .read_file(repo, &format!("{repository}{later}"))?
-                                .is_some()
-                            {
-                                preparation = StorePreparation::OutcomeIncomplete;
-                                return Ok(());
+        self.explaining_last_try(|| {
+            for attempt in 0..MAX_PUSH_ATTEMPTS {
+                let mut preparation = StorePreparation::OutcomeIncomplete;
+                let result = self.with_repository(destination, |repo| {
+                    match self.read_file(repo, &private_path)? {
+                        None => {
+                            for later in ["public.json", "outcome.json"] {
+                                if self
+                                    .read_file(repo, &format!("{repository}{later}"))?
+                                    .is_some()
+                                {
+                                    preparation = StorePreparation::OutcomeIncomplete;
+                                    return Ok(());
+                                }
                             }
+                            self.write_file(repo, &private_path, &bytes)?;
+                            self.push(repo)?;
+                            preparation = StorePreparation::NewRecord;
                         }
-                        self.write_file(repo, &private_path, &bytes)?;
-                        self.push(repo)?;
-                        preparation = StorePreparation::NewRecord;
-                    }
-                    Some(existing) if existing == bytes => {
-                        let outcome =
-                            match self.verified_outcome(repo, &repository, &private.record_id) {
+                        Some(existing) if existing == bytes => {
+                            let outcome = match self.verified_outcome(
+                                repo,
+                                &repository,
+                                &private.record_id,
+                            ) {
                                 Ok(Some(outcome)) => outcome,
                                 Ok(None) | Err(OutcomeReadError::Invalid) => {
                                     preparation = StorePreparation::OutcomeIncomplete;
@@ -890,35 +924,36 @@ impl PrivateStore for GitPrivateStore<'_> {
                                 }
                                 Err(OutcomeReadError::Store) => return Err(StoreError),
                             };
-                        if self
-                            .validate_forms(repo, &repository, &bytes, &outcome)
-                            .is_err()
-                        {
-                            preparation = StorePreparation::OutcomeIncomplete;
-                            return Ok(());
+                            if self
+                                .validate_forms(repo, &repository, &bytes, &outcome)
+                                .is_err()
+                            {
+                                preparation = StorePreparation::OutcomeIncomplete;
+                                return Ok(());
+                            }
+                            if outcome.sink != sink {
+                                return Err(StoreError);
+                            }
+                            preparation = match outcome.outcome {
+                                PublishOutcome::Published => StorePreparation::AlreadyPublished,
+                                PublishOutcome::Refused => StorePreparation::AlreadyRefused,
+                            };
                         }
-                        if outcome.sink != sink {
-                            return Err(StoreError);
-                        }
-                        preparation = match outcome.outcome {
-                            PublishOutcome::Published => StorePreparation::AlreadyPublished,
-                            PublishOutcome::Refused => StorePreparation::AlreadyRefused,
-                        };
+                        Some(_) => return Err(StoreError),
                     }
-                    Some(_) => return Err(StoreError),
+                    Ok(())
+                });
+                match result {
+                    Ok(()) => {
+                        self.remember_prepared(private, &bytes);
+                        return Ok(preparation);
+                    }
+                    Err(StoreError) if attempt + 1 < MAX_PUSH_ATTEMPTS => {}
+                    Err(StoreError) => return Err(StoreError),
                 }
-                Ok(())
-            });
-            match result {
-                Ok(()) => {
-                    self.remember_prepared(private, &bytes);
-                    return Ok(preparation);
-                }
-                Err(StoreError) if attempt + 1 < MAX_PUSH_ATTEMPTS => {}
-                Err(StoreError) => return Err(StoreError),
             }
-        }
-        Err(StoreError)
+            Err(StoreError)
+        })
     }
 
     fn write_public(&self, destination: &str, public: &PublicRecord) -> Result<(), StoreError> {
@@ -2078,6 +2113,55 @@ mod tests {
         let store = store(&resolver, &signatures, &stand_in).report_failures_to(&report);
         assert!(store.read_file(temp.path(), "record/private.json").is_err());
         assert_eq!(*handed.borrow(), [(Some(0), 0)]);
+    }
+
+    #[test]
+    #[trace("FR-120-AC-6")]
+    fn a_retried_store_write_explains_only_its_final_failure() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let git_executable = fixture_git();
+        let bare = initialized_remote(temp.path(), &git_executable);
+        let counter = temp.path().join("pushes");
+        let resolver = LocalResolver(format!("file://{}", bare.display()));
+        let signatures = FixtureSignatures::default();
+        let said = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let heard = said.clone();
+        let report = move |outcome: Result<&Output, &str>| {
+            let output = outcome.expect("git ran");
+            heard
+                .borrow_mut()
+                .push(String::from_utf8_lossy(&output.stderr).into_owned());
+        };
+        let store = store(&resolver, &signatures, &git_executable).report_failures_to(&report);
+        let record = approval_record(&signatures, REPOSITORY);
+
+        // Only the first push is rejected.
+        install_push_hook(&bare, &counter, None, false);
+        let hook = bare.join("hooks/pre-receive");
+        let script = fs::read_to_string(&hook).expect("hook").replace(
+            "exit 0",
+            &format!("[ \"$(wc -l < '{}')\" -gt 1 ]", counter.display()),
+        );
+        fs::write(&hook, script).expect("hook rejects once");
+        store
+            .write_private("agent-ix/private-records", record.private())
+            .expect("the second try succeeds");
+        assert_eq!(*said.borrow(), Vec::<String>::new());
+
+        // Every push is rejected.
+        install_push_hook(&bare, &counter, None, true);
+        let other = approval_record_with_id(
+            &signatures,
+            REPOSITORY,
+            "7c1e9b52-2d84-4f0a-8b3c-5a9d0e1f2b46",
+        );
+        assert!(
+            store
+                .write_private("agent-ix/private-records", other.private())
+                .is_err()
+        );
+        assert_eq!(said.borrow().len(), 1, "{said:?}");
+        assert!(said.borrow()[0].contains("rejected"), "{said:?}");
     }
 
     fn private_write_worker_if_requested() -> bool {

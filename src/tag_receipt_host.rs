@@ -610,7 +610,7 @@ fn store(request: &NoteRequest) -> Result<&'static str, TagReceiptHostError> {
     let repository = request.repository.as_path();
     require_undamaged(repository, TAG_RECEIPT_NOTES_REF)?;
     let before = ref_value(repository, TAG_RECEIPT_NOTES_REF);
-    let outcome = store_attempts(request, repository);
+    let outcome = crate::process_host::report_last_try_only(|| store_attempts(request, repository));
     if outcome.is_err() {
         // Leave no partial local note behind after a failure.
         match &before {
@@ -632,8 +632,6 @@ fn store_attempts(
 ) -> Result<&'static str, TagReceiptHostError> {
     let refspec = format!("+{TAG_RECEIPT_NOTES_REF}:{REMOTE_NOTES_REF}");
     let push = format!("{TAG_RECEIPT_NOTES_REF}:{TAG_RECEIPT_NOTES_REF}");
-    // What the remote answered to the last push it rejected.
-    let mut rejected = None;
     for _ in 0..PUSH_ATTEMPTS {
         // A remote without the ref is an empty remote set, not an error.
         git_ok(repository, &["update-ref", "-d", REMOTE_NOTES_REF]);
@@ -720,13 +718,9 @@ fn store_attempts(
         }
         match git_command(repository, &["push", &request.remote, &push], None) {
             Ok(output) if output.status.success() => return Ok("stored"),
-            // Another run may have pushed first, so only the last is shown.
-            Ok(output) => rejected = Some(output),
+            Ok(output) => report_answer_status(&output),
             Err(_) => {}
         }
-    }
-    if let Some(output) = &rejected {
-        report_answer_status(output);
     }
     Err(TagReceiptHostError::NoteConflict)
 }

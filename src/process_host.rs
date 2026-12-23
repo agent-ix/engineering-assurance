@@ -61,6 +61,12 @@ const SECRET_VARIABLES: [&str; 4] = [
     "STORE_TOKEN",
 ];
 
+thread_local! {
+    /// While a write is being tried again: the line of its last failed run.
+    static HELD: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 #[cfg(test)]
 thread_local! {
     static REPORTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -249,10 +255,36 @@ fn without_url_user_information(text: &str) -> String {
 #[implements("FR-120-AC-1")]
 pub(crate) fn report_failure(program: &str, outcome: Result<&CompletedProcess, &ProcessError>) {
     let line = format!("{program} {}", failure_reason(outcome));
+    let line = HELD.with_borrow_mut(|held| match held {
+        Some(last) => {
+            last.clear();
+            last.push(line);
+            None
+        }
+        None => Some(line),
+    });
+    if let Some(line) = line {
+        write_report(&line);
+    }
+}
+
+/// Runs the tries of one write and explains only its final failure.
+#[implements("FR-120-AC-6")]
+pub(crate) fn report_last_try_only<T, E>(run: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    HELD.set(Some(Vec::new()));
+    let result = run();
+    let last = HELD.take().and_then(|mut held| held.pop());
+    if let (true, Some(line)) = (result.is_err(), last) {
+        write_report(&line);
+    }
+    result
+}
+
+fn write_report(line: &str) {
     // A closed standard error loses the explanation, not the refusal.
     let _ = writeln!(std::io::stderr(), "engineering-assurance: {line}");
     #[cfg(test)]
-    REPORTS.with(|reports| reports.borrow_mut().push(line));
+    REPORTS.with(|reports| reports.borrow_mut().push(line.to_owned()));
 }
 
 /// Explains a failed git run of the private record store, which the library
