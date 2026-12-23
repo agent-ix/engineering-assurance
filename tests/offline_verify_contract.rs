@@ -1522,7 +1522,7 @@ fn a_trusted_time_is_reported_with_its_source() {
         .as_str()
         .expect("trusted time");
 
-    let lines = reported_results(&evidence, "report.txt", &[check.clone()]);
+    let lines = reported_results(&evidence, "report.txt", std::slice::from_ref(&check));
     assert_eq!(
         lines,
         [

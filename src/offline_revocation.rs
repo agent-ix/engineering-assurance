@@ -51,7 +51,7 @@ impl RevokedKeys {
         if !path.is_absolute() {
             return Err(UNREADABLE);
         }
-        let bytes = read_bounded(path, MAX_TRUST_BYTES).map_err(|_| UNREADABLE)?;
+        let bytes = read_bounded(path, MAX_TRUST_BYTES).map_err(|()| UNREADABLE)?;
         match bytes.strip_prefix(KRL_MAGIC) {
             Some(body) => match Self::krl(body).ok_or(KRL_INVALID)? {
                 (_, 0) => Err(EMPTY),
