@@ -2361,9 +2361,19 @@ fn run_rating_acceptance(arguments: &ArgMatches) -> ExitCode {
         request.clone().into_bytes()
     };
     match feature_risk_rating_host::execute_acceptance(&bytes) {
-        Ok((line, complete)) => match ix_cli_kit::streams::write_primary_stdout(&line) {
-            Ok(()) if complete => ExitCode::SUCCESS,
-            Ok(()) => ExitCode::from(1),
+        Ok((line, verdict)) => match ix_cli_kit::streams::write_primary_stdout(&line) {
+            Ok(()) => match verdict {
+                feature_risk_rating_host::AcceptanceVerdict::AllAccepted => ExitCode::SUCCESS,
+                feature_risk_rating_host::AcceptanceVerdict::NotAccepted => ExitCode::from(1),
+                feature_risk_rating_host::AcceptanceVerdict::NoRating(folder) => {
+                    eprintln!(
+                        "rating-acceptance found no rating in {}; \
+                         check `repository` in the request",
+                        folder.display()
+                    );
+                    ExitCode::from(1)
+                }
+            },
             Err(error) => {
                 eprintln!("failed to write rating-acceptance output: {error}");
                 ExitCode::from(2)

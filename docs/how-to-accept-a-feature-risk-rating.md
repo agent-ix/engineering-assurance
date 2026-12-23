@@ -101,7 +101,10 @@ Each rating under `spec/validation/` has one entry in `results`:
 {"protocol":"engineering-assurance.rating-acceptance-result/v1","results":[{"id":"FRR-001","path":"spec/validation/FRR-001.md","commit":"<commit id>","status":"accepted","reason":null,"signed_at":"2026-06-01T12:00:00Z","signed_at_source":"committer_date","trusted_at_missing":"ssh_signature"}]}
 ```
 
-The command exits 0 when every rating is `accepted`, and 1 otherwise. A rating
+The command exits 0 when there is at least one rating and every rating is
+`accepted`, and 1 otherwise. When it finds no rating, `results` is empty, and a
+message on standard error names the folder it looked in: check that `repository`
+in the request is the right one. A rating
 is accepted only when its status is `accepted` and the commit that last changed
 it is signed by `rated_by` with the trailer. Editing the file later needs a new
 signed commit; until then the reason is `not_committed`.

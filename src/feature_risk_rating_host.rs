@@ -41,6 +41,7 @@ const WORKFLOW_VERSION: &str = "0.1.0";
 const SIGNATURE_REQUEST_PROTOCOL: &str = "engineering-assurance.signature-verify-request/v1";
 const SIGNATURE_RESULT_PROTOCOL: &str = "engineering-assurance.signature-verify-result/v1";
 const ACCEPTANCE_MEANING: &str = "feature-risk-rating-accepted";
+const RATING_FOLDER: &str = "spec/validation";
 /// The relation `spec-artifacts-process` declares from an FR to its rating.
 const RATING_RELATION: &str = "fr-has-risk-rating";
 const MAX_DOCUMENT_BYTES: u64 = 1024 * 1024;
@@ -823,7 +824,19 @@ fn encode_workflow(output: WorkflowOutput) -> Result<Vec<u8>, FeatureRiskRatingE
     Ok(bytes)
 }
 
-pub(crate) fn execute_acceptance(bytes: &[u8]) -> Result<(Vec<u8>, bool), FeatureRiskRatingError> {
+/// What the ratings of a repository say together.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum AcceptanceVerdict {
+    AllAccepted,
+    NotAccepted,
+    /// Nothing below this folder is a rating.
+    NoRating(PathBuf),
+}
+
+#[implements("FR-090-AC-7")]
+pub(crate) fn execute_acceptance(
+    bytes: &[u8],
+) -> Result<(Vec<u8>, AcceptanceVerdict), FeatureRiskRatingError> {
     let request: AcceptanceRequest = serde_json::from_slice(bytes).map_err(|error| {
         FeatureRiskRatingError::AcceptanceRequest {
             detail: error.to_string(),
@@ -838,14 +851,20 @@ pub(crate) fn execute_acceptance(bytes: &[u8]) -> Result<(Vec<u8>, bool), Featur
         });
     }
     let results = acceptance_results(&request.repository, &request.allowed_signers)?;
-    let complete = results.iter().all(|result| result.status == "accepted");
+    let verdict = if results.is_empty() {
+        AcceptanceVerdict::NoRating(request.repository.join(RATING_FOLDER))
+    } else if results.iter().all(|result| result.status == "accepted") {
+        AcceptanceVerdict::AllAccepted
+    } else {
+        AcceptanceVerdict::NotAccepted
+    };
     let mut line = serde_json::to_vec(&AcceptanceResultLine {
         protocol: ACCEPTANCE_RESULT_PROTOCOL,
         results,
     })
     .map_err(|_| FeatureRiskRatingError::Encoding)?;
     line.push(b'\n');
-    Ok((line, complete))
+    Ok((line, verdict))
 }
 
 #[implements("FR-097-AC-2", "FR-037-AC-27")]
@@ -877,7 +896,7 @@ fn acceptance_results(
         signature_verify_host::CaptureFailure::Invalid
         | signature_verify_host::CaptureFailure::Git(_) => FeatureRiskRatingError::AllowedSigners,
     })?;
-    let directory = root.join("spec/validation");
+    let directory = root.join(RATING_FOLDER);
     let mut files = Vec::new();
     collect_rating_files(&directory, &root, &mut files, 0)?;
     files.sort();
