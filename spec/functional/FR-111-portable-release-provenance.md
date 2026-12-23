@@ -36,8 +36,9 @@ and subject digests as the hosted signer result; a verifier SHALL select its
 trust roots explicitly and SHALL fail closed when they are absent.
 
 The Syft release asset SHALL be selected from a closed, reviewed release-tool
-registry by the actual runner operating-system and architecture. The initial
-supported tuples SHALL be Linux x86-64 and Windows x86-64. The release-tool
+registry by the actual runner operating-system and architecture. The
+supported tuples SHALL be Linux x86-64, Windows x86-64, macOS arm64 and macOS
+x86-64 ([FR-119](./FR-119-release-provenance-for-macos-and-slsa-levels.md)). The release-tool
 registry SHALL remain separate from the single-entry test-tool registry in
 FR-091. Each release-tool entry SHALL pin the version, release tag, exact asset
 name and URL, SHA-256 digest, archive member, license, rights owner, and
@@ -101,7 +102,7 @@ for machine provenance or CI attestations.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-111-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64 and Windows x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
+| FR-111-AC-1 | The separate Syft release-tool registry has exactly reviewed Linux x86-64, Windows x86-64, macOS arm64 and macOS x86-64 entries, rejects duplicate and unsupported tuples, and rejects any changed version, release tag, asset, URL, digest, archive member, license, rights owner, or consumer. | Test |
 | FR-111-AC-2 | The installer detects the actual runner tuple, verifies the archive bytes and authenticated exact filename/digest checksum row from the same immutable input, and publishes extraction atomically without reopening a replaceable path. | Test, Inspection |
 | FR-111-AC-3 | The reusable workflow's `windows-sbom` job source-builds the pinned Engineering Assurance CLI, authenticates and installs the pinned Windows Syft asset, invokes it directly through the bounded FR-019 runner-native `Start-Process` adapter, validates and retains its CycloneDX output, and uploads the sole SBOM consumed by `attest`. The Linux `verify` job retains release, role, signed-tag and test gates and does not produce a second SBOM. | Test, Inspection |
 | FR-111-AC-4 | The `gitlab-release-sign` CI entrypoint verifies RS256 tokens against receiver-pinned JWKs and exact issuer, audience, project, protected tag and configuration identity; source commit, pipeline, job and token identity are derived from signed claims. It runs the local signed-tag gate, validates canonical OpenSSH-signed role evidence against receiver-pinned principals and role policy, and verifies a complete OpenSSH-signed Test Result statement bound to the same job and receiver-computed subjects before constructing any signed statement. Missing or mismatched evidence fails closed. | Test |
