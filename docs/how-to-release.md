@@ -99,6 +99,12 @@ it the command runs the `quoin` on `PATH`.
 `--evidence-status` and `--soup-report` take the matching Quoin files; without
 them the decision shows "not provided".
 
+If the command refuses, you can run it again for the same tag and commit. It
+reads every report again and names on stderr what changed since the last try.
+Once you have accepted the release, for example when only the signing failed,
+other reports are refused with `release_decision_changed`: give the same ones,
+or release from a new commit or with another tag.
+
 `--key-type` goes to `ssh-keygen` unchanged, so `release-setup --key-type
 ed25519 --key <path>` makes a software key for a machine without a security key.
 
@@ -164,20 +170,29 @@ The steps below do the same work with the individual commands.
      "snapshot_file": "$PWD/build/release-snapshot.json"
    }
    EOF
-   engineering-assurance release-decision --request - < build/present.json
+   engineering-assurance release-decision --request - \
+     < build/present.json > build/present.out
+   jq . build/present.out
    ```
 
    The result has `"kind": "presentation"` and the run waits in
    `decision_ready`. `anomalies` is required. `evidence_status`, `soup_report`
    and the risk inputs are optional.
 
+   If a file changes before the decision, run the command again with the same
+   run id. It shows the files as they are now and lists under `replaced` which
+   inputs changed. After a decision, other content is refused: decide in a new
+   run with another `run_id`.
+
 4. Record the decision owner's choice. Name every anomaly the report lists and
-   every unreadable path in `accepted_anomalies`:
+   every unreadable path in `accepted_anomalies`. `presentation_sha256` says
+   which presentation the choice was made on, and an earlier one is refused:
 
    ```sh
-   jq 'del(.release_id, .record_path, .anomalies, .snapshot_file)
+   jq --arg shown "$(jq -r .presentation_sha256 build/present.out)" \
+     'del(.release_id, .record_path, .anomalies, .snapshot_file)
        + {operation: "decide", choice: "release", meaning: "approved for release",
-          accepted_anomalies: []}' \
+          accepted_anomalies: [], presentation_sha256: $shown}' \
      build/present.json > build/decide.json
    engineering-assurance release-decision --request - \
      < build/decide.json > build/decide.out
