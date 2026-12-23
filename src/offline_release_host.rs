@@ -12,7 +12,7 @@ use engineering_assurance::assurance_package::request::Transparency;
 use engineering_assurance::attestation_signing::{SourceWorkflowPolicy, VerificationFailure};
 use engineering_assurance::attestation_verify::{
     ApprovalSource, ArtifactSubject, AttestationVerificationError, ExpectedRelease, ReleaseInputs,
-    ReleaseVerdicts, SignedStatement, canonical_digest, policy_uri, verifier_id,
+    ReleaseVerdicts, SignedStatement, canonical_digest, check_test_result, policy_uri, verifier_id,
     verify_release_attestation_set,
 };
 use engineering_assurance::offline_verify::{
@@ -76,7 +76,7 @@ pub(crate) fn verify(
             "reasons": encode(&failed)?,
         }));
     }
-    let approval_source = approval_source(repository, trust, &commit)?;
+    let (approval_source, receipt_tests) = approval_source(repository, trust, &commit)?;
 
     let provenance = Statement::read(&trust.statements.provenance)?;
     let sbom = Statement::read(&trust.statements.sbom)?;
@@ -121,11 +121,42 @@ pub(crate) fn verify(
         }
         failure_code(&error)
     })?;
-    Ok(json!({
+    let mut result = json!({
         "status": "verified",
         "tag": trust.tag,
         "commit": commit.id,
-    }))
+    });
+    // The release rests on the receipt, so what the receipt warns of is part
+    // of its result.
+    if !receipt_tests.is_empty() {
+        facts.splice(0..0, receipt_test_facts(&receipt_tests));
+        result["test_results"] = Value::Array(receipt_tests);
+    }
+    Ok(result)
+}
+
+/// The report lines for the test results of the receipt, within the bounds of
+/// a refused release test result.
+#[implements("FR-114-AC-22")]
+fn receipt_test_facts(tests: &[Value]) -> Vec<Fact> {
+    tests
+        .iter()
+        .filter_map(|test| check_test_result(|name| test.get(name)).err())
+        .flat_map(|stated| {
+            stated
+                .lines()
+                .iter()
+                .map(|(label, value)| {
+                    let label = match *label {
+                        "failed test" => "receipt failed test",
+                        "warned test" => "receipt warned test",
+                        _ => "receipt test result",
+                    };
+                    Fact::new(label, value.clone())
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The commit a release tag names and every failed FR-047 check.
@@ -263,13 +294,14 @@ fn facts(
 
 /// Where the approvals of the release are: in the signed tag when the sink
 /// configuration retains no statements, and otherwise in a verified receipt
-/// for the same repository and commit.
-#[implements("FR-114-AC-7")]
+/// for the same repository and commit, with the test results that receipt
+/// shows as no clean pass.
+#[implements("FR-114-AC-7", "FR-114-AC-22")]
 fn approval_source(
     repository: &LocalRepository,
     trust: &ReleaseAttestationTrust,
     commit: &Commit,
-) -> Result<ApprovalSource, Refusal> {
+) -> Result<(ApprovalSource, Vec<Value>), Refusal> {
     let visibility = match trust.signer.transparency {
         Transparency::PublicLog => Visibility::Public,
         Transparency::TimestampOnly => Visibility::Private,
@@ -282,14 +314,15 @@ fn approval_source(
         })
         .ok_or("sink_config_invalid")?;
     if sink.sink == SinkKind::None {
-        return Ok(ApprovalSource::SignedTag);
+        return Ok((ApprovalSource::SignedTag, Vec::new()));
     }
     let input = trust.receipt.as_ref().ok_or("release_receipt_missing")?;
     if input.repository != trust.repository || input.commit != commit.id {
         return Err("release_receipt_subject_mismatch");
     }
-    if receipt(repository, input)?.status == ReceiptStatus::Verified {
-        Ok(ApprovalSource::PerPrStatements)
+    let receipt = receipt(repository, input)?;
+    if receipt.status == ReceiptStatus::Verified {
+        Ok((ApprovalSource::PerPrStatements, receipt.test_results))
     } else {
         Err("release_receipt_not_verified")
     }

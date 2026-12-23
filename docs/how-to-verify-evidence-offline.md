@@ -100,7 +100,9 @@ the test result, so check a release again that such a version reported as `verif
 
 A receipt is different, because it records what happened to a commit. It stays `verified`
 when its test result is `WARNED`. The JSON result then holds that test result as
-`test_results`.
+`test_results`. A release that is verified over such a receipt stays `verified`
+too: its result holds the same `test_results`, and the report names the receipt's
+test result and warned tests.
 
 ## What the signature does not show
 

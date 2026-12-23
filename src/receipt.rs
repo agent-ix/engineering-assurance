@@ -50,7 +50,9 @@ pub struct ReceiptBundleSet {
 }
 
 /// A closed status returned by `receipt-verify` (FR-078). Of two results for
-/// one receipt the later variant stands.
+/// one receipt the later variant stands: a refusal that the note alone shows
+/// stands over missing or mismatched approval statements, which only a command
+/// that reads them can tell apart.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReceiptStatus {
@@ -58,6 +60,10 @@ pub enum ReceiptStatus {
     Verified,
     /// A failed receipt verified completely.
     VerifiedFailed,
+    /// The receipt's claimed roles do not match verified approval statements.
+    ApprovalsMismatch,
+    /// Required note or trust material could not be read.
+    Unverifiable,
     /// The certificate does not match the protected receipt workflow identity.
     UntrustedSigner,
     /// A bundle signature or certificate proof is invalid.
@@ -66,12 +72,16 @@ pub enum ReceiptStatus {
     WrongSubject,
     /// A statement or predicate violates its closed contract.
     PredicateInvalid,
-    /// The receipt's claimed roles do not match verified approval statements.
-    ApprovalsMismatch,
     /// The note holds a verified receipt and one whose summary does not verify.
     UnverifiedGroup,
-    /// Required note or trust material could not be read.
-    Unverifiable,
+}
+
+impl ReceiptStatus {
+    /// Whether the status says no more than that the approval statements are
+    /// missing or do not match.
+    const fn rests_on_approvals(self) -> bool {
+        matches!(self, Self::ApprovalsMismatch | Self::Unverifiable)
+    }
 }
 
 /// Whether a verified receipt makes a repeated note write idempotent.
@@ -818,13 +828,14 @@ pub fn verify_receipt_groups(
         return latest_verdict(&unverified, &groups, context);
     }
     // The trusted signer itself says that such a group is for another commit.
-    let refused: Vec<RefusedGroup> = unverified
+    let mut refused: Vec<RefusedGroup> = unverified
         .iter()
         .filter_map(|group| group.refusal.map(|status| (group, status)))
         .filter(|(_, status)| *status != ReceiptStatus::WrongSubject)
         .map(|(group, status)| group.refused(status))
         .collect();
     if !refused.is_empty() {
+        sort_refused(&mut refused);
         return ReceiptVerdict {
             status: ReceiptStatus::UnverifiedGroup,
             refused_groups: refused,
@@ -871,13 +882,18 @@ fn latest_verdict(
                 stated.push(test);
             }
         }
+        // Not in the order of the lines.
+        stated.sort_by_cached_key(Value::to_string);
         stated
     } else {
         Vec::new()
     };
     let refused = results
         .into_iter()
-        .filter(|(_, status)| !receipt_status_allows_idempotent_skip(*status))
+        .filter(|(_, refusal)| {
+            !receipt_status_allows_idempotent_skip(*refusal)
+                && (status.rests_on_approvals() || !refusal.rests_on_approvals())
+        })
         .map(|(group, status)| group.refused(status))
         .collect();
     ReceiptVerdict {
@@ -890,9 +906,10 @@ fn latest_verdict(
 /// than one to tell apart.
 fn verdict(
     status: ReceiptStatus,
-    refused_groups: Vec<RefusedGroup>,
+    mut refused_groups: Vec<RefusedGroup>,
     groups_in_note: usize,
 ) -> ReceiptVerdict {
+    sort_refused(&mut refused_groups);
     ReceiptVerdict {
         status,
         refused_groups: if groups_in_note > 1 {
@@ -902,6 +919,13 @@ fn verdict(
         },
         test_results: Vec::new(),
     }
+}
+
+/// Orders named receipts by what they are, not by the lines of the note.
+fn sort_refused(groups: &mut [RefusedGroup]) {
+    groups.sort_by(|a, b| {
+        (&a.summary, &a.claimed_time, a.status).cmp(&(&b.summary, &b.claimed_time, b.status))
+    });
 }
 
 /// The test result of a receipt, as signed, when it is not a clean pass.
@@ -915,21 +939,22 @@ fn unclean_test_result(bundles: &ReceiptBundleSet) -> Option<Value> {
 
 /// The result of one receipt. A note can hold several signed copies of a
 /// statement the receipt names, and the order of the lines decides which one
-/// was grouped with it, so every copy counts.
+/// was grouped with it, so every copy counts. A copy that does not verify
+/// decides the result, whatever the grouped one gives.
 fn group_status(
     group: &Group<'_>,
     note: &[Group<'_>],
     context: &ReceiptVerificationContext<'_>,
 ) -> ReceiptStatus {
-    let own = verify_receipt(group.bundles, context).unwrap_or_else(status_from_verification_error);
-    if note.len() == 1 {
-        return own;
-    }
     note.iter()
         .flat_map(|other| &other.inputs)
         .filter(|(digest, _)| group.inputs.iter().any(|(named, _)| named == digest))
         .filter_map(|(_, refusal)| *refusal)
-        .fold(own, ReceiptStatus::max)
+        .chain(group.refusal)
+        .max()
+        .unwrap_or_else(|| {
+            verify_receipt(group.bundles, context).unwrap_or_else(status_from_verification_error)
+        })
 }
 
 /// Why `bundle` is not a statement of the receipt signer about the commit.
