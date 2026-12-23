@@ -785,6 +785,51 @@ fn a_rating_presented_once_is_decided_without_a_digest() {
 }
 
 #[test]
+#[trace("FR-090-AC-7")]
+fn a_repository_without_a_rating_is_not_all_accepted() {
+    let fixture = fixture();
+    let folder = fixture.repo().join("spec/validation");
+    let refused = |case: &str| {
+        let (output, result) = acceptance(&fixture);
+        assert_eq!(output.status.code(), Some(1), "{case}: {output:?}");
+        assert_eq!(
+            result,
+            json!({
+                "protocol": "engineering-assurance.rating-acceptance-result/v1",
+                "results": [],
+            }),
+            "{case}"
+        );
+        let message = String::from_utf8(output.stderr).expect("UTF-8 message");
+        assert!(message.contains("found no rating"), "{case}: {message}");
+        assert!(
+            message.contains(folder.to_str().expect("UTF-8 path")),
+            "{case}: {message}"
+        );
+    };
+
+    fs::remove_dir_all(&folder).expect("no folder");
+    refused("absent folder");
+
+    fs::create_dir_all(&folder).expect("empty folder");
+    refused("empty folder");
+
+    fs::write(
+        folder.join("IU-001.md"),
+        "---\nid: IU-001\ntype: IntendedUse\n---\n\n# Use\n",
+    )
+    .expect("another document");
+    fs::write(folder.join("notes.md"), "# Notes\n").expect("plain document");
+    refused("only other documents");
+
+    rating_file(&fixture);
+    commit_rating(&fixture, true);
+    let (output, _) = acceptance(&fixture);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
 #[trace("FR-090-AC-6")]
 fn a_file_that_can_be_a_rating_but_cannot_be_read_is_named_as_not_accepted() {
     use std::os::unix::fs::symlink;
