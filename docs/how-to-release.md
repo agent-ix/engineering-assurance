@@ -369,6 +369,42 @@ which it checked the signer in `signer_current_until`, and that step must refuse
 after it. A gitsign tag cannot be used with these members. For a tag that is not
 `released`, the command writes each reason and its meaning to standard error.
 
+## Which SBOM the release attestation carries
+
+The release attestation workflow builds an SBOM of the release files with the
+pinned Syft on Windows. What it signs depends on the release record:
+
+| The release record | The signed SBOM statement holds |
+| --- | --- |
+| names no `sbom_artifact` | the SBOM the workflow built |
+| names an `sbom_artifact` | the file at the release commit, the one the decision owner saw |
+
+A named SBOM is signed only if it lists the same components as the built one.
+Each component is compared by `type`, `name`, `version` and `purl`; nested
+components count and components of type `file` do not. Serial number, time and
+order do not matter. The named file must be CycloneDX JSON with `bomFormat`,
+`specVersion` and `serialNumber`.
+
+So make the file for `--sbom` from the same release files that the workflow
+receives, with the Syft version it pins. A scan of the source tree lists other
+components:
+
+```sh
+syft scan dir:release-artifacts -o cyclonedx-json=build/sbom.cdx.json
+```
+
+The signing job also refuses when a release file is not the one the `verify` job
+saw. The workflow log gives the reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `release_sbom_mismatch` | The named SBOM and the built one list other components. The message names them. |
+| `release_sbom_invalid` | One of the two is not such a CycloneDX document. |
+| `release_artifacts_changed` | A release file was changed, added or removed after the verification. |
+| `release_built_sbom_changed` | The built SBOM was replaced, or it was made from other files. |
+
+For a named SBOM that does not match, make a new release with the right file.
+
 ## Say which words approve a release
 
 `release` signs the tag with the meaning `approved for release`. A person who
