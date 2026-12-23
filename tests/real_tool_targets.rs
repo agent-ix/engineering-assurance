@@ -48,7 +48,10 @@ fn real_tool_test_starts_every_lane_that_needs_no_person() {
         .copied()
         .filter(|lane| !NEEDS_A_PERSON.contains(lane) && !started.contains(lane))
         .collect();
-    assert!(missing.is_empty(), "real-tool-test does not start {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "real-tool-test does not start {missing:?}"
+    );
 }
 
 #[trace("FR-121-AC-2")]
@@ -65,7 +68,10 @@ fn the_tests_that_the_key_and_root_targets_name_exist() {
     .iter()
     .map(|file| read(file))
     .collect();
-    for (target, expected) in [("composite-key-integration", 6), ("github-root-integration", 1)] {
+    for (target, expected) in [
+        ("composite-key-integration", 6),
+        ("github-root-integration", 1),
+    ] {
         let recipe = recipe(&makefile, target);
         let (_, filters) = recipe
             .split_once("--include-ignored --test-threads=4")

@@ -47,8 +47,10 @@ const DOCUMENT_WRITERS: &[&str] = &["src/change_record/bom.rs"];
 /// Every place that starts Syft, one entry for each start. The one entry is the
 /// Windows x86-64 adapter that FR-019 defines. The FR-019 executor names no
 /// producer: it runs the executable that its request names.
-const SYFT_STARTS: &[&str] = &[".github/workflows/release-attestation.yml: job windows-sbom, \
-     step Resolve and install pinned Windows Syft"];
+const SYFT_STARTS: &[&str] = &[
+    ".github/workflows/release-attestation.yml: job windows-sbom, \
+     step Resolve and install pinned Windows Syft",
+];
 
 /// Source directories and build scripts of the crates in this repository.
 const SOURCE_ROOTS: &[&str] = &[
@@ -182,8 +184,22 @@ fn command(words: &[String], powershell: bool) -> Option<(&str, &[String])> {
             at += 1;
         } else if matches!(
             word.as_str(),
-            "if" | "then" | "elif" | "else" | "do" | "while" | "until" | "!" | "exec" | "time"
-                | "command" | "sudo" | "nohup" | "env" | "xargs" | "eval" | "timeout"
+            "if" | "then"
+                | "elif"
+                | "else"
+                | "do"
+                | "while"
+                | "until"
+                | "!"
+                | "exec"
+                | "time"
+                | "command"
+                | "sudo"
+                | "nohup"
+                | "env"
+                | "xargs"
+                | "eval"
+                | "timeout"
         ) || word.starts_with('-')
             || word.starts_with(|c: char| c.is_ascii_digit())
         {
@@ -228,11 +244,7 @@ fn syft_holders(segments: &[Vec<String>], mut holders: BTreeSet<String>) -> BTre
     holders
 }
 
-fn launches_syft(
-    program: &str,
-    arguments: &[String],
-    holders: &BTreeSet<String>,
-) -> bool {
+fn launches_syft(program: &str, arguments: &[String], holders: &BTreeSet<String>) -> bool {
     let mentions = |word: &String| word.to_ascii_lowercase().contains("syft");
     match program_name(program).as_str() {
         "start-process" | "saps" | "start" => {
@@ -264,7 +276,9 @@ fn asks_another_tool_for_an_sbom(program: &str, arguments: &[String]) -> bool {
                 matches!(first, Some("sbom" | "scout"))
                     || arguments.iter().any(|word| word.starts_with("--sbom"))
             }
-            "gh" => arguments.iter().any(|word| word.contains("dependency-graph/sbom")),
+            "gh" => arguments
+                .iter()
+                .any(|word| word.contains("dependency-graph/sbom")),
             _ => false,
         }
 }
@@ -301,7 +315,11 @@ fn scan_action(file: &str, place: &str, node: &Value, found: &mut Found) {
     let Some(reference) = node["uses"].as_str() else {
         return;
     };
-    let action = reference.split('@').next().unwrap_or(reference).to_ascii_lowercase();
+    let action = reference
+        .split('@')
+        .next()
+        .unwrap_or(reference)
+        .to_ascii_lowercase();
     if action.contains("syft") || action.contains("sbom-action") || action.contains("scan-action") {
         found.starts.push(format!("{file}: {place}"));
     }
@@ -450,7 +468,11 @@ impl<'ast> Visit<'ast> for RustScan {
             if let Some(key) = call.args.first() {
                 mentions.visit_expr(key);
             }
-            if mentions.0.iter().any(|m| m == "bomFormat" || m == "spdxVersion") {
+            if mentions
+                .0
+                .iter()
+                .any(|m| m == "bomFormat" || m == "spdxVersion")
+            {
                 self.writes = true;
             }
         }
@@ -467,7 +489,11 @@ impl<'ast> Visit<'ast> for RustScan {
                 for argument in &call.args {
                     mentions.visit_expr(argument);
                 }
-                if mentions.0.iter().any(|m| m.to_ascii_lowercase().contains("syft")) {
+                if mentions
+                    .0
+                    .iter()
+                    .any(|m| m.to_ascii_lowercase().contains("syft"))
+                {
                     self.starts += 1;
                 }
                 if mentions.0.iter().any(|m| is_other_sbom_tool(m)) {
@@ -503,8 +529,8 @@ impl<'ast> Visit<'ast> for RustScan {
 }
 
 fn scan_rust(file: &str, text: &str, found: &mut Found) {
-    let parsed = syn::parse_file(text)
-        .unwrap_or_else(|error| panic!("{file} must parse as Rust: {error}"));
+    let parsed =
+        syn::parse_file(text).unwrap_or_else(|error| panic!("{file} must parse as Rust: {error}"));
     if is_test_only(&parsed.attrs) {
         return;
     }
@@ -582,8 +608,16 @@ fn sbom_writers_and_syft_starts_are_the_decided_ones() {
         .sum();
 
     // Floors far below today's counts: a moved directory must not pass unread.
-    assert!(sources.len() >= 100, "read only {} Rust files", sources.len());
-    assert!(workflows.len() >= 5, "read only {} workflows", workflows.len());
+    assert!(
+        sources.len() >= 100,
+        "read only {} Rust files",
+        sources.len()
+    );
+    assert!(
+        workflows.len() >= 5,
+        "read only {} workflows",
+        workflows.len()
+    );
     assert!(scripts >= 20, "read only {scripts} workflow scripts");
 
     found.starts.sort();
@@ -657,7 +691,10 @@ fn the_scan_tells_a_start_from_a_mention() {
     };
     assert_eq!(rust("fn f() { Command::new(\"/opt/syft\"); }"), (0, 1));
     assert_eq!(rust("fn f() { Command::new(syft_path); }"), (0, 1));
-    assert_eq!(rust("fn f() { json!({\"bomFormat\": \"CycloneDX\"}); }"), (1, 0));
+    assert_eq!(
+        rust("fn f() { json!({\"bomFormat\": \"CycloneDX\"}); }"),
+        (1, 0)
+    );
     assert_eq!(rust("use cyclonedx_bom::models::bom::Bom;"), (1, 0));
     assert_eq!(rust("fn f() { Command::new(\"cdxgen\"); }"), (1, 0));
     assert_eq!(rust("fn f(v: &Value) { v.get(\"bomFormat\"); }"), (0, 0));
