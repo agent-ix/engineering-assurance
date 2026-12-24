@@ -25,6 +25,7 @@ use engineering_assurance::record_sink::sink::{
     ApprovalStatementPublishOutcome, ApprovalStatementReadError, ApprovalStatementReader,
     RetainedApprovalStatement,
 };
+use engineering_assurance::release::RELEASE_RECORD_DIGEST_PREFIX;
 use engineering_assurance::second_signature::{SECOND_SIGNATURE_NAMESPACE, armor};
 use engineering_assurance::signature_grade::{ApprovalKind, SecondEvidence, SshRecord};
 use engineering_assurance::signature_verify::{
@@ -483,7 +484,9 @@ impl TagSigners {
     }
 }
 
-/// The FR-041 result of one tag of the repository.
+/// The FR-041 result of one tag of the repository, graded as a release tag when
+/// the request names the record digest of one.
+#[implements("FR-114-AC-26")]
 fn approval_tag(
     repository: &LocalRepository,
     trust: &ApprovalTagTrust,
@@ -504,10 +507,18 @@ fn approval_tag(
     {
         facts.push(Fact::new("commit", commit));
     }
+    let kind = if trust
+        .record_digest
+        .starts_with(RELEASE_RECORD_DIGEST_PREFIX)
+    {
+        ApprovalKind::Release
+    } else {
+        ApprovalKind::ChangeApproval
+    };
     let assessment = signers.check(
         target,
         (&trust.record_id, &trust.record_digest),
-        ApprovalKind::ChangeApproval,
+        kind,
         host_seconds,
     )?;
     basis.extend(tag_approval(&signers, assessment.approval()));

@@ -23,7 +23,8 @@ use engineering_assurance::record_sink::config::{
     SinkConfig, SinkKind, Visibility, resolve_sink_for_repository,
 };
 use engineering_assurance::release::{
-    Changes, Check, Facts, MAX_SBOM_BYTES, Reason, SBOM_MEDIA_TYPE, is_repository_path, reasons,
+    Changes, Check, Facts, MAX_SBOM_BYTES, RELEASE_RECORD_DIGEST_PREFIX, Reason, SBOM_MEDIA_TYPE,
+    is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
 use ix_trace_rs::implements;
@@ -201,7 +202,7 @@ fn release(
         return Ok((commit, vec![Reason::Check(Check::RecordInvalid)]));
     };
 
-    let record_digest = format!("git-blob:{}", entry.id);
+    let record_digest = format!("{RELEASE_RECORD_DIGEST_PREFIX}{}", entry.id);
     checked.push(Fact::new("record id", &record.id));
     checked.push(Fact::new("record digest", &record_digest));
     let approval = signers.check(
