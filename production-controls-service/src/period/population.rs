@@ -293,6 +293,8 @@ struct Issue<'a> {
     stream: &'a str,
     window: Window,
     reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -407,6 +409,49 @@ impl<'a> Population<'a> {
         })
     }
 
+    /// Report each change that a release of `repository` lists, was authored
+    /// within the period and is absent from the change population. An absence
+    /// is reported on the repository's change stream, or on `deployment` when
+    /// the roster has none.
+    #[implements("FR-110-AC-2")]
+    pub(super) fn reconcile_release<'c>(
+        &mut self,
+        repository: &str,
+        deployment: &'a EventKey,
+        listed: impl Iterator<Item = (&'c str, Option<OffsetDateTime>)>,
+    ) -> Result<(), PeriodError>
+    where
+        'c: 'a,
+    {
+        let definition = self.definition;
+        let (start, end) = definition.window.bounds()?;
+        let stream = definition
+            .streams
+            .iter()
+            .find(|stream| {
+                matches!(&stream.source, Scope::Change { repository: got } if got == repository)
+            })
+            .map_or(deployment.stream.as_str(), |stream| stream.id.as_str());
+        for (id, authored) in listed {
+            let outside = authored.is_some_and(|at| at < start || at >= end);
+            let collected = self.events.values().any(|event| {
+                event.key.id == id
+                    && matches!(&event.facts, Facts::Change { repository: got, .. } if got == repository)
+            });
+            let named = self
+                .collection
+                .issues
+                .iter()
+                .any(|issue| issue.stream == stream && issue.change == Some(id));
+            if !outside && !collected && !named {
+                let mut absent = issue(stream, start, end, "release_change_missing")?;
+                absent.change = Some(id);
+                self.collection.issues.push(absent);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn completeness(&self) -> &'static str {
         if self.collection.issues.is_empty() {
             "complete"
@@ -430,6 +475,7 @@ fn issue<'a>(
             end: format(end)?,
         },
         reason,
+        change: None,
     })
 }
 
