@@ -394,12 +394,7 @@ impl<'a> Population<'a> {
         }
 
         let collection = collect(&roster, &by_time, receipts, period)?;
-        let digest = canonical_digest(&(
-            "engineering-assurance.control-period-population/v1",
-            definition_digest,
-            by_key.values().collect::<Vec<_>>(),
-            &collection,
-        ))?;
+        let digest = identity(definition_digest, &by_key, &collection)?;
         Ok(Self {
             definition,
             definition_digest,
@@ -447,6 +442,7 @@ impl<'a> Population<'a> {
                 let mut absent = issue(stream, start, end, "release_change_missing")?;
                 absent.change = Some(id);
                 self.collection.issues.push(absent);
+                self.digest = identity(self.definition_digest, &self.events, &self.collection)?;
             }
         }
         Ok(())
@@ -459,6 +455,20 @@ impl<'a> Population<'a> {
             "incomplete"
         }
     }
+}
+
+/// The population identity over exactly what the report carries.
+fn identity(
+    definition_digest: &str,
+    events: &BTreeMap<&EventKey, &Event>,
+    collection: &Collection<'_>,
+) -> Result<String, PeriodError> {
+    canonical_digest(&(
+        "engineering-assurance.control-period-population/v1",
+        definition_digest,
+        events.values().collect::<Vec<_>>(),
+        collection,
+    ))
 }
 
 fn issue<'a>(

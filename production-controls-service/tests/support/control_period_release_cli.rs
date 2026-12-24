@@ -33,6 +33,15 @@ fn period_names_a_released_change_that_the_population_omits() {
             "window":{"start":START,"end":END},
         }])
     );
+    assert_eq!(
+        report["population_digest"],
+        sha(&canonical(&json!([
+            "engineering-assurance.control-period-population/v1",
+            report["definition_digest"],
+            report["population"],
+            report["collection"],
+        ])))
+    );
 }
 
 #[test]
