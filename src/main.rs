@@ -58,6 +58,7 @@ mod producer_identity;
 mod proof_checkpoint_host;
 mod quoin_release;
 mod receipt_host;
+mod release_changes_host;
 mod release_command_host;
 mod release_decision_host;
 mod release_evidence_host;
@@ -67,6 +68,8 @@ mod release_input_host;
 #[cfg(test)]
 mod release_outcome_tests;
 mod release_provenance_host;
+mod release_range_host;
+mod release_report_host;
 mod release_roles_host;
 mod release_setup_host;
 mod release_summary_host;
@@ -122,6 +125,7 @@ const PACKAGE_LIFECYCLE_CAPABILITY: &str = "package-lifecycle";
 const PRODUCER_EXECUTE_CAPABILITY: &str = "producer-execute";
 const CEDAR_ANALYSIS_CAPABILITY: &str = "cedar-analysis";
 const PROOF_CHECKPOINT_VERIFY_CAPABILITY: &str = "proof-checkpoint-verify";
+const RELEASE_CHANGES_CAPABILITY: &str = "release-changes";
 const RELEASE_HISTORY_CAPABILITY: &str = "release-history";
 const RELEASE_DECISION_CAPABILITY: &str = "release-decision";
 const FEATURE_RISK_RATING_CAPABILITY: &str = "feature-risk-rating";
@@ -238,6 +242,7 @@ fn command() -> Command {
         .subcommand(receipt_verify_command())
         .subcommand(receipt_record_command())
         .subcommands(tag_receipt_commands())
+        .subcommand(release_changes_command())
         .subcommand(release_history_command())
         .subcommand(release_decision_command())
         .subcommand(feature_risk_rating_command())
@@ -950,6 +955,18 @@ fn release_summary_command() -> Command {
         )
 }
 
+fn release_changes_command() -> Command {
+    Command::new(RELEASE_CHANGES_CAPABILITY)
+        .about("List the paths changed and the evidence runs added since the previous release")
+        .arg(
+            Arg::new("request")
+                .long("request")
+                .value_name("JSON")
+                .help("Release-changes request document, or - to read it from stdin")
+                .required(true),
+        )
+}
+
 fn release_history_command() -> Command {
     Command::new(RELEASE_HISTORY_CAPABILITY)
         .about("List the change-assurance records merged since the previous release")
@@ -1144,6 +1161,7 @@ fn main() -> ExitCode {
         Some((RECEIPT_RECORD_CAPABILITY, arguments)) => run_receipt_record(arguments),
         Some((TAG_RECEIPT_RECORD_CAPABILITY, arguments)) => run_tag_receipt_record(arguments),
         Some((TAG_RECEIPT_NOTE_CAPABILITY, arguments)) => run_tag_receipt_note(arguments),
+        Some((RELEASE_CHANGES_CAPABILITY, arguments)) => run_release_changes(arguments),
         Some((RELEASE_HISTORY_CAPABILITY, arguments)) => run_release_history(arguments),
         Some((RELEASE_DECISION_CAPABILITY, arguments)) => run_release_decision(arguments),
         Some((FEATURE_RISK_RATING_CAPABILITY, arguments)) => run_feature_risk_rating(arguments),
@@ -2329,6 +2347,17 @@ fn run_release_summary(arguments: &ArgMatches) -> ExitCode {
         "release_summary_request_unreadable",
         |bytes| {
             release_summary_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+        },
+    )
+}
+
+fn run_release_changes(arguments: &ArgMatches) -> ExitCode {
+    run_request_line(
+        arguments,
+        RELEASE_CHANGES_CAPABILITY,
+        "release_changes_request_unreadable",
+        |bytes| {
+            release_changes_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
         },
     )
 }

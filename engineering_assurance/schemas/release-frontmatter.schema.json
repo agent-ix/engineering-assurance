@@ -28,6 +28,14 @@
       "$ref": "#/$defs/ReleaseArtifactBinding",
       "description": "Optional binding to the actual artifact bytes in the release commit."
     },
+    "previous_release_tag": {
+      "$ref": "#/$defs/NonEmptyText",
+      "description": "Tag of the previous release. The verifier checks its syntax."
+    },
+    "change_report_path": {
+      "$ref": "#/$defs/RepositoryPath",
+      "description": "Repository-relative path of the change report in the release commit."
+    },
     "decision_owner": {
       "$ref": "#/$defs/NonEmptyText",
       "description": "The verifier requires the mapped signer to match this owner."
@@ -50,6 +58,11 @@
   ],
   "unevaluatedProperties": {
     "not": {}
+  },
+  "dependentRequired": {
+    "change_report_path": [
+      "previous_release_tag"
+    ]
   },
   "additionalProperties": false,
   "$defs": {

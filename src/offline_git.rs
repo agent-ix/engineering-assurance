@@ -20,6 +20,10 @@ const REGULAR_FILE_MODES: [i32; 2] = [0o100_644, 0o100_755];
 pub(crate) const MAX_OBJECT_BYTES: u64 = 8 * 1024 * 1024;
 /// Most directories compared to list the changes of one commit.
 const MAX_CHANGED_DIRECTORIES: usize = 65_536;
+/// Most tag objects followed from a tag ref to the commit.
+const MAX_TAG_CHAIN: usize = 32;
+/// Most commits walked along first parents to find an earlier release.
+const MAX_FIRST_PARENT_STEPS: usize = 4_000_000;
 /// The line below which Git ignores the rest of a message.
 const CUT_LINE: &str = "------------------------ >8 ------------------------";
 
@@ -140,6 +144,54 @@ impl LocalRepository {
             object,
             commit,
         })
+    }
+
+    /// The commit that exactly `refs/tags/<name>` peels to through any tag
+    /// objects; `None` when there is no such ref or it peels to another kind.
+    #[implements("FR-103-AC-6")]
+    pub(crate) fn peeled_tag_commit(&self, name: &str) -> Result<Option<String>> {
+        let reference = format!("refs/tags/{name}");
+        if !git2::Reference::is_valid_name(&reference) {
+            return Ok(None);
+        }
+        let Some(mut id) = self
+            .0
+            .find_reference(&reference)
+            .ok()
+            .and_then(|reference| reference.target())
+        else {
+            return Ok(None);
+        };
+        for _ in 0..MAX_TAG_CHAIN {
+            match self.kind(id)? {
+                ObjectType::Commit => return Ok(Some(id.to_string())),
+                ObjectType::Tag => {
+                    let object = self.object(id, ObjectType::Tag)?;
+                    id = headers(&object, "object ")
+                        .next()
+                        .and_then(|target| full_id(target).ok())
+                        .ok_or(LocalGitError::Object)?;
+                }
+                _ => return Ok(None),
+            }
+        }
+        Err(LocalGitError::Object)
+    }
+
+    /// Whether `previous` is `baseline` or on its first-parent history.
+    #[implements("FR-103-AC-6")]
+    pub(crate) fn is_first_parent_ancestor(&self, baseline: &str, previous: &str) -> Result<bool> {
+        let mut current = baseline.to_owned();
+        for _ in 0..MAX_FIRST_PARENT_STEPS {
+            if current == previous {
+                return Ok(true);
+            }
+            match self.commit(&current)?.parents.into_iter().next() {
+                Some(parent) => current = parent,
+                None => return Ok(false),
+            }
+        }
+        Err(LocalGitError::TooLarge)
     }
 
     /// Reads the commit with this full object id.

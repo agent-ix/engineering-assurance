@@ -258,6 +258,67 @@ The steps below do the same work with the individual commands.
    engineering-assurance release-verify --request - < build/verify.json
    ```
 
+## Add a change report to a release
+
+A release can carry its standalone change report in the release commit, so the
+signed tag binds the report the same way it binds the snapshot. Without one,
+`release-verify` reports `"change_report": "absent"` and the release is checked
+as above. The choice is made per release, by hand: the `release` command does not
+place a report.
+
+1. List what changed since the previous release. `previous_release_tag` names the
+   tag of the previous release, and `baseline_commit` is the commit you present
+   for this one:
+
+   ```sh
+   cat > build/changes.json <<EOF
+   {
+     "protocol": "engineering-assurance.release-changes-request/v1",
+     "repository": "$PWD",
+     "baseline_commit": "$(git rev-parse HEAD)",
+     "previous_release_tag": "v1.0.0",
+     "max_paths": 1000
+   }
+   EOF
+   engineering-assurance release-changes --request - < build/changes.json
+   ```
+
+   The result lists the changed paths (`added`, `modified`, `deleted` or
+   `renamed`), the evidence run records added since the previous release and the
+   `previous_baseline_commit`. It does not say whether a change matters; the
+   report that reads it does. A first release has no previous release, and the
+   command refuses it.
+
+2. Write the report with the tool that renders it. Its body must hold one
+   `## Releases` heading with these two list items, each a full commit id:
+
+   ```markdown
+   ## Releases
+
+   - Previous baseline: `<previous_baseline_commit>`
+   - Current baseline: `<baseline_commit>`
+   ```
+
+3. Name the report and the previous tag in the release record, next to
+   `snapshot_path`, and commit the report with the record and the snapshot:
+
+   ```yaml
+   previous_release_tag: v1.0.0
+   change_report_path: release/REL-2.changes.md
+   ```
+
+   `change_report_path` needs `previous_release_tag`, and it must differ from the
+   record, the snapshot and any SBOM path.
+
+`release-verify` then reports `change_report` with the report's `path` and a
+`status`: `present`, or the first failed check of `change_report_missing` (the
+release commit does not add the file as a regular file), `change_report_previous_invalid`
+(the previous tag is not a release commit that the current baseline follows) or
+`change_report_mismatch` (the two baselines in the report differ from git's; the
+result gives `expected` and `found`). A failed check is also a reason for
+`not_released`. The command reads only these two identifiers; the rest of the
+report is for its readers. `offline-verify` applies the same checks to the Git objects and gives the same reasons.
+
 ## Issue a release while its key is valid
 
 An attestation or a signed release statement is a new action, so the key that

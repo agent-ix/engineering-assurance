@@ -13,6 +13,7 @@ relationships:
   - {target: 'ix://agent-ix/engineering-assurance/FR-068', type: references}
   - {target: 'ix://agent-ix/engineering-assurance/FR-078', type: references}
   - {target: 'ix://agent-ix/engineering-assurance/FR-099', type: references}
+  - {target: 'ix://agent-ix/engineering-assurance/FR-103', type: references}
   - {target: 'ix://agent-ix/engineering-assurance/NFR-010', type: references}
   - {target: 'ix://agent-ix/signet/FR-020', type: references}
 ---
@@ -192,7 +193,10 @@ sections. A certificate section revokes no plain key.
 - The `release-attestation` route SHALL derive the FR-047 release verdict from the tag, the
   record and the commit. It SHALL take the approval source from the supplied sink
   configuration: the signed tag when the repository retains no approval statements, and
-  otherwise a `verified` receipt for the same repository and commit.
+  otherwise a `verified` receipt for the same repository and commit. For a record that names
+  a change report it SHALL apply the record rules and the report checks of
+  [FR-103](./FR-103-signed-change-report-in-the-release-commit.md) to the Git objects of the
+  repository, and give the same reasons as `release-verify`.
 - The `release-attestation` route SHALL refuse a set whose signed Test Result is not a clean
   pass under [FR-068](./FR-068-verification-summary-signed-by-the-pinned-workflow.md) with
   `release_tests_not_passed`, whatever the summary states.
@@ -235,7 +239,8 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-22 | A release set verified over a receipt whose signed test result is `WARNED` is `verified`, its result holds that test result as `test_results`, and the report names the receipt's test result and warned tests. Over a receipt with a clean `PASSED` it has no `test_results` and no such line. | Test |
 | FR-114-AC-23 | The report of a `verified` receipt and release states the signed test results, as Report lines defines, with each warned test; a receipt whose signed result is `WARNED` stays `verified`, and its JSON result and report name the result and the warned tests. | Test |
 | FR-114-AC-24 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid or unknown file, and a KRL truncated inside a header or a section, refuse the check with their codes. | Test |
-| FR-114-AC-25 | The offline verification guide names the other-owner cause of `local_repository_unavailable` and the remedy: run the command as the owner, or give the copy to the user who runs it. | Inspection |
+| FR-114-AC-25 | Over one table of releases that name a change report (valid, report missing, already present at the baseline, replaced from a directory at the baseline, altered, wrong previous baseline, wrong current baseline, malformed previous tag, unknown previous tag, report path equal to the record or the snapshot, symbolic link, directory, and an unnamed extra file), a `release-attestation` check gives the same `not_released` reasons as `release-verify`, and a release that `release-verify` accepts passes the release checks. | Test |
+| FR-114-AC-26 | The offline verification guide names the other-owner cause of `local_repository_unavailable` and the remedy: run the command as the owner, or give the copy to the user who runs it. | Inspection |
 
 ## Dependencies
 

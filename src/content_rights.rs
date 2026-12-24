@@ -49,9 +49,9 @@ const SEMANTIC_EXPORT_SCHEMAS: &[&str] = &[
 ];
 
 const PRIVATE_CONTROL_SCHEMAS: &[&str] = &[
-    "control-period-request-v1.schema.json",
+    "control-period-request-v2.schema.json",
     "control-period-selection-v1.schema.json",
-    "control-period-report-v1.schema.json",
+    "control-period-report-v2.schema.json",
     "access-review-verification-projection-v1.schema.json",
 ];
 const ASSURANCE_TYPESPEC_SOURCE: &str = "engineering_assurance/typespec/main.tsp";

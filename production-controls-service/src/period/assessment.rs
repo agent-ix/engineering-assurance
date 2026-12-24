@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use engineering_assurance::approval_gate::AccountType;
 use engineering_assurance_production_controls::controls::{
     ActorEvent, Change, DeploymentEvidence, DeploymentRequest, Exception, Finding, PrincipalKind,
-    assess_deployment,
+    ReleaseInventory, assess_deployment,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -97,6 +97,28 @@ pub(super) struct Outcome<'a> {
     status: &'static str,
     has_insufficient_evidence: bool,
     findings: Vec<Observation<'a>>,
+    #[serde(skip)]
+    release: Option<Release<'a>>,
+}
+
+/// What one deployment came from, read from the digest-checked FR-106 request.
+#[derive(Clone, Serialize)]
+pub(super) struct Release<'a> {
+    tag: &'a str,
+    commit: &'a str,
+    changes: &'a [Change],
+    deployer: ActorEvent,
+}
+
+impl<'a> Release<'a> {
+    fn new(release: &'a ReleaseInventory, deployer: ActorEvent) -> Self {
+        Self {
+            tag: &release.tag,
+            commit: &release.commit,
+            changes: &release.changes,
+            deployer,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -105,6 +127,8 @@ pub(super) struct SampleEvent<'a> {
     source_evidence: &'a Artifact,
     assessment_evidence: Vec<&'a Artifact>,
     status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release: Option<Release<'a>>,
 }
 
 impl<'a> Outcome<'a> {
@@ -122,6 +146,7 @@ impl<'a> Outcome<'a> {
             source_evidence: self.source_evidence,
             assessment_evidence: self.assessment_evidence.clone(),
             status: self.status,
+            release: self.release.clone(),
         }
     }
 }
@@ -130,6 +155,7 @@ struct DeploymentResult<'a> {
     artifact: &'a Artifact,
     // Each value holds the exact release inventory row and all its findings.
     changes: Option<BTreeMap<&'a str, (&'a Change, Vec<Observation<'a>>)>>,
+    release: Option<Release<'a>>,
 }
 
 fn exact_deployment(event: &Event, assessed: &DeploymentEvidence<'_>) -> Result<(), PeriodError> {
@@ -193,7 +219,7 @@ fn confirmed(
     }
 }
 
-#[implements("FR-110-AC-3", "FR-110-AC-6")]
+#[implements("FR-110-AC-3", "FR-110-AC-6", "FR-110-AC-13")]
 fn deployment<'a>(
     acquisition: &'a DeploymentAssessment,
     event: &Event,
@@ -215,6 +241,7 @@ fn deployment<'a>(
         return Ok(DeploymentResult {
             artifact: &acquisition.artifact,
             changes: None,
+            release: None,
         });
     };
     exact_deployment(event, &assessed)?;
@@ -261,6 +288,10 @@ fn deployment<'a>(
     Ok(DeploymentResult {
         artifact: &acquisition.artifact,
         changes: Some(changes),
+        release: Some(Release::new(
+            assessed.release,
+            assessed.deployment.deployer.clone(),
+        )),
     })
 }
 
@@ -383,9 +414,9 @@ fn index<'a, T>(
     Ok(indexed)
 }
 
-#[implements("FR-110-AC-3", "FR-110-AC-6")]
+#[implements("FR-110-AC-2", "FR-110-AC-3", "FR-110-AC-6")]
 pub(super) fn evaluate<'a>(
-    population: &Population<'a>,
+    population: &mut Population<'a>,
     deployments: &'a [DeploymentAssessment],
     changes: &'a [ChangeAssessment],
     access: &'a [AccessAssessment],
@@ -400,6 +431,22 @@ pub(super) fn evaluate<'a>(
             return Err(PeriodError::Association);
         }
     }
+    let releases: Vec<_> = checked
+        .iter()
+        .filter_map(|(&key, result)| {
+            let event = population.events.get(key).copied()?;
+            let Facts::Deployment { repository, .. } = &event.facts else {
+                return None;
+            };
+            let listed = result
+                .changes
+                .as_ref()?
+                .iter()
+                .map(|(&id, (change, _))| (id, instant(&change.author.at)));
+            Some((repository.as_str(), key, listed))
+        })
+        .collect();
+    population.reconcile_releases(releases)?;
     let changes = index(
         population,
         changes,
@@ -416,6 +463,7 @@ pub(super) fn evaluate<'a>(
     for (&key, &event) in &population.events {
         let mut evidence = Vec::new();
         let mut findings = Vec::new();
+        let mut release = None;
         if let Some(acquisition) = changes.get(key) {
             change_checks(
                 acquisition,
@@ -429,6 +477,7 @@ pub(super) fn evaluate<'a>(
             access_check(acquisition, event, population, &mut evidence, &mut findings)?;
         } else if let Some(result) = checked.get(key) {
             evidence.push(result.artifact);
+            release.clone_from(&result.release);
             if let Some(changes) = &result.changes {
                 findings.extend(
                     changes
@@ -444,7 +493,10 @@ pub(super) fn evaluate<'a>(
         } else {
             findings.push(Observation::insufficient("event_assessment_missing", None));
         }
-        outcomes.push(outcome(event, evidence, findings)?);
+        outcomes.push(Outcome {
+            release,
+            ..outcome(event, evidence, findings)?
+        });
     }
     Ok(outcomes)
 }
@@ -477,6 +529,7 @@ fn outcome<'a>(
         status,
         has_insufficient_evidence,
         findings: distinct.into_values().collect(),
+        release: None,
     })
 }
 
