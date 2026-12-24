@@ -13,7 +13,7 @@ COPY --from=node:lts-trixie /usr/local/lib/node_modules /usr/local/lib/node_modu
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client jq ca-certificates curl gcc libc6-dev \
- && useradd --create-home --shell /bin/bash owner \
+ && useradd --create-home --home-dir /reader --shell /bin/bash owner \
  && install -d -o owner /guide /handover
 COPY README.md Cargo.toml /guide/
 COPY docs/first-signed-release.md /guide/docs/
@@ -21,16 +21,15 @@ COPY tests/guide_run/walk.rs /guide/
 RUN rustc --edition 2024 -D warnings --test -o /tmp/walk-test /guide/walk.rs && /tmp/walk-test \
  && rustc --edition 2024 -D warnings -O -o /usr/local/bin/walk /guide/walk.rs
 USER owner
-ENV HOME=/home/owner USER=owner CARGO_HOME=/home/owner/.cargo CARGO_BUILD_JOBS=4 \
-    NPM_CONFIG_PREFIX=/home/owner/.npm-global \
-    PATH=/home/owner/.cargo/bin:/home/owner/.npm-global/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-WORKDIR /home/owner
+ENV HOME=/reader USER=owner CARGO_HOME=/reader/.cargo CARGO_BUILD_JOBS=4 \
+    NPM_CONFIG_PREFIX=/reader/.npm-global \
+    PATH=/reader/.cargo/bin:/reader/.npm-global/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WORKDIR /reader
 
 # The first computer: the repository, the signing key and the release.
 FROM computer AS release
 # Step 3 of the guide also uses cargo-nextest.
-RUN mkdir -p "$CARGO_HOME/bin" \
- && curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$CARGO_HOME/bin"
+RUN cargo install --locked cargo-nextest
 RUN walk release /guide /handover
 
 # The second computer: it receives the bare repository and the signer line only.

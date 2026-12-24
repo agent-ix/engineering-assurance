@@ -566,3 +566,11 @@ workstation paths to this public repository.
 
 To test this guide with a person who did not build the product, use the
 [session page](session-first-signed-release.md).
+
+To run the commands of this guide by machine, from the root of an Engineering
+Assurance checkout with Docker:
+`docker build --pull --no-cache --progress=plain -f tests/guide_run/Dockerfile .`
+It takes the command blocks from this text, releases a new example repository
+with a throwaway software key and verifies the release in a second container
+that does not hold the key. It does not install or run the agent skill, and its
+result is not the acceptance of a person.
