@@ -100,6 +100,14 @@ contracts.
   binds the criterion: how to get the run's outcomes and how to name each
   tagged test with its criterion.
 
+- The guide SHALL state the steps for a computer that holds no signing key:
+  what it installs, how it gets the tag, and that the trusted signer list is
+  the line the release owner sends it, not a file taken from the repository
+  being verified.
+- The repository SHALL hold one command that follows the guide's own command
+  blocks, read from the text, on a new repository in a clean container, and
+  verifies the release in a second clean container that holds no signing key.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -121,6 +129,8 @@ contracts.
 | FR-108-AC-15 | The `engineering-assurance` commands of the guide, run as the text writes them in an empty home against the built program, set up the signer, list the release history and end in a tag that `release-verify` reports as `released`. A block with a command the test does not know, or a command that fails, fails the test. git, `ssh-keygen`, `ix-flow` and `jq` are real. The signing key is a software key, and only Quoin and the snapshot are stand-ins, so this says nothing about a security key, Quoin, the snapshot or the install commands. | Test |
 | FR-108-AC-16 | A reader of the guide finds the signer key choices with what each needs, the trace library's source and tag, the suite registry and inventory record skeletons, an example clause set with every `--module` it needs, placeholders or commands in place of literal times, which marker the matrix lists as binder, what to install before the README commands, the command that prints the anomaly report, and a release command that needs no file the guide does not make. | Inspection |
 | FR-108-AC-17 | Following the guide on a Rust library with its example, `quoin evidence record` names the criterion under `bound` and the snapshot states its `evidence_status` as `bound`. | Demonstration |
+| FR-108-AC-18 | On a clone made apart from the releasing repository, the guide's second-computer commands report the tag as `released` against a signer list kept outside the clone. | Test |
+| FR-108-AC-19 | `docker build` of `tests/guide_run/Dockerfile` runs the README install commands and the guide's blocks to a signed release and verifies it in a separate container stage without the key; a shell block of the guide that no step runs fails the build. | Demonstration |
 
 ## Dependencies
 
