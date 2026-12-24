@@ -36,6 +36,7 @@ const PASSING: Facts = Facts {
     snapshot_present_at_baseline: Some(false),
     tag_object_matches: true,
     sbom_valid: None,
+    change_report: None,
     signer_authority: None,
     meaning_approves: None,
 };
@@ -81,6 +82,7 @@ fn all_facts() -> Vec<Facts> {
                                                 snapshot_present_at_baseline,
                                                 tag_object_matches,
                                                 sbom_valid,
+                                                change_report: None,
                                                 signer_authority,
                                                 meaning_approves,
                                             }));
@@ -315,6 +317,7 @@ fn every_grade_keeps_an_otherwise_releasable_tag_unreleased() {
             snapshot_present_at_baseline: Some(false),
             tag_object_matches: false,
             sbom_valid: None,
+            change_report: None,
             signer_authority: Some(SignerAuthority::NotCurrent),
             meaning_approves: Some(false),
         };

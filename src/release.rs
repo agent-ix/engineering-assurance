@@ -353,6 +353,10 @@ pub struct Facts {
     /// Whether the declared SBOM matches the added file. `None` means the
     /// signed record has no SBOM binding.
     pub sbom_valid: Option<bool>,
+    /// The first failed check of the change report the record names. `None`
+    /// means the record names none, the report passed every check, or the
+    /// release commit has no single parent to check it against.
+    pub change_report: Option<Check>,
     /// What the run found about the signer at its own time, not at the date the
     /// tag claims. `None` means the question was not asked.
     pub signer_authority: Option<SignerAuthority>,
@@ -418,6 +422,9 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
         Check::ReleaseTagObjectChanged,
     );
     check(facts.sbom_valid == Some(false), Check::SbomArtifactInvalid);
+    if let Some(failed) = facts.change_report {
+        found.push(Reason::Check(failed));
+    }
     for (authority, reason) in [
         (SignerAuthority::NotCurrent, Check::SignerNotCurrent),
         (SignerAuthority::ExpiresSoon, Check::SignerExpiresSoon),

@@ -296,6 +296,8 @@ fn facts(
         // One object named the commit and carried the approval.
         tag_object_matches: true,
         sbom_valid,
+        // The offline check reads no change report.
+        change_report: None,
         // An offline check authorizes nothing now.
         signer_authority: None,
         meaning_approves: None,

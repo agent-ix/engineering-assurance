@@ -373,6 +373,11 @@ path = "tests/change_report.rs"
 required-features = ["release"]
 
 [[test]]
+name = "release_change_report_cli"
+path = "tests/release_change_report_cli.rs"
+required-features = ["full"]
+
+[[test]]
 name = "release_changes_cli"
 path = "tests/release_changes_cli.rs"
 required-features = ["full"]

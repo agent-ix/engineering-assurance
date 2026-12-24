@@ -15,9 +15,11 @@
 use std::path::{Path, PathBuf};
 
 use engineering_assurance::approval_verify::{Approval, SigningTime, TrustedTime};
+use engineering_assurance::change_report::{ChangeReport, ReportOutcome};
 use engineering_assurance::release::{
     ApprovingMeanings, Changes, Check, Facts, MAX_SBOM_BYTES, Reason, ReleaseMeaningsFile,
-    SBOM_MEDIA_TYPE, SbomArtifact, frontmatter, is_repository_path, reasons,
+    SBOM_MEDIA_TYPE, SbomArtifact, frontmatter, is_change_report_valid, is_repository_path,
+    reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{
@@ -33,6 +35,7 @@ use engineering_assurance::approval_verify::{one_line, report_lines};
 use crate::approval_verify_host::{GitsignEcho, ResultLine as ApprovalLine, Trust, TrustReading};
 use crate::process_host::CompletedProcess;
 use crate::producer_identity::ProducerIdentity;
+use crate::release_range_host::{RangeError, previous_release, range_is_empty};
 use crate::signature_verify_host::{
     AllowedSignersSource, CaptureFailure, GitsignRequest, LoadedGitsign, RegistryFailure,
     capture_allowed_signers, committed_optional_file, git_version, load_gitsign,
@@ -52,6 +55,8 @@ pub(crate) struct ReleaseDocument {
     pub(crate) baseline_commit: String,
     pub(crate) snapshot_path: String,
     pub(crate) sbom_artifact: Option<SbomArtifact>,
+    previous_release_tag: Option<String>,
+    change_report_path: Option<String>,
     pub(crate) decision_owner: String,
     #[serde(default)]
     accepted_anomalies: Vec<String>,
@@ -394,6 +399,9 @@ struct ResultLine<'a> {
     release: Option<ReleaseInfo<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     release_commit: Option<&'a str>,
+    /// The placement and baseline check of the change report the record names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change_report: Option<ChangeReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline_commit: Option<&'a str>,
     #[serde(flatten)]
@@ -425,6 +433,7 @@ impl<'a> ResultLine<'a> {
             approval: None,
             release: None,
             release_commit: None,
+            change_report: None,
             baseline_commit: None,
             decision: None,
             accepted_anomalies: None,
@@ -693,15 +702,32 @@ struct Shape {
     changes: Changes,
     snapshot_present_at_baseline: Option<bool>,
     sbom_added: bool,
+    report_added: bool,
+    /// The one parent of the release commit; `None` for a root or merge commit.
+    parent: Option<String>,
 }
 
-#[implements("FR-047-AC-6", "FR-051-AC-3")]
+/// The paths a release commit may add.
+struct ReleasePaths<'a> {
+    record: &'a str,
+    snapshot: &'a str,
+    sbom: Option<&'a str>,
+    change_report: Option<&'a str>,
+}
+
+#[implements("FR-047-AC-6", "FR-051-AC-3", "FR-103-AC-4")]
 fn commit_shape(
     repository: &Path,
     release_commit: &str,
     baseline_commit: Option<&str>,
-    (record_path, snapshot_path, sbom_path): (&str, &str, Option<&str>),
+    paths: &ReleasePaths<'_>,
 ) -> Result<Shape, VerifyError> {
+    let ReleasePaths {
+        record: record_path,
+        snapshot: snapshot_path,
+        sbom: sbom_path,
+        change_report: report_path,
+    } = *paths;
     let parents = git(
         repository,
         &[
@@ -734,13 +760,59 @@ fn commit_shape(
                 name == record_path.as_bytes()
                     || name == snapshot_path.as_bytes()
                     || sbom_path.is_some_and(|path| name == path.as_bytes())
+                    || report_path.is_some_and(|path| name == path.as_bytes())
             }),
             record_added: added(record_path),
             snapshot_added: added(snapshot_path),
         },
         snapshot_present_at_baseline,
         sbom_added: sbom_path.is_some_and(added),
+        report_added: report_path.is_some_and(added),
+        parent: match parents.as_slice() {
+            [parent] => Some((*parent).to_owned()),
+            _ => None,
+        },
     })
+}
+
+/// The first failed check of the change report at `path`, in the order FR-103
+/// gives, or that every check passed. `parent` is the current baseline and `tag`
+/// names the previous release. Everything is read from git objects.
+#[implements(
+    "FR-103-AC-2",
+    "FR-103-AC-3",
+    "FR-103-AC-6",
+    "FR-103-AC-7",
+    "FR-103-AC-8"
+)]
+fn report_outcome(
+    repository: &Path,
+    release_commit: &str,
+    parent: &str,
+    (path, tag): (&str, &str),
+    added: bool,
+) -> Result<ReportOutcome, VerifyError> {
+    let listing = tree_entry(repository, release_commit, path)?;
+    let object = regular_file_object(&listing, path).filter(|_| added);
+    let Some(object) = object else {
+        return Ok(ReportOutcome::Missing);
+    };
+    let previous = match previous_release(repository, tag) {
+        Ok(previous) if previous.commit != release_commit => previous,
+        Ok(_) | Err(RangeError::TagUnknown | RangeError::NotReleaseCommit) => {
+            return Ok(ReportOutcome::PreviousInvalid);
+        }
+        Err(_) => return Err(VerifyError::Git),
+    };
+    match range_is_empty(repository, parent, Some(&previous.baseline)) {
+        Ok(_) => {}
+        Err(RangeError::NotAncestor | RangeError::NotOnFirstParent) => {
+            return Ok(ReportOutcome::PreviousInvalid);
+        }
+        Err(_) => return Err(VerifyError::Git),
+    }
+    let bytes = blob(repository, &object)?.ok_or(VerifyError::Git)?;
+    Ok(ReportOutcome::of_report(&bytes, &previous.baseline, parent))
 }
 
 /// Matches the declared SBOM against the regular Git blob at the same commit
@@ -859,6 +931,18 @@ fn verify(
                 && record.sbom_artifact.as_ref().is_none_or(|artifact| {
                     artifact.is_valid_for(&request.record_path, &record.snapshot_path)
                 })
+                && is_change_report_valid(
+                    record.previous_release_tag.as_deref(),
+                    record.change_report_path.as_deref(),
+                    (
+                        &request.record_path,
+                        &record.snapshot_path,
+                        record
+                            .sbom_artifact
+                            .as_ref()
+                            .map(SbomArtifact::artifact_ref),
+                    ),
+                )
         })
     else {
         return early(Check::RecordInvalid);
@@ -884,15 +968,37 @@ fn verify(
         repository,
         &release_commit,
         baseline_commit.as_deref(),
-        (
-            &request.record_path,
-            &record.snapshot_path,
-            record
+        &ReleasePaths {
+            record: &request.record_path,
+            snapshot: &record.snapshot_path,
+            sbom: record
                 .sbom_artifact
                 .as_ref()
                 .map(SbomArtifact::artifact_ref),
-        ),
+            change_report: record.change_report_path.as_deref(),
+        },
     )?;
+    let change_report = match (&record.change_report_path, &record.previous_release_tag) {
+        (None, _) => Some(ChangeReport::Absent),
+        (Some(path), Some(tag)) => shape
+            .parent
+            .as_deref()
+            .map(|parent| {
+                report_outcome(
+                    repository,
+                    &release_commit,
+                    parent,
+                    (path, tag),
+                    shape.report_added,
+                )
+            })
+            .transpose()?
+            .map(|outcome| ChangeReport::Named {
+                path: path.clone(),
+                outcome,
+            }),
+        (Some(_), None) => None,
+    };
     let sbom_valid = if let Some(artifact) = &record.sbom_artifact {
         let in_baseline = baseline_commit
             .as_deref()
@@ -932,6 +1038,10 @@ fn verify(
         snapshot_present_at_baseline: shape.snapshot_present_at_baseline,
         tag_object_matches: approval.refers_to_object(&tag_object),
         sbom_valid,
+        change_report: match &change_report {
+            Some(ChangeReport::Named { outcome, .. }) => outcome.failed_check(),
+            _ => None,
+        },
         signer_authority,
         meaning_approves: approved
             .as_ref()
@@ -953,6 +1063,7 @@ fn verify(
         result.mark_released(&record, &release_commit, baseline_commit, approved);
     }
     result.approval = Some(approval);
+    result.change_report = change_report;
     result.signer_current_until = signer_current_until;
     result.approving_meanings = approving;
     encode_with_report(&result)
