@@ -22,16 +22,36 @@ use serde_json::Value;
 const GUIDE: &str = include_str!("../docs/first-signed-release.md");
 
 /// The commands the guide gives, in the order it gives them.
-const STEPS: [&str; 5] = [
+const STEPS: [&str; 6] = [
     "onboard-report",
     "release-setup",
     "release-history",
     "release v1.0.0",
     "release-verify",
+    "release-verify",
 ];
 
 /// The shell blocks of `guide` that start the program.
 fn program_blocks(guide: &str) -> Vec<String> {
+    let mut blocks = shell_blocks(guide);
+    blocks.retain(|block| {
+        block
+            .lines()
+            .any(|line| line.starts_with("engineering-assurance "))
+    });
+    blocks
+}
+
+/// The shell blocks of the second-computer section.
+fn second_computer_blocks(guide: &str) -> Vec<String> {
+    let (_, section) = guide
+        .split_once("## 5. Verify on a second computer")
+        .expect("second-computer section");
+    let (section, _) = section.split_once("\n## ").expect("next section");
+    shell_blocks(section)
+}
+
+fn shell_blocks(guide: &str) -> Vec<String> {
     let mut blocks = Vec::new();
     let mut open: Option<String> = None;
     for line in guide.lines() {
@@ -45,11 +65,6 @@ fn program_blocks(guide: &str) -> Vec<String> {
             (None, _) => {}
         }
     }
-    blocks.retain(|block| {
-        block
-            .lines()
-            .any(|line| line.starts_with("engineering-assurance "))
-    });
     blocks
 }
 
@@ -65,6 +80,10 @@ impl Walk {
     /// Runs `script` with `bash -eu` in the repository, in the empty home,
     /// with the built program first on the path.
     fn shell(&self, script: &str) -> Output {
+        self.shell_in("home", "repository", script)
+    }
+
+    fn shell_in(&self, home: &str, directory: &str, script: &str) -> Output {
         let program = Path::new(env!("CARGO_BIN_EXE_engineering-assurance"));
         let inherited = std::env::var_os("PATH").expect("PATH");
         let path = std::env::join_paths(
@@ -74,10 +93,10 @@ impl Walk {
         .expect("PATH");
         Command::new("bash")
             .args(["-eu", "-c", script])
-            .current_dir(self.path("repository"))
+            .current_dir(self.path(directory))
             .env_clear()
             .env("PATH", path)
-            .env("HOME", self.path("home"))
+            .env("HOME", self.path(home))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             // An empty passphrase for the key `release-setup` makes.
             .env("SSH_ASKPASS", "/bin/true")
@@ -97,7 +116,7 @@ impl Walk {
 }
 
 #[test]
-#[trace("FR-108-AC-15", "FR-093-AC-5")]
+#[trace("FR-108-AC-15", "FR-108-AC-18", "FR-093-AC-5")]
 fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() {
     let blocks = program_blocks(GUIDE);
     let started: Vec<&str> = blocks
@@ -151,6 +170,37 @@ fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() 
     let verified = fs::read(walk.path("home/release-state/release-verify.json")).expect("result");
     let verified: Value = serde_json::from_slice(&verified).expect("JSON");
     assert_eq!(verified["status"], "released", "{verified}");
+
+    // A second computer: an empty home, the pushed repository and the signer's
+    // public key, delivered outside it.
+    let second = second_computer_blocks(GUIDE);
+    assert_eq!(second.len(), 3, "{second:?}");
+    walk.must("ssh-keygen -q -t ed25519 -N '' -f ../other");
+    for (home, key, status) in [
+        ("second", "home/.ssh/release.pub", "released"),
+        ("stranger", "other.pub", "not_released"),
+    ] {
+        fs::create_dir_all(walk.path(home).join("release-trust")).expect("directory");
+        fs::copy(
+            walk.path(key),
+            walk.path(home).join("release-trust/release.pub"),
+        )
+        .expect("delivered public key");
+        for block in &second {
+            let script = block
+                .replace(
+                    "<URL of the repository, or the path of release.bundle>",
+                    &walk.path("service.git").display().to_string(),
+                )
+                .replace("<email address of the signer>", "owner@example.invalid");
+            let output = walk.shell_in(home, home, &script);
+            assert!(output.status.success(), "{script}\n{output:?}");
+        }
+        let result = walk.path(home).join("release-state/release-verify.json");
+        let result: Value =
+            serde_json::from_slice(&fs::read(result).expect("result")).expect("JSON");
+        assert_eq!(result["status"], status, "{result}");
+    }
 
     // A command the program does not have stops the walk.
     let changed = blocks[1].replace("release-setup", "release-set-up");

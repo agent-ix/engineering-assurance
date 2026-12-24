@@ -107,6 +107,10 @@ or release from a new commit or with another tag.
 
 `--key-type` goes to `ssh-keygen` unchanged, so `release-setup --key-type
 ed25519 --key <path>` makes a software key for a machine without a security key.
+`ssh-keygen` asks for a passphrase in a terminal; with no terminal and no askpass
+program it makes the key without one. `release-setup` then warns on standard
+error and reports `key_passphrase` as `none`; set one with
+`ssh-keygen -p -f <path>` before you commit the signer list.
 
 ### Which SBOM the workflow signs
 
@@ -532,6 +536,10 @@ Use a full checkout and the native Engineering Assurance CLI with Git and
 that machine. For `allowed_signers`, use the trusted policy commit and file,
 such as `<policy-commit>:.engineering-assurance/allowed_signers`, to replay
 against the same signer list. Keep the commit id with the release evidence.
+
+Whoever can write to the repository can make such a commit. A person who
+verifies independently gets the signer list outside the repository instead:
+[Verify on a second computer](first-signed-release.md#5-verify-on-a-second-computer).
 
 For a Windows request, JSON can spell the repository path as
 `"C:/work/example-service"`. From PowerShell 7, send the request through

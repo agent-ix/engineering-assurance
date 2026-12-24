@@ -96,6 +96,12 @@ contracts.
   library, a skeleton of the suite registry and of an inventory record, and an
   example clause set with its closed module list. A time the reader has to
   supply SHALL NOT be a literal that runs unchanged.
+- The guide SHALL state that a software key can be made without a passphrase,
+  also without any prompt when there is no terminal, how `release-setup` says
+  so and how to set one.
+- The guide SHALL give the steps to verify the release on a second computer:
+  what that computer installs, how it gets the tag, and how it gets the trusted
+  signer list by a route other than the repository being verified.
 - For Rust the guide SHALL state the steps from a test run to a record that
   binds the criterion: how to get the run's outcomes and how to name each
   tagged test with its criterion.
@@ -121,6 +127,7 @@ contracts.
 | FR-108-AC-15 | The `engineering-assurance` commands of the guide, run as the text writes them in an empty home against the built program, set up the signer, list the release history and end in a tag that `release-verify` reports as `released`. A block with a command the test does not know, or a command that fails, fails the test. git, `ssh-keygen`, `ix-flow` and `jq` are real. The signing key is a software key, and only Quoin and the snapshot are stand-ins, so this says nothing about a security key, Quoin, the snapshot or the install commands. | Test |
 | FR-108-AC-16 | A reader of the guide finds the signer key choices with what each needs, the trace library's source and tag, the suite registry and inventory record skeletons, an example clause set with every `--module` it needs, placeholders or commands in place of literal times, which marker the matrix lists as binder, what to install before the README commands, the command that prints the anomaly report, and a release command that needs no file the guide does not make. | Inspection |
 | FR-108-AC-17 | Following the guide on a Rust library with its example, `quoin evidence record` names the criterion under `bound` and the snapshot states its `evidence_status` as `bound`. | Demonstration |
+| FR-108-AC-18 | The second-computer commands of the guide, run as the text writes them in a second empty home with a clone of the pushed repository and a signer list built from a separately delivered public key, report `released`; with the public key of another signer they report `not_released`. | Test |
 
 ## Dependencies
 
