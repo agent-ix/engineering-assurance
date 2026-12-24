@@ -91,10 +91,10 @@ the verdict is about the sampled events only.
 
 This table, the event lines and the missing times below are checked by the test
 `period_session_files_give_the_results_of_the_session_page` in
-`production-controls-service/tests/support/control_period_cli.rs`. The other
-expected values are those of
-`period_ea297_replays_change_to_sampled_control_journey` in the same file. Where
-the page says "to be filled from the slot run", no recorded output exists yet.
+`production-controls-service/tests/support/control_period_cli.rs`. It also
+checks the population digest, the deficiency `id`, the release tag and commit of
+step 3 and the findings of step 7 below. The other expected values are those of
+`period_ea297_replays_change_to_sampled_control_journey` in the same file.
 
 ## 1. The population
 
@@ -120,7 +120,11 @@ report 00-population.json | jq -r .population_digest
 report 00-population.json | jq -r .population_digest
 ```
 
-Expected: the same line twice. The value: to be filled from the slot run.
+Expected: the same line twice:
+
+```text
+sha256:a0b713bb05268fc76f65cf389017e7b5757b7fb3996e006306b22e76fcc74aa2
+```
 
 - Can you tell which systems and which time the population covers? The scope is in
   `report 00-population.json | jq .definition`.
@@ -215,7 +219,19 @@ Expected: the source evidence of `change-1` has the reference `fictional tracker
 change REG-2025-014 dated 2025-02-01`. Its assessment evidence has an entry
 `fictional verified release-to-change linkage`. The second command shows release
 `v1` with change `change-1`, written by account `101`, approved by account `102`
-and deployed by account `103`. The full output: to be filled from the slot run.
+and deployed by account `103`.
+
+The report gives the release tag `v1` and the commit in the facts of the
+deployment in its population:
+
+```sh
+report 01-complete.json \
+  | jq '.population[] | select(.key.kind == "deployment") | .facts'
+```
+
+Of each piece of evidence it gives only the reference and digest. The three
+accounts and which change belongs to the release are not in this passing report;
+they come from the request file.
 
 - Can you follow the change from the ticket to production without asking anyone?
 
@@ -254,8 +270,8 @@ report 03-second-grant.json | jq '{verdict: .sample.verdict,
 
 Expected: verdict `fail` and one deficiency with event
 `access-003-second-survivor`, owner `ix://example-org/governance/person-owner`,
-route `private operations corrective actions` and status `open`. Its `id`: to be
-filled from the slot run.
+route `private operations corrective actions` and status `open`. Its `id` is
+`sha256:6379b1c5a99a7534d8ac1cc11928fe9a73cc500db3adaaa0dff8cb5f8c99cbd1`.
 
 The product did not find this by itself. The file carries the decision that this
 right breaks a rule, with its evidence, and the report takes it over. You can see
@@ -296,8 +312,9 @@ done
 ```
 
 Expected: verdict `fail` twice. Both have a finding with the reason
-`overlapping_duties`; the first names the duty `deployer`, the second `approver`.
-The full output: to be filled from the slot run.
+`overlapping_duties` and the duty `author`; its `other_duty` is `deployer` in the
+first file and `approver` in the second. Each also has a finding with the reason
+`unauthorized` for that other duty.
 
 - Would these findings be enough for you to write up an exception?
 
