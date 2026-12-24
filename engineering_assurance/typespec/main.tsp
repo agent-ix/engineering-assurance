@@ -180,6 +180,9 @@ model AccessEventFacts {
   permission: NonEmptyText;
   actor: NonEmptyText;
   action: AccessAction;
+
+  // Required on a removal and refused on a grant; the reporter enforces it.
+  ends_grant?: NonEmptyText;
 }
 
 @oneOf
@@ -332,19 +335,47 @@ model ReviewInvocationOutput {
 }
 
 model ReviewAcquisition {
-  binding: EventBinding;
+  binding?: EventBinding | null;
   acquisition: ArtifactReference;
   identity: ReviewInvocationInput;
   result: RetainedJson;
 }
 
 model ReviewCorroboration {
-  event: EventKey;
+  event: EventKey | null;
   acquisition: ArtifactReference;
   result: ArtifactReference;
   identity: ReviewInvocationOutput;
   status: ReviewStatus;
   corroborated: boolean;
+  signer: NonEmptyText | null;
+  reviewed_at: Rfc3339Instant;
+  access: ReviewedAccess;
+}
+
+model HeldGrant {
+  event: EventKey;
+  source: NonEmptyText;
+  scope: NonEmptyText;
+  area: AccessArea;
+  principal: NonEmptyText;
+  permission: NonEmptyText;
+  granted_by: NonEmptyText;
+  granted_at: UtcInstant;
+}
+
+model AccessHolder {
+  area: AccessArea;
+  principal: NonEmptyText;
+  permission: NonEmptyText;
+
+  @minItems(1)
+  events: EventKey[];
+}
+
+model ReviewCoverage {
+  period_reviewed: boolean;
+  unreviewed_holders: AccessHolder[];
 }
 
 model AssessmentFinding {
@@ -370,6 +401,14 @@ model SampleEvent {
   source_evidence: ArtifactReference;
   assessment_evidence: ArtifactReference[];
   status: AssessmentStatus;
+  release?: DeploymentRelease;
+}
+
+model DeploymentRelease {
+  tag: NonEmptyText;
+  commit: GitObjectId;
+  changes: ReleasedChange[];
+  deployer: SourceActor;
 }
 
 model SampleEvidence {
@@ -394,9 +433,9 @@ model DeficiencyDirective {
 }
 
 @jsonSchema
-@id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-request-v1.schema.json")
+@id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-request-v2.schema.json")
 model ControlPeriodRequest {
-  protocol: "engineering-assurance.control-period-request/v1";
+  protocol: "engineering-assurance.control-period-request/v2";
   definition: ControlPeriodDefinition;
   events: PopulationEvent[];
   receipts: CollectionReceipt[];
@@ -419,9 +458,9 @@ model SampleSelection {
 }
 
 @jsonSchema
-@id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-report-v1.schema.json")
+@id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-report-v2.schema.json")
 model ControlPeriodReport {
-  protocol: "engineering-assurance.control-period-report/v1";
+  protocol: "engineering-assurance.control-period-report/v2";
   definition: ControlPeriodDefinition;
   definition_digest: Sha256Digest;
   population: PopulationEvent[];
@@ -429,6 +468,8 @@ model ControlPeriodReport {
   collection: CollectionEvidence;
   completeness: CoverageStatus;
   assessments: EventAssessment[];
+  grants_held: HeldGrant[];
+  review_coverage: ReviewCoverage;
   reviews: ReviewCorroboration[];
   sample: SampleEvidence;
   deficiencies: DeficiencyDirective[];
@@ -621,6 +662,7 @@ model ApprovalVerificationProjection {
   record_id: NonEmptyText;
   record_digest: Sha256Digest;
   binding?: ApprovalRecordBinding | null;
+  approver?: NonEmptyText | null;
   ...Record<unknown>;
 }
 

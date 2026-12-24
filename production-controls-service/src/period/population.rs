@@ -129,6 +129,8 @@ impl Scope {
                     && [&got.actor, &got.principal, &got.permission]
                         .into_iter()
                         .all(|value| text(value))
+                    && got.ends_grant.is_some() == (got.action == AccessAction::Removal)
+                    && got.ends_grant.as_deref().is_none_or(text)
             }
             _ => false,
         }
@@ -188,9 +190,25 @@ pub(super) struct AccessFacts {
     pub(super) permission: String,
     actor: String,
     pub(super) action: AccessAction,
+    /// The event ID, in the same stream, of the grant that a removal ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ends_grant: Option<String>,
 }
 
-#[derive(Deserialize, Eq, PartialEq, Serialize)]
+/// A grant of the population that no removal names.
+#[derive(Serialize)]
+pub(super) struct HeldGrant<'a> {
+    event: &'a EventKey,
+    source: &'a str,
+    scope: &'a str,
+    area: &'a AccessArea,
+    principal: &'a str,
+    permission: &'a str,
+    granted_by: &'a str,
+    granted_at: &'a str,
+}
+
+#[derive(Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum AccessArea {
     Code,
@@ -393,6 +411,7 @@ impl<'a> Population<'a> {
                 );
         }
 
+        check_ended_grants(&by_key)?;
         let collection = collect(&roster, &by_time, receipts, period)?;
         let digest = identity(definition_digest, &by_key, &collection)?;
         Ok(Self {
@@ -404,57 +423,138 @@ impl<'a> Population<'a> {
         })
     }
 
-    /// Report each change that a release of `repository` lists, was authored
-    /// within the period and is absent from the change population. An absence
-    /// is reported on the repository's change stream, or on `deployment` when
-    /// the roster has none.
+    /// Report each change that a release lists, was authored within the period
+    /// and is absent from the change population of the release's repository. An
+    /// absence is reported on the repository's change stream, or on the
+    /// deployment's stream when the roster has none.
     #[implements("FR-110-AC-2")]
-    pub(super) fn reconcile_release<'c>(
+    pub(super) fn reconcile_releases<'c, L>(
         &mut self,
-        repository: &str,
-        deployment: &'a EventKey,
-        listed: impl Iterator<Item = (&'c str, Option<OffsetDateTime>)>,
+        releases: impl IntoIterator<Item = (&'a str, &'a EventKey, L)>,
     ) -> Result<(), PeriodError>
     where
         'c: 'a,
+        L: IntoIterator<Item = (&'c str, Option<OffsetDateTime>)>,
     {
         let definition = self.definition;
         let (start, end) = definition.window.bounds()?;
-        let stream = definition
-            .streams
-            .iter()
-            .find(|stream| {
-                matches!(&stream.source, Scope::Change { repository: got } if got == repository)
-            })
-            .map_or(deployment.stream.as_str(), |stream| stream.id.as_str());
-        for (id, authored) in listed {
-            let outside = authored.is_some_and(|at| at < start || at >= end);
-            let collected = self.events.values().any(|event| {
-                event.key.id == id
-                    && matches!(&event.facts, Facts::Change { repository: got, .. } if got == repository)
-            });
-            let named = self
-                .collection
-                .issues
-                .iter()
-                .any(|issue| issue.stream == stream && issue.change == Some(id));
-            if !outside && !collected && !named {
-                let mut absent = issue(stream, start, end, "release_change_missing")?;
-                absent.change = Some(id);
-                self.collection.issues.push(absent);
-                self.digest = identity(self.definition_digest, &self.events, &self.collection)?;
+        let mut streams = BTreeMap::new();
+        for stream in &definition.streams {
+            if let Scope::Change { repository } = &stream.source {
+                streams
+                    .entry(repository.as_str())
+                    .or_insert(stream.id.as_str());
             }
+        }
+        let collected: BTreeSet<(&str, &str)> = self
+            .events
+            .values()
+            .filter_map(|&event| match &event.facts {
+                Facts::Change { repository, .. } => {
+                    Some((repository.as_str(), event.key.id.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut named: BTreeSet<(&str, &str)> = self
+            .collection
+            .issues
+            .iter()
+            .filter_map(|issue| issue.change.map(|change| (issue.stream, change)))
+            .collect();
+        let found = self.collection.issues.len();
+        for (repository, deployment, listed) in releases {
+            let stream = streams
+                .get(repository)
+                .copied()
+                .unwrap_or(deployment.stream.as_str());
+            for (id, authored) in listed {
+                let outside = authored.is_some_and(|at| at < start || at >= end);
+                if !outside && !collected.contains(&(repository, id)) && named.insert((stream, id))
+                {
+                    let mut absent = issue(stream, start, end, "release_change_missing")?;
+                    absent.change = Some(id);
+                    self.collection.issues.push(absent);
+                }
+            }
+        }
+        if self.collection.issues.len() != found {
+            self.digest = identity(self.definition_digest, &self.events, &self.collection)?;
         }
         Ok(())
     }
 
-    pub(super) fn completeness(&self) -> &'static str {
-        if self.collection.issues.is_empty() {
-            "complete"
-        } else {
-            "incomplete"
+    pub(super) fn collected(&self) -> bool {
+        self.collection.issues.is_empty()
+    }
+
+    /// Grants that no removal of the period names.
+    #[implements("FR-110-AC-11")]
+    pub(super) fn grants_held(&self) -> Vec<HeldGrant<'a>> {
+        let ended: BTreeSet<(&str, &str)> = self
+            .events
+            .values()
+            .filter_map(|event| match &event.facts {
+                Facts::Access(facts) => facts
+                    .ends_grant
+                    .as_deref()
+                    .map(|grant| (event.key.stream.as_str(), grant)),
+                _ => None,
+            })
+            .collect();
+        self.events
+            .values()
+            .filter_map(|&event| match &event.facts {
+                Facts::Access(facts)
+                    if facts.action == AccessAction::Grant
+                        && !ended.contains(&(event.key.stream.as_str(), event.key.id.as_str())) =>
+                {
+                    Some(HeldGrant {
+                        event: &event.key,
+                        source: &facts.source,
+                        scope: &facts.scope,
+                        area: &facts.area,
+                        principal: &facts.principal,
+                        permission: &facts.permission,
+                        granted_by: &facts.actor,
+                        granted_at: &event.occurred_at,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// A removal that names a grant of this period must name an earlier grant of
+/// the same access. A grant made before the period is not in the population.
+#[implements("FR-110-AC-11")]
+fn check_ended_grants(events: &BTreeMap<&EventKey, &Event>) -> Result<(), PeriodError> {
+    for event in events.values() {
+        let Facts::Access(removal) = &event.facts else {
+            continue;
+        };
+        let Some(id) = &removal.ends_grant else {
+            continue;
+        };
+        let key = EventKey {
+            kind: Kind::Access,
+            stream: event.key.stream.clone(),
+            id: id.clone(),
+        };
+        let Some(named) = events.get(&key) else {
+            continue;
+        };
+        let same_access = matches!(&named.facts, Facts::Access(grant)
+            if grant.action == AccessAction::Grant
+                && grant.area == removal.area
+                && grant.principal == removal.principal
+                && grant.permission == removal.permission);
+        if !same_access || utc(&named.occurred_at)? >= utc(&event.occurred_at)? {
+            return Err(PeriodError::Invalid);
         }
     }
+    Ok(())
 }
 
 /// The population identity over exactly what the report carries.

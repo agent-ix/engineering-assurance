@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-report-v1.schema.json",
+  "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-report-v2.schema.json",
   "type": "object",
   "properties": {
     "protocol": {
       "type": "string",
-      "const": "engineering-assurance.control-period-report/v1"
+      "const": "engineering-assurance.control-period-report/v2"
     },
     "definition": {
       "$ref": "#/$defs/ControlPeriodDefinition"
@@ -34,6 +34,15 @@
         "$ref": "#/$defs/EventAssessment"
       }
     },
+    "grants_held": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/HeldGrant"
+      }
+    },
+    "review_coverage": {
+      "$ref": "#/$defs/ReviewCoverage"
+    },
     "reviews": {
       "type": "array",
       "items": {
@@ -59,6 +68,8 @@
     "collection",
     "completeness",
     "assessments",
+    "grants_held",
+    "review_coverage",
     "reviews",
     "sample",
     "deficiencies"
@@ -227,11 +238,81 @@
         "not": {}
       }
     },
-    "ReviewCorroboration": {
+    "HeldGrant": {
       "type": "object",
       "properties": {
         "event": {
           "$ref": "#/$defs/EventKey"
+        },
+        "source": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "scope": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "area": {
+          "$ref": "#/$defs/AccessArea"
+        },
+        "principal": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "permission": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "granted_by": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "granted_at": {
+          "$ref": "#/$defs/UtcInstant"
+        }
+      },
+      "required": [
+        "event",
+        "source",
+        "scope",
+        "area",
+        "principal",
+        "permission",
+        "granted_by",
+        "granted_at"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ReviewCoverage": {
+      "type": "object",
+      "properties": {
+        "period_reviewed": {
+          "type": "boolean"
+        },
+        "unreviewed_holders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AccessHolder"
+          }
+        }
+      },
+      "required": [
+        "period_reviewed",
+        "unreviewed_holders"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "ReviewCorroboration": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "acquisition": {
           "$ref": "#/$defs/ArtifactReference"
@@ -247,6 +328,22 @@
         },
         "corroborated": {
           "type": "boolean"
+        },
+        "signer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewed_at": {
+          "$ref": "#/$defs/Rfc3339Instant"
+        },
+        "access": {
+          "$ref": "#/$defs/ReviewedAccess"
         }
       },
       "required": [
@@ -255,7 +352,10 @@
         "result",
         "identity",
         "status",
-        "corroborated"
+        "corroborated",
+        "signer",
+        "reviewed_at",
+        "access"
       ],
       "unevaluatedProperties": {
         "not": {}
@@ -550,6 +650,9 @@
             },
             "action": {
               "$ref": "#/$defs/AccessAction"
+            },
+            "ends_grant": {
+              "$ref": "#/$defs/NonEmptyText"
             }
           },
           "required": [
@@ -701,6 +804,52 @@
         "not": {}
       }
     },
+    "AccessArea": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "code"
+        },
+        {
+          "type": "string",
+          "const": "production"
+        },
+        {
+          "type": "string",
+          "const": "data"
+        }
+      ]
+    },
+    "AccessHolder": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/AccessArea"
+        },
+        "principal": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "permission": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventKey"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "area",
+        "principal",
+        "permission",
+        "events"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
     "ReviewInvocationOutput": {
       "type": "object",
       "properties": {
@@ -750,6 +899,41 @@
         }
       ]
     },
+    "Rfc3339Instant": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ReviewedAccess": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewedAccessEntry"
+          }
+        },
+        "production": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewedAccessEntry"
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewedAccessEntry"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "production",
+        "data"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
     "SampleVerdict": {
       "anyOf": [
         {
@@ -787,6 +971,9 @@
         },
         "status": {
           "$ref": "#/$defs/AssessmentStatus"
+        },
+        "release": {
+          "$ref": "#/$defs/DeploymentRelease"
         }
       },
       "required": [
@@ -904,22 +1091,6 @@
     "GitObjectId": {
       "type": "string",
       "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
-    },
-    "AccessArea": {
-      "anyOf": [
-        {
-          "type": "string",
-          "const": "code"
-        },
-        {
-          "type": "string",
-          "const": "production"
-        },
-        {
-          "type": "string",
-          "const": "data"
-        }
-      ]
     },
     "AccessAction": {
       "anyOf": [
@@ -1127,6 +1298,61 @@
         "not": {}
       }
     },
+    "ReviewedAccessEntry": {
+      "type": "object",
+      "properties": {
+        "principal": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "permission": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "description": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "decision": {
+          "$ref": "#/$defs/ReviewedAccessDecision"
+        }
+      },
+      "required": [
+        "principal",
+        "permission",
+        "description",
+        "decision"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "DeploymentRelease": {
+      "type": "object",
+      "properties": {
+        "tag": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "commit": {
+          "$ref": "#/$defs/GitObjectId"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReleasedChange"
+          }
+        },
+        "deployer": {
+          "$ref": "#/$defs/SourceActor"
+        }
+      },
+      "required": [
+        "tag",
+        "commit",
+        "changes",
+        "deployer"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
     "DeploymentDuty": {
       "anyOf": [
         {
@@ -1161,9 +1387,87 @@
         "not": {}
       }
     },
-    "Rfc3339Instant": {
-      "type": "string",
-      "format": "date-time"
+    "ReviewedAccessDecision": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "retain"
+            }
+          },
+          "required": [
+            "decision"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "remove_open"
+            }
+          },
+          "required": [
+            "decision"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "remove_completed"
+            },
+            "removed_at": {
+              "$ref": "#/$defs/Rfc3339Instant"
+            },
+            "evidence": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "decision",
+            "removed_at",
+            "evidence"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        }
+      ]
+    },
+    "ReleasedChange": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "author": {
+          "$ref": "#/$defs/SourceActor"
+        },
+        "approvers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceActor"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "approvers"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
     }
   }
 }
