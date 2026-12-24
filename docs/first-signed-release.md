@@ -65,13 +65,12 @@ Git signature check alone does not satisfy `release-verify`.
 
 ## 1. Inventory before writing
 
-From the repository root, run the onboarding report once. Use the installed
-module directory for `--module-root`; the checkout path below works when
-Engineering Assurance is cloned locally:
+From the repository root, run the onboarding report once. `--module-root` is the
+installed module directory, where the README's `quoin module install` put it:
 
 ```sh
 engineering-assurance onboard-report \
-  --module-root /path/to/engineering-assurance/engineering_assurance \
+  --module-root "$HOME/.ix/filament/modules/engineering-assurance" \
   --repo "$PWD"
 ```
 
@@ -505,6 +504,56 @@ attestation workflow run if the caller repository has configured those
 workflows. The signed tag and `release-verify` establish the facts the tool
 reports. They do not establish product safety, legal compliance, or that the
 evidence is sufficient; those conclusions remain with the responsible people.
+
+## 5. Verify on a second computer
+
+Anyone who must rely on the release can check it on a computer that holds no
+signing key. They need the repository and one thing that does not come from it:
+the release owner's signer line. A trust file taken from the tag under check
+proves nothing, because whoever made the tag could have changed it.
+
+The release owner makes the line from the public key, never the private one, and
+sends it by a channel the verifier already trusts:
+
+```sh
+printf '%s %s\n' "$(git config user.email)" "$(cat "$HOME/.ssh/release.pub")" \
+  > "$HOME/release-signer-line"
+```
+
+On the other computer, have Git, OpenSSH with SSH signature support, `jq`, a Rust
+toolchain with `cargo`, and a C compiler. Install the native CLI with the
+`cargo install` command of the
+[README's install step](../README.md#1-install-the-toolchain). It needs no Quire,
+Quoin, ix-flow or module.
+
+Save the signer line as `$HOME/release-check/allowed_signers`, then clone the
+repository in full:
+
+```sh
+git clone '<repository URL>' "$HOME/release-check/repo"
+cd "$HOME/release-check/repo"
+```
+
+Verify the tag against the signer line you were sent:
+
+```sh
+cat > "$HOME/release-check/request.json" <<EOF
+{
+  "protocol": "engineering-assurance.release-verify-request/v1",
+  "repository": "$PWD",
+  "tag": "v1.0.0",
+  "record_path": "release/v1.0.0.md",
+  "allowed_signers": "$HOME/release-check/allowed_signers"
+}
+EOF
+engineering-assurance release-verify --request - \
+  < "$HOME/release-check/request.json" \
+  > "$HOME/release-check/result.json"
+cat "$HOME/release-check/result.json"
+jq -e '.status == "released" and .reasons == []' "$HOME/release-check/result.json"
+```
+
+Rely on the release only if the last command prints `true`.
 
 ## If you find a gap
 

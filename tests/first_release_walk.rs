@@ -22,11 +22,13 @@ use serde_json::Value;
 const GUIDE: &str = include_str!("../docs/first-signed-release.md");
 
 /// The commands the guide gives, in the order it gives them.
-const STEPS: [&str; 5] = [
+const STEPS: [&str; 6] = [
     "onboard-report",
     "release-setup",
     "release-history",
     "release v1.0.0",
+    "release-verify",
+    // The same verification, on the second computer.
     "release-verify",
 ];
 
@@ -97,7 +99,7 @@ impl Walk {
 }
 
 #[test]
-#[trace("FR-108-AC-15", "FR-093-AC-5")]
+#[trace("FR-108-AC-15", "FR-108-AC-18", "FR-093-AC-5")]
 fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() {
     let blocks = program_blocks(GUIDE);
     let started: Vec<&str> = blocks
@@ -134,11 +136,7 @@ fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() 
          echo item > item.md && git add item.md && git commit -q -m baseline",
     );
 
-    let checkout = concat!(env!("CARGO_MANIFEST_DIR"), "/engineering_assurance");
-    walk.must(&blocks[0].replace(
-        "/path/to/engineering-assurance/engineering_assurance",
-        checkout,
-    ));
+    walk.must(&blocks[0]);
     // The guide makes a key on a security key, which a test does not have.
     walk.must(&blocks[1].replace("release-setup", "release-setup --key-type ed25519"));
     let ssh = fs::metadata(walk.path("home/.ssh")).expect("key directory");
@@ -151,6 +149,17 @@ fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() 
     let verified = fs::read(walk.path("home/release-state/release-verify.json")).expect("result");
     let verified: Value = serde_json::from_slice(&verified).expect("JSON");
     assert_eq!(verified["status"], "released", "{verified}");
+
+    // Section 5 of the guide: a clone apart from the releasing repository, and a
+    // signer list kept outside it.
+    let second = format!(
+        "mkdir -p \"$HOME/release-check\" && \
+         cp .engineering-assurance/allowed_signers \"$HOME/release-check/allowed_signers\" && \
+         git clone -q ../service.git \"$HOME/release-check/repo\" && \
+         cd \"$HOME/release-check/repo\"\n{}",
+        blocks[5]
+    );
+    walk.must(&second);
 
     // A command the program does not have stops the walk.
     let changed = blocks[1].replace("release-setup", "release-set-up");
