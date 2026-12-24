@@ -216,6 +216,32 @@ fn the_native_release_workflow_runs_the_self_test_and_hands_over_the_kit() {
     ] {
         assert!(commands.contains(part), "missing `{part}`: {commands}");
     }
+    // The program is the command that `unshare` runs, not a later one.
+    let joined = commands.replace("\\\n", " ");
+    assert!(
+        joined.lines().any(|line| line
+            .trim_start()
+            .strip_prefix("unshare --map-root-user --net ")
+            .is_some_and(|rest| {
+                rest.contains("\"$program\" selftest --run") && !rest.contains([';', '&', '|'])
+            })),
+        "the self-test can reach a network: {commands}"
+    );
+    // A run that does not pass stops the packaging.
+    for name in ["selftest-kit", "release-assets"] {
+        let job = &workflow["jobs"][name];
+        let steps = job["steps"].as_array().expect("steps");
+        for part in std::iter::once(job).chain(steps) {
+            assert!(
+                part.get("continue-on-error").is_none() && part.get("if").is_none(),
+                "{name} can pass over a failure: {part}"
+            );
+            assert!(
+                !part["run"].as_str().is_some_and(|run| run.contains("||")),
+                "{name} can pass over a failure: {part}"
+            );
+        }
+    }
     assert!(steps.iter().any(|step| {
         step["with"]["name"].as_str() == Some("selftest-kit")
             && step["with"]["path"].as_str() == Some("${{ runner.temp }}/kit/")
