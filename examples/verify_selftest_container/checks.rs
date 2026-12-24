@@ -63,3 +63,28 @@ pub fn seed(bytes: &mut [u8], needle: &str, replacement: &str) -> Result<usize, 
     }
     Ok(places)
 }
+
+/// Requires that `test` ran, failed and reported the `seeded` text. A timeout or
+/// a runner that did not start shows nothing about the fault.
+#[implements("FR-118-AC-23")]
+pub fn require_noticed(record: &Value, test: &str, seeded: &str) -> Result<(), String> {
+    let result = record["results"]
+        .as_array()
+        .and_then(|results| results.iter().find(|result| result["id"] == test))
+        .ok_or_else(|| format!("the record has no result for {test}"))?;
+    if result["status"] != "fail" {
+        return Err(format!(
+            "{test} did not fail on the seeded fault: its status is {}",
+            result["status"]
+        ));
+    }
+    let stated = ["detail", "stderr"].iter().any(|field| {
+        result[*field]
+            .as_str()
+            .is_some_and(|text| text.contains(seeded))
+    });
+    if !stated {
+        return Err(format!("{test} failed without stating {seeded:?}"));
+    }
+    Ok(())
+}

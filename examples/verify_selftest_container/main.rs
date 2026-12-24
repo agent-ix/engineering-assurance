@@ -7,6 +7,7 @@
 //! not a release. Run it through `make verify-selftest-container`.
 
 use std::{
+    env,
     error::Error,
     ffi::OsStr,
     fs::{self, File},
@@ -14,7 +15,6 @@ use std::{
     process::{Command, ExitCode, Stdio},
 };
 
-use clap::{Arg, value_parser};
 use flate2::read::GzDecoder;
 use serde_json::Value;
 
@@ -24,7 +24,7 @@ mod build_selftest;
 mod checks;
 
 use build_selftest::listed_tests;
-use checks::{failed_tests, seed};
+use checks::{failed_tests, require_noticed, seed};
 
 type Failure = Box<dyn Error>;
 
@@ -39,20 +39,7 @@ const REPLACEMENT: &str = "signed_untrusteD";
 const NOTICED_BY: &str = "tc_252_unlisted_key_is_untrusted_and_altered_objects_are_bad";
 
 fn main() -> ExitCode {
-    let path = |name: &'static str| {
-        Arg::new(name)
-            .long(name)
-            .value_name("PATH")
-            .value_parser(value_parser!(PathBuf))
-            .required(true)
-    };
-    let arguments = clap::Command::new("verify_selftest_container")
-        .about("Run the self-test in a container, then with a seeded fault")
-        .arg(path("program").help("The program built from this source"))
-        .arg(path("runners").help("Folder of the runner archive of the same build"))
-        .get_matches();
-    let get = |name| arguments.get_one::<PathBuf>(name).expect("required");
-    match verify(get("program"), get("runners")) {
+    match build().and_then(|(program, runners)| verify(&program, &runners)) {
         Ok(lines) => {
             println!("{lines}");
             ExitCode::SUCCESS
@@ -62,6 +49,63 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Builds the program and the runner archive of this source. Returns the
+/// program Cargo reports and the folder of the archive beside it.
+fn build() -> Result<(PathBuf, PathBuf), Failure> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo = || {
+        let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        command.current_dir(root);
+        command
+    };
+    let built = cargo()
+        .args(["build", "--release", "--locked", "--features", "full"])
+        .args([
+            "-j",
+            "4",
+            "--bin",
+            PROGRAM,
+            "--message-format=json-render-diagnostics",
+        ])
+        .stderr(Stdio::inherit())
+        .output()?;
+    if !built.status.success() {
+        return Err(format!("the build of {PROGRAM} ended with {}", built.status).into());
+    }
+    let program = String::from_utf8(built.stdout)?
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact"
+                && message["target"]["name"] == PROGRAM
+                && message["target"]["kind"][0] == "bin"
+        })
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .ok_or_else(|| format!("Cargo reported no executable {PROGRAM}"))?;
+    let runners = program
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("the program has no target folder")?
+        .join("selftest-asset");
+    status(
+        cargo()
+            .args([
+                "run",
+                "--locked",
+                "--quiet",
+                "--features",
+                "full",
+                "-j",
+                "4",
+            ])
+            .args(["--example", "package_selftest_runner", "--", "--program"])
+            .arg(&program)
+            .arg("--output")
+            .arg(&runners),
+    )?;
+    Ok((program, runners))
 }
 
 /// Stages the files, builds the image and makes both runs.
@@ -140,12 +184,10 @@ fn rehearse(
     }
     let (passed, record) = selftest(image, &stage.join("faulted"), Some(faulted))?;
     let failed = failed_tests(&record, &stated, expected)?;
-    if passed || !failed.iter().any(|name| name == NOTICED_BY) {
-        return Err(format!(
-            "the seeded fault was not noticed by {NOTICED_BY}; failed: {failed:?}"
-        )
-        .into());
+    if passed {
+        return Err("the self-test of the faulted program passed".into());
     }
+    require_noticed(&record, NOTICED_BY, REPLACEMENT)?;
     Ok(failed)
 }
 
