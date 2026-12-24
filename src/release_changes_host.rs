@@ -25,6 +25,7 @@ use thiserror::Error;
 use crate::release_history_host::{files_added, files_at};
 use crate::release_host::{GitFailure, commit_of, git, is_shallow};
 use crate::release_range_host::{RangeError, previous_release, range_is_empty};
+use crate::verifier_tools::NULL_DEVICE;
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-changes-request/v1";
 
@@ -235,10 +236,21 @@ fn compare(
         .and_then(|()| fs::write(root.join("HEAD"), "ref: refs/heads/none\n"))
         .and_then(|()| fs::write(info.join("alternates"), objects))
         .map_err(|_| ReleaseChangesError::GitFailed)?;
+    // A scratch repository of the id width of the request has no other format.
+    if baseline.len() == 64 {
+        fs::write(
+            root.join("config"),
+            "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha256\n",
+        )
+        .map_err(|_| ReleaseChangesError::GitFailed)?;
+    }
     let git_dir = format!("--git-dir={}", root.display());
+    let attributes = format!("core.attributesFile={NULL_DEVICE}");
     let output = git(
         root,
         &[
+            "-c",
+            attributes.as_str(),
             git_dir.as_str(),
             "diff-tree",
             "-r",

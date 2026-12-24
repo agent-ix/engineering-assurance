@@ -757,6 +757,57 @@ fn table() -> Vec<(&'static str, Scenario)> {
     );
     cases.push(("previous tag that is a branch", branch));
 
+    // Previous tags that name an object a release commit never is.
+    let wrong_previous: [(&str, fn(&Scenario) -> String); 4] = [
+        ("previous tag on a tree", |scenario| {
+            scenario.git(&["rev-parse", "HEAD^{tree}"])
+        }),
+        ("previous tag on a root commit", |scenario| {
+            let tree = scenario.git(&["rev-parse", "HEAD^{tree}"]);
+            scenario.git(&["commit-tree", &tree, "-m", "root"])
+        }),
+        ("previous tag on a merge", |scenario| {
+            let tree = scenario.git(&["rev-parse", "HEAD^{tree}"]);
+            let first = scenario.git(&["rev-parse", "HEAD"]);
+            let second = scenario.git(&["rev-parse", "HEAD~1"]);
+            scenario.git(&[
+                "commit-tree",
+                &tree,
+                "-p",
+                &first,
+                "-p",
+                &second,
+                "-m",
+                "merge",
+            ])
+        }),
+        ("previous tag on the child of a side branch", |scenario| {
+            let tree = scenario.git(&["rev-parse", "HEAD^{tree}"]);
+            let early = scenario.git(&["rev-parse", "HEAD~1"]);
+            let side = scenario.git(&["commit-tree", &tree, "-p", &early, "-m", "side"]);
+            scenario.git(&["commit-tree", &tree, "-p", &side, "-m", "child"])
+        }),
+    ];
+    for (name, target) in wrong_previous {
+        let scenario = scenario(&[]);
+        let object = target(&scenario);
+        scenario.git(&["tag", "wrong-previous", &object]);
+        let report = scenario.report();
+        scenario.release(
+            &fields("wrong-previous", REPORT),
+            &[(REPORT, Entry::File(report.as_bytes()))],
+        );
+        cases.push((name, scenario));
+    }
+
+    let itself = scenario(&[]);
+    let report = itself.report();
+    itself.release(
+        &fields("v2", REPORT),
+        &[(REPORT, Entry::File(report.as_bytes()))],
+    );
+    cases.push(("previous tag on the release commit itself", itself));
+
     for (name, path) in [
         ("report path equal to the record", RECORD),
         ("report path equal to the snapshot", SNAPSHOT),
@@ -806,6 +857,13 @@ fn both_verifiers_reach_the_same_verdict_over_one_table_of_releases() {
             );
         } else {
             assert_eq!(offline, Ok(reasons(&online)), "{name}: {online}");
+            if name.starts_with("previous tag on") {
+                assert_eq!(
+                    reasons(&online),
+                    ["change_report_previous_invalid"],
+                    "{name}: {online}"
+                );
+            }
         }
     }
     assert_eq!(released, 3, "valid, no report named and the nested tag");

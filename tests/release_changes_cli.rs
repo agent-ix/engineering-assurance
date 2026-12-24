@@ -30,6 +30,14 @@ impl Repo {
         repo
     }
 
+    fn new_sha256() -> Self {
+        let repo = Self {
+            dir: tempfile::tempdir().expect("tempdir"),
+        };
+        repo.git(&["init", "-q", "-b", "main", "--object-format=sha256"]);
+        repo
+    }
+
     fn path(&self) -> &Path {
         self.dir.path()
     }
@@ -104,7 +112,16 @@ fn request(repo: &Repo, baseline: &str) -> Value {
 }
 
 fn run_with_path(request: &Value, path: Option<&Path>) -> Output {
+    run_with_home(request, path, None)
+}
+
+/// Runs the request with `home` as the home and the configuration directory of
+/// the user, when given.
+fn run_with_home(request: &Value, path: Option<&Path>, home: Option<&Path>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
+    if let Some(home) = home {
+        command.env("HOME", home).env("XDG_CONFIG_HOME", home);
+    }
     command
         .args(["release-changes", "--request", "-"])
         .stdin(Stdio::piped())
@@ -586,6 +603,21 @@ fn no_gitattributes_of_the_working_tree_the_index_or_the_repository_apply() {
         renamed,
         "the repository's own attributes"
     );
+
+    // The attributes file of the user.
+    fs::remove_file(repo.path().join(".git/info/attributes")).expect("remove");
+    let home = tempfile::tempdir().expect("home");
+    fs::create_dir_all(home.path().join("git")).expect("directory");
+    fs::write(home.path().join("git/attributes"), binary).expect("attributes");
+    assert_eq!(
+        listed(&run_with_home(
+            &request(&repo, &baseline),
+            None,
+            Some(home.path())
+        ))["changed_paths"],
+        renamed,
+        "the attributes file of the user"
+    );
 }
 
 #[trace("FR-102-AC-7")]
@@ -671,4 +703,26 @@ fn replace_refs_and_grafts_change_neither_list() {
 
     let after = run_with_path(&request(&repo, &baseline), None);
     assert_eq!(listed(&after), listed(&before));
+}
+
+#[trace("FR-102-AC-1", "FR-102-AC-6")]
+#[test]
+fn a_sha256_repository_lists_its_changes_a_rename_and_an_added_run_record() {
+    let repo = Repo::new_sha256();
+    repo.release(&[("changed.txt", "one\n"), ("old.txt", &prose("moved"))]);
+    repo.git(&["mv", "old.txt", "new.txt"]);
+    repo.write("changed.txt", "two\n");
+    let run = format!("{RUNS}/a/1.json");
+    let baseline = repo.commit(&[(&run, "{\"run\":1}\n")]);
+    assert_eq!(baseline.len(), 64);
+    let result = changes(&repo, &baseline);
+    assert_eq!(
+        result["changed_paths"],
+        json!([
+            modified("changed.txt"),
+            { "path": "new.txt", "change": "renamed", "from": "old.txt" },
+            added(&run),
+        ])
+    );
+    assert_eq!(result["added_evidence_runs"], json!([run]));
 }
