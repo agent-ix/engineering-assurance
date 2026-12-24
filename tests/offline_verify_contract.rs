@@ -1335,11 +1335,20 @@ fn the_offline_modules_name_no_process_or_network_interface() {
     };
 
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // A module's submodules are in the folder that bears its name.
+    let mut pending: Vec<_> = fs::read_dir(source)
+        .expect("source directory")
+        .map(|entry| entry.expect("source entry").path())
+        .filter(|path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| name.starts_with("offline_"))
+        })
+        .collect();
     let mut modules = 0;
-    for entry in fs::read_dir(source).expect("source directory") {
-        let path = entry.expect("source entry").path();
-        let name = path.file_name().and_then(|name| name.to_str());
-        if !name.is_some_and(|name| name.starts_with("offline_")) {
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            let entries = fs::read_dir(&path).expect("module folder");
+            pending.extend(entries.map(|entry| entry.expect("source entry").path()));
             continue;
         }
         modules += 1;
@@ -1367,7 +1376,7 @@ fn the_offline_modules_name_no_process_or_network_interface() {
             assert!(!code.contains(runner), "{} names {runner}", path.display());
         }
     }
-    assert_eq!(modules, 7);
+    assert_eq!(modules, 8);
 }
 
 /// The status `approval-verify` gives a tag with Git and OpenSSH.
