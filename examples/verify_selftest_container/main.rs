@@ -31,11 +31,12 @@ type Failure = Box<dyn Error>;
 const PROGRAM: &str = "engineering-assurance";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TARGET: &str = "x86_64-unknown-linux-gnu";
-/// The seeded fault: the status of an accepted signature.
-const NEEDLE: &str = "signed_valid";
-const REPLACEMENT: &str = "signed_vaild";
+/// The seeded fault: the status of a signature by an unlisted key. The text is
+/// not part of a test name, which the program also holds.
+const NEEDLE: &str = "signed_untrusted";
+const REPLACEMENT: &str = "signed_untrusteD";
 /// The shipped test that must notice it.
-const NOTICED_BY: &str = "tc_250_valid_commit_and_tag_are_signed_valid";
+const NOTICED_BY: &str = "tc_252_unlisted_key_is_untrusted_and_altered_objects_are_bad";
 
 fn main() -> ExitCode {
     let path = |name: &'static str| {
