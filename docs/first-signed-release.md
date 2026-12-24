@@ -54,7 +54,8 @@ A run on the current main of the components is not a run of these releases; its
 record is kept outside this repository.
 
 Use Git and OpenSSH with SSH signature support on the release and independent
-verification hosts. Check `git --version` and `ssh -V`. Engineering Assurance
+verification hosts. Check `git --version` and `ssh -V`. The
+[second computer](#5-verify-on-a-second-computer) needs fewer tools. Engineering Assurance
 passes the signed tag's UTC timestamp to `ssh-keygen` as `verify-time` with a
 trailing `Z`. An older OpenSSH may reject that form. OpenSSH 8.9p1 rejected it
 in the software-key rehearsal, whereas OpenSSH 10.6p2 verified the same tag.
@@ -236,8 +237,21 @@ engineering-assurance release-setup
 As written, this makes an `ed25519-sk` key and needs a FIDO2 security key;
 without one it fails with `release_setup_keygen_failed`. On a machine without a
 security key, add `--key-type ed25519 --key "$HOME/.ssh/release"` to make a
-software key; `ssh-keygen` asks for its passphrase. To use a key that you
-already have, pass `--reuse --key <path>`.
+software key. To use a key that you already have, pass `--reuse --key <path>`.
+
+In a terminal `ssh-keygen` asks for the passphrase of the new key, and an empty
+answer makes a key without one. With no terminal and no askpass program, as in a
+script or an agent run, it asks nothing and makes the key without a passphrase.
+Anyone who can read such a software key file can sign a release with it.
+`release-setup` then says so on standard error and reports `key_passphrase` as
+`none`; releases up to 0.20.0 say nothing. Check a software key before you trust
+it. The first command prints `no passphrase` for a key without one, and the
+second, run in a terminal, sets one:
+
+```sh
+ssh-keygen -y -P "" -f "$HOME/.ssh/release" >/dev/null 2>&1 && echo 'no passphrase'
+ssh-keygen -p -f "$HOME/.ssh/release"
+```
 
 Review and merge the `.engineering-assurance/allowed_signers` change through
 the repository's normal review process. Ensure the repository also has its
@@ -505,6 +519,86 @@ attestation workflow run if the caller repository has configured those
 workflows. The signed tag and `release-verify` establish the facts the tool
 reports. They do not establish product safety, legal compliance, or that the
 evidence is sufficient; those conclusions remain with the responsible people.
+
+## 5. Verify on a second computer
+
+The check above runs where the release was made and trusts the list in the
+releasing clone. To verify independently, another person repeats it on their own
+computer, with a list of signers that they got outside the repository.
+
+That computer needs Git, OpenSSH, `jq` and the `engineering-assurance` command.
+The `cargo install` command of the [README](../README.md#install) installs the
+command; it needs Rust with `cargo`, a C compiler and linker, and the network.
+Node.js, Quoin, Quire, ix-flow and a signing key are not needed.
+
+First get the repository with its tags. Clone it from your Git server. If the
+second computer cannot reach the server, run `git bundle create release.bundle
+--all` on the releasing computer, carry the file over and clone that file. The
+clone must be complete, not shallow, and owned by the user who verifies.
+
+```sh
+REPOSITORY_URL='<URL of the repository, or the path of release.bundle>'
+git clone "$REPOSITORY_URL" "$HOME/release-check"
+```
+
+Then make the trusted signer list. Do not take it from the clone, from
+`release.bundle` or from a page of the repository: whoever can change those can
+list their own key.
+
+1. Decide which people may approve a release of this project. That decision is
+   yours, not the repository's.
+2. Get the public key file (`release.pub`, never the private key) from each of
+   them directly, for example on a removable drive or by a message from an
+   account that you already know is theirs.
+3. Confirm it over a second route, in person or in a call. The signer runs
+   `ssh-keygen -lf "$HOME/.ssh/release.pub"` and reads out the fingerprint; you
+   compare it with the fingerprint of the file that you got.
+
+Save the file as `$HOME/release-trust/release.pub`. The signer is named by the
+email address in the release record, which is their git `user.email` unless they
+chose another with `--principal`:
+
+```sh
+mkdir -p "$HOME/release-trust" "$HOME/release-state"
+ssh-keygen -lf "$HOME/release-trust/release.pub"
+SIGNER='<email address of the signer>'
+printf '%s %s\n' "$SIGNER" "$(cat "$HOME/release-trust/release.pub")" \
+  > "$HOME/release-trust/allowed_signers"
+```
+
+Add one line for each further signer. The project can keep a verifier policy or
+an enrollment file beside its list
+([how strong a signature must be](how-to-verify-a-signature.md#set-how-strong-a-signature-must-be)).
+If it does, get your own reviewed copy the same way and put it beside your list;
+without it your check is not as strict as the project's.
+
+Now verify. This step needs no network for a tag with an SSH signature. Use your
+tag and its record path:
+
+```sh
+cd "$HOME/release-check"
+cat > "$HOME/release-state/release-verify-request.json" <<EOF
+{
+  "protocol": "engineering-assurance.release-verify-request/v1",
+  "repository": "$PWD",
+  "tag": "v1.0.0",
+  "record_path": "release/v1.0.0.md",
+  "allowed_signers": "$HOME/release-trust/allowed_signers"
+}
+EOF
+engineering-assurance release-verify --request - \
+  < "$HOME/release-state/release-verify-request.json" \
+  > "$HOME/release-state/release-verify.json"
+jq '{status, reasons, approver, meaning, baseline_commit}' \
+  "$HOME/release-state/release-verify.json"
+```
+
+Expect `"status": "released"` with an empty `reasons` list, a signer that you
+listed as `approver` and `approved for release` in `meaning`. Compare
+`baseline_commit` with the commit that you were told was released. A
+`not_released` result means that the tag is not verified against your list. If
+the key that signed it is not on your list, ask the signer; do not copy the key
+from the repository to make the check pass.
 
 ## If you find a gap
 

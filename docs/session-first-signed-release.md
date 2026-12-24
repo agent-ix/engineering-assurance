@@ -80,34 +80,11 @@ These two refusals are part of the recorded run, and the way out of each:
 
 ## 7. Verify on the second computer or account
 
-The second place needs Engineering Assurance from the table, Git, OpenSSH and
-`jq`. The `cargo install` command of the [README](../README.md#install) installs
-Engineering Assurance and needs Rust. The second place must not have your signing
-key. Give it the repository with the tag: push the tag and clone, or carry it over
-as a file:
-
-```sh
-git bundle create "$HOME/release-state/release.bundle" --all
-```
-
-Give it the signer list by another way than the repository, for example by hand:
-the second place must not take the list from the repository that it checks.
-
-On the second computer, with your own paths and tag:
-
-```sh
-git clone release.bundle checked-release
-cd checked-release
-engineering-assurance release-verify --request - <<EOF | jq '{status, reasons, approver, meaning}'
-{
-  "protocol": "engineering-assurance.release-verify-request/v1",
-  "repository": "$PWD",
-  "tag": "v1.0.0",
-  "record_path": "release/v1.0.0.md",
-  "allowed_signers": "/absolute/path/to/allowed_signers"
-}
-EOF
-```
+Follow
+[Verify on a second computer](first-signed-release.md#5-verify-on-a-second-computer)
+of the guide, with Engineering Assurance from the table. A second account on the
+same computer counts. The second place must not have your signing key, and must
+not take the signer list from the repository that it checks.
 
 Expected, from the recorded run, with your signer in place of the fictional one:
 

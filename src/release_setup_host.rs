@@ -27,6 +27,7 @@ const RESULT_PROTOCOL: &str = "engineering-assurance.release-setup-result/v1";
 pub(crate) const ALLOWED_SIGNERS_PATH: &str = ".engineering-assurance/allowed_signers";
 /// A person answers a PIN or touch prompt within this time.
 const KEYGEN_DEADLINE: Duration = Duration::from_secs(300);
+const CHECK_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
 pub(crate) struct Options {
@@ -94,8 +95,20 @@ pub(crate) fn read_public_key(path: &Path) -> Option<(String, String)> {
     Some((fields.next()?.to_owned(), fields.next()?.to_owned()))
 }
 
-#[implements("FR-093-AC-1", "FR-093-AC-2", "FR-093-AC-3", "FR-093-AC-5")]
-pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
+/// The result line, and a warning for standard error when there is one.
+pub(crate) struct Outcome {
+    pub(crate) line: Vec<u8>,
+    pub(crate) warning: Option<String>,
+}
+
+#[implements(
+    "FR-093-AC-1",
+    "FR-093-AC-2",
+    "FR-093-AC-3",
+    "FR-093-AC-5",
+    "FR-093-AC-6"
+)]
+pub(crate) fn execute(options: &Options) -> Result<Outcome, ReleaseSetupError> {
     let here = std::env::current_dir().map_err(|_| ReleaseSetupError::NotARepository)?;
     let git = Git { repository: &here };
     git.require_repository()
@@ -123,6 +136,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
     }
 
     let key = absolute_key_path(&options.key);
+    let mut passphrase = Passphrase::NotChecked;
     let public_key = PathBuf::from(format!("{}.pub", key.display()));
     if options.reuse {
         if read_public_key(&public_key).is_none() {
@@ -133,6 +147,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
             return Err(ReleaseSetupError::KeyExists(key));
         }
         generate_key(&top, &options.key_type, &key)?;
+        passphrase = check_passphrase(&top, &key);
     }
     let (key_type, body) =
         read_public_key(&public_key).ok_or(ReleaseSetupError::KeyMissing(public_key.clone()))?;
@@ -163,6 +178,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
         "key": key,
         "public_key": public_key,
         "key_generated": !options.reuse,
+        "key_passphrase": passphrase.name(),
         "principal": principal,
         "allowed_signers": allowed_signers,
         "allowed_signers_change": change,
@@ -170,7 +186,85 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
     }))
     .map_err(|_| ReleaseSetupError::Encoding)?;
     line.push(b'\n');
-    Ok(line)
+    Ok(Outcome {
+        line,
+        warning: passphrase.warning(&key),
+    })
+}
+
+/// Whether the private key file of a key the command made has a passphrase.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Passphrase {
+    None,
+    Set,
+    Unknown,
+    NotChecked,
+}
+
+impl Passphrase {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Set => "set",
+            Self::Unknown => "unknown",
+            Self::NotChecked => "not_checked",
+        }
+    }
+
+    /// What the person is told on standard error, when they need telling.
+    fn warning(self, key: &Path) -> Option<String> {
+        let found = match self {
+            Self::None => "has no passphrase",
+            Self::Unknown => "may have no passphrase: the check did not finish",
+            Self::Set | Self::NotChecked => return None,
+        };
+        let key = key.display();
+        Some(format!(
+            "warning: the new private key file {key} {found}. For a software key, \
+             anyone who can read the file can sign a release with it. Set a \
+             passphrase in a terminal with: ssh-keygen -p -f \"{key}\""
+        ))
+    }
+}
+
+/// Ask `ssh-keygen` to open the private key with an empty passphrase. Giving
+/// `-P` means that it prompts for nothing.
+fn check_passphrase(repository: &Path, key: &Path) -> Passphrase {
+    let Ok((program, search)) = resolve_program("ssh-keygen") else {
+        return Passphrase::Unknown;
+    };
+    let arguments = [
+        OsStr::new("-y"),
+        OsStr::new("-P"),
+        OsStr::new(""),
+        OsStr::new("-f"),
+        key.as_os_str(),
+    ];
+    let removed: Vec<&OsStr> = REMOVED_ENVIRONMENT.iter().map(OsStr::new).collect();
+    let environment = [(OsStr::new("PATH"), search.as_os_str())];
+    let limits = ProcessLimits {
+        timeout: CHECK_DEADLINE,
+        max_output_bytes: MAX_OUTPUT_BYTES,
+    };
+    let outcome = process_host::watched(
+        "ssh-keygen",
+        &[0, 255],
+        process_host::run_configured(
+            program.as_os_str(),
+            &arguments,
+            Some(repository),
+            &environment,
+            &removed,
+            limits,
+        ),
+    );
+    match outcome {
+        Ok(output) if output.status.success() => Passphrase::None,
+        Ok(output) if String::from_utf8_lossy(&output.stderr).contains("incorrect passphrase") => {
+            Passphrase::Set
+        }
+        _ => Passphrase::Unknown,
+    }
 }
 
 /// Run `ssh-keygen` with the key type exactly as given, with the terminal in

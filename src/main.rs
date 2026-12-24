@@ -2153,7 +2153,14 @@ fn run_release_setup(arguments: &ArgMatches) -> ExitCode {
     };
     emit_line(
         RELEASE_SETUP_CAPABILITY,
-        release_setup_host::execute(&options).map_err(|error| (error.code(), error.to_string())),
+        release_setup_host::execute(&options)
+            .map(|outcome| {
+                if let Some(warning) = outcome.warning {
+                    eprintln!("{warning}");
+                }
+                outcome.line
+            })
+            .map_err(|error| (error.code(), error.to_string())),
     )
 }
 
