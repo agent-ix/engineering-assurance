@@ -109,7 +109,8 @@ statements (FR-064, FR-068, FR-078, FR-081), presence or gesture evidence
   for `proof-checkpoint-verify` and `risk_rating` for `rating-acceptance`. A
   `signature-verify` request may carry the optional member `approval_kind`
   with one of those values; without it the signature is graded with no kind.
-  `rating-acceptance` sends `approval_kind` `risk_rating`.
+  `rating-acceptance` sends `approval_kind` `risk_rating`. `offline-verify`
+  grades as [FR-114](./FR-114-portable-offline-verifier.md) states.
 - The evaluation instant: the command's one host-clock sample, the instant its
   `generated_at` reports, except that `approval-verify` (also when the trail or
   `release-verify` runs it) uses `integratedTime` of a gitsign tag whose log

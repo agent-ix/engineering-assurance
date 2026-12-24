@@ -1335,20 +1335,15 @@ fn the_offline_modules_name_no_process_or_network_interface() {
     };
 
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    // A module's submodules are in the folder that bears its name.
-    let mut pending: Vec<_> = fs::read_dir(source)
-        .expect("source directory")
-        .map(|entry| entry.expect("source entry").path())
-        .filter(|path| {
-            let name = path.file_name().and_then(|name| name.to_str());
-            name.is_some_and(|name| name.starts_with("offline_"))
-        })
-        .collect();
     let mut modules = 0;
-    while let Some(path) = pending.pop() {
+    for entry in fs::read_dir(source).expect("source directory") {
+        let path = entry.expect("source entry").path();
+        // A directory below holds only the `#[cfg(test)]` files of its module.
         if path.is_dir() {
-            let entries = fs::read_dir(&path).expect("module folder");
-            pending.extend(entries.map(|entry| entry.expect("source entry").path()));
+            continue;
+        }
+        let name = path.file_name().and_then(|name| name.to_str());
+        if !name.is_some_and(|name| name.starts_with("offline_")) {
             continue;
         }
         modules += 1;
@@ -1376,7 +1371,7 @@ fn the_offline_modules_name_no_process_or_network_interface() {
             assert!(!code.contains(runner), "{} names {runner}", path.display());
         }
     }
-    assert_eq!(modules, 8);
+    assert_eq!(modules, 7);
 }
 
 /// The status `approval-verify` gives a tag with Git and OpenSSH.
@@ -2112,4 +2107,41 @@ fn a_revoked_second_signature_key_refuses_the_tag() {
         1,
         "refused: signing_key_revoked",
     );
+}
+
+#[test]
+#[trace("FR-114-AC-26")]
+fn a_release_tag_is_graded_with_the_release_rule_and_a_change_tag_is_not() {
+    let evidence = Evidence::new();
+    evidence.release_tag("v1.0.0", &evidence.release, &evidence.record_digest());
+    let line = format!("alice {}\n", evidence.key.public_line());
+    let rule = |minimum: &str| {
+        json!({
+            "accepted_key_types": ["ed25519", "ecdsa384_sk"],
+            "minimum_tier": minimum,
+            "require_post_quantum": false
+        })
+    };
+    // No `ed25519` signature reaches the `classical_384` tier.
+    for (refused, release, change) in [
+        ("release", (1, "below_policy"), (0, "approved")),
+        ("change_approval", (0, "approved"), (1, "below_policy")),
+    ] {
+        let signers = evidence.write(refused, line.as_bytes());
+        let policy = json!({
+            "protocol": "engineering-assurance.verifier-policy/v1",
+            "default_rule": rule("classical_256"),
+            "kind_rules": [{ "kind": refused, "rule": rule("classical_384") }]
+        });
+        evidence.write(
+            &format!("{refused}.verifier-policy.json"),
+            policy.to_string().as_bytes(),
+        );
+        let change_tag = with(&evidence.approval(), "/trust/allowed_signers_path", signers);
+        let mut release_tag = with(&change_tag, "/trust/tag", "v1.0.0");
+        release_tag["trust"]["record_id"] = json!("REL-1");
+        release_tag["trust"]["record_digest"] = json!(evidence.record_digest());
+        assert_status(&release_tag, release.0, release.1);
+        assert_status(&change_tag, change.0, change.1);
+    }
 }

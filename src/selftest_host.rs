@@ -4,9 +4,10 @@
 //! Runs shipped tests of the normal suite against this program (FR-118).
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs,
+    io::Write as _,
     path::{Path, PathBuf},
     process::ExitCode,
     time::{Duration, Instant},
@@ -16,8 +17,11 @@ use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use engineering_assurance::producer_execution::__private::{
     EndedProcess, ProcessLimits, adopt_descendants, run_to_end,
 };
+use ix_cli_kit::evidence_kit::{
+    self, AnomalySet, CaseResult, DocumentSource, RunRecord, Status, Tool, ValidationInputs,
+    parse_functions,
+};
 use ix_trace_rs::implements;
-use serde::Serialize;
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -33,18 +37,14 @@ const RUNNER_TARGETS: [&str; 1] = ["x86_64-unknown-linux-gnu"];
 const TEST_LIMIT: Duration = Duration::from_secs(60);
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const EVIDENCE: &str = "spec/evidence";
+/// The claimed functions of the tool evidence kit and their tests.
+const FUNCTIONS: &str = include_str!("../selftest-kit.json");
 
 struct ShippedTest {
     target: &'static str,
     id: &'static str,
     criteria: &'static [&'static str],
     programs: &'static [&'static str],
-}
-
-#[derive(Serialize)]
-struct EmbeddedDocument {
-    path: &'static str,
-    raw: &'static str,
 }
 
 include!(concat!(env!("OUT_DIR"), "/selftest_embedded.rs"));
@@ -81,6 +81,13 @@ enum SelftestError {
     RunnerUnusable { runner: PathBuf, detail: String },
     #[error("cannot write the run record {}: {detail}", .path.display())]
     RecordUnwritable { path: PathBuf, detail: String },
+    #[error(
+        "--kit {} exists or names the record file; name a new file",
+        .0.display()
+    )]
+    KitExists(PathBuf),
+    #[error("cannot write the kit {}: {detail}", .path.display())]
+    KitUnwritable { path: PathBuf, detail: String },
 }
 
 impl SelftestError {
@@ -96,6 +103,8 @@ impl SelftestError {
             Self::RunnerMissing { .. } => "selftest_runner_missing",
             Self::RunnerUnusable { .. } => "selftest_runner_unusable",
             Self::RecordUnwritable { .. } => "selftest_record_unwritable",
+            Self::KitExists(_) => "selftest_kit_exists",
+            Self::KitUnwritable { .. } => "selftest_kit_unwritable",
         }
     }
 }
@@ -133,6 +142,14 @@ pub(crate) fn command() -> Command {
                 .conflicts_with("list")
                 .help("Write the run record to this file and not to standard output"),
         )
+        .arg(
+            Arg::new("kit")
+                .long("kit")
+                .value_name("PATH")
+                .value_parser(clap::value_parser!(PathBuf))
+                .conflicts_with("list")
+                .help("Also write the tool evidence kit to this new file"),
+        )
 }
 
 /// Runs `selftest` and prints its result.
@@ -164,7 +181,7 @@ pub(crate) fn run(arguments: &ArgMatches) -> ExitCode {
 struct Completed {
     /// The record, when it goes to standard output.
     output: Option<Vec<u8>>,
-    not_passed: Vec<&'static str>,
+    not_passed: Vec<String>,
 }
 
 fn run_tests(arguments: &ArgMatches) -> Result<Completed, SelftestError> {
@@ -177,6 +194,10 @@ fn run_tests(arguments: &ArgMatches) -> Result<Completed, SelftestError> {
         .collect::<Vec<_>>();
     let selected = select(SHIPPED_TESTS, &requested)?;
     let destination = Destination::choose(arguments.get_one::<PathBuf>("out"))?;
+    let kit = arguments.get_one::<PathBuf>("kit");
+    if let Some(kit) = kit {
+        require_new_kit(kit, arguments.get_one::<PathBuf>("out"))?;
+    }
     let runners = runner_folder()?;
     probe_temporary_folder()?;
     adopt_descendants().map_err(|error| SelftestError::CleanupUnavailable(error.to_string()))?;
@@ -201,7 +222,7 @@ fn run_tests(arguments: &ArgMatches) -> Result<Completed, SelftestError> {
         path: path.clone(),
         detail,
     };
-    let record = RunRecord::new(&tool_version, &timestamp, &results, &retained_location);
+    let record = run_record(&tool_version, &timestamp, results, &retained_location);
     let mut bytes = ix_cli_kit::json::encode(&record, true)
         .map_err(|error| unwritable(error.to_string()))?
         .into_bytes();
@@ -210,12 +231,16 @@ fn run_tests(arguments: &ArgMatches) -> Result<Completed, SelftestError> {
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::write(&path, &bytes))
         .map_err(|error| unwritable(error.to_string()))?;
+    if let Some(kit) = kit {
+        write_kit(kit, &record)?;
+    }
     Ok(Completed {
         output: matches!(destination, Destination::Store(_)).then_some(bytes),
-        not_passed: results
+        not_passed: record
+            .results
             .iter()
             .filter(|result| result.status != Status::Pass)
-            .map(|result| result.id)
+            .map(|result| result.id.clone())
             .collect(),
     })
 }
@@ -303,6 +328,76 @@ impl Destination {
     }
 }
 
+#[implements("FR-122-AC-3")]
+fn require_new_kit(kit: &Path, out: Option<&PathBuf>) -> Result<(), SelftestError> {
+    let absolute = |path: &Path| std::path::absolute(path).ok();
+    // A link that leads nowhere is also something that is there.
+    if fs::symlink_metadata(kit).is_ok() || out.is_some_and(|out| absolute(out) == absolute(kit)) {
+        return Err(SelftestError::KitExists(kit.to_owned()));
+    }
+    Ok(())
+}
+
+/// Renders the kit of one run and writes it to a new file.
+#[implements("FR-122-AC-1", "FR-122-AC-2", "FR-122-AC-4")]
+fn write_kit(path: &Path, record: &RunRecord) -> Result<(), SelftestError> {
+    let unwritable = |detail: String| SelftestError::KitUnwritable {
+        path: path.to_owned(),
+        detail,
+    };
+    let kit = render_kit(record).map_err(|error| unwritable(error.to_string()))?;
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::File::create_new(path))
+        .and_then(|mut file| file.write_all(kit.as_bytes()))
+        .map_err(|error| unwritable(error.to_string()))
+}
+
+fn render_kit(record: &RunRecord) -> Result<String, evidence_kit::KitError> {
+    // The record states the whole `--version` line; the kit states the number.
+    let mut record = record.clone();
+    record.tool_version = record
+        .tool_version
+        .rsplit(' ')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let guide_url = format!(
+        "https://github.com/agent-ix/engineering-assurance/blob/v{}/docs/how-to-run-the-self-tests.md",
+        record.tool_version
+    );
+    let tool = Tool {
+        name: "Engineering Assurance",
+        program: engineering_assurance::PACKAGE_NAME,
+        program_variable: "EA_SELFTEST_BINARY",
+        guide_url: &guide_url,
+        defect_note: "This release publishes no maintained list of known defects.",
+        limits: &[
+            "The tests run on Linux x86_64 only.",
+            "The tests use the `git` and `ssh-keygen` of the caller's `PATH`, whose versions the record does not state for a passing test.",
+        ],
+    };
+    let shipped = SHIPPED_TESTS
+        .iter()
+        .map(|test| evidence_kit::ShippedTest {
+            target: test.target,
+            id: test.id,
+            criteria: test.criteria,
+        })
+        .collect::<Vec<_>>();
+    let statements = CRITERION_STATEMENTS
+        .iter()
+        .map(|(id, statement)| ((*id).to_owned(), (*statement).to_owned()))
+        .collect::<BTreeMap<_, _>>();
+    evidence_kit::render(
+        &tool,
+        &record,
+        &parse_functions(FUNCTIONS)?,
+        &shipped,
+        &statements,
+    )
+}
+
 /// The folder that holds the runner files of this version and target.
 #[implements("FR-118-AC-10", "FR-118-AC-20")]
 fn runner_folder() -> Result<PathBuf, SelftestError> {
@@ -358,24 +453,6 @@ impl TestFolder {
             temporary,
         })
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum Status {
-    Pass,
-    Fail,
-    Error,
-    NotExecuted,
-}
-
-#[derive(Serialize)]
-struct TestResult {
-    id: &'static str,
-    status: Status,
-    criteria: &'static [&'static str],
-    detail: String,
-    stderr: String,
 }
 
 /// What one run of the tests uses.
@@ -497,15 +574,15 @@ impl Session {
         Ok(())
     }
 
-    fn run_all(&self, selected: &[&'static ShippedTest]) -> Vec<TestResult> {
+    fn run_all(&self, selected: &[&ShippedTest]) -> Vec<CaseResult> {
         selected
             .iter()
             .map(|test| {
                 let (status, detail, stderr) = self.run_test(test);
-                TestResult {
-                    id: test.id,
+                CaseResult {
+                    id: test.id.to_owned(),
                     status,
-                    criteria: test.criteria,
+                    criteria: test.criteria.iter().map(|id| (*id).to_owned()).collect(),
                     detail,
                     stderr: String::from_utf8_lossy(&stderr).into_owned(),
                 }
@@ -626,80 +703,55 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 /// The run record. A reader refuses a member it does not know.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RunRecord<'a> {
-    schema_version: u8,
-    tool: &'static str,
-    tool_version: &'a str,
-    os: &'static str,
-    architecture: &'static str,
-    suite: &'static str,
-    timestamp: &'a str,
-    results: &'a [TestResult],
-    expected_tests: Vec<&'static str>,
-    retained_location: &'a str,
-    validation_inputs: ValidationInputs,
-    anomaly_set: AnomalySet<'a>,
-}
-
-#[derive(Serialize)]
-struct ValidationInputs {
-    provided: bool,
-    documents: &'static [EmbeddedDocument],
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AnomalySet<'a> {
-    provided: bool,
-    producer_version: &'a str,
-    documents: &'static [EmbeddedDocument],
-}
-
-impl<'a> RunRecord<'a> {
-    #[implements("FR-118-AC-13", "FR-118-AC-14")]
-    fn new(
-        tool_version: &'a str,
-        timestamp: &'a str,
-        results: &'a [TestResult],
-        retained_location: &'a str,
-    ) -> Self {
-        Self {
-            schema_version: 1,
-            tool: engineering_assurance::PACKAGE_NAME,
-            tool_version,
-            os: std::env::consts::OS,
-            architecture: std::env::consts::ARCH,
-            suite: "SELFTEST",
-            timestamp,
-            results,
-            expected_tests: expected_tests(),
-            retained_location,
-            validation_inputs: validation_inputs(VALIDATION_INPUTS),
-            anomaly_set: anomaly_set(tool_version, ANOMALIES),
-        }
+#[implements("FR-118-AC-13", "FR-118-AC-14")]
+fn run_record(
+    tool_version: &str,
+    timestamp: &str,
+    results: Vec<CaseResult>,
+    retained_location: &str,
+) -> RunRecord {
+    RunRecord {
+        schema_version: 1,
+        tool: engineering_assurance::PACKAGE_NAME.to_owned(),
+        tool_version: tool_version.to_owned(),
+        os: std::env::consts::OS.to_owned(),
+        architecture: std::env::consts::ARCH.to_owned(),
+        suite: "SELFTEST".to_owned(),
+        timestamp: timestamp.to_owned(),
+        results,
+        expected_tests: expected_tests().into_iter().map(str::to_owned).collect(),
+        retained_location: retained_location.to_owned(),
+        validation_inputs: validation_inputs(VALIDATION_INPUTS),
+        anomaly_set: anomaly_set(tool_version, ANOMALIES),
     }
 }
 
 #[implements("FR-118-AC-15")]
-fn validation_inputs(embedded: Option<&'static [EmbeddedDocument]>) -> ValidationInputs {
+fn validation_inputs(embedded: Option<&[(&str, &str)]>) -> ValidationInputs {
     ValidationInputs {
         provided: embedded.is_some(),
-        documents: embedded.unwrap_or_default(),
+        documents: documents(embedded),
     }
 }
 
 #[implements("FR-118-AC-15")]
-fn anomaly_set<'a>(
-    producer_version: &'a str,
-    embedded: Option<&'static [EmbeddedDocument]>,
-) -> AnomalySet<'a> {
+fn anomaly_set(producer_version: &str, embedded: Option<&[(&str, &str)]>) -> AnomalySet {
     AnomalySet {
         provided: embedded.is_some(),
-        producer_version,
-        documents: embedded.unwrap_or_default(),
+        producer_version: producer_version.to_owned(),
+        documents: documents(embedded),
     }
+}
+
+fn documents(embedded: Option<&[(&str, &str)]>) -> Vec<DocumentSource> {
+    embedded
+        .unwrap_or_default()
+        .iter()
+        .map(|(path, raw)| DocumentSource {
+            path: (*path).to_owned(),
+            raw: (*raw).to_owned(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -743,7 +795,12 @@ mod tests {
     #[test]
     #[trace("FR-118-AC-14")]
     fn a_record_without_results_still_names_every_shipped_test() {
-        let record = RunRecord::new("engineering-assurance 1.2.3", "now", &[], "record.json");
+        let record = run_record(
+            "engineering-assurance 1.2.3",
+            "now",
+            Vec::new(),
+            "record.json",
+        );
         let record = serde_json::to_value(record).expect("record");
         assert_eq!(record["results"], json!([]));
         assert_eq!(record["expectedTests"], json!(expected_tests()));
@@ -753,13 +810,11 @@ mod tests {
     #[test]
     #[trace("FR-118-AC-15")]
     fn an_absent_set_differs_from_an_empty_one() {
+        type Case<'a> = (Option<&'a [(&'a str, &'a str)]>, bool, Value);
         const VERSION: &str = "engineering-assurance 1.2.3";
-        static DOCUMENTS: [EmbeddedDocument; 1] = [EmbeddedDocument {
-            path: "AN-009.md",
-            raw: "---\nid: AN-009\n---\n",
-        }];
+        const DOCUMENTS: [(&str, &str); 1] = [("AN-009.md", "---\nid: AN-009\n---\n")];
         let documents = json!([{"path": "AN-009.md", "raw": "---\nid: AN-009\n---\n"}]);
-        let cases: [(Option<&'static [EmbeddedDocument]>, bool, Value); 3] = [
+        let cases: [Case; 3] = [
             (None, false, json!([])),
             (Some(&[]), true, json!([])),
             (Some(&DOCUMENTS), true, documents),

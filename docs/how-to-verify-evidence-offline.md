@@ -19,8 +19,9 @@ run.
 
 ## Write the request
 
-This request checks one signed approval tag
-([sign a change approval](how-to-sign-a-change-approval.md)). Use absolute paths.
+This request checks one signed approval tag of a change
+([sign a change approval](how-to-sign-a-change-approval.md)). For a release, see
+[Check a signed release tag](#check-a-signed-release-tag). Use absolute paths.
 
 ```json
 {
@@ -41,7 +42,8 @@ This request checks one signed approval tag
 }
 ```
 
-`record_digest` is `sha256:` followed by the SHA-256 of the record file you hold,
+For a change approval, `record_digest` is `sha256:` followed by the SHA-256 of
+the record file you hold,
 such as `spec/evidence/change-assurance/records/CA-001/1.json`. `sha256sum`
 prints the hex digits. Never copy the value from the tag's
 `Approved-Record-Digest` trailer: the command only compares your value with that
@@ -61,6 +63,91 @@ that another user owns. Run the command as the owner (in a container, pass
 ```sh
 sudo chown -R "$(id -u):$(id -g)" /srv/evidence/project
 ```
+
+## Check a signed release tag
+
+A release tag is checked with the `approval-tag` route. You need a clone of the
+project that holds the tag, and your own `allowed_signers` file. It has one line
+for each signer, with an email address and that person's public key:
+
+```text
+alice@example.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
+```
+
+1. In the clone, read the record at the release commit. Replace `v1.0.0` with
+   your tag:
+
+   ```sh
+   cd /srv/evidence/project
+   tag=v1.0.0
+   git rev-parse "$tag^{commit}:release/$tag.md"
+   git show "$tag^{commit}:release/$tag.md"
+   ```
+
+   The first command prints the object id of the record file. The second prints
+   the record, with its `id` and `decision_owner`.
+
+   `engineering-assurance release` writes the record to `release/<tag>.md`. A
+   release [made by hand](how-to-release.md#by-hand) can use another path, such as
+   `release/REL-1.md`. `git show --name-only --format= "$tag^{commit}"` lists the
+   files that the release commit adds.
+
+2. Save this request as `release.json`:
+
+   ```json
+   {
+     "protocol": "portable-evidence-check/v1",
+     "checks": [
+       {
+         "id": "release-1",
+         "route": "approval-tag",
+         "artifact": "/srv/evidence/project",
+         "trust": {
+           "tag": "v1.0.0",
+           "record_id": "REL-1",
+           "record_digest": "git-blob:<object id>",
+           "allowed_signers_path": "/srv/evidence/allowed_signers"
+         }
+       }
+     ]
+   }
+   ```
+
+   Set `tag` to your tag, and fill in the two record fields:
+
+   | Field | Value |
+   | --- | --- |
+   | `record_id` | The record's `id`, such as `REL-1766570000`. |
+   | `record_digest` | `git-blob:` and the object id from step 1. |
+
+   Take both from step 1, not from the trailers of the tag.
+
+   A `record_digest` that starts with `git-blob:` makes the command grade the
+   signature with the `release` rule of your verifier policy, as `release-verify`
+   does. Release 0.20.0 still grades a release tag with the `change_approval` rule in
+   the offline check, so use [`release-verify`](how-to-release.md#by-hand) there.
+
+3. Run the check:
+
+   ```sh
+   engineering-assurance offline-verify --request - --report release-report.txt < release.json
+   ```
+
+   A good release exits 0, and `release-report.txt` holds these lines among others:
+
+   ```text
+   release-1 [approval-tag] approved
+     approver: alice@example.invalid
+     meaning: approved for release
+   ```
+
+   Version 0.20.0 prints the status line but not the `approver` and `meaning`
+   lines. With 0.20.0, read `approver` and `meaning` in the JSON result that the
+   command prints, under `checks[].outcome.result`.
+
+4. Read `meaning`, and compare `approver` with the `decision_owner` of the
+   record. The command does neither. With 0.20.0, take both from
+   `checks[].outcome.result` in the JSON result.
 
 ## Read what stands behind a positive status
 
@@ -118,6 +205,9 @@ text-direction marks, zero-width and tag characters.
   was revoked since you got them.
 - **Failed tests.** An `approval-tag` or `signed-response` check looks at no test
   result.
+- **The release rules.** An `approval-tag` check of a release tag does not check
+  what the release commit changes. [`release-verify`](how-to-release.md#by-hand)
+  does.
 
 ## Name the revoked keys
 

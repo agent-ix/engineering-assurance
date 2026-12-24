@@ -16,7 +16,7 @@ kind without one is graded under the policy's default rule. A plain
 
 | Value | Description |
 |---|---|
-| change_approval | A named person's approval of one change-assurance record: `approval-verify` and every entry of `approval-trail` |
-| release | The signed release tag that `release-verify` checks, graded through the approval result it runs for that tag |
+| change_approval | A named person's approval of one change-assurance record: `approval-verify`, every entry of `approval-trail` and an `offline-verify` `approval-tag` check of a change |
+| release | The signed release tag that `release-verify` checks, graded through the approval result it runs for that tag, and that `offline-verify` checks |
 | proof_checkpoint | A signed proof-integrity checkpoint tag that `proof-checkpoint-verify` checks |
 | risk_rating | The signed commit of a feature risk rating that `rating-acceptance` checks |

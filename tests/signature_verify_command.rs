@@ -9,6 +9,9 @@
 
 use ix_trace_rs::trace;
 
+#[cfg(unix)]
+#[path = "support/fault_check.rs"]
+mod fault_check;
 #[path = "support/signature_fixture.rs"]
 mod signature_fixture;
 
@@ -82,5 +85,21 @@ fn tc_252_unlisted_key_is_untrusted_and_altered_objects_are_bad() {
     assert_eq!(
         status(&fixture, &altered_tag, "tag")["status"],
         "signed_bad"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[trace("FR-122-AC-5")]
+fn a_signed_verdict_on_an_unsigned_commit_fails_the_signature_check() {
+    fault_check::require_failure(
+        &signature_fixture::installed_program::path(),
+        "tc_251_unsigned_commit_and_tag_are_unsigned",
+        r#"left: String("signed_valid")"#,
+        r#"out=$("$REAL" "$@")
+code=$?
+altered=$(printf '%s\n' "$out" | sed 's/"status":"unsigned"/"status":"signed_valid"/') || altered=
+printf '%s\n' "${altered:-$out}"
+exit $code"#,
     );
 }

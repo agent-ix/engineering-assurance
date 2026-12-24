@@ -27,6 +27,10 @@ pub const MAX_SBOM_BYTES: u64 = 8 * 1024 * 1024;
 /// that approves a release where the committed list of meanings is absent.
 pub const RELEASE_MEANING: &str = "approved for release";
 
+/// What the record digest of a release tag starts with, before the object id
+/// git reports for the Release record at the release commit (FR-047).
+pub const RELEASE_RECORD_DIGEST_PREFIX: &str = "git-blob:";
+
 /// The media type of a release SBOM in the signed Release record.
 pub const SBOM_MEDIA_TYPE: &str = "application/vnd.cyclonedx+json";
 

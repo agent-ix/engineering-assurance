@@ -187,7 +187,11 @@ sections. A certificate section revokes no plain key.
   and its embedded log entry verifies against the supplied trusted root. An entry that is
   missing is not looked up.
 - The `approval-tag` route SHALL reach its result with the FR-041 decision and the FR-097
-  and FR-098 grading.
+  and FR-098 grading. A request whose record digest is the `git-blob:` form of
+  [FR-047](./FR-047-release-record-and-signed-release-tag.md) asks about a release tag, and
+  the route SHALL grade it with the `release` kind, as `release-verify` does. It SHALL grade
+  every other request with the `change_approval` kind. A tag is `approved` only when it
+  names the requested digest, so no release tag is approved under the `change_approval` rule.
 - The `receipt` route SHALL derive the commit digest and tree from the commit object and
   reach its result with the FR-078 rules.
 - The `release-attestation` route SHALL derive the FR-047 release verdict from the tag, the
@@ -231,7 +235,7 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-14 | Trailers are read from every tag message this repository's approval command writes. Whenever trailers are read they equal what `git interpret-trailers --parse --no-divider` prints, and a message that can be read in two ways has none. | Test |
 | FR-114-AC-15 | A tag, commit, note and tree over the limit are each refused before they are loaded. | Test |
 | FR-114-AC-16 | The report states the tool version, the time and, for each check, what the outputs define, with the digests of the supplied files. A line break or control character in a request or artifact value adds no line to the report. | Test |
-| FR-114-AC-17 | An SSH-signed tag is `approved` only when `approval-verify` with Git and OpenSSH also approves it: valid, changed, for another record, by an expired key, for another namespace, and with a message that can be read in two ways. | Test |
+| FR-114-AC-17 | An SSH-signed change approval tag is `approved` only when `approval-verify` with Git and OpenSSH also approves it: valid, changed, for another record, by an expired key, for another namespace, and with a message that can be read in two ways. | Test |
 | FR-114-AC-18 | With a temporary folder that does not exist, is not a folder or cannot be written, an `approval-tag` and a `release-attestation` check are each refused `temporary_folder_unwritable` with exit status 1, the other routes keep their results, a damaged allowed-signers file is `allowed_signers_invalid`, and the same checks with a usable temporary folder are positive. | Test |
 | FR-114-AC-19 | For an `approved` approval tag, also of a release that is not released, the report states the approver, every meaning as written and in order, whatever the meaning says, the claimed time with its source, and the trusted time with its source or that the claimed time is not attested; a tag with no readable tagger date is reported with no claimed time and why. An approver or meaning with line separators, control characters, text-direction marks, zero-width or tag characters, or a very long one, stays on its own line with those characters written as escapes. | Test |
 | FR-114-AC-20 | A `verified` or `verified_failed` receipt and a `verified` release report the approvals behind the verdict, a release its tag's approval and, when approvals are retained, its statements' approvals; a signed response graded `approved` reports what was signed and that it states no signing time; a refused check reports no approval. | Test |
@@ -240,7 +244,8 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-23 | The report of a `verified` receipt and release states the signed test results, as Report lines defines, with each warned test; a receipt whose signed result is `WARNED` stays `verified`, and its JSON result and report name the result and the warned tests. | Test |
 | FR-114-AC-24 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid or unknown file, and a KRL truncated inside a header or a section, refuse the check with their codes. | Test |
 | FR-114-AC-25 | Over one table of releases that name a change report (valid, report missing, already present at the baseline, replaced from a directory at the baseline, altered, wrong previous baseline, wrong current baseline, malformed previous tag, unknown previous tag, report path equal to the record or the snapshot, symbolic link, directory, and an unnamed extra file), a `release-attestation` check gives the same `not_released` reasons as `release-verify`, and a release that `release-verify` accepts passes the release checks. | Test |
-| FR-114-AC-26 | The offline verification guide names the other-owner cause of `local_repository_unavailable` and the remedy: run the command as the owner, or give the copy to the user who runs it. | Inspection |
+| FR-114-AC-26 | Under a verifier policy whose `release` rule refuses the signing key and whose default rule accepts it, an `approval-tag` check of a release tag is `below_policy` and one of a change approval tag is `approved`. Under a policy that refuses the key for `change_approval` only, the two results are the other way round. | Test |
+| FR-114-AC-27 | The offline verification guide names the other-owner cause of `local_repository_unavailable` and the remedy: run the command as the owner, or give the copy to the user who runs it. | Inspection |
 
 ## Dependencies
 
