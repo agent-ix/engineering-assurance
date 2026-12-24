@@ -676,6 +676,65 @@ fn offline(scenario: &Scenario) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// `scenario` with its second release naming `tag` as the previous release.
+fn naming(scenario: Scenario, tag: &str) -> Scenario {
+    let report = scenario.report();
+    scenario.release(
+        &format!("previous_release_tag: {tag}\nchange_report_path: {REPORT}\n"),
+        &[(REPORT, Entry::File(report.as_bytes()))],
+    );
+    scenario
+}
+
+/// A scenario whose previous release tag names the object that `make` commits
+/// from the scenario's tree and its first two commits: `(tree, head, early)`.
+fn tagged(make: impl FnOnce(&Scenario, [&str; 3]) -> String) -> Scenario {
+    let scenario = scenario(&[]);
+    let id = |revision: &str| scenario.git(&["rev-parse", revision]);
+    let (tree, head, early) = (id("HEAD^{tree}"), id("HEAD"), id("HEAD~1"));
+    let object = make(&scenario, [&tree, &head, &early]);
+    scenario.git(&["tag", "wrong-previous", &object]);
+    naming(scenario, "wrong-previous")
+}
+
+/// Releases whose previous tag is no release commit of the first-parent
+/// history: a tree, a root commit, a merge, the release itself and the child of
+/// a side branch.
+fn wrong_previous_tags() -> Vec<(&'static str, Scenario)> {
+    let commit = |scenario: &Scenario, tree: &str, parents: &[&str]| {
+        let mut arguments = vec!["commit-tree", tree, "-m", "made"];
+        for parent in parents {
+            arguments.extend(["-p", *parent]);
+        }
+        scenario.git(&arguments)
+    };
+    vec![
+        (
+            "previous tag on a tree",
+            tagged(|_, [tree, ..]| tree.to_owned()),
+        ),
+        (
+            "previous tag on a root commit",
+            tagged(|scenario, [tree, ..]| commit(scenario, tree, &[])),
+        ),
+        (
+            "previous tag on a merge",
+            tagged(|scenario, [tree, head, early]| commit(scenario, tree, &[head, early])),
+        ),
+        (
+            "previous tag on the child of a side branch",
+            tagged(|scenario, [tree, _, early]| {
+                let side = commit(scenario, tree, &[early]);
+                commit(scenario, tree, &[side.as_str()])
+            }),
+        ),
+        (
+            "previous tag on the release commit itself",
+            naming(self::scenario(&[]), "v2"),
+        ),
+    ]
+}
+
 /// The releases both verifiers judge: each name with the scenario whose `v2`
 /// tag it signs.
 fn table() -> Vec<(&'static str, Scenario)> {
@@ -741,72 +800,16 @@ fn table() -> Vec<(&'static str, Scenario)> {
 
     let nested = scenario(&[]);
     nested.git(&["tag", "-a", "-m", "nested", "nested", "v1"]);
-    let report = nested.report();
-    nested.release(
-        &fields("nested", REPORT),
-        &[(REPORT, Entry::File(report.as_bytes()))],
-    );
-    cases.push(("previous tag that names a tag", nested));
+    cases.push(("previous tag that names a tag", naming(nested, "nested")));
 
     let branch = scenario(&[]);
     branch.git(&["branch", "only-a-branch", "HEAD"]);
-    let report = branch.report();
-    branch.release(
-        &fields("only-a-branch", REPORT),
-        &[(REPORT, Entry::File(report.as_bytes()))],
-    );
-    cases.push(("previous tag that is a branch", branch));
+    cases.push((
+        "previous tag that is a branch",
+        naming(branch, "only-a-branch"),
+    ));
 
-    // Previous tags that name an object a release commit never is.
-    let wrong_previous: [(&str, fn(&Scenario) -> String); 4] = [
-        ("previous tag on a tree", |scenario| {
-            scenario.git(&["rev-parse", "HEAD^{tree}"])
-        }),
-        ("previous tag on a root commit", |scenario| {
-            let tree = scenario.git(&["rev-parse", "HEAD^{tree}"]);
-            scenario.git(&["commit-tree", &tree, "-m", "root"])
-        }),
-        ("previous tag on a merge", |scenario| {
-            let tree = scenario.git(&["rev-parse", "HEAD^{tree}"]);
-            let first = scenario.git(&["rev-parse", "HEAD"]);
-            let second = scenario.git(&["rev-parse", "HEAD~1"]);
-            scenario.git(&[
-                "commit-tree",
-                &tree,
-                "-p",
-                &first,
-                "-p",
-                &second,
-                "-m",
-                "merge",
-            ])
-        }),
-        ("previous tag on the child of a side branch", |scenario| {
-            let tree = scenario.git(&["rev-parse", "HEAD^{tree}"]);
-            let early = scenario.git(&["rev-parse", "HEAD~1"]);
-            let side = scenario.git(&["commit-tree", &tree, "-p", &early, "-m", "side"]);
-            scenario.git(&["commit-tree", &tree, "-p", &side, "-m", "child"])
-        }),
-    ];
-    for (name, target) in wrong_previous {
-        let scenario = scenario(&[]);
-        let object = target(&scenario);
-        scenario.git(&["tag", "wrong-previous", &object]);
-        let report = scenario.report();
-        scenario.release(
-            &fields("wrong-previous", REPORT),
-            &[(REPORT, Entry::File(report.as_bytes()))],
-        );
-        cases.push((name, scenario));
-    }
-
-    let itself = scenario(&[]);
-    let report = itself.report();
-    itself.release(
-        &fields("v2", REPORT),
-        &[(REPORT, Entry::File(report.as_bytes()))],
-    );
-    cases.push(("previous tag on the release commit itself", itself));
+    cases.extend(wrong_previous_tags());
 
     for (name, path) in [
         ("report path equal to the record", RECORD),
