@@ -520,6 +520,9 @@ printf '%s %s\n' "$(git config user.email)" "$(cat "$HOME/.ssh/release.pub")" \
   > "$HOME/release-signer-line"
 ```
 
+If you passed `--reuse --key <path>` in step 3, read `<path>.pub` in this command
+instead of `$HOME/.ssh/release.pub`.
+
 On the other computer, have Git, OpenSSH with SSH signature support, `jq`, a Rust
 toolchain with `cargo`, and a C compiler. Install the native CLI with the
 `cargo install` command of the

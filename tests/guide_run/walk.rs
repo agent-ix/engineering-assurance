@@ -4,8 +4,10 @@
 //! leaves to the reader: the example repository, its commits and the values of
 //! the placeholders. A block that no step takes fails the run.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -139,6 +141,37 @@ impl Shell {
 
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Fails while the evidence audit still asks for a mock inspection.
+fn mocks_inspected(audit: &Path) -> Result<(), String> {
+    if read(audit)?.contains("no current mock inspection") {
+        return Err(format!(
+            "{}: still reports no current mock inspection",
+            audit.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Fails if this computer has a `.ssh` directory, or one of the tools that
+/// only the signing computer installs is on `path`.
+fn holds_no_signing_key(home: &Path, path: &OsStr) -> Result<(), String> {
+    let ssh = home.join(".ssh");
+    if ssh.exists() {
+        return Err(format!("{} exists", ssh.display()));
+    }
+    for tool in ["quire", "quoin", "ix-flow", "engineering-assurance"] {
+        let found = std::env::split_paths(path)
+            .map(|dir| dir.join(tool))
+            .find(|file| {
+                fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            });
+        if let Some(file) = found {
+            return Err(format!("{} is installed", file.display()));
+        }
+    }
+    Ok(())
 }
 
 /// The README blocks of one install subsection, in order.
@@ -286,9 +319,10 @@ fn release(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
     shell.run(
         "guide 3: inspect mocks when the audit asks",
         &format!(
-            "if grep -q 'no current mock inspection' \"$HOME/release-state/evidence-audit.json\"; then\n{inspect}\n{audit}\nfi\ncat \"$HOME/release-state/evidence-audit.json\"\n! grep -q 'no current mock inspection' \"$HOME/release-state/evidence-audit.json\""
+            "if grep -q 'no current mock inspection' \"$HOME/release-state/evidence-audit.json\"; then\n{inspect}\n{audit}\nfi\ncat \"$HOME/release-state/evidence-audit.json\""
         ),
     )?;
+    mocks_inspected(&shell.home.join("release-state/evidence-audit.json"))?;
     shell.commit("record the test run")?;
     shell.run(
         "owner: push the baseline",
@@ -360,10 +394,8 @@ fn verify(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
         cwd: home,
     };
 
-    shell.run(
-        "this computer holds no signing key",
-        "[ ! -e \"$HOME/.ssh\" ]\n! command -v quire quoin ix-flow engineering-assurance",
-    )?;
+    println!("\n=== this computer holds no signing key");
+    holds_no_signing_key(&shell.home, &std::env::var_os("PATH").unwrap_or_default())?;
     // Only the native CLI verifies.
     for block in readme
         .iter_mut()
@@ -438,6 +470,37 @@ mod tests {
     fn an_inline_command_is_read_from_prose_not_from_blocks() {
         let text = "```sh\nrun x\n```\nThen `run\ny --all` once.\n";
         assert_eq!(inline(text, "run").as_deref(), Ok("run y --all"));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("walk-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch directory");
+        dir
+    }
+
+    #[test]
+    fn an_audit_without_a_mock_inspection_is_an_error() {
+        let audit = scratch("audit").join("evidence-audit.json");
+        assert!(mocks_inspected(&audit).is_err());
+        fs::write(&audit, "{}").expect("write");
+        assert!(mocks_inspected(&audit).is_ok());
+        fs::write(&audit, r#"{"reason":"no current mock inspection"}"#).expect("write");
+        assert!(mocks_inspected(&audit).is_err());
+    }
+
+    #[test]
+    fn a_key_directory_or_a_signing_tool_is_an_error() {
+        let home = scratch("home");
+        let path = home.as_os_str();
+        assert!(holds_no_signing_key(&home, path).is_ok());
+        let tool = home.join("quoin");
+        fs::write(&tool, "").expect("write");
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(holds_no_signing_key(&home, path).is_err());
+        fs::remove_file(&tool).expect("remove");
+        fs::create_dir(home.join(".ssh")).expect("mkdir");
+        assert!(holds_no_signing_key(&home, path).is_err());
     }
 
     #[test]
