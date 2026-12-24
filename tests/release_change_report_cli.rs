@@ -131,10 +131,10 @@ impl Scenario {
         body["record_path"] = json!(RECORD);
         release_fixture::result_on(&body, None)
     }
+}
 
-    fn named(&self, status: &str) -> Value {
-        json!({ "path": REPORT, "status": status })
-    }
+fn named(status: &str) -> Value {
+    json!({ "path": REPORT, "status": status })
 }
 
 /// The verdict is `not_released` for exactly `expected` and, for a named report,
@@ -144,7 +144,7 @@ fn assert_refused(verdict: &Value, expected: &[&str], member: &Value) {
     assert_eq!(&verdict["change_report"], member, "{verdict}");
 }
 
-fn mismatch(path_status: &Value, expected: (&str, &str), found: (Value, Value)) -> Value {
+fn mismatch(path_status: &Value, expected: (&str, &str), found: &(Value, Value)) -> Value {
     let mut member = path_status.clone();
     member["status"] = json!("change_report_mismatch");
     member["expected"] =
@@ -215,7 +215,7 @@ fn two_signed_releases_pair_through_release_changes_and_a_committed_report() {
     scenario.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
     let verdict = scenario.verdict();
     assert_eq!(verdict["status"], "released", "{verdict}");
-    assert_eq!(verdict["change_report"], scenario.named("present"));
+    assert_eq!(verdict["change_report"], named("present"));
     assert!(reasons(&verdict).is_empty(), "{verdict}");
     assert_eq!(verdict["baseline_commit"], scenario.baseline, "{verdict}");
 }
@@ -228,7 +228,7 @@ fn a_report_that_is_not_added_as_a_file_is_missing() {
     assert_refused(
         &missing.verdict(),
         &["change_report_missing"],
-        &missing.named("change_report_missing"),
+        &named("change_report_missing"),
     );
 
     let present = self::scenario(&[(REPORT, "an earlier report\n")]);
@@ -237,7 +237,7 @@ fn a_report_that_is_not_added_as_a_file_is_missing() {
     assert_refused(
         &present.verdict(),
         &["change_report_missing"],
-        &present.named("change_report_missing"),
+        &named("change_report_missing"),
     );
 
     let directory = self::scenario(&[]);
@@ -251,7 +251,7 @@ fn a_report_that_is_not_added_as_a_file_is_missing() {
             "release_commit_changes_other_paths",
             "change_report_missing",
         ],
-        &directory.named("change_report_missing"),
+        &named("change_report_missing"),
     );
 
     let link = self::scenario(&[]);
@@ -259,7 +259,7 @@ fn a_report_that_is_not_added_as_a_file_is_missing() {
     assert_refused(
         &link.verdict(),
         &["change_report_missing"],
-        &link.named("change_report_missing"),
+        &named("change_report_missing"),
     );
 }
 
@@ -280,7 +280,7 @@ fn a_report_naming_other_baselines_is_a_mismatch_with_both_values() {
         assert_refused(
             &fresh.verdict(),
             &["change_report_mismatch"],
-            &mismatch(&fresh.named(""), expected, found),
+            &mismatch(&named(""), expected, &found),
         );
     }
 }
@@ -300,7 +300,7 @@ fn an_unnamed_extra_file_still_fails_with_or_without_a_report() {
     assert_refused(
         &with.verdict(),
         &["release_commit_changes_other_paths"],
-        &with.named("present"),
+        &named("present"),
     );
 
     let without = self::scenario(&[]);
@@ -352,7 +352,7 @@ fn a_previous_tag_that_gives_no_comparison_pair_is_invalid() {
         assert_refused(
             &scenario.verdict(),
             &["change_report_previous_invalid"],
-            &scenario.named("change_report_previous_invalid"),
+            &named("change_report_previous_invalid"),
         );
     };
     invalid("v9", &|_| {});
@@ -427,7 +427,7 @@ fn a_previous_release_off_the_first_parent_history_is_invalid() {
     assert_refused(
         &scenario.verdict(),
         &["change_report_previous_invalid"],
-        &scenario.named("change_report_previous_invalid"),
+        &named("change_report_previous_invalid"),
     );
 }
 
@@ -483,7 +483,7 @@ fn a_report_without_the_two_baselines_in_form_is_a_mismatch_with_null_values() {
         assert_refused(
             &fresh.verdict(),
             &["change_report_mismatch"],
-            &mismatch(&fresh.named(""), (&previous, &current), found),
+            &mismatch(&named(""), (&previous, &current), &found),
         );
     }
 }
@@ -527,5 +527,5 @@ fn later_edits_leave_the_signed_release_and_a_swapped_commit_is_refused() {
 fn still_released(scenario: &Scenario) {
     let again = scenario.verdict();
     assert_eq!(again["status"], "released", "{again}");
-    assert_eq!(again["change_report"], scenario.named("present"), "{again}");
+    assert_eq!(again["change_report"], named("present"), "{again}");
 }

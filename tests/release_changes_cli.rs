@@ -160,9 +160,12 @@ fn deleted(path: &str) -> Value {
 
 /// Forty distinct lines, so that git can pair a renamed copy.
 fn prose(word: &str) -> String {
-    (0..40)
-        .map(|line| format!("{word} line {line}\n"))
-        .collect()
+    use std::fmt::Write as _;
+
+    (0..40).fold(String::new(), |mut text, line| {
+        writeln!(text, "{word} line {line}").expect("string write");
+        text
+    })
 }
 
 #[trace("FR-102-AC-1", "FR-049-AC-5")]
