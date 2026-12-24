@@ -2378,6 +2378,8 @@ impl Git<'_> {
             (OsStr::new("GIT_CONFIG_NOSYSTEM"), OsStr::new("1")),
             (OsStr::new("GIT_CONFIG_GLOBAL"), OsStr::new(NULL_DEVICE)),
             (OsStr::new("GIT_OPTIONAL_LOCKS"), OsStr::new("0")),
+            // The attributes file of the system never reaches a comparison.
+            (OsStr::new("GIT_ATTR_NOSYSTEM"), OsStr::new("1")),
             // Neither a replace ref nor a graft may change what an object id names.
             (OsStr::new("GIT_NO_REPLACE_OBJECTS"), OsStr::new("1")),
             #[cfg(windows)]

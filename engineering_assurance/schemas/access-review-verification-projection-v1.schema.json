@@ -198,6 +198,16 @@
               "type": "null"
             }
           ]
+        },
+        "approver": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

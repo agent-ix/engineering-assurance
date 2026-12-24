@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-request-v1.schema.json",
+  "$id": "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-request-v2.schema.json",
   "type": "object",
   "properties": {
     "protocol": {
       "type": "string",
-      "const": "engineering-assurance.control-period-request/v1"
+      "const": "engineering-assurance.control-period-request/v2"
     },
     "definition": {
       "$ref": "#/$defs/ControlPeriodDefinition"
@@ -284,7 +284,14 @@
       "type": "object",
       "properties": {
         "binding": {
-          "$ref": "#/$defs/EventBinding"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "acquisition": {
           "$ref": "#/$defs/ArtifactReference"
@@ -297,7 +304,6 @@
         }
       },
       "required": [
-        "binding",
         "acquisition",
         "identity",
         "result"
@@ -512,6 +518,9 @@
             },
             "action": {
               "$ref": "#/$defs/AccessAction"
+            },
+            "ends_grant": {
+              "$ref": "#/$defs/NonEmptyText"
             }
           },
           "required": [
@@ -803,6 +812,9 @@
         },
         "action": {
           "$ref": "#/$defs/AccessAction"
+        },
+        "ends_grant": {
+          "$ref": "#/$defs/NonEmptyText"
         }
       },
       "required": [
