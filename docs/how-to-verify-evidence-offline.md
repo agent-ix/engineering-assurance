@@ -55,8 +55,14 @@ routes are `signed-response`, `receipt`, `release-attestation` and
 [`offline-evidence.tsp`](../typespec/offline-evidence.tsp).
 
 The user who runs the command must own the Git repository. A copy that belongs to
-another user, for example one unpacked as root, is refused
-`local_repository_unavailable`.
+another user, for example one on a USB stick, in a mounted folder or unpacked as
+root, is refused `local_repository_unavailable`: Git does not open a repository
+that another user owns. Run the command as the owner (in a container, pass
+`--user <uid>:<gid>`), or give your own copy to the user who runs it:
+
+```sh
+sudo chown -R "$(id -u):$(id -g)" /srv/evidence/project
+```
 
 ## Check a signed release tag
 

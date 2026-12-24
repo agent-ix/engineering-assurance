@@ -91,6 +91,15 @@ contracts.
   repository's current interfaces, and link to the more detailed contracts
   instead of restating their independently owned rules.
 
+- The guide SHALL state what the reader has or writes before the commands that
+  need it: the signer key choices and what each needs, the source of the trace
+  library, a skeleton of the suite registry and of an inventory record, and an
+  example clause set with its closed module list. A time the reader has to
+  supply SHALL NOT be a literal that runs unchanged.
+- For Rust the guide SHALL state the steps from a test run to a record that
+  binds the criterion: how to get the run's outcomes and how to name each
+  tagged test with its criterion.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -110,6 +119,8 @@ contracts.
 | FR-108-AC-13 | The README command that installs the CLI from the repository names the package `engineering-assurance`; a command without it is reported. | Test |
 | FR-108-AC-14 | A rehearsal given a record of a run on current main fails when a program or the module differs from the table of that record, and does not compare with the table of the guide. A record given without the installed command, or whose table does not name each of the six components exactly once, is reported. | Test |
 | FR-108-AC-15 | The `engineering-assurance` commands of the guide, run as the text writes them in an empty home against the built program, set up the signer, list the release history and end in a tag that `release-verify` reports as `released`. A block with a command the test does not know, or a command that fails, fails the test. git, `ssh-keygen`, `ix-flow` and `jq` are real. The signing key is a software key, and only Quoin and the snapshot are stand-ins, so this says nothing about a security key, Quoin, the snapshot or the install commands. | Test |
+| FR-108-AC-16 | A reader of the guide finds the signer key choices with what each needs, the trace library's source and tag, the suite registry and inventory record skeletons, an example clause set with every `--module` it needs, placeholders or commands in place of literal times, which marker the matrix lists as binder, what to install before the README commands, the command that prints the anomaly report, and a release command that needs no file the guide does not make. | Inspection |
+| FR-108-AC-17 | Following the guide on a Rust library with its example, `quoin evidence record` names the criterion under `bound` and the snapshot states its `evidence_status` as `bound`. | Demonstration |
 
 ## Dependencies
 

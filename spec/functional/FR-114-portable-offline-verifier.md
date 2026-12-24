@@ -211,6 +211,10 @@ sections. A certificate section revokes no plain key.
   ([FR-078](./FR-078-receipt-verify.md)), and below the refusal `release_tests_not_passed`
   the signed result and the failed tests.
 
+- The offline verification guide SHALL name a repository owned by another user
+  than the one who runs the command as a cause of
+  `local_repository_unavailable`, and SHALL give the remedy.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -241,6 +245,7 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-24 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid or unknown file, and a KRL truncated inside a header or a section, refuse the check with their codes. | Test |
 | FR-114-AC-25 | Over one table of releases that name a change report (valid, report missing, already present at the baseline, replaced from a directory at the baseline, altered, wrong previous baseline, wrong current baseline, malformed previous tag, unknown previous tag, report path equal to the record or the snapshot, symbolic link, directory, and an unnamed extra file), a `release-attestation` check gives the same `not_released` reasons as `release-verify`, and a release that `release-verify` accepts passes the release checks. | Test |
 | FR-114-AC-26 | Under a verifier policy whose `release` rule refuses the signing key and whose default rule accepts it, an `approval-tag` check of a release tag is `below_policy` and one of a change approval tag is `approved`. Under a policy that refuses the key for `change_approval` only, the two results are the other way round. | Test |
+| FR-114-AC-27 | The offline verification guide names the other-owner cause of `local_repository_unavailable` and the remedy: run the command as the owner, or give the copy to the user who runs it. | Inspection |
 
 ## Dependencies
 
