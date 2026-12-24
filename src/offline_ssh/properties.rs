@@ -95,7 +95,13 @@ proptest! {
 
         let mut changed = envelope.clone();
         changed[at.index(envelope.len())] ^= 1 << bit;
-        prop_assert!(!valid(&changed, "git", &payload), "byte {}", at.index(envelope.len()));
+        // Version 0 is left out, as OpenSSH reads it.
+        let version_zero = at.index(envelope.len()) == 9 && changed[9] == 0;
+        prop_assert!(
+            version_zero || !valid(&changed, "git", &payload),
+            "byte {}",
+            at.index(envelope.len())
+        );
         prop_assert!(!valid(&envelope[..envelope.len() - 1], "git", &payload));
         prop_assert!(!valid(&[&envelope[..], &[extra]].concat(), "git", &payload));
 
