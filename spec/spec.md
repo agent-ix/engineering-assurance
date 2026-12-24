@@ -68,7 +68,9 @@ defines their shared scope and indexes them.
   [FR-116](./functional/FR-116-policy-change-impact.md),
   [FR-117](./functional/FR-117-cedar-symbolic-analysis-producer.md)).
 - A self-test command that runs tests of the normal suite against the installed
-  program ([FR-118](./functional/FR-118-run-self-tests-against-the-installed-program.md)).
+  program ([FR-118](./functional/FR-118-run-self-tests-against-the-installed-program.md)),
+  and writes a tool evidence kit from the run
+  ([FR-122](./functional/FR-122-tool-evidence-kit.md)).
 - Targets and a hand-started workflow for the checks that need a real tool
   ([FR-121](./functional/FR-121-run-the-checks-that-need-a-real-tool.md)).
 - A parity-gated Rust port and cutover of this repository's current Python,
@@ -334,6 +336,8 @@ same canonical bundle and do not redefine these responsibilities.
   run record.
 - [FR-121](./functional/FR-121-run-the-checks-that-need-a-real-tool.md) — start the checks
   that need a real tool.
+- [FR-122](./functional/FR-122-tool-evidence-kit.md) — write a tool evidence kit from a
+  self-test run.
 
 ### Non-Functional Requirements
 

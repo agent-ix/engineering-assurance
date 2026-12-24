@@ -47,6 +47,8 @@ is not an acceptance by any person.
 - The host operating system and target.
 - Zero or more `--case <test id>` options, with `--run`.
 - An optional `--out <path>`, with `--run`.
+- An optional `--kit <path>`, with `--run`, which writes the tool evidence kit of
+  [FR-122](./FR-122-tool-evidence-kit.md).
 - The runner files of the same release and target, already installed locally.
 - The programs a listed test needs, found on the caller's `PATH`.
 - The caller's temporary folder (`TMPDIR`, else the default of the system).
@@ -80,7 +82,9 @@ is not an acceptance by any person.
 - A listed test SHALL start the installed program as a separate process, SHALL make its
   own inputs in a temporary folder, and SHALL NOT use library code of this repository, a
   source checkout, a network connection or a hardware key.
-- A listed test SHALL need no external program that the tested command does not use.
+- A listed test SHALL need no external program that the tested command does not use,
+  except a fault check of [FR-122](./FR-122-tool-evidence-kit.md), which also needs
+  `/bin/sh` and, on `PATH`, `cat`, `chmod` and the programs its entry names.
 
 ### Runner files
 

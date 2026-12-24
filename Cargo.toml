@@ -890,6 +890,7 @@ full = [
   "dep:child-tree-windows",
   "dep:der",
   "dep:ix-cli-kit",
+  "ix-cli-kit/evidence-kit",
   "dep:git2",
   "dep:prost",
   "dep:flate2",
@@ -946,6 +947,10 @@ jsonwebtoken = { version = "11.1.0", default-features = false, features = ["aws_
 
 [target.'cfg(windows)'.dependencies]
 child-tree-windows = { version = "0.2.4", optional = true }
+
+[build-dependencies]
+# Reads the criterion statements the tool evidence kit prints (FR-122).
+ix-cli-kit = { git = "https://github.com/agent-ix/ix-cli-kit", branch = "main", version = "0.1.0", features = ["evidence-kit"], optional = true }
 
 [dev-dependencies]
 # Signs fixtures with key types that `sigstore-verify` verifies but does not generate.

@@ -464,14 +464,23 @@ fn a_test_without_its_program_is_not_executed_and_the_others_run() {
         let mut skipped = 0;
         for test in shipped() {
             let stated = result(&record, &test.id);
-            if test.programs.iter().any(|program| program == absent) {
-                skipped += 1;
+            // The folder holds only `git` and `ssh-keygen`, so a fault check
+            // also lacks the file tools it names.
+            let missing = test
+                .programs
+                .iter()
+                .filter(|program| !machine.at("tools").join(program).exists())
+                .collect::<Vec<_>>();
+            if missing.is_empty() {
+                assert_eq!(stated["status"], "pass", "{stated}");
+            } else {
+                skipped += usize::from(missing.iter().any(|program| *program == absent));
                 assert_eq!(stated["status"], "not-executed", "{stated}");
                 let detail = stated["detail"].as_str().expect("detail");
-                assert!(detail.contains(absent), "{detail}");
+                for program in missing {
+                    assert!(detail.contains(program.as_str()), "{detail}");
+                }
                 assert!(!machine.started().contains(&test.id));
-            } else {
-                assert_eq!(stated["status"], "pass", "{stated}");
             }
         }
         assert!(skipped > 0, "no shipped test needs {absent}");
@@ -777,4 +786,94 @@ fn a_runner_that_needs_a_newer_system_than_the_program_is_refused() {
             assert!(found.contains(name), "{name}: {found}");
         }
     }
+}
+
+/// The row of the kit's function table that states `function`'s result.
+fn row(function: &str, result: &str) -> String {
+    format!("| {function} | {result} |")
+}
+
+const FUNCTIONS: [&str; 4] = [
+    "Signature verification",
+    "Approval verification",
+    "Release verification",
+    "Self-test",
+];
+
+#[test]
+#[trace("FR-122-AC-1")]
+fn a_run_with_every_test_passing_writes_a_kit_with_each_function_passed() {
+    let machine = Machine::new();
+    machine.install(&[]);
+    let path = machine.at("kit.md");
+    let (output, record) = machine.run(&["--kit", path.to_str().expect("utf-8")]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let kit = fs::read_to_string(&path).expect("kit");
+    assert!(
+        kit.starts_with(&format!(
+            "# Engineering Assurance {VERSION} tool evidence kit"
+        )),
+        "{kit}"
+    );
+    for function in FUNCTIONS {
+        assert!(kit.contains(&row(function, "pass")), "{function}: {kit}");
+    }
+    for test in ids(&shipped()) {
+        assert!(kit.contains(test), "{test} is absent");
+    }
+    assert!(kit.contains(record["timestamp"].as_str().expect("timestamp")));
+    assert!(kit.contains("record.json"));
+    assert_eq!(
+        ix_cli_kit::evidence_kit::wording_findings(&kit),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+#[trace("FR-122-AC-2")]
+fn a_failed_test_marks_only_its_function_as_failed() {
+    let machine = Machine::new();
+    let test = "tc_251_unsigned_commit_and_tag_are_unsigned";
+    let failed = format!("echo 'test {test} ... FAILED'; exit 101");
+    machine.install(&[(test, failed.as_str())]);
+    let path = machine.at("kit.md");
+    let (output, _) = machine.run(&["--kit", path.to_str().expect("utf-8")]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let kit = fs::read_to_string(&path).expect("kit");
+    for function in FUNCTIONS {
+        let result = if function == "Signature verification" {
+            "fail"
+        } else {
+            "pass"
+        };
+        assert!(kit.contains(&row(function, result)), "{function}: {kit}");
+    }
+}
+
+#[test]
+#[trace("FR-122-AC-3")]
+fn a_kit_path_that_is_taken_refuses_the_run_and_keeps_the_file() {
+    let machine = Machine::new();
+    machine.install(&[]);
+    let kept = machine.at("kit.md");
+    fs::write(&kept, "kept").expect("file");
+    for path in [kept.clone(), machine.at("record.json")] {
+        let mut command = machine.run_command();
+        command.arg("--kit").arg(&path);
+        machine.assert_refused(&mut command, "selftest_kit_exists");
+    }
+    assert_eq!(fs::read_to_string(&kept).expect("file"), "kept");
+}
+
+#[test]
+#[trace("FR-122-AC-4")]
+fn a_kit_that_cannot_be_written_is_refused_and_the_record_stays() {
+    let machine = Machine::new();
+    machine.install(&[]);
+    fs::write(machine.at("file"), "").expect("file");
+    let mut command = machine.run_command();
+    command.arg("--kit").arg(machine.at("file/kit.md"));
+    let output = command.output().expect("the program starts");
+    temporary_folder::assert_machine_error(&output, "selftest_kit_unwritable");
+    assert!(machine.at("record.json").is_file());
 }

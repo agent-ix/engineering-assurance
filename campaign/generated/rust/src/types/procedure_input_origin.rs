@@ -221,7 +221,10 @@ pub struct ProcedureInputOrigin {
     /// dependencyArtifactRole
     ///
     /// Semantic identity: ix://agent-ix/engineering-assurance-campaign/VO-012/dependencyArtifactRole.
-    #[serde(rename = "dependencyArtifactRole", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "dependencyArtifactRole",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub dependency_artifact_role: Option<String>,
 }
 

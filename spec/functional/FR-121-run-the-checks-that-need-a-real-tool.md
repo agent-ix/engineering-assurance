@@ -33,6 +33,12 @@ ignored or compiled only there. Each group has a `make` target whose name ends i
   and SHALL keep the output with the tool versions as a run artifact. The maintainer
   starts it before each release.
 
+## Dependencies
+
+- **Upstream**: [FR-036](./FR-036-ssh-signed-commit-and-tag-verification.md),
+  FR-098 and FR-101 define behaviour that these checks run against a real tool.
+- **Related**: FR-112.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
