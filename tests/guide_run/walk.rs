@@ -268,6 +268,11 @@ fn release(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
         "guide 3: release signer",
         &format!("{} {flags}", setup.trim_end()),
     )?;
+    // "Check a software key before you trust it."
+    shell.run(
+        "guide 3: key passphrase",
+        &take(&mut guide, "sh", "ssh-keygen -y -P")?,
+    )?;
     shell.commit("trust the release signer")?;
 
     shell.write(
@@ -351,12 +356,10 @@ fn release(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
         &take(&mut guide, "sh", "{status, reasons")?,
     )?;
 
-    let signer = take(&mut guide, "sh", "release-signer-line")?;
-    shell.run("guide 5: the owner's signer line", &signer)?;
     shell.run(
-        "hand over",
+        "hand over the public key",
         &format!(
-            "cp \"$HOME/release-signer-line\" '{}/allowed_signers'",
+            "cp \"$HOME/.ssh/release.pub\" '{}/release.pub'",
             handover.display()
         ),
     )?;
@@ -387,7 +390,7 @@ fn release(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
 
 fn verify(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
     let mut guide = blocks(&read(&docs.join(GUIDE))?);
-    guide.retain(|b| b.section.starts_with("5. ") && !b.body.contains("release-signer-line"));
+    guide.retain(|b| b.section.starts_with("5. "));
     let mut readme = blocks(&read(&docs.join("README.md"))?);
     let mut shell = Shell {
         home: home.clone(),
@@ -403,24 +406,31 @@ fn verify(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
     {
         shell.run("README install the native CLI", &block.body)?;
     }
-    shell.run(
-        "receive the signer line from the owner",
-        &format!(
-            "mkdir -p \"$HOME/release-check\"\ncp '{}/allowed_signers' \"$HOME/release-check/allowed_signers\"",
-            handover.display()
-        ),
-    )?;
     let clone = take(&mut guide, "sh", "git clone")?;
     let clone = fill(
         &clone,
-        "<repository URL>",
+        "<URL of the repository, or the path of release.bundle>",
         &handover.join("origin.git").display().to_string(),
     )?;
     shell.run("guide 5: clone", &clone)?;
-    shell.cwd = shell.home.join("release-check/repo");
+    shell.run(
+        "receive the public key from the signer",
+        &format!(
+            "mkdir -p \"$HOME/release-trust\"\ncp '{}/release.pub' \"$HOME/release-trust/release.pub\"",
+            handover.display()
+        ),
+    )?;
+    let list = take(&mut guide, "sh", "SIGNER=")?;
+    let list = fill(&list, "<email address of the signer>", OWNER)?;
+    shell.run("guide 5: signer list", &list)?;
     shell.run(
         "guide 5: verify",
         &take(&mut guide, "sh", "release-verify")?,
+    )?;
+    // The guide says what to expect; a reader reads it, this run checks it.
+    shell.run(
+        "guide 5: expected result",
+        "jq -e '.status == \"released\" and .reasons == []' \"$HOME/release-state/release-verify.json\"",
     )?;
     match guide.iter().find(|b| !b.taken) {
         Some(block) => Err(format!("block that no step took: {}", block.body)),

@@ -32,7 +32,7 @@ FROM computer AS release
 RUN cargo install --locked cargo-nextest
 RUN walk release /guide /handover
 
-# The second computer: it receives the bare repository and the signer line only.
+# The second computer: it receives the bare repository and the public key only.
 FROM computer AS verify
 COPY --from=release /handover /handover
 RUN walk verify /guide /handover
