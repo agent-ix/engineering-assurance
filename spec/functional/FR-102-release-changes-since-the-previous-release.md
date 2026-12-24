@@ -64,7 +64,7 @@ path introduced by the previous release commit was later modified or reused.
 ## Behavior
 
 - The command SHALL compute `changed_paths` as the complete net tree difference between the previous baseline
-  commit and the candidate baseline commit, with Git rename detection enabled. Changes to the object type or file
+  commit and the candidate baseline commit, with Git rename detection enabled and no gitattributes applied, whatever the working tree, the index, the repository configuration or the Git version supplies. Changes to the object type or file
   mode of an existing path count as modifications when the path is neither added, deleted nor renamed.
 - The command SHALL apply the same tree difference rules to every path, including the previous release record,
   snapshot and optional change report.

@@ -37,6 +37,7 @@ model ReleaseArtifactBinding
 @jsonSchema
 @id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/release-frontmatter.schema.json")
 @extension("additionalProperties", false)
+@extension("dependentRequired", #{ change_report_path: #["previous_release_tag"] })
 model Release {
   id: ReleaseId;
   title: NonEmptyText;
@@ -51,6 +52,12 @@ model Release {
 
   /** Optional binding to the actual artifact bytes in the release commit. */
   sbom_artifact?: ReleaseArtifactBinding;
+
+  /** Tag of the previous release. The verifier checks its syntax. */
+  previous_release_tag?: NonEmptyText;
+
+  /** Repository-relative path of the change report in the release commit. */
+  change_report_path?: RepositoryPath;
 
   /** The verifier requires the mapped signer to match this owner. */
   decision_owner: NonEmptyText;
