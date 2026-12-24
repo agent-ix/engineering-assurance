@@ -715,3 +715,79 @@ fn the_signed_set_says_what_the_release_was_admitted_on() {
         );
     }
 }
+
+/// Runs `gitlab-release-verify` on a set as a consumer does: an empty home, no
+/// environment of the signing job, no token, no private key.
+fn verify_set(release: &Release, request: &Value) -> Output {
+    let home = release.path("consumer-home");
+    fs::create_dir_all(&home).expect("home");
+    Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["gitlab-release-verify", "--request", &request.to_string()])
+        .current_dir(&home)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .env("HOME", &home)
+        .output()
+        .expect("gitlab-release-verify launches")
+}
+
+#[test]
+#[trace("FR-111-AC-16")]
+fn a_signed_set_is_verified_by_a_consumer_and_refused_when_anything_differs() {
+    let release = Release::new();
+    release.list_signers("", "");
+    let set = signed(&release.sign_release("consumer", "UTC0"));
+    fs::write(release.path("set.json"), set.to_string()).expect("set");
+    let files = release.path("shipped");
+    fs::create_dir(&files).expect("release files");
+    fs::write(files.join("release.zip"), "artifact").expect("artifact");
+    let list = fs::read_to_string(release.path("allowed_signers")).expect("signer list");
+    fs::write(release.path("consumer_signers"), &list).expect("signer list");
+    let request = json!({
+        "protocol": "engineering-assurance.gitlab-release-verify-request/v1",
+        "set_path": release.path("set.json"),
+        "run_policy": release.receiver(None)["run_policy"],
+        "allowed_signers_path": release.path("consumer_signers"),
+        "principal": SIGNER,
+        "commit_sha": release.commit,
+        "artifact_root": files,
+    });
+    fs::remove_file(release.path(SIGNER)).expect("the private key is not needed");
+
+    let verified = verify_set(&release, &request);
+    let result: Value = serde_json::from_slice(&verified.stdout).expect("result JSON");
+    assert_eq!(result["status"], "verified", "{verified:?}");
+
+    let refused = |case: &str, request: &Value| {
+        let output = verify_set(&release, request);
+        assert!(!output.status.success(), "{case}: {output:?}");
+        let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        assert!(
+            text.contains("gitlab_release_set_refused"),
+            "{case}: {text}"
+        );
+    };
+    let with = |member: &str, value: Value| {
+        let mut changed = request.clone();
+        changed[member] = value;
+        changed
+    };
+    refused("another commit", &with("commit_sha", json!("0".repeat(40))));
+    refused(
+        "a missing signer list",
+        &with("allowed_signers_path", json!(release.path("absent"))),
+    );
+
+    // The signer is revoked: its entry is gone from the consumer's list.
+    let kept: String = list
+        .lines()
+        .filter(|line| !line.starts_with(SIGNER))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    fs::write(release.path("consumer_signers"), kept).expect("signer list");
+    refused("a revoked signer", &request);
+    fs::write(release.path("consumer_signers"), &list).expect("signer list");
+
+    fs::write(files.join("release.zip"), "changed").expect("artifact");
+    refused("a changed file", &request);
+}

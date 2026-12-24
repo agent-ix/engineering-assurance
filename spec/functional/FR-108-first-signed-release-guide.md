@@ -109,6 +109,7 @@ contracts.
 | FR-108-AC-12 | A run of the rehearsal with the installed command fails when a program gives another release than the version table, gives none, or when the module was not installed from the tag of the listed release. It retains what each program gives and the ref and version of the module. | Test |
 | FR-108-AC-13 | The README command that installs the CLI from the repository names the package `engineering-assurance`; a command without it is reported. | Test |
 | FR-108-AC-14 | A rehearsal given a record of a run on current main fails when a program or the module differs from the table of that record, and does not compare with the table of the guide. A record given without the installed command, or whose table does not name each of the six components exactly once, is reported. | Test |
+| FR-108-AC-15 | The `engineering-assurance` commands of the guide, run as the text writes them in an empty home against the built program, set up the signer, list the release history and end in a tag that `release-verify` reports as `released`. A block with a command the test does not know, or a command that fails, fails the test. git, `ssh-keygen`, `ix-flow` and `jq` are real. The signing key is a software key, and only Quoin and the snapshot are stand-ins, so this says nothing about a security key, Quoin, the snapshot or the install commands. | Test |
 
 ## Dependencies
 

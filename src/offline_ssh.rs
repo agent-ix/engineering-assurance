@@ -9,6 +9,7 @@
 //! as such and never as a decision: the caller turns it into an unverified
 //! result.
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use der::{
     Encode, Tag,
     asn1::{AnyRef, BitStringRef, ObjectIdentifier},
@@ -98,10 +99,11 @@ pub(crate) fn check_signature(
         }
         _ => return None,
     };
+    let blob = ssh_key::PublicKey::from(key.clone()).to_bytes().ok()?;
+    declares_its_lengths(armored, &blob, flags.is_some())?;
     let valid = verified
         && signature.namespace() == namespace
         && signature.signature().algorithm() == key.algorithm();
-    let blob = ssh_key::PublicKey::from(key.clone()).to_bytes().ok()?;
     Some(CheckedSignature {
         blob,
         valid,
@@ -112,6 +114,31 @@ pub(crate) fn check_signature(
         },
         public_key,
     })
+}
+
+/// `Some` when every declared length of the envelope is the length of what it
+/// holds, as OpenSSH requires and the decoder does not: nothing follows the
+/// signature, the key is exactly `blob`, and only the flags and counter of a
+/// FIDO key follow the signature bytes.
+fn declares_its_lengths(armored: &[u8], blob: &[u8], fido: bool) -> Option<()> {
+    let body: Vec<u8> = armored
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.starts_with(b"-----"))
+        .flatten()
+        .copied()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
+    let envelope = STANDARD.decode(body).ok()?;
+    // Six bytes of magic and four of the version come first.
+    let (public_key, rest) = ssh_string(envelope.get(10..)?)?;
+    let (_namespace, rest) = ssh_string(rest)?;
+    let (_reserved, rest) = ssh_string(rest)?;
+    let (_hash, rest) = ssh_string(rest)?;
+    let (signature, after) = ssh_string(rest)?;
+    let (_algorithm, signature) = ssh_string(signature)?;
+    let (_bytes, trailer) = ssh_string(signature)?;
+    let expected = if fido { FIDO_TRAILER_BYTES } else { 0 };
+    (public_key == blob && after.is_empty() && trailer.len() == expected).then_some(())
 }
 
 fn verifies(key: &VerificationKey, message: &[u8], signature: Option<Vec<u8>>) -> bool {
@@ -316,6 +343,10 @@ fn signer_time(value: &str) -> Option<i64> {
         .unix_timestamp();
     (seconds > 0).then_some(seconds)
 }
+
+#[cfg(test)]
+#[path = "offline_ssh/properties.rs"]
+mod properties;
 
 #[cfg(test)]
 #[path = "../tests/support/offline_ssh_key.rs"]

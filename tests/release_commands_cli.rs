@@ -405,6 +405,14 @@ fn release_setup_refusals_change_nothing() {
         ),
         "release_setup_principal_missing",
     );
+    // A file where the key directory belongs.
+    let blocker = fixture.path("blocker");
+    fs::write(&blocker, "").expect("blocker");
+    let below = blocker.join("key").display().to_string();
+    refused(
+        &cli(&repo, &["release-setup", "--key", &below]),
+        "release_setup_io_failed",
+    );
     for checked in [&repo, &bare.repo()] {
         assert!(!checked.join(".engineering-assurance").exists());
         let configured = Command::new("git")
