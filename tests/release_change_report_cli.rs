@@ -619,6 +619,7 @@ fn offline(scenario: &Scenario) -> Result<Vec<String>, String> {
         "sink.json",
         r#"{"protocol":"engineering-assurance.sink-config/v1","sink":"none"}"#,
     );
+    let artifact = file("project.tar.gz", "released bytes");
     let check = json!({
         "id": "release",
         "route": "release-attestation",
@@ -644,7 +645,7 @@ fn offline(scenario: &Scenario) -> Result<Vec<String>, String> {
                 "source_ref_prefix": "refs/tags/v"
             },
             "sink_config_path": sink,
-            "artifacts": [],
+            "artifacts": [{ "name": "project.tar.gz", "path": artifact }],
             "statements": {
                 "provenance": statement("provenance"),
                 "sbom": statement("sbom"),
