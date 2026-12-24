@@ -165,6 +165,7 @@ fn exact_review(
     }
     if got.status == Status::Verified
         && (approval.status != "approved"
+            || approval.approver.as_deref() != Some(review.owner.as_str())
             || approval.tag_object_id.is_none()
             || !approval.binding.as_ref().is_some_and(|binding| {
                 binding.record_id == "match" && binding.record_digest == "match"

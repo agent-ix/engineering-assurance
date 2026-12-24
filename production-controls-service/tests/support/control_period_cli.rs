@@ -14,7 +14,7 @@ const SNAPSHOT_AT: &str = "2025-02-28T00:00:00Z";
 const SNAPSHOT_END: &str = "2025-02-28T00:00:01Z";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const REQUEST_SCHEMA: &str =
-    include_str!("../../../engineering_assurance/schemas/control-period-request-v1.schema.json");
+    include_str!("../../../engineering_assurance/schemas/control-period-request-v2.schema.json");
 const SELECTION_SCHEMA: &str =
     include_str!("../../../engineering_assurance/schemas/control-period-selection-v1.schema.json");
 const REVIEW_SCHEMA: &str = include_str!(
@@ -22,7 +22,7 @@ const REVIEW_SCHEMA: &str = include_str!(
 );
 static REPORT_VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
     schema_validator(include_str!(
-        "../../../engineering_assurance/schemas/control-period-report-v1.schema.json"
+        "../../../engineering_assurance/schemas/control-period-report-v2.schema.json"
     ))
 });
 
@@ -171,7 +171,7 @@ fn period_fixture(mut deploy: Value) -> Value {
         access_row,
     );
     let mut request = json!({
-        "protocol": "engineering-assurance.control-period-request/v1",
+        "protocol": "engineering-assurance.control-period-request/v2",
         "definition": definition,
         "events": [change, deployed, accessed],
         "receipts": [
@@ -978,9 +978,9 @@ fn closing_record(definition: &str, session: &Session) -> Value {
         .unwrap();
     json!({
         "deficiency_id": opened["deficiencies"][0]["id"],
-        "due": "2025-03-14",
+        "due": "2025-04-15",
         "closed_by": OWNER,
-        "closed_at": "2025-03-06T09:00:00Z",
+        "closed_at": "2025-04-04T09:00:00Z",
         "evidence": {"event": REMOVAL, "artifact": removal["evidence"]},
         "retest": {
             "file": "04-after-removal.json",
@@ -1192,6 +1192,21 @@ fn session_page_states_access_and_closing(folder: &Path, reports: &[Value]) {
         reports[4]["population_digest"]
     );
     assert!(!ids(&reports[4]["grants_held"]).contains(&"access-003-second-survivor"));
+    // The closing follows the retest's receipts and its signed review.
+    let retest: Value = serde_json::from_slice(
+        &fs::read(folder.join(closing["retest"]["file"].as_str().unwrap())).unwrap(),
+    )
+    .unwrap();
+    let signed: Value =
+        serde_json::from_str(retest["reviews"][0]["result"]["bytes"].as_str().unwrap()).unwrap();
+    let closed_at = closing["closed_at"].as_str().unwrap();
+    // All instants are UTC in one format, so text order is time order.
+    for receipt in retest["receipts"].as_array().unwrap() {
+        assert!(receipt["completion"]["finalized_through"].as_str().unwrap() < closed_at);
+    }
+    assert!(signed["approval"]["signed_at"].as_str().unwrap() < closed_at);
+    assert!(closed_at < closing["due"].as_str().unwrap());
+
     for value in [
         &closing["due"],
         &closing["closed_by"],
@@ -1420,6 +1435,7 @@ fn review_acquisition(request: &Value, status: &str) -> (Value, Value) {
             "protocol":"engineering-assurance.approval-verify-result/v1","status":"approved","tag":"review-tag",
             "tag_object_id":tag_object_id,"record_id":prepared["review"]["id"],"record_digest":prepared["digest"],
             "binding":{"record_id":"match","record_digest":"match"},
+            "approver":prepared["review"]["owner"],
         }
     });
     let acquisition = json!({
@@ -1815,8 +1831,17 @@ fn period_without_a_covering_review_or_with_an_unreviewed_holder_does_not_pass()
     assert_eq!(row["corroborated"], false);
     assert_eq!(row["reviewed_at"], "2025-04-02T00:00:00Z");
     assert_eq!(row["access"]["production"][0]["principal"], DEPLOYER);
-    // This retained result names no approver, so no signer is claimed.
-    assert_eq!(row["signer"], Value::Null);
+    assert_eq!(row["signer"], OWNER);
+
+    // A verified result must name the review owner as its approver.
+    let (_, result) = review_acquisition(&request, "verified");
+    for approver in [Value::Null, json!(APPROVER)] {
+        let mut wrong = result.clone();
+        wrong["approval"]["approver"] = approver;
+        let mut unsigned = request.clone();
+        unsigned["reviews"][0]["result"] = retained("fictional unsigned result", &wrong);
+        period_run(&unsigned, Some("controls_period_evidence_mismatch"));
+    }
 
     let (mut unverified, _) = review_acquisition(&request, "unverified");
     unverified["binding"] = Value::Null;

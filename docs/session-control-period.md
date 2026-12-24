@@ -78,9 +78,11 @@ Note the time. The session starts here.
 ## What the reports say
 
 You will see these results. `completeness` is about the whole period: every
-stream was collected and a verified access review lists everyone with access.
-The verdict is about the sampled events, and it is not `pass` while the reviews
-leave someone out.
+stream was collected and a verified access review lists the holder of every
+access event of the period. The verdict is about the sampled events, and it is
+not `pass` while the reviews leave such a holder out. Access from before the
+period with no event in it is not visible to the report; to find it, compare the
+signed review with the access system.
 
 | File | Completeness | Verdict on the sample |
 | --- | --- | --- |
@@ -352,8 +354,8 @@ Expected:
 | Item | Value | Where it is kept | What the product checks |
 | --- | --- | --- | --- |
 | Deficiency | `deficiency_id`, the `id` of step 5 | Corrective-action system | Derives the same `id` on every replay |
-| Due date | `2025-03-14` | Corrective-action system | Nothing |
-| Closed by, and when | `ix://example-org/governance/person-owner`, `2025-03-06T09:00:00Z` | Corrective-action system | Nothing: neither the person nor their authority |
+| Due date | `2025-04-15` | Corrective-action system | Nothing |
+| Closed by, and when | `ix://example-org/governance/person-owner`, `2025-04-04T09:00:00Z` | Corrective-action system | Nothing: neither the person nor their authority |
 | Evidence | the removal event and its digest `sha256:4882e9ce7977cae7cc29f84d4abcd39ce762c8479d23aef53d1db3c981b7d682` | Access system; the record holds reference and digest | That the event names the grant it ends; it repeats the digest and does not read the evidence |
 | Retest | `04-after-removal.json`, population `sha256:a345a8876c31b3d611031591abacb8d2c02bc6f463ce8d66ca49eeba1b73010b` | The retained request file | Makes the same population digest, and the grant is not in `grants_held` |
 

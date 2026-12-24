@@ -25,8 +25,8 @@ use self::{
 };
 
 pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
-const REQUEST_PROTOCOL: &str = "engineering-assurance.control-period-request/v1";
-const REPORT_PROTOCOL: &str = "engineering-assurance.control-period-report/v1";
+const REQUEST_PROTOCOL: &str = "engineering-assurance.control-period-request/v2";
+const REPORT_PROTOCOL: &str = "engineering-assurance.control-period-report/v2";
 
 #[derive(Debug, Error)]
 pub(super) enum PeriodError {

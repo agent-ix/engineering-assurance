@@ -431,9 +431,9 @@ model DeficiencyDirective {
 }
 
 @jsonSchema
-@id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-request-v1.schema.json")
+@id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-request-v2.schema.json")
 model ControlPeriodRequest {
-  protocol: "engineering-assurance.control-period-request/v1";
+  protocol: "engineering-assurance.control-period-request/v2";
   definition: ControlPeriodDefinition;
   events: PopulationEvent[];
   receipts: CollectionReceipt[];
@@ -456,9 +456,9 @@ model SampleSelection {
 }
 
 @jsonSchema
-@id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-report-v1.schema.json")
+@id("https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/control-period-report-v2.schema.json")
 model ControlPeriodReport {
-  protocol: "engineering-assurance.control-period-report/v1";
+  protocol: "engineering-assurance.control-period-report/v2";
   definition: ControlPeriodDefinition;
   definition_digest: Sha256Digest;
   population: PopulationEvent[];
@@ -660,6 +660,7 @@ model ApprovalVerificationProjection {
   record_id: NonEmptyText;
   record_digest: Sha256Digest;
   binding?: ApprovalRecordBinding | null;
+  approver?: NonEmptyText | null;
   ...Record<unknown>;
 }
 
