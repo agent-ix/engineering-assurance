@@ -17,12 +17,55 @@ or refused, and 2 when the request is rejected or the report cannot be written.
 An existing report with other content is not replaced, so use a new name for each
 run.
 
+## Write the request
+
+This request checks one signed approval tag
+([sign a change approval](how-to-sign-a-change-approval.md)). Use absolute paths.
+
+```json
+{
+  "protocol": "portable-evidence-check/v1",
+  "checks": [
+    {
+      "id": "approval-1",
+      "route": "approval-tag",
+      "artifact": "/srv/evidence/project",
+      "trust": {
+        "tag": "approval/CA-001/1",
+        "record_id": "CA-001",
+        "record_digest": "sha256:<64 hex characters>",
+        "allowed_signers_path": "/srv/evidence/allowed_signers"
+      }
+    }
+  ]
+}
+```
+
+`record_digest` is `sha256:` followed by the SHA-256 of the record file you hold,
+such as `spec/evidence/change-assurance/records/CA-001/1.json`. `sha256sum`
+prints the hex digits. Never copy the value from the tag's
+`Approved-Record-Digest` trailer: the command only compares your value with that
+trailer. It does not read the record file.
+
+Take `allowed_signers` from your own trusted list, not from the sender. The other
+routes are `signed-response`, `receipt`, `release-attestation` and
+`signed-package`. The fields of each are in
+[`offline-evidence.tsp`](../typespec/offline-evidence.tsp).
+
+The user who runs the command must own the Git repository. A copy that belongs to
+another user, for example one unpacked as root, is refused
+`local_repository_unavailable`.
+
 ## Read what stands behind a positive status
 
 A positive status says that the signature, the signer and the record check out.
 It does not say what the signer wrote: the command gives a meaning no
 semantics, so a tag whose meaning is `rejected` is still `approved`. Read the
-lines below the status before you file the report:
+lines below the status before you file the report.
+Version 0.20.0 does not print the approver, meaning, time and revocation lines,
+so in its report a `rejected` tag reads as `approved`. With 0.20.0, read
+`approver` and `meaning` in the JSON result of the approval-tag check, under
+`checks[].outcome.result`. Later versions print the lines, as here:
 
 ```text
 approval-1 [approval-tag] approved
