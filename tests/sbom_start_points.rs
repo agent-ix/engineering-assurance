@@ -92,6 +92,9 @@ struct Found {
     writers: BTreeSet<String>,
     checks: BTreeSet<String>,
     starts: Vec<String>,
+    osv_starts: Vec<String>,
+    component_readers: BTreeSet<String>,
+    verdict_scrapers: BTreeSet<String>,
 }
 
 /// The last path component of a word, without quotes, in lower case.
@@ -312,6 +315,12 @@ fn scan_script(
         {
             found.starts.push(format!("{file}: {place}"));
         }
+        if matches!(
+            program_name(program).as_str(),
+            "osv-scanner" | "osv-scanner.exe"
+        ) {
+            found.osv_starts.push(format!("{file}: {place}"));
+        }
         if asks_another_tool_for_an_sbom(program, arguments) {
             found.writers.insert(format!("{file}: {place}"));
         }
@@ -327,6 +336,9 @@ fn scan_action(file: &str, place: &str, node: &Value, found: &mut Found) {
         .next()
         .unwrap_or(reference)
         .to_ascii_lowercase();
+    if action.contains("osv-scanner") {
+        found.osv_starts.push(format!("{file}: {place}"));
+    }
     if action.contains("syft") || action.contains("sbom-action") || action.contains("scan-action") {
         found.starts.push(format!("{file}: {place}"));
     }
@@ -403,7 +415,7 @@ fn is_test_only(attributes: &[syn::Attribute]) -> bool {
 
 /// The names and text literals of one expression.
 #[derive(Default)]
-struct Mentions(Vec<String>);
+struct Mentions(Vec<String>, Vec<String>);
 
 impl<'ast> Visit<'ast> for Mentions {
     fn visit_ident(&mut self, ident: &'ast syn::Ident) {
@@ -412,14 +424,64 @@ impl<'ast> Visit<'ast> for Mentions {
 
     fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
         self.0.push(literal.value());
+        self.1.push(literal.value());
+    }
+}
+
+fn is_component_member(text: &str) -> bool {
+    text == "components" || text.starts_with("/components")
+}
+
+/// Whether a text is, or holds as a word of a phrase, a verdict.
+fn names_a_verdict(text: &str) -> bool {
+    text.to_ascii_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .any(|word| {
+            matches!(
+                word,
+                "pass" | "passed" | "fail" | "failed" | "success" | "verdict"
+            )
+        })
+}
+
+/// Whether an expression reads the output of a process, going by its names.
+/// Output bound to another name is not followed; that is left to inspection.
+fn reads_process_output(expression: &syn::Expr) -> bool {
+    let mut mentions = Mentions::default();
+    mentions.visit_expr(expression);
+    mentions
+        .0
+        .iter()
+        .any(|m| m.contains("stdout") || m.contains("stderr") || m == "output")
+}
+
+fn is_verdict_literal(expression: &syn::Expr) -> bool {
+    let mut mentions = Mentions::default();
+    mentions.visit_expr(expression);
+    mentions.1.iter().any(|m| names_a_verdict(m))
+}
+
+/// The text literals of a `match` pattern.
+fn is_verdict_pattern(pattern: &syn::Pat) -> bool {
+    match pattern {
+        syn::Pat::Lit(literal) => {
+            matches!(&literal.lit, syn::Lit::Str(text) if names_a_verdict(&text.value()))
+        }
+        syn::Pat::Or(cases) => cases.cases.iter().any(is_verdict_pattern),
+        syn::Pat::TupleStruct(tuple) => tuple.elems.iter().any(is_verdict_pattern),
+        _ => false,
     }
 }
 
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "one flag for each rule")]
 struct RustScan {
     writes: bool,
     reads: bool,
     starts: usize,
+    osv_starts: usize,
+    component_reads: bool,
+    verdict_scrapes: bool,
 }
 
 impl RustScan {
@@ -488,7 +550,70 @@ impl<'ast> Visit<'ast> for RustScan {
                 self.writes = true;
             }
         }
+        let method = call.method.to_string();
+        let mut arguments = Mentions::default();
+        for argument in &call.args {
+            arguments.visit_expr(argument);
+        }
+        // A member of a JSON document, read by name.
+        if matches!(method.as_str(), "get" | "get_mut" | "pointer")
+            && arguments.0.iter().any(|m| is_component_member(m))
+        {
+            self.component_reads = true;
+        }
+        // A verdict word looked for in a text.
+        if matches!(
+            method.as_str(),
+            "contains"
+                | "starts_with"
+                | "ends_with"
+                | "find"
+                | "rfind"
+                | "matches"
+                | "strip_prefix"
+        ) && arguments.1.iter().any(|m| names_a_verdict(m))
+        {
+            self.verdict_scrapes = true;
+        }
         syn::visit::visit_expr_method_call(self, call);
+    }
+
+    // Process output compared with a verdict.
+    fn visit_expr_binary(&mut self, binary: &'ast syn::ExprBinary) {
+        if matches!(binary.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_))
+            && ((reads_process_output(&binary.left) && is_verdict_literal(&binary.right))
+                || (reads_process_output(&binary.right) && is_verdict_literal(&binary.left)))
+        {
+            self.verdict_scrapes = true;
+        }
+        syn::visit::visit_expr_binary(self, binary);
+    }
+
+    fn visit_expr_match(&mut self, matched: &'ast syn::ExprMatch) {
+        if reads_process_output(&matched.expr)
+            && matched.arms.iter().any(|arm| is_verdict_pattern(&arm.pat))
+        {
+            self.verdict_scrapes = true;
+        }
+        syn::visit::visit_expr_match(self, matched);
+    }
+
+    fn visit_expr_index(&mut self, index: &'ast syn::ExprIndex) {
+        let mut mentions = Mentions::default();
+        mentions.visit_expr(&index.index);
+        if mentions.0.iter().any(|m| is_component_member(m)) {
+            self.component_reads = true;
+        }
+        syn::visit::visit_expr_index(self, index);
+    }
+
+    fn visit_expr_field(&mut self, field: &'ast syn::ExprField) {
+        if let syn::Member::Named(name) = &field.member
+            && name == "components"
+        {
+            self.component_reads = true;
+        }
+        syn::visit::visit_expr_field(self, field);
     }
 
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
@@ -507,6 +632,13 @@ impl<'ast> Visit<'ast> for RustScan {
                     .any(|m| m.to_ascii_lowercase().contains("syft"))
                 {
                     self.starts += 1;
+                }
+                if mentions
+                    .0
+                    .iter()
+                    .any(|m| m.to_ascii_lowercase().contains("osv"))
+                {
+                    self.osv_starts += 1;
                 }
                 if mentions.0.iter().any(|m| is_other_sbom_tool(m)) {
                     self.writes = true;
@@ -557,6 +689,15 @@ fn scan_rust(file: &str, text: &str, found: &mut Found) {
     found
         .starts
         .extend(std::iter::repeat_n(file.to_owned(), scan.starts));
+    found
+        .osv_starts
+        .extend(std::iter::repeat_n(file.to_owned(), scan.osv_starts));
+    if scan.component_reads {
+        found.component_readers.insert(file.to_owned());
+    }
+    if scan.verdict_scrapes {
+        found.verdict_scrapers.insert(file.to_owned());
+    }
 }
 
 /// Every file below `directory`, or none when it does not exist.
@@ -581,7 +722,13 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         .is_some_and(|found| extensions.iter().any(|wanted| found == *wanted))
 }
 
-#[trace("NFR-006-M-1", "NFR-006-M-2")]
+#[trace(
+    "NFR-006-M-1",
+    "NFR-006-M-2",
+    "NFR-006-M-3",
+    "NFR-006-M-5",
+    "NFR-004-M-3"
+)]
 #[test]
 fn sbom_writers_and_syft_starts_are_the_decided_ones() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -650,6 +797,21 @@ fn sbom_writers_and_syft_starts_are_the_decided_ones() {
         found.starts, SYFT_STARTS,
         "NFR-006-M-2: the Syft starts are not the decided ones"
     );
+    assert_eq!(
+        found.osv_starts,
+        Vec::<String>::new(),
+        "NFR-006-M-3: only the FR-019 executor starts OSV-Scanner, from its request"
+    );
+    assert_eq!(
+        found.component_readers,
+        BTreeSet::new(),
+        "NFR-006-M-5: production code reads no SBOM component"
+    );
+    assert_eq!(
+        found.verdict_scrapers,
+        BTreeSet::new(),
+        "NFR-004-M-3: no verdict is read from a text"
+    );
 }
 
 /// The scan must see each kind of start and writer, and pass over the text that
@@ -703,6 +865,35 @@ fn the_scan_tells_a_start_from_a_mention() {
     scan_workflow("w.yml", workflow, &mut found);
     assert_eq!(found.starts, ["w.yml: job a, step number 1"]);
     assert!(found.writers.contains("w.yml: job a, step number 2"));
+
+    let seen = |text: &str| {
+        let mut found = Found::default();
+        scan_rust("f.rs", text, &mut found);
+        (
+            found.osv_starts.len(),
+            found.component_readers.len(),
+            found.verdict_scrapers.len(),
+        )
+    };
+    assert_eq!(seen("fn f() { Command::new(\"osv-scanner\"); }"), (1, 0, 0));
+    assert_eq!(
+        seen("fn f(v: &Value) { v.get(\"components\"); }"),
+        (0, 1, 0)
+    );
+    assert_eq!(seen("fn f(v: &Value) { &v[\"components\"]; }"), (0, 1, 0));
+    assert_eq!(seen("fn f(b: &Bom) { &b.components; }"), (0, 1, 0));
+    assert_eq!(seen("fn f(o: &str) { o.contains(\"PASSED\"); }"), (0, 0, 1));
+    assert_eq!(seen("fn f(p: &Path) { p.components(); }"), (0, 0, 0));
+    for scraped in [
+        "fn f(o: &str) { o.contains(\"tests passed\"); }",
+        "fn f(stdout: &str) { stdout.trim() == \"PASSED\"; }",
+        "fn f(o: Output) { \"failed\" != text(o.stderr); }",
+        "fn f(stdout: &str) { match stdout.trim() { \"PASSED\" => 0, _ => 1 }; }",
+    ] {
+        assert_eq!(seen(scraped), (0, 0, 1), "{scraped}");
+    }
+    // A verdict member of a parsed document is not process output.
+    assert_eq!(seen("fn f(r: &R) { r.result == \"PASSED\"; }"), (0, 0, 0));
 
     let rust = |text: &str| {
         let mut found = Found::default();

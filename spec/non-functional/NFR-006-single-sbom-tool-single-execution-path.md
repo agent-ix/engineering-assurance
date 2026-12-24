@@ -34,10 +34,10 @@ calls "a narrowly scoped runner-native adapter because the process-group-v1 kern
 adapter "SHALL launch the pinned Syft executable directly with `Start-Process`, capture stdout and
 stderr, apply a 120-second deadline, kill the process tree on timeout, and publish no SBOM unless Syft
 exits normally and the resulting CycloneDX document validates. No other producer may use this
-exception; the Linux release path continues through this library boundary."
-[FR-066](../functional/FR-066-release-attestation-set-and-subjects.md) AC-3 takes the SBOM statement
-document on Linux from the executor and on Windows x86-64 "through the bounded runner-native adapter in
-FR-019. No other SBOM tool is invoked."
+exception."
+[FR-066](../functional/FR-066-release-attestation-set-and-subjects.md) AC-3 takes a generated SBOM
+statement document from the file Syft wrote in the `windows-sbom` job "through the bounded
+runner-native adapter in FR-019", and states "No other SBOM tool is invoked."
 
 Engineering Assurance SHALL NOT parse SBOM components in production code. The release SBOM
 check ([FR-067](../functional/FR-067-release-attestations-bind-to-the-signed-release-tag.md),
@@ -86,6 +86,7 @@ after the last row, so the ids above it keep their meaning.
 
 `tests/sbom_start_points.rs` reads the production Rust source and the workflow files and compares each
 SBOM or agent BOM writer and each Syft start it finds with a short decided list, for `NFR-006-M-1` and
-`NFR-006-M-2`. It states what it counts. It reads source text, so review the design as well for SBOM
+`NFR-006-M-2`, and finds no OSV-Scanner start or component reader, for `NFR-006-M-3` and
+`NFR-006-M-5`. It states what it counts. It reads source text, so review the design as well for SBOM
 tools, process-launch sites and component readers, and check the Syft request against the published
 request schema.

@@ -559,6 +559,17 @@ fn a_release_is_verified_only_for_its_artifacts_signer_root_and_tag() {
 }
 
 #[test]
+#[trace("FR-068-AC-10")]
+fn a_release_whose_summary_names_no_approval_source_is_refused_as_such() {
+    let evidence = Evidence::new();
+    assert_status(
+        &evidence.release_without_approval_source(),
+        1,
+        "refused: release_summary_approval_source_missing",
+    );
+}
+
+#[test]
 #[trace("FR-119-AC-1")]
 fn a_release_with_a_macos_build_is_verified_and_refused_when_the_macos_file_changes() {
     let evidence = Evidence::new();

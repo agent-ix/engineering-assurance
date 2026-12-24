@@ -577,21 +577,39 @@ impl Evidence {
     /// The release attestation set. With `retained`, the approvals of the
     /// release commit are in its receipt rather than in the signed tag alone.
     pub fn release(&self, retained: bool) -> Value {
-        self.release_over(retained, &[("project.tar.gz", ARTIFACT)], &passed_tests())
+        self.release_over(
+            retained,
+            &[("project.tar.gz", ARTIFACT)],
+            &passed_tests(),
+            true,
+        )
     }
 
     /// Like [`Self::release`], over the named release artifacts.
     pub fn release_of(&self, retained: bool, artifacts: &[(&str, &[u8])]) -> Value {
-        self.release_over(retained, artifacts, &passed_tests())
+        self.release_over(retained, artifacts, &passed_tests(), true)
     }
 
     /// The same set over another test result, under a summary that states
     /// `PASSED` whatever that result is.
     pub fn release_with_tests(&self, retained: bool, tests: &Value) -> Value {
-        self.release_over(retained, &[("project.tar.gz", ARTIFACT)], tests)
+        self.release_over(retained, &[("project.tar.gz", ARTIFACT)], tests, true)
     }
 
-    fn release_over(&self, retained: bool, artifacts: &[(&str, &[u8])], tests: &Value) -> Value {
+    /// The same set under a summary that names no `approvalSource`, as
+    /// versions before 0.13.0 wrote it.
+    pub fn release_without_approval_source(&self) -> Value {
+        let artifacts: &[(&str, &[u8])] = &[("project.tar.gz", ARTIFACT)];
+        self.release_over(false, artifacts, &passed_tests(), false)
+    }
+
+    fn release_over(
+        &self,
+        retained: bool,
+        artifacts: &[(&str, &[u8])],
+        tests: &Value,
+        names_approval_source: bool,
+    ) -> Value {
         let tag = self.release_tag("v1.0.0", &self.release, &self.record_digest());
         let subject: Value = artifacts
             .iter()
@@ -642,16 +660,14 @@ impl Evidence {
         summary
             .predicate
             .insert("verificationResult".to_owned(), json!("PASSED"));
+        if !names_approval_source {
+            summary
+                .predicate
+                .remove("approvalSource")
+                .expect("the summary named its source");
+        }
         let summary = summary.canonical_bytes().expect("summary is JSON");
-        let sink = if retained {
-            json!({
-                "protocol": "engineering-assurance.sink-config/v1",
-                "sink": "private_store",
-                "private_store": { "destination": "fictional/records" }
-            })
-        } else {
-            json!({ "protocol": "engineering-assurance.sink-config/v1", "sink": "none" })
-        };
+        let sink = sink_config(retained);
         let files = |name: &str, payload: &[u8]| {
             let name = format!("{name}-{retained}");
             self.signed_files(&name, &RELEASE_WORKFLOW, &self.release, payload)
@@ -919,6 +935,19 @@ impl Evidence {
                 "required_statement_ids": ["provenance"]
             }
         })
+    }
+}
+
+/// Where a release keeps its records: a private store when `retained`.
+fn sink_config(retained: bool) -> Value {
+    if retained {
+        json!({
+            "protocol": "engineering-assurance.sink-config/v1",
+            "sink": "private_store",
+            "private_store": { "destination": "fictional/records" }
+        })
+    } else {
+        json!({ "protocol": "engineering-assurance.sink-config/v1", "sink": "none" })
     }
 }
 

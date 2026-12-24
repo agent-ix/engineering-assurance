@@ -1362,6 +1362,13 @@ pub(crate) fn execute_verify(bytes: &[u8]) -> Result<Vec<u8>, ReceiptHostError> 
 }
 
 fn verify_request(request: &VerifyRequest) -> Result<ReceiptVerdict, UnverifiableReason> {
+    verify_request_with(request, &|| load_verification_setup(request))
+}
+
+fn verify_request_with(
+    request: &VerifyRequest,
+    load: &SetupLoader<'_>,
+) -> Result<ReceiptVerdict, UnverifiableReason> {
     let commit = verify_commit(&request.repository, &request.commit)
         .map_err(|_| UnverifiableReason::NoteUnreadable)?;
     let note = match git_output(
@@ -1374,7 +1381,7 @@ fn verify_request(request: &VerifyRequest) -> Result<ReceiptVerdict, Unverifiabl
     };
     let bundles = ReceiptBundleSet::parse_note_groups(&note)
         .map_err(|_| UnverifiableReason::NoteUnreadable)?;
-    let setup = load_verification_setup(request).map_err(SetupFailure::reason)?;
+    let setup = load().map_err(SetupFailure::reason)?;
     verify_groups_for_commit(request, &commit, &bundles, &setup)
 }
 
@@ -2856,6 +2863,46 @@ mod tests {
         let unreadable: Value = serde_json::from_slice(&unreadable).unwrap();
         assert_eq!(unreadable["status"], "unverifiable");
         assert_eq!(unreadable["reason"], "note_unreadable");
+    }
+
+    #[trace("FR-078-AC-5")]
+    #[test]
+    fn receipt_verify_reports_an_unreadable_trust_root_and_policy() {
+        let (directory, commit) = fixture_repo();
+        let note: ReceiptBundleSet =
+            serde_json::from_value(bundle_value()).expect("fixture receipt bundles");
+        assert!(
+            git_with_input(
+                directory.path(),
+                &[
+                    "notes",
+                    "--ref",
+                    RECEIPT_NOTES_REF,
+                    "add",
+                    "-F",
+                    "-",
+                    &commit
+                ],
+                &note.encode_note().expect("fixture note bytes"),
+            )
+            .is_ok()
+        );
+        let bytes = verification_request(directory.path(), &commit);
+
+        // The repository has no protected base to read a policy from.
+        let line = execute_verify(&bytes).expect("an unreadable policy is a protocol result");
+        let answer: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(answer["status"], "unverifiable");
+        assert_eq!(answer["reason"], "policy_unreadable");
+
+        let request: VerifyRequest = serde_json::from_slice(&bytes).unwrap();
+        let outcome = verify_request_with(&request, &|| {
+            Err(SetupFailure::TrustRoot(TrustRootError::Production))
+        });
+        assert!(
+            matches!(outcome, Err(UnverifiableReason::TrustRootUnreadable)),
+            "an unreadable trust root is not reported as such"
+        );
     }
 
     #[trace("FR-078-AC-6", "FR-064-AC-8")]

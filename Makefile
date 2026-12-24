@@ -1,4 +1,4 @@
-.PHONY: real-tool-test github-root-integration selftest-runner syft-preflight syft-integration windows-sbom-step-integration osv-scanner-integration quoin-releases quoin-releases-integration cedar-integration cedar-analysis-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
+.PHONY: real-tool-test github-root-integration selftest-runner syft-preflight syft-integration windows-sbom-step-integration osv-scanner-integration quoin-releases quoin-releases-integration cedar-integration cedar-analysis-integration gitsign-integration fido-integration fido-approval-integration composite-key-integration converter-integration rust-features rust-feature-list lint content-rights-tree service-tests test manifest-validate package-audit validate-docs rust-format rust-clippy rust-toolchain rust-tests rust-docs rust-deps rust-audit rust-foundation-gate agent-evals agent-evals-aggregate integration-traceability integration-gate release-gate
 
 EVAL_AGENT ?= codex
 EVAL_RUN ?= canary
@@ -100,7 +100,18 @@ lint: rust-format rust-clippy
 content-rights-tree:
 	CARGO_BUILD_JOBS=2 cargo run --locked --quiet --features full -- content-rights-tree --root .
 
-test: content-rights-tree
+# The two service crates are workspaces of their own. The controls service tests
+# run the root executable built from this checkout.
+service-tests:
+	CARGO_BUILD_JOBS=2 cargo build --locked --features full --bin engineering-assurance
+	CARGO_BUILD_JOBS=2 cargo build --locked --manifest-path production-controls-service/Cargo.toml \
+		--features verifier-fixtures --bin production-controls-verifier-fixture
+	CARGO_BUILD_JOBS=2 EA_CONTROL_VERIFIER="$${CARGO_TARGET_DIR:-$(CURDIR)/target}/debug/engineering-assurance" \
+		EA_CONTROL_TIMEOUT_FIXTURE="$${CARGO_TARGET_DIR:-$(CURDIR)/production-controls-service/target}/debug/production-controls-verifier-fixture" \
+		cargo test --locked --manifest-path production-controls-service/Cargo.toml --features verifier-fixtures -- --test-threads=4
+	CARGO_BUILD_JOBS=2 cargo test --locked --manifest-path client-evidence-service/Cargo.toml -- --test-threads=4
+
+test: content-rights-tree service-tests
 	CARGO_BUILD_JOBS=2 cargo test --locked --features full --test python_port -- --nocapture
 
 syft-preflight:
