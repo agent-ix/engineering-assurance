@@ -216,7 +216,15 @@ manual GitHub steps.
 ### Prepare the release signer before the final baseline
 
 The signer trust file must be in place before you select the final release
-baseline. The named release owner runs:
+baseline. Release 0.20.0 does not create the directory of the key file, and on
+an account that has no `~/.ssh` the command fails with
+`release_setup_keygen_failed`. Create the directory first:
+
+```sh
+mkdir -p -m 700 "$HOME/.ssh"
+```
+
+Then the named release owner runs:
 
 ```sh
 engineering-assurance release-setup
@@ -226,8 +234,7 @@ As written, this makes an `ed25519-sk` key and needs a FIDO2 security key;
 without one it fails with `release_setup_keygen_failed`. On a machine without a
 security key, add `--key-type ed25519 --key "$HOME/.ssh/release"` to make a
 software key; `ssh-keygen` asks for its passphrase. To use a key that you
-already have, pass `--reuse --key <path>`. The command creates the key's
-directory if it is missing.
+already have, pass `--reuse --key <path>`.
 
 Review and merge the `.engineering-assurance/allowed_signers` change through
 the repository's normal review process. Ensure the repository also has its
@@ -318,7 +325,9 @@ and `#[trace]` does not add one, so recording its file with `--adapter junit`
 binds nothing. Write the outcomes as entries instead. Make one entry for each
 tagged test: `symbol` is the test's name, `outcome` is what the JUnit file of the
 CI run says (`pass`, `fail`, `error` or `skip`), and `traceIds` holds the ids of
-the test's `#[trace]` line. For the example above, save this as
+the test's `#[trace]` line. `cargo test` writes no JUnit file; if that is what
+CI runs, `outcome` is `pass` for a `test <name> ... ok` line of its output and
+`fail` for a `FAILED` line. For the example above, save this as
 `$HOME/release-state/test-results.json`:
 
 ```json
