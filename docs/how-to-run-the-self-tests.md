@@ -123,6 +123,12 @@ for your assessor. The kit is not a certificate.
 
 Name a new file: an existing file is never overwritten.
 
+A release with a runner archive also has the kit and run record written when it
+was built, `engineering-assurance-evidence-kit-v<version>-<target>.md` and
+`engineering-assurance-selftest-record-v<version>-<target>.json`, listed in
+`SHA256SUMS`. They describe the run on the build machine; run the command above
+for evidence about yours.
+
 ## Read the result
 
 | Exit status | Meaning |
