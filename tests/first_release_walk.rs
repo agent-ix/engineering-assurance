@@ -142,7 +142,8 @@ fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() 
         "/path/to/engineering-assurance/engineering_assurance",
         checkout,
     ));
-    walk.must(&blocks[1]);
+    // The guide makes a key on a security key, which a test does not have.
+    walk.must(&blocks[1].replace("release-setup", "release-setup --key-type ed25519"));
     walk.must("git add .engineering-assurance && git commit -q -m 'trust the release key'");
     walk.must(&blocks[2]);
     walk.must(&blocks[3]);
