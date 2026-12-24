@@ -94,7 +94,7 @@ pub(crate) fn read_public_key(path: &Path) -> Option<(String, String)> {
     Some((fields.next()?.to_owned(), fields.next()?.to_owned()))
 }
 
-#[implements("FR-093-AC-1", "FR-093-AC-2", "FR-093-AC-3")]
+#[implements("FR-093-AC-1", "FR-093-AC-2", "FR-093-AC-3", "FR-093-AC-5")]
 pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
     let here = std::env::current_dir().map_err(|_| ReleaseSetupError::NotARepository)?;
     let git = Git { repository: &here };
@@ -183,7 +183,7 @@ fn generate_key(repository: &Path, key_type: &str, key: &Path) -> Result<(), Rel
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder
             .create(directory)
-            .map_err(|_| ReleaseSetupError::KeygenFailed)?;
+            .map_err(|_| ReleaseSetupError::Io(directory.to_path_buf()))?;
     }
     let (program, search) =
         resolve_program("ssh-keygen").map_err(|_| ReleaseSetupError::KeygenFailed)?;

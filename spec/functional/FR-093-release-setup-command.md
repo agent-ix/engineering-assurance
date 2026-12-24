@@ -32,7 +32,7 @@ The command commits nothing. The change to `allowed_signers` reaches the protect
 
 - The command SHALL pass `--key-type` to `ssh-keygen` as the value of `-t`, unchanged and without checking it against any list.
 - The command SHALL run `ssh-keygen` with the terminal in the foreground, from the absolute entries of `PATH`.
-- The command SHALL, when it makes a key, first create the directory of the key file, readable by the owner only, if it does not exist.
+- The command SHALL, when it makes a key, first create the directory of the key file, readable by the owner only, if it does not exist, and refuse with `release_setup_io_failed`, naming that directory, when it cannot.
 - The command SHALL refuse to overwrite an existing key file when `--reuse` is absent.
 - The command SHALL refuse with `release_setup_key_missing` when `--reuse` is given and the public key file is absent.
 - The command SHALL refuse with `release_setup_principal_missing` when neither `--principal` nor `user.email` gives a principal, and with `release_setup_principal_invalid` for a principal that is empty or holds whitespace, a comma or a control character.

@@ -402,8 +402,7 @@ proptest! {
     }
 
     /// One changed bit of a signed payload or of its signature, in any of the
-    /// three statements, and the receipt is neither `verified` nor
-    /// `verified_failed`.
+    /// three statements, and the receipt is `signature_invalid`.
     #[test]
     #[trace("FR-078-AC-3")]
     fn no_changed_bit_of_a_receipt_is_accepted(
@@ -423,9 +422,6 @@ proptest! {
         };
         change_byte(bundle, pointer, at.index(usize::MAX), bit);
         let verdict = RECEIPTS.verdict(std::slice::from_ref(&bundles));
-        prop_assert!(
-            !matches!(verdict, ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed),
-            "{:?}", verdict
-        );
+        prop_assert_eq!(verdict, ReceiptStatus::SignatureInvalid);
     }
 }

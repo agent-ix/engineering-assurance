@@ -199,7 +199,7 @@ proptest! {
     /// carries, in both, or in the signature of any of the four documents, and
     /// the release does not verify.
     #[test]
-    #[trace("FR-066-AC-1", "FR-068-AC-4")]
+    #[trace("FR-068-AC-4")]
     fn no_changed_bit_of_a_release_attestation_is_accepted(
         document in 0_usize..4,
         place in prop::sample::select(
