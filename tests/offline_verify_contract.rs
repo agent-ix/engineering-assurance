@@ -1338,6 +1338,10 @@ fn the_offline_modules_name_no_process_or_network_interface() {
     let mut modules = 0;
     for entry in fs::read_dir(source).expect("source directory") {
         let path = entry.expect("source entry").path();
+        // A directory below holds only the `#[cfg(test)]` files of its module.
+        if path.is_dir() {
+            continue;
+        }
         let name = path.file_name().and_then(|name| name.to_str());
         if !name.is_some_and(|name| name.starts_with("offline_")) {
             continue;
@@ -2113,7 +2117,7 @@ fn a_release_tag_is_graded_with_the_release_rule_and_a_change_tag_is_not() {
     let line = format!("alice {}\n", evidence.key.public_line());
     let rule = |minimum: &str| {
         json!({
-            "accepted_key_types": ["ed25519"],
+            "accepted_key_types": ["ed25519", "ecdsa384_sk"],
             "minimum_tier": minimum,
             "require_post_quantum": false
         })
