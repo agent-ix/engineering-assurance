@@ -20,7 +20,7 @@ const STAGED_NAMES: [&str; 5] = [
     "contracts",
     "fixtures",
     "schemas",
-    "skeletons",
+    "templates",
 ];
 const MAX_ENTRIES: usize = 4_096;
 const MAX_FILE_BYTES: usize = 8_388_608;

@@ -98,7 +98,7 @@ fn write(path: &Path, content: &str) {
     fs::write(path, content).expect("fixture must be writable");
 }
 
-fn copy_skeleton(root: &Path, artifact_type: &str, target: &str) -> PathBuf {
+fn copy_template(root: &Path, artifact_type: &str, target: &str) -> PathBuf {
     let destination = root.join(target);
     fs::create_dir_all(
         destination
@@ -108,11 +108,11 @@ fn copy_skeleton(root: &Path, artifact_type: &str, target: &str) -> PathBuf {
     .expect("artifact parent must be creatable");
     fs::copy(
         module_root()
-            .join("skeletons")
+            .join("templates")
             .join(format!("{artifact_type}.md")),
         &destination,
     )
-    .expect("installed skeleton must be copyable");
+    .expect("installed template must be copyable");
     destination
 }
 
@@ -135,8 +135,8 @@ fn assert_no_stages(root: &Path) {
 #[test]
 fn tc_105_cli_inventory_and_reuse_follow_the_native_contract() {
     let repository = TestDirectory::new("inventory");
-    copy_skeleton(repository.path(), "AssuranceProfile", "spec/AP-001.md");
-    copy_skeleton(repository.path(), "MeasurementPlan", "spec/MP-001.md");
+    copy_template(repository.path(), "AssuranceProfile", "spec/AP-001.md");
+    copy_template(repository.path(), "MeasurementPlan", "spec/MP-001.md");
     write(
         &repository.path().join("decisions/release.md"),
         "---\ntype: DecisionRecord\n---\n# Decision\n",
@@ -376,8 +376,8 @@ fn tc_105_cli_refuses_invalid_or_escaping_publication_without_bytes() {
 #[test]
 fn tc_044_cli_preserves_an_invalid_applicable_artifact_for_human_selection() {
     let repository = TestDirectory::new("malformed-applicable");
-    let artifact = copy_skeleton(repository.path(), "AssuranceProfile", "spec/AP-bad.md");
-    let text = fs::read_to_string(&artifact).expect("installed skeleton must be readable");
+    let artifact = copy_template(repository.path(), "AssuranceProfile", "spec/AP-bad.md");
+    let text = fs::read_to_string(&artifact).expect("installed template must be readable");
     fs::write(
         &artifact,
         text.replace("owner: juniper-release-owner\n", ""),
@@ -428,7 +428,7 @@ fn tc_105_cli_refuses_a_symlink_target_escape() {
 #[test]
 fn tc_105_cli_preserves_unavailable_quire_and_rejects_bad_boundaries() {
     let repository = TestDirectory::new("quire-unavailable");
-    copy_skeleton(repository.path(), "AssuranceProfile", "spec/AP-001.md");
+    copy_template(repository.path(), "AssuranceProfile", "spec/AP-001.md");
     let unavailable = run(&request(
         repository.path(),
         &json!({
@@ -470,7 +470,7 @@ fn tc_105_cli_preserves_unavailable_quire_and_rejects_bad_boundaries() {
     assert_no_stages(publication.path());
 
     let incomplete_module = TestDirectory::new("incomplete-module");
-    fs::create_dir(incomplete_module.path().join("skeletons"))
+    fs::create_dir(incomplete_module.path().join("templates"))
         .expect("incomplete module fixture must be creatable");
     let invalid_root = run(&request(
         repository.path(),

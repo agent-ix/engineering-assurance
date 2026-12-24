@@ -82,7 +82,7 @@ Rust library and CLI.
   conflicting, or duplicate applicable artifacts for explicit human selection;
   and author no generic artifact without a non-empty justification, confined
   target, and frontmatter object.
-- Render an authored artifact only from the requested installed skeleton,
+- Render an authored artifact only from the requested installed template,
   validate a same-directory staged file through Quire, sync it, and publish the
   complete inode atomically without replacing an existing destination. A
   refusal removes the staged file and leaves existing repository bytes

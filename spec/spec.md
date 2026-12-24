@@ -101,7 +101,7 @@ defines their shared scope and indexes them.
 ## System Overview
 
 Engineering-assurance is a Rust library and native CLI accompanied by artifact
-schemas, skeletons, and shared semantic contracts. The onboarding capability
+schemas, templates, and shared semantic contracts. The onboarding capability
 adds one repository-owned entry point that inventories declared decisions,
 measurements, artifacts, and producer availability before proposing the smallest
 justified work. The verification-semantics capability publishes only definitions,

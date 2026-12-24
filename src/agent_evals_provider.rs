@@ -1009,7 +1009,7 @@ fn seed_fixture(
     fs::create_dir_all(&spec).map_err(|_| AgentEvalsProviderError::WorkspaceInvalid)?;
     if scenario == "existing-profile" {
         fs::copy(
-            root.join("engineering_assurance/skeletons/AssuranceProfile.md"),
+            root.join("engineering_assurance/templates/AssuranceProfile.md"),
             spec.join("AP-001.md"),
         )
         .map_err(|_| AgentEvalsProviderError::WorkspaceInvalid)?;

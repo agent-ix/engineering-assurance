@@ -23,7 +23,7 @@ Install Quire, Quoin, ix-flow, Engineering Assurance, and the Engineering
 Assurance module by following the current [installation steps in the
 README](../README.md#install). The native CLI installation needs the
 `full` Cargo feature. The module installation command installs the schemas and
-skeletons. Install the `assurance-onboarding` skill for your agent as the
+templates. Install the `assurance-onboarding` skill for your agent as the
 README describes. The release steps also need Quoin 0.46.0, which the README
 installs beside the current release and names `$QUOIN_0_46`. See
 [versions that work together](how-to-release.md#versions-that-work-together).
@@ -42,7 +42,7 @@ The README names the CLI and module releases below. The plugin install command u
 | Component | Release | Used for |
 | --- | --- | --- |
 | Engineering Assurance | 0.20.0 | the `engineering-assurance` commands |
-| Engineering Assurance module | 0.20.0 | schemas and skeletons; the module of release 0.20.0 calls itself 0.9.0, later ones the release |
+| Engineering Assurance module | 0.20.0 | schemas and authoring files; the module of release 0.20.0 calls itself 0.9.0, later ones the release |
 | Quoin | 0.53.0 | `quoin module` and `quoin evidence` |
 | Quoin for the release steps | 0.46.0 | `$QUOIN_0_46`: `release snapshot`, and the anomaly report that `release` reads |
 | Quire | 0.58.0 | `quire validate`, `quire matrix` and `quire clauses evaluate` |
@@ -81,11 +81,11 @@ The full report has these sections:
   selected repository and module. These are the keys that `--json` prints. The
   full report of release 0.20.0 prints the first two as `Target repository:`
   and `Module root:` and shows no module version; `--summary` shows it.
-- `relationship` explains that module schemas and skeletons are the source
+- `relationship` explains that module schemas and templates are the source
   while the consuming repository's `spec/assurance/` holds project instances.
 - `specAssurance` gives the instance path and lists existing artifacts.
 - `workingExamples` links to real measurement collections and artifact
-  instances and lists the module skeletons.
+  instances and lists the module templates.
 - `artifactChecklists` gives schema-derived required and conditional fields,
   exactly-one-of groups, conditional constraints, allowed values, collection
   shapes, and warnings for each artifact type.

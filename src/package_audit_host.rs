@@ -66,7 +66,7 @@ const NPM_ROOT_FILES: [&str; 12] = [
     "typespec/offline-evidence.tsp",
     "typespec/tspconfig.yaml",
 ];
-const NPM_MODULE_SUBTREES: [&str; 4] = ["contracts/", "fixtures/", "schemas/", "skeletons/"];
+const NPM_MODULE_SUBTREES: [&str; 4] = ["contracts/", "fixtures/", "schemas/", "templates/"];
 const NPM_RETAINED_MODULE_SUBTREES: [&str; 4] = [
     "schemas/authorization-policy-analysis/",
     "schemas/offline-evidence/",
@@ -810,7 +810,7 @@ mod tests {
     fn lifecycle_root() -> tempfile::TempDir {
         let directory = tempfile::tempdir().expect("temporary directory must be available");
         let module = directory.path().join("engineering_assurance");
-        for name in ["contracts", "fixtures", "schemas", "skeletons"] {
+        for name in ["contracts", "fixtures", "schemas", "templates"] {
             fs::create_dir_all(module.join(name)).expect("fixture directory must be created");
         }
         fs::write(module.join("manifest.yaml"), b"name: fixture\n")
@@ -1008,7 +1008,7 @@ mod tests {
             "engineering_assurance/schemas/authorization-policy-analysis/".to_owned(),
             "engineering_assurance/schemas/offline-evidence/".to_owned(),
             "engineering_assurance/schemas/release-records/".to_owned(),
-            "engineering_assurance/skeletons/".to_owned(),
+            "engineering_assurance/templates/".to_owned(),
             "engineering_assurance/skills/assurance-onboarding/SKILL.md".to_owned(),
             "engineering_assurance/skills/assurance-onboarding/workflows/".to_owned(),
             "engineering_assurance/typespec/main.tsp".to_owned(),
@@ -1038,7 +1038,7 @@ mod tests {
             "engineering_assurance/schemas/offline-evidence/",
             "engineering_assurance/schemas/release-records/",
             "scripts/generate-release-record-schemas.mjs",
-            "skeletons/",
+            "templates/",
             "typespec/authorization-policy-analysis.tsp",
             "typespec/main.tsp",
             "typespec/offline-evidence.tsp",
