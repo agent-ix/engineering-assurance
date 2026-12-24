@@ -140,14 +140,11 @@ implement and to related requirements.
 
 For Rust, add `ix-trace-rs` to `[dependencies]` when tracing production
 implementation markers, or to `[dev-dependencies]` when only tests need trace
-markers. The library is not on crates.io; take it from its Git repository, at the
-tag or revision that your repository's dependency policy selects:
-
-```toml
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
-```
-
-Import `implements` in the implementation module and `trace` in the
+markers. The library is not on crates.io: take it from the Git repository
+`agent-ix/ix-trace-rs` on GitHub, at the tag or revision that your repository's
+dependency policy selects, such as `v0.1.3`. The
+[Engineering Assurance manifest](../Cargo.toml) has an `ix-trace-rs` dependency
+line to copy; leave out `optional` there. Import `implements` in the implementation module and `trace` in the
 test module; for the example above, the complete shape is:
 
 ```rust
@@ -305,7 +302,7 @@ title: "Release evidence suites"
 ```
 
 Make the CI job retain its test result file as a workflow artifact. For Rust,
-[cargo-nextest](https://nexte.st) writes a JUnit file. Add this to
+cargo-nextest writes a JUnit file. Add this to
 `.config/nextest.toml`; `cargo nextest run --profile ci` then writes
 `target/nextest/ci/junit.xml`:
 
