@@ -392,7 +392,7 @@ fn verify(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
     let mut guide = blocks(&read(&docs.join(GUIDE))?);
     guide.retain(|b| b.section.starts_with("5. "));
     let mut readme = blocks(&read(&docs.join("README.md"))?);
-    let mut shell = Shell {
+    let shell = Shell {
         home: home.clone(),
         cwd: home,
     };
