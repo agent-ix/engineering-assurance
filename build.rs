@@ -79,13 +79,14 @@ fn embed_selftest() -> Result<(), Box<dyn Error>> {
         )?;
     }
     generated.push_str("];\n");
+    embed_statements(root, &tests, &mut generated)?;
     for (name, folder) in [
         ("VALIDATION_INPUTS", "spec/validation"),
         ("ANOMALIES", "spec/anomalies"),
     ] {
         writeln!(
             generated,
-            "static {name}: Option<&[EmbeddedDocument]> = {};",
+            "static {name}: Option<&[(&str, &str)]> = {};",
             embedded_documents(&root.join(folder))?
         )?;
     }
@@ -93,6 +94,37 @@ fn embed_selftest() -> Result<(), Box<dyn Error>> {
         Path::new(&env::var("OUT_DIR")?).join("selftest_embedded.rs"),
         generated,
     )?;
+    Ok(())
+}
+
+/// The statement of each traced criterion, which the tool evidence kit prints
+/// (FR-122).
+#[cfg(feature = "full")]
+fn embed_statements(
+    root: &Path,
+    tests: &[build_selftest::ListedTest],
+    generated: &mut String,
+) -> Result<(), Box<dyn Error>> {
+    let traced = tests
+        .iter()
+        .flat_map(|test| test.criteria.iter().cloned())
+        .collect();
+    let statements = ix_cli_kit::evidence_kit::criterion_statements(&root.join("spec"), &traced)?;
+    generated.push_str("static CRITERION_STATEMENTS: &[(&str, &str)] = &[\n");
+    for (id, statement) in &statements {
+        writeln!(generated, "({id:?}, {statement:?}),")?;
+    }
+    generated.push_str("];\n");
+    Ok(())
+}
+
+/// Without `full` there is no program to carry them.
+#[cfg(not(feature = "full"))]
+fn embed_statements(
+    _: &Path,
+    _: &[build_selftest::ListedTest],
+    _: &mut String,
+) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
@@ -125,7 +157,7 @@ fn embedded_documents(folder: &Path) -> Result<String, Box<dyn Error>> {
         println!("cargo:rerun-if-changed={}", path.display());
         writeln!(
             expression,
-            "EmbeddedDocument {{ path: {name:?}, raw: include_str!({:?}) }},",
+            "({name:?}, include_str!({:?})),",
             path.display().to_string()
         )?;
     }

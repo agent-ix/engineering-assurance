@@ -105,6 +105,24 @@ The record does not hold the versions of your Git and OpenSSH. Keep them with it
 { git --version; ssh -V; } > selftest-tool-versions.txt 2>&1
 ```
 
+## Write the tool evidence kit
+
+Add `--kit` to write one Markdown document about the installed release, for your
+safety assessor:
+
+```sh
+engineering-assurance selftest --run --out selftest-record.json --kit evidence-kit.md
+```
+
+The kit states the intended use, each claimed function with the result of its
+tests, the anomaly records the release embeds and the limits. Each function has a
+fault check: a script that alters one thing the installed program reports, which
+a named test must notice. The fault checks need `/bin/sh`, and `cat`, `chmod`,
+`head` and `sed` on `PATH`. The tool classification places in the kit are blank
+for your assessor. The kit is not a certificate.
+
+Name a new file: an existing file is never overwritten.
+
 ## Read the result
 
 | Exit status | Meaning |

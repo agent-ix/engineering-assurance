@@ -10,6 +10,9 @@ use std::process::Command;
 
 use ix_trace_rs::trace;
 
+#[cfg(unix)]
+#[path = "support/fault_check.rs"]
+mod fault_check;
 #[path = "support/installed_program.rs"]
 mod installed_program;
 
@@ -44,5 +47,24 @@ fn the_program_under_test_lists_its_shipped_tests() {
     assert_eq!(
         output(&["selftest", "--list"]).lines().collect::<Vec<_>>(),
         shipped
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[trace("FR-122-AC-5")]
+fn a_list_that_drops_tests_fails_the_self_test_check() {
+    fault_check::require_failure(
+        &installed_program::path(),
+        "the_program_under_test_lists_its_shipped_tests",
+        concat!(
+            r#"left: ["the_program_under_test_is_the_release_this_test_was_built_for", "#,
+            r#""the_program_under_test_lists_its_shipped_tests"]"#
+        ),
+        r#"if [ "$1 $2" = "selftest --list" ]; then
+  "$REAL" "$@" | head -n 2
+else
+  exec "$REAL" "$@"
+fi"#,
     );
 }

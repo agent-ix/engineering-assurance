@@ -12,6 +12,9 @@ use serde_json::json;
 
 #[path = "support/approval_fixture.rs"]
 mod approval_fixture;
+#[cfg(unix)]
+#[path = "support/fault_check.rs"]
+mod fault_check;
 
 use approval_fixture::{
     ALICE, DIGEST, RECORD_ID, approval, fixture, good_message, rewrite_tag, signed_tag, status,
@@ -99,6 +102,22 @@ fn tc_320_a_good_signature_by_an_unlisted_key_is_an_untrusted_signer() {
     assert_eq!(
         untrusted["binding"],
         json!({"record_id": "match", "record_digest": "match"})
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[trace("FR-122-AC-5")]
+fn an_approval_of_the_wrong_record_fails_the_approval_check() {
+    fault_check::require_failure(
+        &approval_fixture::installed_program::path(),
+        "tc_318_a_digest_differing_by_one_character_is_the_wrong_record",
+        r#"left: String("approved")"#,
+        r#"out=$("$REAL" "$@")
+code=$?
+altered=$(printf '%s\n' "$out" | sed 's/"status":"wrong_record"/"status":"approved"/') || altered=
+printf '%s\n' "${altered:-$out}"
+exit $code"#,
     );
 }
 

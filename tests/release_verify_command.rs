@@ -10,6 +10,9 @@
 use ix_trace_rs::trace;
 use serde_json::json;
 
+#[cfg(unix)]
+#[path = "support/fault_check.rs"]
+mod fault_check;
 #[path = "support/release_fixture.rs"]
 mod release_fixture;
 
@@ -89,4 +92,20 @@ fn tc_385_a_tag_edited_after_signing_is_signed_bad() {
     let result = verdict(&fixture, "v1");
     assert_not_released(&result, &["signed_bad"]);
     assert_eq!(result["approval"]["status"], "signed_bad");
+}
+
+#[cfg(unix)]
+#[test]
+#[trace("FR-122-AC-5")]
+fn a_release_by_the_wrong_signer_fails_the_release_check() {
+    fault_check::require_failure(
+        &release_fixture::installed_program::path(),
+        "tc_382_a_mapped_signer_who_is_not_the_decision_owner_does_not_release",
+        r#"left: String("released")"#,
+        r#"out=$("$REAL" "$@")
+code=$?
+altered=$(printf '%s\n' "$out" | sed 's/"status":"not_released"/"status":"released"/') || altered=
+printf '%s\n' "${altered:-$out}"
+exit $code"#,
+    );
 }
