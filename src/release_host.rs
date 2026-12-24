@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use engineering_assurance::approval_verify::{Approval, SigningTime, TrustedTime};
 use engineering_assurance::change_report::ChangeReport;
 use engineering_assurance::release::{
-    ApprovingMeanings, Changes, Check, Facts, MAX_SBOM_BYTES, Reason, ReleaseMeaningsFile,
-    SBOM_MEDIA_TYPE, SbomArtifact, frontmatter, is_change_report_valid, is_repository_path,
-    reasons,
+    ApprovingMeanings, Changes, Check, Facts, MAX_SBOM_BYTES, RELEASE_RECORD_DIGEST_PREFIX, Reason,
+    ReleaseMeaningsFile, SBOM_MEDIA_TYPE, SbomArtifact, frontmatter, is_change_report_valid,
+    is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
 use engineering_assurance::signature_verify::{
@@ -952,7 +952,7 @@ fn verify(
         return early(Check::RecordInvalid);
     };
 
-    let digest = format!("git-blob:{record_object}");
+    let digest = format!("{RELEASE_RECORD_DIGEST_PREFIX}{record_object}");
     let approval = ApprovalLine::verify(
         repository,
         &request.tag,

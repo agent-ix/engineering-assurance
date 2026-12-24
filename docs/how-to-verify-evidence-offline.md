@@ -116,6 +116,11 @@ alice@example.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
 
    Take both from step 1, not from the trailers of the tag.
 
+   A `record_digest` that starts with `git-blob:` makes the command grade the
+   signature with the `release` rule of your verifier policy, as `release-verify`
+   does. Release 0.20.0 still grades a release tag with the `change_approval` rule in
+   the offline check, so use [`release-verify`](how-to-release.md#by-hand) there.
+
 3. Run the check:
 
    ```sh
@@ -197,11 +202,6 @@ text-direction marks, zero-width and tag characters.
 - **The release rules.** An `approval-tag` check of a release tag does not check
   what the release commit changes. [`release-verify`](how-to-release.md#by-hand)
   does.
-- **The release key rule.** The `approval-tag` route grades every tag, a release
-  tag too, with the `change_approval` rule of the verifier policy, not its
-  `release` rule. A release signed with a key that the `release` rule refuses can
-  read `approved` here, while `release-verify`, which applies the `release` rule,
-  refuses it.
 
 ## Name the revoked keys
 
