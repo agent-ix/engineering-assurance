@@ -107,12 +107,14 @@ alice@example.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
    }
    ```
 
+   Set `tag` to your tag, and fill in the two record fields:
+
    | Field | Value |
    | --- | --- |
-   | `record_id` | The `id` line of the record, such as `REL-1766570000`. |
-   | `record_digest` | `git-blob:` followed by the object id from step 1. |
+   | `record_id` | The record's `id`, such as `REL-1766570000`. |
+   | `record_digest` | `git-blob:` and the object id from step 1. |
 
-   Take both from the record, not from the trailers of the tag.
+   Take both from step 1, not from the trailers of the tag.
 
 3. Run the check:
 
