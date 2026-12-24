@@ -63,6 +63,19 @@ qualified, and it leaves the tool classification to the customer's assessor.
 - When the kit cannot be written, the program SHALL exit 2 with `selftest_kit_unwritable`.
   The record stays retained.
 
+### Release
+
+- The manual native release workflow SHALL build the runner archive for the Linux
+  program that it releases, run `selftest --run --kit` with that program and those
+  runners with no network interface, and hand the archive, the run record and the
+  kit to the packaging step. A run that does not pass SHALL stop the packaging.
+- The packaging step SHALL place
+  `engineering-assurance-selftest-runner-v<version>-x86_64-unknown-linux-gnu.tar.gz`,
+  `engineering-assurance-selftest-record-v<version>-x86_64-unknown-linux-gnu.json`
+  and `engineering-assurance-evidence-kit-v<version>-x86_64-unknown-linux-gnu.md`
+  beside the programs with one `SHA256SUMS` line each, and SHALL fail, naming the
+  file, when one is missing. It SHALL NOT create or change a release.
+
 ## Dependencies
 
 - **Upstream**: [FR-118](./FR-118-run-self-tests-against-the-installed-program.md) supplies
@@ -78,3 +91,4 @@ qualified, and it leaves the tool classification to the customer's assessor.
 | FR-122-AC-3 | With `--kit` naming an existing file, or the path of `--out`, the command exits 2 with `selftest_kit_exists`, starts no test and leaves the file unchanged. | Test |
 | FR-122-AC-4 | With `--kit` naming a path that cannot be written, the command exits 2 with `selftest_kit_unwritable` and the record file is retained. | Test |
 | FR-122-AC-5 | For each function, its fault check passes on the installed program only when the named test passes on it and fails on the fault. | Test |
+| FR-122-AC-6 | The native release workflow runs the self-test of the released Linux program with its built runners, with no network interface, and writes the kit, a run that does not pass stops the packaging, and the packaging step names the runner archive, record and kit among the release files with a `SHA256SUMS` line for each, and refuses a set without one of them, naming it. | Test |

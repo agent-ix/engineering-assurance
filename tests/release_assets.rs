@@ -51,6 +51,10 @@ fn downloaded(root: &Path) {
         fs::create_dir_all(root.join(artifact)).expect("artifact folder");
         fs::write(root.join(artifact).join(file), release).expect("fictional program");
     }
+    fs::create_dir_all(root.join("selftest-kit")).expect("artifact folder");
+    for name in assets::selftest_files() {
+        fs::write(root.join("selftest-kit").join(&name), &name).expect("fictional file");
+    }
 }
 
 #[trace("FR-106-AC-9")]
@@ -69,6 +73,9 @@ fn the_release_set_holds_both_programs_for_each_system_with_their_checksums() {
             release
         );
         writeln!(expected, "{:x}  {release}", Sha256::digest(release)).expect("line");
+    }
+    for name in assets::selftest_files() {
+        writeln!(expected, "{:x}  {name}", Sha256::digest(&name)).expect("line");
     }
     assert_eq!(
         fs::read_to_string(output.join("SHA256SUMS")).expect("checksums"),
@@ -147,8 +154,8 @@ fn the_native_release_workflow_builds_and_hands_over_both_programs() {
     }
     let packaging = steps("release-assets");
     assert_eq!(
-        workflow["jobs"]["release-assets"]["needs"].as_str(),
-        Some("offline")
+        workflow["jobs"]["release-assets"]["needs"],
+        serde_json::json!(["offline", "selftest-kit"])
     );
     assert!(packaging.iter().any(|step| {
         step["uses"]
@@ -160,4 +167,83 @@ fn the_native_release_workflow_builds_and_hands_over_both_programs() {
         &packaging,
         "--example package_release_assets -- --artifacts downloaded --output release-assets"
     ));
+}
+
+#[trace("FR-122-AC-6")]
+#[test]
+fn a_set_without_one_self_test_file_is_refused_by_its_name() {
+    for name in assets::selftest_files() {
+        let root = tempfile::tempdir().expect("folder");
+        let (input, output) = (root.path().join("in"), root.path().join("out"));
+        downloaded(&input);
+        fs::remove_file(input.join("selftest-kit").join(&name)).expect("remove");
+
+        let message = assets::package(&input, &output).expect_err("incomplete");
+
+        assert!(
+            message.contains(&format!("selftest-kit/{name}")),
+            "{message}"
+        );
+        assert!(!output.join("SHA256SUMS").exists());
+    }
+}
+
+#[trace("FR-122-AC-6")]
+#[test]
+fn the_native_release_workflow_runs_the_self_test_and_hands_over_the_kit() {
+    let workflow: Value = yaml_serde::from_str(include_str!(
+        "../.github/workflows/native-release-check.yml"
+    ))
+    .expect("workflow YAML");
+    let job = &workflow["jobs"]["selftest-kit"];
+    assert_eq!(job["needs"].as_str(), Some("offline"));
+    let steps = job["steps"].as_array().expect("steps");
+    assert!(steps.iter().any(|step| {
+        step["with"]["name"].as_str() == Some("offline-verifier-ubuntu-24.04")
+            && step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/download-artifact@"))
+    }));
+    let commands = steps
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .collect::<String>();
+    for part in [
+        "make selftest-runner SELFTEST_PROGRAM=\"$RUNNER_TEMP/program/engineering-assurance\"",
+        "\"$program\" selftest --run",
+        "engineering-assurance-selftest-record-v$version-$TARGET.json",
+        "engineering-assurance-evidence-kit-v$version-$TARGET.md",
+    ] {
+        assert!(commands.contains(part), "missing `{part}`: {commands}");
+    }
+    // The program is the command that `unshare` runs, not a later one.
+    let joined = commands.replace("\\\n", " ");
+    assert!(
+        joined.lines().any(|line| line
+            .trim_start()
+            .strip_prefix("unshare --map-root-user --net ")
+            .is_some_and(|rest| {
+                rest.contains("\"$program\" selftest --run") && !rest.contains([';', '&', '|'])
+            })),
+        "the self-test can reach a network: {commands}"
+    );
+    // A run that does not pass stops the packaging.
+    for name in ["selftest-kit", "release-assets"] {
+        let job = &workflow["jobs"][name];
+        let steps = job["steps"].as_array().expect("steps");
+        for part in std::iter::once(job).chain(steps) {
+            assert!(
+                part.get("continue-on-error").is_none() && part.get("if").is_none(),
+                "{name} can pass over a failure: {part}"
+            );
+            assert!(
+                !part["run"].as_str().is_some_and(|run| run.contains("||")),
+                "{name} can pass over a failure: {part}"
+            );
+        }
+    }
+    assert!(steps.iter().any(|step| {
+        step["with"]["name"].as_str() == Some("selftest-kit")
+            && step["with"]["path"].as_str() == Some("${{ runner.temp }}/kit/")
+    }));
 }
