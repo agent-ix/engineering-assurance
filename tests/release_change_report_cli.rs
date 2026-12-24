@@ -409,38 +409,7 @@ fn a_previous_tag_that_gives_no_comparison_pair_is_invalid() {
 #[trace("FR-103-AC-6")]
 #[test]
 fn a_previous_release_off_the_first_parent_history_is_invalid() {
-    let fixture = fixture();
-    let (previous_baseline, _) = standard(&fixture);
-    git(
-        &fixture.repo(),
-        None,
-        &["checkout", "-q", "-b", "side", &previous_baseline],
-    );
-    let side = commit_files(&fixture, &[("side/work.txt", "side\n")], "side work");
-    git(&fixture.repo(), None, &["checkout", "-q", "main"]);
-    git(
-        &fixture.repo(),
-        None,
-        &["merge", "-q", "--no-ff", "-m", "merge", "side"],
-    );
-    let baseline = head(&fixture);
-    let tree = git(&fixture.repo(), None, &["rev-parse", "HEAD^{tree}"]);
-    let child = git(
-        &fixture.repo(),
-        None,
-        &["commit-tree", &tree, "-p", &side, "-m", "child"],
-    );
-    git(&fixture.repo(), None, &["tag", "side-child", &child]);
-    let scenario = Scenario {
-        fixture,
-        previous_baseline,
-        baseline,
-    };
-    let report = scenario.report();
-    scenario.release(
-        &format!("previous_release_tag: side-child\nchange_report_path: {REPORT}\n"),
-        &[(REPORT, Entry::File(report.as_bytes()))],
-    );
+    let scenario = naming(side_child_scenario(), "side-child");
     assert_refused(
         &scenario.verdict(),
         &["change_report_previous_invalid"],
@@ -686,6 +655,39 @@ fn naming(scenario: Scenario, tag: &str) -> Scenario {
     scenario
 }
 
+/// A scenario whose side branch is merged into `main` with a merge commit, and
+/// whose tag `side-child` names a child of the side commit: its parent is an
+/// ancestor of the baseline but not on the first-parent history.
+fn side_child_scenario() -> Scenario {
+    let fixture = fixture();
+    let (previous_baseline, _) = standard(&fixture);
+    git(
+        &fixture.repo(),
+        None,
+        &["checkout", "-q", "-b", "side", &previous_baseline],
+    );
+    let side = commit_files(&fixture, &[("side/work.txt", "side\n")], "side work");
+    git(&fixture.repo(), None, &["checkout", "-q", "main"]);
+    git(
+        &fixture.repo(),
+        None,
+        &["merge", "-q", "--no-ff", "-m", "merge", "side"],
+    );
+    let baseline = head(&fixture);
+    let tree = git(&fixture.repo(), None, &["rev-parse", "HEAD^{tree}"]);
+    let child = git(
+        &fixture.repo(),
+        None,
+        &["commit-tree", &tree, "-p", &side, "-m", "child"],
+    );
+    git(&fixture.repo(), None, &["tag", "side-child", &child]);
+    Scenario {
+        fixture,
+        previous_baseline,
+        baseline,
+    }
+}
+
 /// A scenario whose previous release tag names the object that `make` commits
 /// from the scenario's tree and its first two commits: `(tree, head, early)`.
 fn tagged(make: impl FnOnce(&Scenario, [&str; 3]) -> String) -> Scenario {
@@ -723,10 +725,7 @@ fn wrong_previous_tags() -> Vec<(&'static str, Scenario)> {
         ),
         (
             "previous tag on the child of a side branch",
-            tagged(|scenario, [tree, _, early]| {
-                let side = commit(scenario, tree, &[early]);
-                commit(scenario, tree, &[side.as_str()])
-            }),
+            naming(side_child_scenario(), "side-child"),
         ),
         (
             "previous tag on the release commit itself",
