@@ -414,9 +414,9 @@ fn index<'a, T>(
     Ok(indexed)
 }
 
-#[implements("FR-110-AC-3", "FR-110-AC-6")]
+#[implements("FR-110-AC-2", "FR-110-AC-3", "FR-110-AC-6")]
 pub(super) fn evaluate<'a>(
-    population: &Population<'a>,
+    population: &mut Population<'a>,
     deployments: &'a [DeploymentAssessment],
     changes: &'a [ChangeAssessment],
     access: &'a [AccessAssessment],
@@ -431,6 +431,22 @@ pub(super) fn evaluate<'a>(
             return Err(PeriodError::Association);
         }
     }
+    let releases: Vec<_> = checked
+        .iter()
+        .filter_map(|(&key, result)| {
+            let event = population.events.get(key).copied()?;
+            let Facts::Deployment { repository, .. } = &event.facts else {
+                return None;
+            };
+            let listed = result
+                .changes
+                .as_ref()?
+                .iter()
+                .map(|(&id, (change, _))| (id, instant(&change.author.at)));
+            Some((repository.as_str(), key, listed))
+        })
+        .collect();
+    population.reconcile_releases(releases)?;
     let changes = index(
         population,
         changes,

@@ -297,14 +297,14 @@ pub(super) fn report(input: &[u8], approved: &str) -> Result<Vec<u8>, PeriodErro
         return Err(PeriodError::Definition);
     }
 
-    let population = Population::new(
+    let mut population = Population::new(
         &request.definition,
         &definition_digest,
         &request.events,
         &mut request.receipts,
     )?;
     let outcomes = assessment::evaluate(
-        &population,
+        &mut population,
         &request.deployments,
         &request.changes,
         &request.access,

@@ -258,7 +258,9 @@ model CollectionIssue {
   reason:
     | "missing_interval"
     | "collection_not_finalized"
-    | "membership_mismatch";
+    | "membership_mismatch"
+    | "release_change_missing";
+  change?: NonEmptyText;
 }
 
 model CollectionEvidence {

@@ -311,6 +311,8 @@ struct Issue<'a> {
     stream: &'a str,
     window: Window,
     reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -411,12 +413,7 @@ impl<'a> Population<'a> {
 
         check_ended_grants(&by_key)?;
         let collection = collect(&roster, &by_time, receipts, period)?;
-        let digest = canonical_digest(&(
-            "engineering-assurance.control-period-population/v1",
-            definition_digest,
-            by_key.values().collect::<Vec<_>>(),
-            &collection,
-        ))?;
+        let digest = identity(definition_digest, &by_key, &collection)?;
         Ok(Self {
             definition,
             definition_digest,
@@ -424,6 +421,67 @@ impl<'a> Population<'a> {
             events: by_key,
             collection,
         })
+    }
+
+    /// Report each change that a release lists, was authored within the period
+    /// and is absent from the change population of the release's repository. An
+    /// absence is reported on the repository's change stream, or on the
+    /// deployment's stream when the roster has none.
+    #[implements("FR-110-AC-2")]
+    pub(super) fn reconcile_releases<'c, L>(
+        &mut self,
+        releases: impl IntoIterator<Item = (&'a str, &'a EventKey, L)>,
+    ) -> Result<(), PeriodError>
+    where
+        'c: 'a,
+        L: IntoIterator<Item = (&'c str, Option<OffsetDateTime>)>,
+    {
+        let definition = self.definition;
+        let (start, end) = definition.window.bounds()?;
+        let mut streams = BTreeMap::new();
+        for stream in &definition.streams {
+            if let Scope::Change { repository } = &stream.source {
+                streams
+                    .entry(repository.as_str())
+                    .or_insert(stream.id.as_str());
+            }
+        }
+        let collected: BTreeSet<(&str, &str)> = self
+            .events
+            .values()
+            .filter_map(|&event| match &event.facts {
+                Facts::Change { repository, .. } => {
+                    Some((repository.as_str(), event.key.id.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut named: BTreeSet<(&str, &str)> = self
+            .collection
+            .issues
+            .iter()
+            .filter_map(|issue| issue.change.map(|change| (issue.stream, change)))
+            .collect();
+        let found = self.collection.issues.len();
+        for (repository, deployment, listed) in releases {
+            let stream = streams
+                .get(repository)
+                .copied()
+                .unwrap_or(deployment.stream.as_str());
+            for (id, authored) in listed {
+                let outside = authored.is_some_and(|at| at < start || at >= end);
+                if !outside && !collected.contains(&(repository, id)) && named.insert((stream, id))
+                {
+                    let mut absent = issue(stream, start, end, "release_change_missing")?;
+                    absent.change = Some(id);
+                    self.collection.issues.push(absent);
+                }
+            }
+        }
+        if self.collection.issues.len() != found {
+            self.digest = identity(self.definition_digest, &self.events, &self.collection)?;
+        }
+        Ok(())
     }
 
     pub(super) fn collected(&self) -> bool {
@@ -499,6 +557,20 @@ fn check_ended_grants(events: &BTreeMap<&EventKey, &Event>) -> Result<(), Period
     Ok(())
 }
 
+/// The population identity over exactly what the report carries.
+fn identity(
+    definition_digest: &str,
+    events: &BTreeMap<&EventKey, &Event>,
+    collection: &Collection<'_>,
+) -> Result<String, PeriodError> {
+    canonical_digest(&(
+        "engineering-assurance.control-period-population/v1",
+        definition_digest,
+        events.values().collect::<Vec<_>>(),
+        collection,
+    ))
+}
+
 fn issue<'a>(
     stream: &'a str,
     start: OffsetDateTime,
@@ -513,6 +585,7 @@ fn issue<'a>(
             end: format(end)?,
         },
         reason,
+        change: None,
     })
 }
 

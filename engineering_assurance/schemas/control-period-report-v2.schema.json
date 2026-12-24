@@ -738,8 +738,15 @@
             {
               "type": "string",
               "const": "membership_mismatch"
+            },
+            {
+              "type": "string",
+              "const": "release_change_missing"
             }
           ]
+        },
+        "change": {
+          "$ref": "#/$defs/NonEmptyText"
         }
       },
       "required": [

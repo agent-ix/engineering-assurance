@@ -7,6 +7,9 @@ use std::{collections::BTreeSet, process::Output, sync::LazyLock};
 
 use super::*;
 
+#[path = "control_period_release_cli.rs"]
+mod release_changes;
+
 const END: &str = "2025-04-01T00:00:00Z";
 const MID: &str = "2025-01-15T00:00:00Z";
 const ACCESS_AT: &str = "2025-02-20T10:00:00Z";
