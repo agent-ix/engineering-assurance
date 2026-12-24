@@ -54,6 +54,7 @@ Expected: `1 passed; 0 failed`, and these names:
 04-after-removal.json
 05-self-deploy.json
 06-self-approve.json
+corrective-action-closed.json
 definition.sha256
 review-repository
 review-verify-other-signer.json
@@ -76,8 +77,10 @@ Note the time. The session starts here.
 
 ## What the reports say
 
-You will see these results. `completeness` is about the whole period;
-the verdict is about the sampled events only.
+You will see these results. `completeness` is about the whole period: every
+stream was collected and a verified access review lists everyone with access.
+The verdict is about the sampled events, and it is not `pass` while the reviews
+leave someone out.
 
 | File | Completeness | Verdict on the sample |
 | --- | --- | --- |
@@ -123,7 +126,7 @@ report 00-population.json | jq -r .population_digest
 Expected: the same line twice:
 
 ```text
-sha256:a0b713bb05268fc76f65cf389017e7b5757b7fb3996e006306b22e76fcc74aa2
+sha256:07d21cbb0e2f091d481e21c0d6a8cbb792c67fc4698f0b71a3c7773b1313c1f8
 ```
 
 - Can you tell which systems and which time the population covers? The scope is in
@@ -229,9 +232,20 @@ report 01-complete.json \
   | jq '.population[] | select(.key.kind == "deployment") | .facts'
 ```
 
-Of each piece of evidence it gives only the reference and digest. The three
-accounts and which change belongs to the release are not in this passing report;
-they come from the request file.
+The sampled deployment also says what it came from:
+
+```sh
+report 01-complete.json | jq '.sample.events[] | select(.release) | .release
+  | {tag, commit, deployer: .deployer.account.id,
+     changes: [.changes[] | {id, author: .author.account.id,
+       approvers: [.approvers[].account.id]}]}'
+```
+
+Expected: tag `v1`, the commit of the population, deployer `103`, and one change
+`change-1` with author `101` and approvers `102`. The report takes these from the
+FR-106 request whose digest it checked. The test
+`period_sampled_deployment_states_its_release_from_the_digest_checked_request`
+checks them.
 
 - Can you follow the change from the ticket to production without asking anyone?
 
@@ -258,6 +272,20 @@ only.
 
 - Is it clear that you may not rely on this period, although the sample passes?
 
+Now take the signed review out of the complete period:
+
+```sh
+jq '.reviews = []' "$SESSION/01-complete.json" > "$SESSION/08-no-review.json"
+report 08-no-review.json | jq '{completeness, verdict: .sample.verdict,
+  reviewed: .review_coverage.period_reviewed,
+  unreviewed: [.review_coverage.unreviewed_holders[] | {principal, permission}]}'
+```
+
+Expected: `incomplete`, `insufficient_evidence`, `reviewed` is `false`, and the
+two holders of the right `deploy`,
+`ix://example-org/governance/person-approver` and
+`ix://example-org/governance/person-deployer`.
+
 ## 5. An access right that should be gone
 
 `access-004-parent-removal` took a right away from the person who had handed it
@@ -268,7 +296,19 @@ report 03-second-grant.json | jq '{verdict: .sample.verdict,
   deficiencies: [.deficiencies[] | {id, event: .event.id, owner, route, status}]}'
 ```
 
-Expected: verdict `fail` and one deficiency with event
+The rights still held at the end of the period, and who granted each:
+
+```sh
+report 03-second-grant.json \
+  | jq -r '.grants_held[] | "\(.event.id) \(.principal) \(.granted_by)"'
+```
+
+Expected: `access-002-nested-grant` and `access-003-second-survivor`, both held by
+`person-deployer` and granted by `person-approver`, although the right of
+`person-approver` was removed on 2025-02-20. In `01-complete.json` only
+`access-002-nested-grant` is listed.
+
+Expected for the first command of this step: verdict `fail` and one deficiency with event
 `access-003-second-survivor`, owner `ix://example-org/governance/person-owner`,
 route `private operations corrective actions` and status `open`. Its `id` is
 `sha256:6379b1c5a99a7534d8ac1cc11928fe9a73cc500db3adaaa0dff8cb5f8c99cbd1`.
@@ -284,22 +324,44 @@ jq '.access[] | {event: .binding.event.id, decision}' "$SESSION/03-second-grant.
 - Do you know who has to act, and through which channel?
 - Would you have expected the product to find this right without being told?
 
-## 6. The correction
+## 6. The correction and its closing
 
 The right was taken away on 2025-03-05.
 
 ```sh
 report 04-after-removal.json | jq '{verdict: .sample.verdict,
   removal: [.population[] | select(.key.id == "access-005-nested-removal")],
+  held: [.grants_held[].event.id],
   deficiencies: [.deficiencies[] | {id, event: .event.id, status}]}'
 ```
 
-Expected: verdict `pass`, the removal with the time `2025-03-05T10:00:00Z`, and
-the deficiency from step 5 with the same `id`, still `open`. The report does not
-close it. The owner closes it in their own system and keeps the removal as
-evidence.
+Expected: verdict `pass`, the removal with the time `2025-03-05T10:00:00Z` and
+`ends_grant` `access-003-second-survivor`, `held` only `access-002-nested-grant`,
+and the deficiency from step 5 with the same `id`, still `open`. The report does
+not close it.
+
+The owner closes it in their own corrective-action system, the route that the
+deficiency names. The file shows what that system keeps for this period:
+
+```sh
+jq . "$SESSION/corrective-action-closed.json"
+```
+
+Expected:
+
+| Item | Value | Where it is kept | What the product checks |
+| --- | --- | --- | --- |
+| Deficiency | `deficiency_id`, the `id` of step 5 | Corrective-action system | Derives the same `id` on every replay |
+| Due date | `2025-03-14` | Corrective-action system | Nothing |
+| Closed by, and when | `ix://example-org/governance/person-owner`, `2025-03-06T09:00:00Z` | Corrective-action system | Nothing: neither the person nor their authority |
+| Evidence | the removal event and its digest `sha256:4882e9ce7977cae7cc29f84d4abcd39ce762c8479d23aef53d1db3c981b7d682` | Access system; the record holds reference and digest | That the event names the grant it ends; it repeats the digest and does not read the evidence |
+| Retest | `04-after-removal.json`, population `sha256:a345a8876c31b3d611031591abacb8d2c02bc6f463ce8d66ca49eeba1b73010b` | The retained request file | Makes the same population digest, and the grant is not in `grants_held` |
+
+The test `period_session_files_give_the_results_of_the_session_page` checks that
+the record agrees with the reports.
 
 - Is it clear who closes the deficiency and what proves it?
+- Is what the product does not check acceptable to you?
 
 ## 7. One person in two roles
 
@@ -321,7 +383,10 @@ first file and `approver` in the second. Each also has a finding with the reason
 ## 8. The signed access review
 
 ```sh
-report 01-complete.json | jq '.reviews[0] | {status, corroborated, identity}'
+report 01-complete.json | jq '.reviews[0] | {status, corroborated, identity,
+  signer, reviewed_at,
+  lists: [.access | to_entries[] | .key as $area | .value[]
+    | "\($area) \(.principal) \(.permission) \(.decision.decision)"]}'
 for file in review-verify.json review-verify-other-signer.json; do
   "$CONTROLS" controls-access-review-verify --request - \
     --approval-verifier "$EA" < "$SESSION/$file" \
@@ -329,7 +394,10 @@ for file in review-verify.json review-verify-other-signer.json; do
 done
 ```
 
-Expected for the first command: status `verified` and `corroborated` is `true`.
+Expected for the first command: status `verified`, `corroborated` is `true`, the
+signer is `ix://example-org/governance/person-owner`, the date is
+`2025-04-02T00:00:00Z`, and four entries are listed, among them the `deploy` right
+of `person-deployer`.
 For the two files:
 
 | File | Status |
@@ -375,7 +443,7 @@ For each point, write "enough", "not enough" or "not clear", and your reason:
 | Your own sample, and what a sample was taken from (step 2) | | |
 | Release, change and deployment belong together (step 3) | | |
 | Removal of access (steps 5 and 6) | | |
-| The signed access review (step 8) | | |
+| The signed access review and who it covers (steps 4 and 8) | | |
 | Exceptions, such as one person in two roles (step 7) | | |
 | Who owns the deficiency (step 5) | | |
 | Closing the corrective action (step 6) | | |

@@ -152,11 +152,12 @@ struct Sample<'a> {
     events: Vec<assessment::SampleEvent<'a>>,
 }
 
-#[implements("FR-110-AC-4")]
+#[implements("FR-110-AC-4", "FR-110-AC-12")]
 fn sample<'a>(
     retained: Option<&'a Retained>,
     population: &Population<'a>,
     outcomes: &[Outcome<'a>],
+    reviewed: bool,
 ) -> Result<Sample<'a>, PeriodError> {
     let Some(retained) = retained else {
         return Ok(Sample {
@@ -188,7 +189,9 @@ fn sample<'a>(
     let selected = outcomes
         .iter()
         .filter(|outcome| keys.contains(outcome.event));
-    let has_insufficient_evidence = selected.clone().any(Outcome::insufficient);
+    // A sample cannot pass while the reviews leave access of the period out.
+    let has_insufficient_evidence =
+        (!reviewed && !keys.is_empty()) || selected.clone().any(Outcome::insufficient);
     let verdict = if keys.is_empty() {
         Verdict::NotSampled
     } else if selected.clone().any(Outcome::failed) {
@@ -307,7 +310,18 @@ pub(super) fn report(input: &[u8], approved: &str) -> Result<Vec<u8>, PeriodErro
         &request.access,
     )?;
     let reviews = review::corroborate(&request.reviews, &population)?;
-    let sample = sample(request.selection.as_ref(), &population, &outcomes)?;
+    let coverage = review::coverage(&population, &reviews);
+    let completeness = if population.collected() && coverage.complete() {
+        "complete"
+    } else {
+        "incomplete"
+    };
+    let sample = sample(
+        request.selection.as_ref(),
+        &population,
+        &outcomes,
+        coverage.complete(),
+    )?;
     let deficiencies = assessment::deficiencies(&population, &outcomes)?;
 
     // The outer keys are in RFC 8785 order. Encode fields individually so the
@@ -315,16 +329,18 @@ pub(super) fn report(input: &[u8], approved: &str) -> Result<Vec<u8>, PeriodErro
     let mut output = BoundedReport::default();
     output.field(br#"{"assessments":"#, &outcomes)?;
     output.field(br#","collection":"#, &population.collection)?;
-    output.field(br#","completeness":"#, &population.completeness())?;
+    output.field(br#","completeness":"#, &completeness)?;
     output.field(br#","deficiencies":"#, &deficiencies)?;
     output.field(br#","definition":"#, &request.definition)?;
     output.field(br#","definition_digest":"#, &definition_digest)?;
+    output.field(br#","grants_held":"#, &population.grants_held())?;
     output.field(
         br#","population":"#,
         &population.events.values().collect::<Vec<_>>(),
     )?;
     output.field(br#","population_digest":"#, &population.digest)?;
     output.field(br#","protocol":"#, &REPORT_PROTOCOL)?;
+    output.field(br#","review_coverage":"#, &coverage)?;
     output.field(br#","reviews":"#, &reviews)?;
     output.field(br#","sample":"#, &sample)?;
     output.chunk(b"}\n")?;

@@ -129,6 +129,8 @@ impl Scope {
                     && [&got.actor, &got.principal, &got.permission]
                         .into_iter()
                         .all(|value| text(value))
+                    && got.ends_grant.is_some() == (got.action == AccessAction::Removal)
+                    && got.ends_grant.as_deref().is_none_or(text)
             }
             _ => false,
         }
@@ -188,9 +190,25 @@ pub(super) struct AccessFacts {
     pub(super) permission: String,
     actor: String,
     pub(super) action: AccessAction,
+    /// The event ID, in the same stream, of the grant that a removal ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ends_grant: Option<String>,
 }
 
-#[derive(Deserialize, Eq, PartialEq, Serialize)]
+/// A grant of the population that no removal names.
+#[derive(Serialize)]
+pub(super) struct HeldGrant<'a> {
+    event: &'a EventKey,
+    source: &'a str,
+    scope: &'a str,
+    area: &'a AccessArea,
+    principal: &'a str,
+    permission: &'a str,
+    granted_by: &'a str,
+    granted_at: &'a str,
+}
+
+#[derive(Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum AccessArea {
     Code,
@@ -391,6 +409,7 @@ impl<'a> Population<'a> {
                 );
         }
 
+        check_ended_grants(&by_key)?;
         let collection = collect(&roster, &by_time, receipts, period)?;
         let digest = canonical_digest(&(
             "engineering-assurance.control-period-population/v1",
@@ -407,13 +426,77 @@ impl<'a> Population<'a> {
         })
     }
 
-    pub(super) fn completeness(&self) -> &'static str {
-        if self.collection.issues.is_empty() {
-            "complete"
-        } else {
-            "incomplete"
+    pub(super) fn collected(&self) -> bool {
+        self.collection.issues.is_empty()
+    }
+
+    /// Grants that no removal of the period names.
+    #[implements("FR-110-AC-11")]
+    pub(super) fn grants_held(&self) -> Vec<HeldGrant<'a>> {
+        let ended: BTreeSet<(&str, &str)> = self
+            .events
+            .values()
+            .filter_map(|event| match &event.facts {
+                Facts::Access(facts) => facts
+                    .ends_grant
+                    .as_deref()
+                    .map(|grant| (event.key.stream.as_str(), grant)),
+                _ => None,
+            })
+            .collect();
+        self.events
+            .values()
+            .filter_map(|&event| match &event.facts {
+                Facts::Access(facts)
+                    if facts.action == AccessAction::Grant
+                        && !ended.contains(&(event.key.stream.as_str(), event.key.id.as_str())) =>
+                {
+                    Some(HeldGrant {
+                        event: &event.key,
+                        source: &facts.source,
+                        scope: &facts.scope,
+                        area: &facts.area,
+                        principal: &facts.principal,
+                        permission: &facts.permission,
+                        granted_by: &facts.actor,
+                        granted_at: &event.occurred_at,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// A removal that names a grant of this period must name an earlier grant of
+/// the same access. A grant made before the period is not in the population.
+#[implements("FR-110-AC-11")]
+fn check_ended_grants(events: &BTreeMap<&EventKey, &Event>) -> Result<(), PeriodError> {
+    for event in events.values() {
+        let Facts::Access(removal) = &event.facts else {
+            continue;
+        };
+        let Some(id) = &removal.ends_grant else {
+            continue;
+        };
+        let key = EventKey {
+            kind: Kind::Access,
+            stream: event.key.stream.clone(),
+            id: id.clone(),
+        };
+        let Some(named) = events.get(&key) else {
+            continue;
+        };
+        let same_access = matches!(&named.facts, Facts::Access(grant)
+            if grant.action == AccessAction::Grant
+                && grant.area == removal.area
+                && grant.principal == removal.principal
+                && grant.permission == removal.permission);
+        if !same_access || utc(&named.occurred_at)? >= utc(&event.occurred_at)? {
+            return Err(PeriodError::Invalid);
         }
     }
+    Ok(())
 }
 
 fn issue<'a>(

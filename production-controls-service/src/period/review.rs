@@ -3,11 +3,11 @@
 
 //! Corroboration from exact retained output of the FR-106 verifier.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use engineering_assurance::release_history::{is_commit_hash, is_tag_name};
 use engineering_assurance_production_controls::controls::{
-    AccessDecision, AccessReview, Governance,
+    AccessDecision, AccessInventories, AccessReview, Governance,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ use super::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReviewAcquisition {
-    binding: EventBinding,
+    binding: Option<EventBinding>,
     acquisition: Artifact,
     identity: InvocationIdentity,
     result: Retained,
@@ -68,6 +68,8 @@ struct ApprovalProjection {
     record_id: String,
     record_digest: String,
     binding: Option<RecordBinding>,
+    #[serde(default)]
+    approver: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -78,12 +80,47 @@ struct RecordBinding {
 
 #[derive(Serialize)]
 pub(super) struct Corroboration<'a> {
-    event: &'a EventKey,
+    event: Option<&'a EventKey>,
     acquisition: &'a Artifact,
     result: &'a Artifact,
     identity: &'a InvocationIdentity,
     status: Status,
     corroborated: bool,
+    signer: Option<String>,
+    reviewed_at: String,
+    access: AccessInventories,
+}
+
+#[derive(Serialize)]
+struct Holder<'a> {
+    area: &'a AccessArea,
+    principal: &'a str,
+    permission: &'a str,
+    events: Vec<&'a EventKey>,
+}
+
+/// Whether the verified reviews cover the period and everyone with access in it.
+#[derive(Serialize)]
+pub(super) struct Coverage<'a> {
+    period_reviewed: bool,
+    unreviewed_holders: Vec<Holder<'a>>,
+}
+
+impl Coverage<'_> {
+    pub(super) fn complete(&self) -> bool {
+        self.period_reviewed && self.unreviewed_holders.is_empty()
+    }
+}
+
+fn entries<'a>(
+    access: &'a AccessInventories,
+    area: &AccessArea,
+) -> &'a [engineering_assurance_production_controls::controls::AccessEntry] {
+    match area {
+        AccessArea::Code => &access.code,
+        AccessArea::Production => &access.production,
+        AccessArea::Data => &access.data,
+    }
 }
 
 fn tag_name(tag: &str) -> &str {
@@ -116,6 +153,7 @@ fn exact_review(
         || instant(&review.period_start) != instant(&definition.window.start)
         || instant(&review.period_end) != instant(&definition.window.end)
         || review.id != expected.review_id
+        || instant(&review.reviewed_at).is_none()
         || canonical_digest(review)? != got.review_digest
         || got.review_digest != expected.review_digest
         || tag_name(&expected.tag) != approval.tag
@@ -144,49 +182,115 @@ pub(super) fn corroborate<'a>(
 ) -> Result<Vec<Corroboration<'a>>, PeriodError> {
     let mut results = BTreeMap::new();
     for acquisition in acquisitions {
-        let event = acquisition.binding.resolve(population)?;
-        let Facts::Access(facts) = &event.facts else {
-            return Err(PeriodError::Association);
+        let event = match &acquisition.binding {
+            Some(binding) => {
+                let event = binding.resolve(population)?;
+                let Facts::Access(facts) = &event.facts else {
+                    return Err(PeriodError::Association);
+                };
+                Some((event, facts))
+            }
+            None => None,
         };
         let identity = &acquisition.identity;
         let got: RetainedReview = acquisition.result.decode(PeriodError::Association)?;
         exact_review(&got, acquisition, population)?;
-        let entries = match facts.area {
-            AccessArea::Code => &got.review.access.code,
-            AccessArea::Production => &got.review.access.production,
-            AccessArea::Data => &got.review.access.data,
-        };
         let corroborated = got.status == Status::Verified
-            && entries.iter().any(|entry| {
-                entry.principal == facts.principal
-                    && entry.permission == facts.permission
-                    && match (&facts.action, &entry.decision) {
-                        (AccessAction::Grant, AccessDecision::Retain) => true,
-                        (
-                            AccessAction::Removal,
-                            AccessDecision::RemoveCompleted {
-                                removed_at,
-                                evidence,
-                            },
-                        ) => {
-                            evidence == &event.evidence.reference
-                                && instant(removed_at) == instant(&event.occurred_at)
-                        }
-                        _ => false,
-                    }
+            && event.is_some_and(|(event, facts)| {
+                entries(&got.review.access, &facts.area)
+                    .iter()
+                    .any(|entry| {
+                        entry.principal == facts.principal
+                            && entry.permission == facts.permission
+                            && match (&facts.action, &entry.decision) {
+                                (AccessAction::Grant, AccessDecision::Retain) => true,
+                                (
+                                    AccessAction::Removal,
+                                    AccessDecision::RemoveCompleted {
+                                        removed_at,
+                                        evidence,
+                                    },
+                                ) => {
+                                    evidence == &event.evidence.reference
+                                        && instant(removed_at) == instant(&event.occurred_at)
+                                }
+                                _ => false,
+                            }
+                    })
             });
+        let key = event.map(|(event, _)| &event.key);
         let corroboration = Corroboration {
-            event: &event.key,
+            event: key,
             acquisition: &acquisition.acquisition,
             result: &acquisition.result.artifact,
             identity,
             status: got.status,
             corroborated,
+            signer: got
+                .approval
+                .approver
+                .filter(|name| got.status == Status::Verified && text(name)),
+            reviewed_at: got.review.reviewed_at,
+            access: got.review.access,
         };
-        let key = (&event.key, acquisition.acquisition.digest.as_str());
+        let key = (key, acquisition.acquisition.digest.as_str());
         if results.insert(key, corroboration).is_some() {
             return Err(PeriodError::Association);
         }
     }
     Ok(results.into_values().collect())
+}
+
+/// A holder is one area, principal and permission of any access event.
+#[implements("FR-110-AC-12")]
+pub(super) fn coverage<'a>(
+    population: &Population<'a>,
+    reviews: &[Corroboration<'_>],
+) -> Coverage<'a> {
+    let verified: Vec<_> = reviews
+        .iter()
+        .filter(|review| review.status == Status::Verified)
+        .collect();
+    let listed: BTreeSet<(&AccessArea, &str, &str)> = verified
+        .iter()
+        .flat_map(|review| {
+            [
+                (&AccessArea::Code, &review.access.code),
+                (&AccessArea::Production, &review.access.production),
+                (&AccessArea::Data, &review.access.data),
+            ]
+            .into_iter()
+            .flat_map(|(area, entries)| {
+                entries
+                    .iter()
+                    .map(move |entry| (area, entry.principal.as_str(), entry.permission.as_str()))
+            })
+        })
+        .collect();
+    let mut unreviewed: BTreeMap<(&AccessArea, &str, &str), Vec<&EventKey>> = BTreeMap::new();
+    for &event in population.events.values() {
+        let Facts::Access(facts) = &event.facts else {
+            continue;
+        };
+        let holder = (
+            &facts.area,
+            facts.principal.as_str(),
+            facts.permission.as_str(),
+        );
+        if !listed.contains(&holder) {
+            unreviewed.entry(holder).or_default().push(&event.key);
+        }
+    }
+    Coverage {
+        period_reviewed: !verified.is_empty(),
+        unreviewed_holders: unreviewed
+            .into_iter()
+            .map(|((area, principal, permission), events)| Holder {
+                area,
+                principal,
+                permission,
+                events,
+            })
+            .collect(),
+    }
 }

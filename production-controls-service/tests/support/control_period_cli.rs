@@ -158,7 +158,8 @@ fn period_fixture(mut deploy: Value) -> Value {
             "deployment_id":456,"status_id":789,"tag":"v1","commit":"a".repeat(40)}),
     );
     let access_facts = json!({"source":"fictional-access","scope":"orders-production","area":"production",
-        "principal":DEPLOYER,"permission":"deploy","actor":OWNER,"action":"removal"});
+        "principal":DEPLOYER,"permission":"deploy","actor":OWNER,"action":"removal",
+        "ends_grant":"grant-before-period"});
     let mut access_row = access_facts.clone();
     access_row["kind"] = json!("access");
     let accessed = event(
@@ -169,7 +170,7 @@ fn period_fixture(mut deploy: Value) -> Value {
         artifact("fictional removal event", b"removal"),
         access_row,
     );
-    json!({
+    let mut request = json!({
         "protocol": "engineering-assurance.control-period-request/v1",
         "definition": definition,
         "events": [change, deployed, accessed],
@@ -195,7 +196,12 @@ fn period_fixture(mut deploy: Value) -> Value {
             "decision": {"decision":"authorized","evidence":artifact("fictional authorized removal decision",b"decision")},
         }],
         "reviews": [], "selection": null,
-    })
+    });
+    // A verified review of the period that lists the one holder of access.
+    let (mut covering, _) = review_acquisition(&request, "verified");
+    covering["binding"] = Value::Null;
+    request["reviews"] = json!([covering]);
+    request
 }
 
 fn period_command(bytes: &[u8], approved: &str) -> Output {
@@ -265,7 +271,9 @@ fn repin(request: &mut Value) {
     let digest = json!(sha(&canonical(&request["definition"])));
     for kind in ["deployments", "changes", "access", "reviews"] {
         for acquisition in request[kind].as_array_mut().unwrap() {
-            acquisition["binding"]["definition_digest"] = digest.clone();
+            if let Some(binding) = acquisition["binding"].as_object_mut() {
+                binding.insert("definition_digest".into(), digest.clone());
+            }
             if let Some(links) = acquisition.get_mut("deployments") {
                 for link in links.as_array_mut().unwrap() {
                     link["definition_digest"] = digest.clone();
@@ -827,6 +835,9 @@ fn session(repository: &Path, deploy: Value) -> Session {
     request["receipts"][2]["members"][0]["digest"] =
         request["events"][2]["evidence"]["digest"].clone();
     request["access"][0]["facts"]["principal"] = json!(APPROVER);
+    for facts in ["/events/2/facts", "/access/0/facts"] {
+        request.pointer_mut(facts).unwrap()["ends_grant"] = json!("access-001-parent-grant");
+    }
     request["access"][0]["binding"]["evidence_digest"] =
         request["events"][2]["evidence"]["digest"].clone();
 
@@ -835,7 +846,7 @@ fn session(repository: &Path, deploy: Value) -> Session {
         "access-001-parent-grant",
         APPROVER,
         OWNER,
-        "grant",
+        None,
         "2025-01-10T00:00:00Z",
         "fictional nested grant event",
         json!({"decision":"authorized","evidence":artifact("fictional grant authorization",b"grant-a")}),
@@ -845,7 +856,7 @@ fn session(repository: &Path, deploy: Value) -> Session {
         "access-002-nested-grant",
         DEPLOYER,
         APPROVER,
-        "grant",
+        None,
         "2025-01-20T00:00:00Z",
         "fictional nested grant event",
         json!({"decision":"authorized","evidence":artifact("fictional grant authorization",b"grant-b")}),
@@ -886,7 +897,7 @@ fn session(repository: &Path, deploy: Value) -> Session {
         "access-003-second-survivor",
         DEPLOYER,
         APPROVER,
-        "grant",
+        None,
         "2025-01-21T10:00:00Z",
         "fictional distinct second surviving grant event",
         json!({
@@ -902,7 +913,7 @@ fn session(repository: &Path, deploy: Value) -> Session {
         "access-005-nested-removal",
         DEPLOYER,
         OWNER,
-        "removal",
+        Some("access-003-second-survivor"),
         "2025-03-05T10:00:00Z",
         "fictional later removal event for the nested grant",
         json!({"decision":"authorized","evidence":artifact("fictional later removal authorization",b"grant removed")}),
@@ -946,6 +957,39 @@ const SESSION_FILES: [(&str, &str, &str); 7] = [
     ("06-self-approve.json", "complete", "fail"),
 ];
 
+const CLOSING_FILE: &str = "corrective-action-closed.json";
+const REMOVAL: &str = "access-005-nested-removal";
+
+/// What the caller keeps when it closes the deficiency of the dated period.
+/// The product reads none of it.
+fn closing_record(definition: &str, session: &Session) -> Value {
+    let report = |request: &Value| -> Value {
+        let output = period_command(&canonical(request), definition);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let opened = report(&session.second_grant);
+    let retest = report(&session.after_removal);
+    let removal = retest["population"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["key"]["id"] == REMOVAL)
+        .unwrap();
+    json!({
+        "deficiency_id": opened["deficiencies"][0]["id"],
+        "due": "2025-03-14",
+        "closed_by": OWNER,
+        "closed_at": "2025-03-06T09:00:00Z",
+        "evidence": {"event": REMOVAL, "artifact": removal["evidence"]},
+        "retest": {
+            "file": "04-after-removal.json",
+            "population_digest": retest["population_digest"],
+            "grant_not_held": "access-003-second-survivor",
+        },
+    })
+}
+
 /// Writes the files of the session page to `folder`, which must be empty.
 fn write_session(folder: &Path) {
     assert!(
@@ -980,6 +1024,8 @@ fn write_session(folder: &Path) {
         ("review-verify.json", &session.review),
         ("review-verify-other-signer.json", &other_signer),
     ];
+    let closing = closing_record(&definition, &session);
+    fs::write(folder.join(CLOSING_FILE), canonical(&closing)).unwrap();
     let periods = SESSION_FILES.iter().map(|(name, ..)| *name).zip(requests);
     for (name, request) in periods.chain(reviews) {
         fs::write(folder.join(name), canonical(request)).unwrap();
@@ -1006,7 +1052,7 @@ fn all_files(folder: &Path, found: &mut Vec<PathBuf>) {
 }
 
 #[test]
-#[trace("FR-110-AC-9")]
+#[trace("FR-110-AC-9", "FR-110-AC-14")]
 fn period_session_files_give_the_results_of_the_session_page() {
     let temporary = tempfile::tempdir().unwrap();
     let folder = temporary.path();
@@ -1093,6 +1139,8 @@ fn period_session_files_give_the_results_of_the_session_page() {
         assert!(SESSION_PAGE.contains(&row), "the page lacks {row}");
     }
 
+    session_page_states_access_and_closing(folder, &reports);
+
     let mut files = Vec::new();
     all_files(folder, &mut files);
     for file in files {
@@ -1105,6 +1153,71 @@ fn period_session_files_give_the_results_of_the_session_page() {
     }
     let refused = std::panic::catch_unwind(|| write_session(folder));
     assert!(refused.is_err(), "a folder with files is refused");
+}
+
+fn ids(rows: &Value) -> Vec<&str> {
+    rows.as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["event"]["id"].as_str().unwrap())
+        .collect()
+}
+
+/// Held grants, review coverage and the closing record, in the order of the
+/// session files.
+fn session_page_states_access_and_closing(folder: &Path, reports: &[Value]) {
+    assert_eq!(ids(&reports[1]["grants_held"]), ["access-002-nested-grant"]);
+    assert_eq!(
+        ids(&reports[3]["grants_held"]),
+        ["access-002-nested-grant", "access-003-second-survivor"]
+    );
+    assert_eq!(ids(&reports[4]["grants_held"]), ["access-002-nested-grant"]);
+
+    let closing: Value =
+        serde_json::from_slice(&fs::read(folder.join(CLOSING_FILE)).unwrap()).unwrap();
+    let opened = &reports[4]["deficiencies"][0];
+    assert_eq!(closing["deficiency_id"], opened["id"]);
+    assert_eq!(opened["status"], "open");
+    assert_eq!(opened["event"]["id"], closing["retest"]["grant_not_held"]);
+    let removal = reports[4]["population"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["key"]["id"] == closing["evidence"]["event"])
+        .unwrap();
+    assert_eq!(removal["facts"]["ends_grant"], opened["event"]["id"]);
+    assert_eq!(removal["evidence"], closing["evidence"]["artifact"]);
+    assert_eq!(
+        closing["retest"]["population_digest"],
+        reports[4]["population_digest"]
+    );
+    assert!(!ids(&reports[4]["grants_held"]).contains(&"access-003-second-survivor"));
+    for value in [
+        &closing["due"],
+        &closing["closed_by"],
+        &closing["closed_at"],
+        &closing["evidence"]["artifact"]["digest"],
+        &closing["retest"]["population_digest"],
+    ] {
+        let value = value.as_str().unwrap();
+        assert!(SESSION_PAGE.contains(value), "the page lacks {value}");
+    }
+
+    // The page takes the reviews out of the complete period.
+    let mut unreviewed: Value =
+        serde_json::from_slice(&fs::read(folder.join("01-complete.json")).unwrap()).unwrap();
+    unreviewed["reviews"] = json!([]);
+    let report = period_run(&unreviewed, None);
+    assert_eq!(report["completeness"], "incomplete");
+    assert_eq!(report["sample"]["verdict"], "insufficient_evidence");
+    assert_eq!(report["review_coverage"]["period_reviewed"], false);
+    let holders: Vec<_> = report["review_coverage"]["unreviewed_holders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|holder| holder["principal"].as_str().unwrap())
+        .collect();
+    assert_eq!(holders, [APPROVER, DEPLOYER]);
 }
 
 /// Reason, duty and other duty of each finding on the sampled deployment.
@@ -1246,7 +1359,7 @@ fn append_access_event(
     id: &str,
     principal: &str,
     actor: &str,
-    action: &str,
+    ends_grant: Option<&str>,
     at: &str,
     evidence_reference: &str,
     decision: Value,
@@ -1254,8 +1367,13 @@ fn append_access_event(
     let access_facts = json!({
         "source":"fictional-access","scope":"orders-production",
         "area":"production","principal":principal,"permission":"deploy",
-        "actor":actor,"action":action
+        "actor":actor,"action":"grant"
     });
+    let mut access_facts = access_facts;
+    if let Some(grant) = ends_grant {
+        access_facts["action"] = json!("removal");
+        access_facts["ends_grant"] = json!(grant);
+    }
     let mut event_facts = access_facts.clone();
     event_facts["kind"] = json!("access");
     let row = event(
@@ -1330,6 +1448,13 @@ fn real_review_acquisition(root: &Path, request: &Value) -> (Value, Value) {
         "decision":"remove_completed","removed_at":ACCESS_AT,
         "evidence":request["events"][2]["evidence"]["reference"]
     });
+    review["access"]["production"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "principal":DEPLOYER,"permission":"deploy","description":"fictional production access",
+            "decision":{"decision":"retain"}
+        }));
     let prepared = run("controls-access-review", &prepare, 0);
     let signers = signed_review_tags_at(
         root,
@@ -1671,4 +1796,172 @@ fn period_reviews_distinct_signed_objects_under_the_same_tag_and_refuses_replay(
 
     request["reviews"].as_array_mut().unwrap().push(first);
     period_run(&request, Some("controls_period_evidence_mismatch"));
+}
+
+#[test]
+#[trace("FR-110-AC-12")]
+fn period_without_a_covering_review_or_with_an_unreviewed_holder_does_not_pass() {
+    let mut request = period_fixture(deployment());
+    select(&mut request, &[2]);
+    let covered = period_run(&request, None);
+    assert_eq!(covered["completeness"], "complete");
+    assert_eq!(covered["sample"]["verdict"], "pass");
+    assert_eq!(
+        covered["review_coverage"],
+        json!({"period_reviewed":true,"unreviewed_holders":[]})
+    );
+    let row = &covered["reviews"][0];
+    assert_eq!(row["event"], Value::Null);
+    assert_eq!(row["corroborated"], false);
+    assert_eq!(row["reviewed_at"], "2025-04-02T00:00:00Z");
+    assert_eq!(row["access"]["production"][0]["principal"], DEPLOYER);
+    // This retained result names no approver, so no signer is claimed.
+    assert_eq!(row["signer"], Value::Null);
+
+    let (mut unverified, _) = review_acquisition(&request, "unverified");
+    unverified["binding"] = Value::Null;
+    for reviews in [json!([]), json!([unverified])] {
+        let mut without = request.clone();
+        without["reviews"] = reviews;
+        let report = period_run(&without, None);
+        assert_eq!(report["completeness"], "incomplete");
+        assert_eq!(report["sample"]["verdict"], "insufficient_evidence");
+        assert_eq!(report["sample"]["has_insufficient_evidence"], true);
+        assert_eq!(
+            report["review_coverage"],
+            json!({"period_reviewed":false,"unreviewed_holders":[{
+                "area":"production","principal":DEPLOYER,"permission":"deploy",
+                "events":[request["events"][2]["key"]]
+            }]})
+        );
+    }
+
+    let mut omitted = request.clone();
+    let row = append_access_event(
+        &mut omitted,
+        "unlisted-grant",
+        APPROVER,
+        OWNER,
+        None,
+        "2025-02-21T00:00:00Z",
+        "fictional unlisted grant",
+        json!({"decision":"authorized","evidence":artifact("fictional decision", b"unlisted")}),
+    );
+    select(&mut omitted, &[2]);
+    let report = period_run(&omitted, None);
+    assert_eq!(report["completeness"], "incomplete");
+    assert_eq!(report["sample"]["verdict"], "insufficient_evidence");
+    assert_eq!(report["review_coverage"]["period_reviewed"], true);
+    assert_eq!(
+        report["review_coverage"]["unreviewed_holders"],
+        json!([{"area":"production","principal":APPROVER,"permission":"deploy","events":[row["key"]]}])
+    );
+
+    // A period with no access event can still be covered by its review.
+    let mut quiet = request.clone();
+    quiet["events"].as_array_mut().unwrap().truncate(2);
+    quiet["access"] = json!([]);
+    quiet["receipts"][2]["members"] = json!([]);
+    quiet["selection"] = Value::Null;
+    let report = period_run(&quiet, None);
+    assert_eq!(report["completeness"], "complete");
+    assert_eq!(report["review_coverage"]["period_reviewed"], true);
+
+    // The signed review of the dated period names its signer.
+    let repository = tempfile::tempdir().unwrap();
+    let dated = session(repository.path(), session_deployment());
+    let report = period_run(&dated.complete, None);
+    assert_eq!(report["reviews"][0]["signer"], OWNER);
+}
+
+#[test]
+#[trace("FR-110-AC-11")]
+fn period_lists_held_grants_and_a_removal_ends_only_the_grant_it_names() {
+    let repository = tempfile::tempdir().unwrap();
+    let dated = session(repository.path(), session_deployment());
+    let held = period_run(&dated.complete, None)["grants_held"].clone();
+    assert_eq!(
+        held,
+        json!([{
+            "event":{"kind":"access","stream":"access","id":"access-002-nested-grant"},
+            "source":"fictional-access","scope":"orders-production","area":"production",
+            "principal":DEPLOYER,"permission":"deploy",
+            "granted_by":APPROVER,"granted_at":"2025-01-20T00:00:00Z"
+        }])
+    );
+
+    // Events 3 to 6 are the three grants and the removal of the last one.
+    let request = dated.after_removal;
+    let removal = |name: Value| {
+        let mut changed = request.clone();
+        for pointer in ["/events/6/facts", "/access/4/facts"] {
+            let facts = changed
+                .pointer_mut(pointer)
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
+            if name.is_null() {
+                facts.remove("ends_grant");
+            } else {
+                facts.insert("ends_grant".into(), name.clone());
+            }
+        }
+        changed["selection"] = Value::Null;
+        changed
+    };
+    let report = period_run(&removal(json!("access-002-nested-grant")), None);
+    assert_eq!(ids(&report["grants_held"]), ["access-003-second-survivor"]);
+    for name in [
+        Value::Null,
+        // A grant of another principal, and another removal.
+        json!("access-001-parent-grant"),
+        json!("access-004-parent-removal"),
+    ] {
+        period_run(&removal(name), Some("controls_period_request_invalid"));
+    }
+    let mut early = removal(json!("access-002-nested-grant"));
+    early["events"][6]["occurred_at"] = json!("2025-01-19T00:00:00Z");
+    early["access"][4]["occurred_at"] = json!("2025-01-19T00:00:00Z");
+    period_run(&early, Some("controls_period_request_invalid"));
+    let mut named_grant = request.clone();
+    for pointer in ["/events/3/facts", "/access/1/facts"] {
+        named_grant.pointer_mut(pointer).unwrap()["ends_grant"] = json!("grant-before-period");
+    }
+    period_run(&named_grant, Some("controls_period_request_invalid"));
+}
+
+#[test]
+#[trace("FR-110-AC-13")]
+fn period_sampled_deployment_states_its_release_from_the_digest_checked_request() {
+    let mut request = period_fixture(deployment());
+    select(&mut request, &[0, 1]);
+    let report = period_run(&request, None);
+    let sampled = &report["sample"]["events"];
+    assert_eq!(sampled[0].get("release"), None);
+    let source = &request["deployments"][0]["request"];
+    let release = &sampled[1]["release"];
+    assert_eq!(release["tag"], "v1");
+    assert_eq!(release["commit"], "a".repeat(40));
+    assert_eq!(release["changes"], source["release"]["changes"]);
+    assert_eq!(release["changes"][0]["author"]["account"]["id"], "101");
+    assert_eq!(
+        release["changes"][0]["approvers"][0]["account"]["id"],
+        "102"
+    );
+    assert_eq!(release["deployer"]["account"]["id"], "103");
+
+    let mut missing = request.clone();
+    missing["deployments"] = json!([]);
+    let mut deploy = deployment();
+    deploy["release"]["commit"] = json!("b".repeat(40));
+    let mut refused = period_fixture(deploy);
+    for mut without in [missing, refused.take()] {
+        select(&mut without, &[1]);
+        let report = period_run(&without, None);
+        assert_eq!(
+            report["sample"]["events"][0]["status"],
+            "insufficient_evidence"
+        );
+        assert_eq!(report["sample"]["events"][0].get("release"), None);
+    }
 }
