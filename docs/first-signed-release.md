@@ -264,7 +264,7 @@ version: "0.1.3"
 
 To make records from a CycloneDX or SPDX inventory instead, run
 `"$QUOIN_0_46" soup promote <inventory.json>`.
- Then run CI on the candidate code,
+Then run CI on the candidate code,
 record its result as described below, and commit the generated run record.
 That final evidence commit is the baseline used for release history and the
 snapshot. If any commit or merge changes the repository after you generate
@@ -327,7 +327,13 @@ tagged test: `symbol` is the test's name, `outcome` is what the JUnit file of th
 CI run says (`pass`, `fail`, `error` or `skip`), and `traceIds` holds the ids of
 the test's `#[trace]` line. `cargo test` writes no JUnit file; if that is what
 CI runs, `outcome` is `pass` for a `test <name> ... ok` line of its output and
-`fail` for a `FAILED` line. For the example above, save this as
+`fail` for a `FAILED` line.
+
+```sh
+mkdir -p "$HOME/release-state"
+```
+
+For the example above, save this as
 `$HOME/release-state/test-results.json`:
 
 ```json
@@ -337,7 +343,6 @@ CI runs, `outcome` is `pass` for a `test <name> ... ok` line of its output and
 Then record the run in the repository evidence store:
 
 ```sh
-mkdir -p "$HOME/release-state"
 RUN_TIME='<end of the CI run, such as 2026-01-31T12:00:00Z>'
 quoin evidence record --repo . --suite SUITE-001 \
   --tool "cargo-nextest 0.9.154" --adapter entries \
