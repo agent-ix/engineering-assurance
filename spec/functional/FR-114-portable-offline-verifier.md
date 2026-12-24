@@ -203,6 +203,10 @@ sections. A certificate section revokes no plain key.
   ([FR-078](./FR-078-receipt-verify.md)), and below the refusal `release_tests_not_passed`
   the signed result and the failed tests.
 
+- The offline verification guide SHALL name a repository owned by another user
+  than the one who runs the command as a cause of
+  `local_repository_unavailable`, and SHALL give the remedy.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -231,6 +235,7 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-22 | A release set verified over a receipt whose signed test result is `WARNED` is `verified`, its result holds that test result as `test_results`, and the report names the receipt's test result and warned tests. Over a receipt with a clean `PASSED` it has no `test_results` and no such line. | Test |
 | FR-114-AC-23 | The report of a `verified` receipt and release states the signed test results, as Report lines defines, with each warned test; a receipt whose signed result is `WARNED` stays `verified`, and its JSON result and report name the result and the warned tests. | Test |
 | FR-114-AC-24 | With a revoked-keys file that names the signing key, as a list or as a KRL by key, SHA1 or SHA256 fingerprint, an `approval-tag` and a `release-attestation` check are refused `signing_key_revoked`; with one that does not, they are positive and the report says the key is not listed; with none, the report says revocation was not checked. Each answer for a list or KRL written for the case agrees with `ssh-keygen -Q`. A missing, empty, invalid or unknown file, and a KRL truncated inside a header or a section, refuse the check with their codes. | Test |
+| FR-114-AC-25 | The offline verification guide names the other-owner cause of `local_repository_unavailable` and the remedy: run the command as the owner, or give the copy to the user who runs it. | Inspection |
 
 ## Dependencies
 
