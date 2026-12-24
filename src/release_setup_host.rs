@@ -95,12 +95,6 @@ pub(crate) fn read_public_key(path: &Path) -> Option<(String, String)> {
     Some((fields.next()?.to_owned(), fields.next()?.to_owned()))
 }
 
-/// The result line, and a warning for standard error when there is one.
-pub(crate) struct Outcome {
-    pub(crate) line: Vec<u8>,
-    pub(crate) warning: Option<String>,
-}
-
 #[implements(
     "FR-093-AC-1",
     "FR-093-AC-2",
@@ -108,7 +102,7 @@ pub(crate) struct Outcome {
     "FR-093-AC-5",
     "FR-093-AC-6"
 )]
-pub(crate) fn execute(options: &Options) -> Result<Outcome, ReleaseSetupError> {
+pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
     let here = std::env::current_dir().map_err(|_| ReleaseSetupError::NotARepository)?;
     let git = Git { repository: &here };
     git.require_repository()
@@ -136,7 +130,6 @@ pub(crate) fn execute(options: &Options) -> Result<Outcome, ReleaseSetupError> {
     }
 
     let key = absolute_key_path(&options.key);
-    let mut passphrase = Passphrase::NotChecked;
     let public_key = PathBuf::from(format!("{}.pub", key.display()));
     if options.reuse {
         if read_public_key(&public_key).is_none() {
@@ -147,7 +140,11 @@ pub(crate) fn execute(options: &Options) -> Result<Outcome, ReleaseSetupError> {
             return Err(ReleaseSetupError::KeyExists(key));
         }
         generate_key(&top, &options.key_type, &key)?;
-        passphrase = check_passphrase(&top, &key);
+    }
+    // Said here, so that a later refusal does not lose it.
+    let passphrase = check_passphrase(&top, &key);
+    if let Some(warning) = passphrase.warning(&key) {
+        eprintln!("{warning}");
     }
     let (key_type, body) =
         read_public_key(&public_key).ok_or(ReleaseSetupError::KeyMissing(public_key.clone()))?;
@@ -186,19 +183,15 @@ pub(crate) fn execute(options: &Options) -> Result<Outcome, ReleaseSetupError> {
     }))
     .map_err(|_| ReleaseSetupError::Encoding)?;
     line.push(b'\n');
-    Ok(Outcome {
-        line,
-        warning: passphrase.warning(&key),
-    })
+    Ok(line)
 }
 
-/// Whether the private key file of a key the command made has a passphrase.
+/// Whether the private key file has a passphrase.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Passphrase {
     None,
     Set,
     Unknown,
-    NotChecked,
 }
 
 impl Passphrase {
@@ -207,7 +200,6 @@ impl Passphrase {
             Self::None => "none",
             Self::Set => "set",
             Self::Unknown => "unknown",
-            Self::NotChecked => "not_checked",
         }
     }
 
@@ -215,12 +207,12 @@ impl Passphrase {
     fn warning(self, key: &Path) -> Option<String> {
         let found = match self {
             Self::None => "has no passphrase",
-            Self::Unknown => "may have no passphrase: the check did not finish",
-            Self::Set | Self::NotChecked => return None,
+            Self::Unknown => "may have no passphrase: it could not be checked",
+            Self::Set => return None,
         };
         let key = key.display();
         Some(format!(
-            "warning: the new private key file {key} {found}. For a software key, \
+            "warning: the private key file {key} {found}. For a software key, \
              anyone who can read the file can sign a release with it. Set a \
              passphrase in a terminal with: ssh-keygen -p -f \"{key}\""
         ))

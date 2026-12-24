@@ -256,7 +256,7 @@ fn release_setup_reuses_a_key_lists_it_and_configures_git_idempotently() {
     let result = json(&first);
     assert_eq!(result["allowed_signers_change"], "added");
     assert_eq!(result["key_generated"], false);
-    assert_eq!(result["key_passphrase"], "not_checked");
+    assert_eq!(result["key_passphrase"], "none");
     let signers = fixture
         .repo()
         .join(".engineering-assurance/allowed_signers");
@@ -407,6 +407,34 @@ fn release_setup_says_when_the_key_it_made_has_no_passphrase() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("warning:"), "{stderr}");
     assert_eq!(json(&output)["key_passphrase"], "set");
+
+    // A reused key is checked in the same way.
+    let reuse = |key: &str| cli(&fixture.repo(), &["release-setup", "--reuse", "--key", key]);
+    let output = reuse(&open);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(json(&output)["key_passphrase"], "none");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("has no passphrase"), "{stderr}");
+
+    // A public key with no private key file cannot be checked.
+    let lone = fixture.path("lone").display().to_string();
+    fs::copy(format!("{open}.pub"), format!("{lone}.pub")).expect("public key");
+    let output = reuse(&lone);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(json(&output)["key_passphrase"], "unknown");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("may have no passphrase"), "{stderr}");
+
+    // A refusal after the check keeps the warning.
+    let signers = fixture
+        .repo()
+        .join(".engineering-assurance/allowed_signers");
+    fs::remove_file(&signers).expect("signers");
+    fs::create_dir(&signers).expect("a directory where the list belongs");
+    let output = reuse(&open);
+    refused(&output, "release_setup_io_failed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("has no passphrase"), "{stderr}");
 }
 
 #[trace("FR-093-AC-3")]

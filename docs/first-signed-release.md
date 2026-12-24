@@ -244,7 +244,8 @@ answer makes a key without one. With no terminal and no askpass program, as in a
 script or an agent run, it asks nothing and makes the key without a passphrase.
 Anyone who can read such a software key file can sign a release with it.
 `release-setup` then says so on standard error and reports `key_passphrase` as
-`none`; releases up to 0.20.0 say nothing. Check a software key before you trust
+`none`, also for a key that you pass with `--reuse`; releases up to 0.20.0 say
+nothing. Check a software key before you trust
 it. The first command prints `no passphrase` for a key without one, and the
 second, run in a terminal, sets one:
 
