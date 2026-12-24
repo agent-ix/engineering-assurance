@@ -267,20 +267,24 @@ fn a_report_that_is_not_added_as_a_file_is_missing() {
 #[test]
 fn a_report_naming_other_baselines_is_a_mismatch_with_both_values() {
     let wrong = "3".repeat(40);
-    let scenario = scenario(&[]);
-    let (previous, current) = (&scenario.previous_baseline, &scenario.baseline);
-    let expected = (previous.as_str(), current.as_str());
-    let found = |first: &str, second: &str| (json!(first), json!(second));
-    for (report, found) in [
-        (report_text(&wrong, current), found(&wrong, current)),
-        (report_text(previous, &wrong), found(previous, &wrong)),
-    ] {
-        let fresh = self::scenario(&[]);
-        fresh.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+    for previous_wrong in [true, false] {
+        let scenario = scenario(&[]);
+        let (previous, current) = (&scenario.previous_baseline, &scenario.baseline);
+        let report = if previous_wrong {
+            report_text(&wrong, current)
+        } else {
+            report_text(previous, &wrong)
+        };
+        scenario.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+        let found = if previous_wrong {
+            (json!(wrong), json!(current))
+        } else {
+            (json!(previous), json!(wrong))
+        };
         assert_refused(
-            &fresh.verdict(),
+            &scenario.verdict(),
             &["change_report_mismatch"],
-            &mismatch(&named(""), expected, &found),
+            &mismatch(&named(""), (previous, current), &found),
         );
     }
 }
@@ -434,56 +438,81 @@ fn a_previous_release_off_the_first_parent_history_is_invalid() {
 #[trace("FR-103-AC-7")]
 #[test]
 fn a_report_without_the_two_baselines_in_form_is_a_mismatch_with_null_values() {
-    let scenario = scenario(&[]);
-    let (previous, current) = (
-        scenario.previous_baseline.clone(),
-        scenario.baseline.clone(),
-    );
-    let previous_item = format!("- Previous baseline: `{previous}`\n");
-    let current_item = format!("- Current baseline: `{current}`\n");
-    let null = Value::Null;
-    let (previous_id, current_id) = (json!(previous), json!(current));
-    let cases: Vec<(Vec<u8>, (Value, Value))> = vec![
+    /// A report from the two baselines, and whether each is found in it.
+    type Case = (fn(&str, &str) -> Vec<u8>, [bool; 2]);
+    let cases: [Case; 7] = [
         (
-            b"## Releases\n\n- Previous baseline: `\xff`\n".to_vec(),
-            (null.clone(), null.clone()),
+            |_, _| b"## Releases\n\n- Previous baseline: `\xff`\n".to_vec(),
+            [false, false],
         ),
         (
-            format!("# Report\n\n{previous_item}{current_item}").into_bytes(),
-            (null.clone(), null.clone()),
+            |p, c| {
+                format!("# Report\n\n- Previous baseline: `{p}`\n- Current baseline: `{c}`\n")
+                    .into_bytes()
+            },
+            [false, false],
         ),
         (
-            format!("## Releases\n\n{previous_item}{current_item}\n## Releases\n\n").into_bytes(),
-            (null.clone(), null.clone()),
+            |p, c| {
+                format!(
+                    "## Releases\n\n- Previous baseline: `{p}`\n- Current baseline: `{c}`\n\n## Releases\n\n"
+                )
+                .into_bytes()
+            },
+            [false, false],
         ),
         (
-            format!("## Releases\n\n{current_item}").into_bytes(),
-            (null.clone(), current_id.clone()),
+            |_, c| format!("## Releases\n\n- Current baseline: `{c}`\n").into_bytes(),
+            [false, true],
         ),
         (
-            format!("## Releases\n\n{previous_item}{previous_item}{current_item}").into_bytes(),
-            (null.clone(), current_id.clone()),
+            |p, c| {
+                format!(
+                    "## Releases\n\n- Previous baseline: `{p}`\n- Previous baseline: `{p}`\n- Current baseline: `{c}`\n"
+                )
+                .into_bytes()
+            },
+            [false, true],
         ),
         (
-            format!("## Releases\n\n{previous_item}\n```\n{current_item}```\n").into_bytes(),
-            (previous_id.clone(), null.clone()),
+            |p, c| {
+                format!("## Releases\n\n- Previous baseline: `{p}`\n\n```\n- Current baseline: `{c}`\n```\n")
+                    .into_bytes()
+            },
+            [true, false],
         ),
         (
-            format!(
-                "## Releases\n\n{previous_item}- Current baseline: `{}`\n",
-                "z".repeat(40)
-            )
-            .into_bytes(),
-            (previous_id, null),
+            |p, _| {
+                format!(
+                    "## Releases\n\n- Previous baseline: `{p}`\n- Current baseline: `{}`\n",
+                    "z".repeat(40)
+                )
+                .into_bytes()
+            },
+            [true, false],
         ),
     ];
-    for (report, found) in cases {
-        let fresh = self::scenario(&[]);
-        fresh.release(BOTH_FIELDS, &[(REPORT, Entry::File(&report))]);
+    for (make, [previous_found, current_found]) in cases {
+        let scenario = scenario(&[]);
+        let (previous, current) = (&scenario.previous_baseline, &scenario.baseline);
+        let report = make(previous, current);
+        scenario.release(BOTH_FIELDS, &[(REPORT, Entry::File(&report))]);
+        let found = (
+            if previous_found {
+                json!(previous)
+            } else {
+                Value::Null
+            },
+            if current_found {
+                json!(current)
+            } else {
+                Value::Null
+            },
+        );
         assert_refused(
-            &fresh.verdict(),
+            &scenario.verdict(),
             &["change_report_mismatch"],
-            &mismatch(&named(""), (&previous, &current), &found),
+            &mismatch(&named(""), (previous, current), &found),
         );
     }
 }
