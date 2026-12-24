@@ -179,6 +179,7 @@ fn verifies(documents: &Documents) -> bool {
         },
         summary,
     )
+    .inspect_err(|error| eprintln!("release attestation: {error:?}"))
     .is_ok()
 }
 

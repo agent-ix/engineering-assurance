@@ -21,7 +21,8 @@ use serde_json::Value;
 const GUIDE: &str = include_str!("../docs/first-signed-release.md");
 
 /// The commands the guide gives, in the order it gives them.
-const STEPS: [&str; 4] = [
+const STEPS: [&str; 5] = [
+    "onboard-report",
     "release-setup",
     "release-history",
     "release v1.0.0",
@@ -135,17 +136,22 @@ fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() 
          echo item > item.md && git add item.md && git commit -q -m baseline",
     );
 
-    walk.must(&blocks[0]);
-    walk.must("git add .engineering-assurance && git commit -q -m 'trust the release key'");
+    let checkout = concat!(env!("CARGO_MANIFEST_DIR"), "/engineering_assurance");
+    walk.must(&blocks[0].replace(
+        "/path/to/engineering-assurance/engineering_assurance",
+        checkout,
+    ));
     walk.must(&blocks[1]);
+    walk.must("git add .engineering-assurance && git commit -q -m 'trust the release key'");
     walk.must(&blocks[2]);
     walk.must(&blocks[3]);
+    walk.must(&blocks[4]);
 
     let verified = fs::read(walk.path("home/release-state/release-verify.json")).expect("result");
     let verified: Value = serde_json::from_slice(&verified).expect("JSON");
     assert_eq!(verified["status"], "released", "{verified}");
 
     // A command the program does not have stops the walk.
-    let changed = blocks[0].replace("release-setup", "release-set-up");
+    let changed = blocks[1].replace("release-setup", "release-set-up");
     assert!(!walk.shell(&changed).status.success());
 }

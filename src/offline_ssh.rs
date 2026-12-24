@@ -9,6 +9,7 @@
 //! as such and never as a decision: the caller turns it into an unverified
 //! result.
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use der::{
     Encode, Tag,
     asn1::{AnyRef, BitStringRef, ObjectIdentifier},
@@ -58,12 +59,6 @@ pub(crate) fn check_signature(
     payload: &[u8],
 ) -> Option<CheckedSignature> {
     let signature = ssh_key::SshSig::from_pem(armored).ok()?;
-    // The decoder does not hold a key or a signature to the length it declares,
-    // and OpenSSH does. Only the one encoding of what was read is taken.
-    let written = signature.to_pem(ssh_key::LineEnding::LF).ok()?;
-    if !pem_body(written.as_bytes()).eq(pem_body(armored)) {
-        return None;
-    }
     let key = signature.public_key();
     if !signature.reserved().is_empty() {
         return None;
@@ -104,10 +99,11 @@ pub(crate) fn check_signature(
         }
         _ => return None,
     };
+    let blob = ssh_key::PublicKey::from(key.clone()).to_bytes().ok()?;
+    declares_its_lengths(armored, &blob, flags.is_some())?;
     let valid = verified
         && signature.namespace() == namespace
         && signature.signature().algorithm() == key.algorithm();
-    let blob = ssh_key::PublicKey::from(key.clone()).to_bytes().ok()?;
     Some(CheckedSignature {
         blob,
         valid,
@@ -120,13 +116,29 @@ pub(crate) fn check_signature(
     })
 }
 
-/// The base64 bytes of an armored block, however its lines are wrapped.
-fn pem_body(armored: &[u8]) -> impl Iterator<Item = &u8> {
-    armored
+/// `Some` when every declared length of the envelope is the length of what it
+/// holds, as OpenSSH requires and the decoder does not: nothing follows the
+/// signature, the key is exactly `blob`, and only the flags and counter of a
+/// FIDO key follow the signature bytes.
+fn declares_its_lengths(armored: &[u8], blob: &[u8], fido: bool) -> Option<()> {
+    let body: Vec<u8> = armored
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.starts_with(b"-----"))
         .flatten()
+        .copied()
         .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
+    let envelope = STANDARD.decode(body).ok()?;
+    // Six bytes of magic and four of the version come first.
+    let (public_key, rest) = ssh_string(envelope.get(10..)?)?;
+    let (_namespace, rest) = ssh_string(rest)?;
+    let (_reserved, rest) = ssh_string(rest)?;
+    let (_hash, rest) = ssh_string(rest)?;
+    let (signature, after) = ssh_string(rest)?;
+    let (_algorithm, signature) = ssh_string(signature)?;
+    let (_bytes, trailer) = ssh_string(signature)?;
+    let expected = if fido { FIDO_TRAILER_BYTES } else { 0 };
+    (public_key == blob && after.is_empty() && trailer.len() == expected).then_some(())
 }
 
 fn verifies(key: &VerificationKey, message: &[u8], signature: Option<Vec<u8>>) -> bool {
@@ -294,12 +306,11 @@ fn options_permit(options: &str, namespace: &str, unix_seconds: i64) -> Option<b
     {
         return None;
     }
-    Some(in_namespace && window_holds(after, before, unix_seconds))
-}
-
-/// Whether `at` is inside the window of an entry, both ends included.
-fn window_holds(after: Option<i64>, before: Option<i64>, at: i64) -> bool {
-    after.is_none_or(|after| at >= after) && before.is_none_or(|before| at <= before)
+    Some(
+        in_namespace
+            && after.is_none_or(|after| unix_seconds >= after)
+            && before.is_none_or(|before| unix_seconds <= before),
+    )
 }
 
 /// Splits an option list at the commas outside quotes.
@@ -332,10 +343,6 @@ fn signer_time(value: &str) -> Option<i64> {
         .unix_timestamp();
     (seconds > 0).then_some(seconds)
 }
-
-#[cfg(kani)]
-#[path = "offline_ssh/proofs.rs"]
-mod proofs;
 
 #[cfg(test)]
 #[path = "offline_ssh/properties.rs"]

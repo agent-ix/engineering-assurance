@@ -755,7 +755,8 @@ fn a_signed_set_is_verified_by_a_consumer_and_refused_when_anything_differs() {
     fs::remove_file(release.path(SIGNER)).expect("the private key is not needed");
 
     let verified = verify_set(&release, &request);
-    assert_eq!(signed(&verified)["status"], "verified", "{verified:?}");
+    let result: Value = serde_json::from_slice(&verified.stdout).expect("result JSON");
+    assert_eq!(result["status"], "verified", "{verified:?}");
 
     let refused = |case: &str, request: &Value| {
         let output = verify_set(&release, request);
@@ -781,7 +782,7 @@ fn a_signed_set_is_verified_by_a_consumer_and_refused_when_anything_differs() {
     let kept: String = list
         .lines()
         .filter(|line| !line.starts_with(SIGNER))
-        .map(|line| format!("{line}\n"))
+        .flat_map(|line| [line, "\n"])
         .collect();
     fs::write(release.path("consumer_signers"), kept).expect("signer list");
     refused("a revoked signer", &request);
