@@ -4,7 +4,8 @@
 //! The first-release guide, followed as written: the shell blocks of the text
 //! that call `engineering-assurance` run in an empty home against the built
 //! program, up to a signed and verified release (FR-108). git, `ssh-keygen`,
-//! `ix-flow` and `jq` are real; Quoin and the snapshot are stand-ins, and
+//! `ix-flow` and `jq` are real; Quoin and the snapshot are stand-ins, the
+//! signing key is a software key where the guide uses a security key, and
 //! nothing is installed.
 #![cfg(all(feature = "full", unix))]
 

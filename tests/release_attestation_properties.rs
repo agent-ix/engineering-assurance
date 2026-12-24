@@ -159,8 +159,9 @@ fn verifies(documents: &Documents) -> bool {
         repository: PROJECT.to_owned(),
         workflow_path: RELEASER.source_path.to_owned(),
         event: "push".to_owned(),
-        source_ref: Some(RELEASER.source_reference.to_owned()),
-        source_ref_prefix: None,
+        // A release runs on a tag, and a policy names tags by their prefix.
+        source_ref: None,
+        source_ref_prefix: Some("refs/tags/v1.".to_owned()),
     };
     verify_release_attestation_set(
         &SIGNERS.verifier,
@@ -179,7 +180,6 @@ fn verifies(documents: &Documents) -> bool {
         },
         summary,
     )
-    .inspect_err(|error| eprintln!("release attestation: {error:?}"))
     .is_ok()
 }
 

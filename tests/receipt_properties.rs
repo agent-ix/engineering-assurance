@@ -226,7 +226,7 @@ impl Receipts {
         }
     }
 
-    fn verdict(&self, groups: &[ReceiptBundleSet]) -> Option<ReceiptStatus> {
+    fn verdict(&self, groups: &[ReceiptBundleSet]) -> ReceiptStatus {
         self.verdict_under(groups, &self.policy)
     }
 
@@ -234,7 +234,7 @@ impl Receipts {
         &self,
         groups: &[ReceiptBundleSet],
         role_policy: &RolePolicy,
-    ) -> Option<ReceiptStatus> {
+    ) -> ReceiptStatus {
         let subject = ExpectedReceiptSubject {
             repository: PROJECT.to_owned(),
             commit: COMMIT.to_owned(),
@@ -257,27 +257,25 @@ impl Receipts {
             source_ref: Some(WRITER.source_reference.to_owned()),
             source_ref_prefix: None,
         };
-        Some(
-            verify_receipt_groups(
-                groups,
-                &ReceiptVerificationContext {
-                    subject: &subject,
-                    receipt_signer: &signer,
-                    receipt_source: &source,
-                    approval_signer: &signer,
-                    role_policy,
-                    approval_reader: &Retained(&self.approval),
-                    private_destination: "fictional/records",
-                    verifier: &self.verifier,
-                },
-            )
-            .status,
+        verify_receipt_groups(
+            groups,
+            &ReceiptVerificationContext {
+                subject: &subject,
+                receipt_signer: &signer,
+                receipt_source: &source,
+                approval_signer: &signer,
+                role_policy,
+                approval_reader: &Retained(&self.approval),
+                private_destination: "fictional/records",
+                verifier: &self.verifier,
+            },
         )
+        .status
     }
 
     /// The verdict of a note that holds these lines.
     fn verdict_of_note(&self, note: &[u8]) -> Option<ReceiptStatus> {
-        self.verdict(&ReceiptBundleSet::parse_note_groups(note).ok()?)
+        Some(self.verdict(&ReceiptBundleSet::parse_note_groups(note).ok()?))
     }
 }
 
@@ -356,8 +354,8 @@ fn a_covered_role_is_held_by_its_approver() {
         let policy = parse_policy(policy.to_string().as_bytes()).expect("role policy");
         RECEIPTS.verdict_under(groups, &policy)
     };
-    assert_eq!(under("123"), Some(ReceiptStatus::Verified));
-    assert_eq!(under("456"), Some(ReceiptStatus::ApprovalsMismatch));
+    assert_eq!(under("123"), ReceiptStatus::Verified);
+    assert_eq!(under("456"), ReceiptStatus::ApprovalsMismatch);
 }
 
 proptest! {
@@ -395,12 +393,12 @@ proptest! {
     ) {
         let mut bundles: Vec<_> = groups.iter().map(|group| RECEIPTS.group(*group)).collect();
         let once = RECEIPTS.verdict(&bundles);
-        prop_assert_eq!(once, Some(specified(&groups)));
+        prop_assert_eq!(once, specified(&groups));
         let copy = bundles[repeated.index(bundles.len())].clone();
         bundles.insert(at.index(bundles.len() + 1), copy);
         prop_assert_eq!(RECEIPTS.verdict(&bundles), once);
         let note: Vec<String> = bundles.iter().flat_map(lines).collect();
-        prop_assert_eq!(RECEIPTS.verdict_of_note(note.join("\n").as_bytes()), once);
+        prop_assert_eq!(RECEIPTS.verdict_of_note(note.join("\n").as_bytes()), Some(once));
     }
 
     /// One changed bit of a signed payload or of its signature, in any of the
@@ -417,7 +415,7 @@ proptest! {
     ) {
         let group = Group { second: 1, passed, damage: Damage::None };
         let mut bundles = RECEIPTS.group(group);
-        prop_assert_eq!(RECEIPTS.verdict(std::slice::from_ref(&bundles)), Some(own_status(group)));
+        prop_assert_eq!(RECEIPTS.verdict(std::slice::from_ref(&bundles)), own_status(group));
         let bundle = match member {
             0 => &mut bundles.change_record,
             1 => &mut bundles.test_result,
@@ -426,7 +424,7 @@ proptest! {
         change_byte(bundle, pointer, at.index(usize::MAX), bit);
         let verdict = RECEIPTS.verdict(std::slice::from_ref(&bundles));
         prop_assert!(
-            !matches!(verdict, Some(ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed)),
+            !matches!(verdict, ReceiptStatus::Verified | ReceiptStatus::VerifiedFailed),
             "{:?}", verdict
         );
     }
