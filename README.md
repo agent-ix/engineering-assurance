@@ -48,14 +48,14 @@ Engineering Assurance is a small part of the Agent IX documentation toolchain:
 | [quire-cli](https://github.com/agent-ix/quire-cli) | CLI distribution of the quire-rs engine used by the validation commands below. |
 | [Quoin](https://github.com/agent-ix/quoin) | Installs Quire modules and provides specification, evidence, and planning skills. |
 | [ix-flow](https://github.com/agent-ix/ix-flow) | Owns resumable workflow state, event history, and human gates. |
-| Engineering Assurance | Supplies assurance artifact schemas, skeletons, onboarding, and governed workflows. |
+| Engineering Assurance | Supplies assurance artifact schemas, templates, onboarding, and governed workflows. |
 
 Quire-rs validates the artifacts, Quoin installs and composes the modules, and
 ix-flow records the workflow lifecycle.
 
 This module uses the Rust `quire-rs` engine through `quire-cli`
 
-This repository is where the artifact **schemas and skeletons** are defined
+This repository is where the artifact **schemas and templates** are defined
 and shipped — it is not where any one project's own assurance artifacts live.
 Those live in that project's own repo, validated against the schemas this
 module ships as an installed Quire module. `agent-ix/quoin`'s
@@ -122,7 +122,7 @@ quoin module install \
   github:agent-ix/engineering-assurance//engineering_assurance@v0.20.0
 ```
 
-The installed module contains `manifest.yaml`, `schemas/`, and `skeletons/`.
+The installed module contains `manifest.yaml`, `schemas/`, and `templates/`.
 Quire-rs consumes those files when validating assurance artifacts.
 
 ### 3. Install the agent skill
@@ -234,7 +234,7 @@ after installing.
   - `objective`, `subject_identity`, and `preregistration` are new and
     optional.
 
-  The [MeasurementPlan skeleton](engineering_assurance/skeletons/MeasurementPlan.md)
+  The [MeasurementPlan template](engineering_assurance/templates/MeasurementPlan.md)
   shows every field in its current shape.
 - **MeasurementPlan with a prose `statistical_design`.** Current plans need
   the typed estimator and decision rule. When the old design cannot be
@@ -251,7 +251,7 @@ after installing.
 
 ### Artifact types
 
-The module supplies Quire schemas and Markdown skeletons for seven artifact
+The module supplies Quire schemas and Markdown templates for seven artifact
 types:
 
 | Type | Purpose |
@@ -272,7 +272,7 @@ The first time `assurance-onboarding` is used in a repository, run its
 engineering-assurance onboard-report --module-root engineering_assurance --repo <repo_root>
 ```
 
-It explains how this module's `schemas/`/`skeletons/` relate to the target
+It explains how this module's `schemas/`/`templates/` relate to the target
 repository's own `spec/assurance/`, links the real worked examples in
 `agent-ix/qa-corpus`'s `spec/evidence/measurements/` and `agent-ix/quoin`'s `spec/assurance/`
 instead of requiring a read of `quoin-measurement`'s Rust source, and lists the

@@ -15,8 +15,8 @@ fn validator() -> &'static jsonschema::Validator {
 }
 
 fn plan() -> Value {
-    let skeleton = read(&package_root().join("skeletons/MeasurementPlan.md"));
-    let front = skeleton
+    let template = read(&package_root().join("templates/MeasurementPlan.md"));
+    let front = template
         .split("---")
         .nth(1)
         .expect("frontmatter")

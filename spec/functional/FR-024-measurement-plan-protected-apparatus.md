@@ -138,7 +138,7 @@ admitted collections; missing or inconclusive evidence does not become a pass.
   its `ApparatusPathError` variant.
 - The onboarding checklist SHALL list both lists' shape and the entry
   description, the control kinds, and the procedure and apparatus-edit
-  requirements, and the MeasurementPlan skeleton and onboarding skill SHALL
+  requirements, and the MeasurementPlan template and onboarding skill SHALL
   show both fields.
 - `ApparatusPath`, `ProtectedApparatus`, `NegativeControlKind`,
   `NegativeControl`, and `NegativeControls` SHALL be reachable through the
@@ -172,7 +172,7 @@ rather than being accepted silently.
 | FR-024-AC-3 | The Rust `ApparatusPath` accepts every accepted entry of the shared case table, reporting its directory for a directory entry, and refuses every refused entry with the typed error the table names, through construction, parsing, and deserialization, and the schema's entry pattern agrees on every case; `ProtectedApparatus` refuses an empty or repeated list, compares as a set, and round-trips in sorted order. | Test |
 | FR-024-AC-4 | The schema's control kinds equal the Rust `NegativeControlKind` wire names in order, `ALL` covers every variant, and the non-retired gate-stage `then` requires `negative_controls`; `NegativeControl` and `NegativeControls` refuse an empty description, an empty list, and a repeated control with typed errors, refuse unknown kinds and extra keys on deserialization, and round-trip. | Test |
 | FR-024-AC-5 | Given two plan definitions with an equal `definition_version`, a protected entry added, removed, or changed, or the list added or removed, yields one typed finding naming `protected_apparatus`; the same edit with a different `definition_version`, and a reordered list, yield no finding. | Test |
-| FR-024-AC-6 | The MeasurementPlan skeleton carries a valid `protected_apparatus` and `negative_controls` with sections explaining both, the onboarding skill describes both, and the onboarding checklist lists both lists' shape, the entry description rather than the raw pattern, the control kinds, and the procedure and apparatus-edit requirements; it omits lists with nothing to say, and no artifact type has a warning. | Test |
+| FR-024-AC-6 | The MeasurementPlan template carries a valid `protected_apparatus` and `negative_controls` with sections explaining both, the onboarding skill describes both, and the onboarding checklist lists both lists' shape, the entry description rather than the raw pattern, the control kinds, and the procedure and apparatus-edit requirements; it omits lists with nothing to say, and no artifact type has a warning. | Test |
 | FR-024-AC-7 | A minimal consumer with only the `measurement` feature reaches `ApparatusPath`, `ProtectedApparatus`, `NegativeControlKind`, `NegativeControl`, and `NegativeControls`, and resolves no `serde_json`. | Test |
 | FR-024-AC-8 | The schema accepts a non-retired gate-stage plan without `protected_apparatus` when it has no `execution_procedure` or `apparatus-edit` control and declares ground truth, controls, and a typed statistical decision rule; it refuses a non-retired gate missing any of those three, and a plan at any stage with a procedure or `apparatus-edit` control but no `protected_apparatus`. | Test |
 | FR-024-AC-9 | A retired gate-stage plan under the prose contract remains valid without fields added later for new gate plans; the same omission is refused for a proposed or active gate-stage plan, and a retired current-shape plan remains valid. | Test |

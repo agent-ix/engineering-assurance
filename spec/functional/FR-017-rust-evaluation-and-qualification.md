@@ -42,7 +42,7 @@ checking, manifest validation, and qualification assertions to Rust.
   does not accept caller-selected executable names or command fragments.
 - For the pure module-manifest boundary, the expected module name,
   module-manifest YAML bytes, authoritative module-manifest JSON Schema bytes,
-  edge-registry manifest YAML bytes, and one supplied schema/skeleton resource
+  edge-registry manifest YAML bytes, and one supplied schema/template resource
   pair for each declared artifact type. The pure boundary consumes whatever
   schema and registry bytes its caller supplies rather than discovering,
   fetching, or embedding one; this module does not ship a redistributed copy
@@ -65,7 +65,7 @@ checking, manifest validation, and qualification assertions to Rust.
   module); it is not part of the default gate because this public
   repository's default CI cannot assume access to the private schema root.
   The `quire validate --module` run in
-  `tests/python_port/module.rs::quire_accepts_every_skeleton_without_diagnostics`
+  `tests/python_port/module.rs::quire_accepts_every_template_without_diagnostics`
   loads the manifest with typed fields but does not enforce the full schema.
 - For the pure aggregation boundary, one
   `engineering-assurance.evaluation-aggregate-request/v1` document containing
@@ -162,7 +162,7 @@ checking, manifest validation, and qualification assertions to Rust.
 - The native manifest host adapter SHALL read only the declared module
   manifest beneath the repository root, the authoritative manifest schema
   beneath the schema root, the edge registry beneath the registry root, and
-  manifest-declared schema/skeleton resource pairs beneath the repository
+  manifest-declared schema/template resource pairs beneath the repository
   root before delegating qualification to the pure Rust manifest boundary.
 - The native manifest host adapter SHALL reject missing, linked, special,
   escaping, duplicate, or over-limit resources before qualification. It SHALL
@@ -366,7 +366,7 @@ checking, manifest validation, and qualification assertions to Rust.
 - Compare complete staged package membership with explicit allowlists and reject
   missing, extra, or escaping members.
 - The npm staging adapter SHALL copy only `manifest.yaml`, `contracts/`,
-  `fixtures/`, `schemas/`, and `skeletons/` from the repository-owned
+  `fixtures/`, `schemas/`, and `templates/` from the repository-owned
   `engineering_assurance/` module root to the package root.
 - The npm staging adapter SHALL preflight every selected source as a regular
   file or directory containing only regular files and directories.
@@ -567,18 +567,18 @@ checking, manifest validation, and qualification assertions to Rust.
 - The Rust manifest classifier SHALL validate each supplied artifact schema
   against its declared JSON Schema meta-schema without network or filesystem
   retrieval.
-- The Rust manifest classifier SHALL parse each skeleton's exact Markdown YAML
+- The Rust manifest classifier SHALL parse each template's exact Markdown YAML
   frontmatter envelope, reject duplicate or merge keys, and validate the
   resulting instance against its declared artifact schema with known-format
   assertions enabled.
 - The Rust manifest classifier SHALL require every declared body-extraction
-  locator to carry `required: true` and SHALL require the skeleton to contain
+  locator to carry `required: true` and SHALL require the template to contain
   its exact level-two `## <after_heading>` heading.
 - The Rust manifest classifier SHALL sort findings by closed category, safe
   artifact name, and safe schema reference so input ordering cannot change the
   result.
 - The pure manifest boundary SHALL refuse any individual manifest, schema, or
-  skeleton input larger than 1,048,576 bytes, more than 256 artifact resources,
+  template input larger than 1,048,576 bytes, more than 256 artifact resources,
   or more than 33,554,432 combined resource bytes before schema compilation.
 - The pure manifest boundary SHALL return a typed error and no result for a
   resource-ceiling refusal.
@@ -602,7 +602,7 @@ unexpected, and missing observed membership withhold package acceptance.
 Oversized manifest inputs refuse the pure module-manifest request. Malformed
 YAML or JSON, invalid schemas, unavailable offline references, manifest-schema
 mismatches, identity drift, duplicate artifact names, unregistered edges,
-resource mismatch, unsafe schema references, invalid skeleton frontmatter, and
+resource mismatch, unsafe schema references, invalid template frontmatter, and
 missing required headings withhold module-manifest acceptance.
 Missing, linked, special, oversized, excessive, pre-existing, changed, or
 non-corresponding npm staging members refuse the package-lifecycle operation.

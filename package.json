@@ -12,7 +12,7 @@
     "contracts/",
     "fixtures/",
     "schemas/",
-    "skeletons/",
+    "templates/",
     "engineering_assurance/INSTALL.md",
     "engineering_assurance/skills/",
     "engineering_assurance/schemas/release-records/",

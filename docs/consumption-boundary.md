@@ -19,7 +19,7 @@ canonical remote.
   manifest validation, package audit, and content-rights commands.
 - The configuration module rooted at `engineering_assurance/`, including its
   canonical onboarding skill, manifest, schemas, contracts, fixtures, and
-  skeletons.
+  templates.
 
 The Rust crate's exported symbols and the named v1 protocol discriminators are
 the public surface. Files under `src/` that are binary-host

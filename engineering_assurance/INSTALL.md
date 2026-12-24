@@ -1,7 +1,7 @@
 # Installation
 
 Module installation and agent-plugin installation are separate operations. The
-module supplies Quire's `manifest.yaml`, `schemas/`, and `skeletons/`; the plugin
+module supplies Quire's `manifest.yaml`, `schemas/`, and `templates/`; the plugin
 surfaces expose the canonical `assurance-onboarding` skill.
 
 ## Local-source module installation
@@ -21,7 +21,7 @@ npm install --ignore-scripts <local-package-source>
 
 Point Quire at `<module-root>/engineering_assurance` for the Python installation,
 or at the installed npm package root. Both retain `manifest.yaml`, `schemas/`,
-and `skeletons/`.
+and `templates/`.
 
 ## Repository-source module installation
 

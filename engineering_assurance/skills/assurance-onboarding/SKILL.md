@@ -36,8 +36,8 @@ usage.)
 It prints, in one place:
 
 1. **How the two homes relate.** This module (`engineering-assurance`) is the
-   schema/skeleton **source** — `manifest.yaml`, `schemas/*.schema.json`, and
-   `skeletons/*.md`. It holds no project's actual decisions. The target repo's
+   schema/template **source** — `manifest.yaml`, `schemas/*.schema.json`, and
+   `templates/*.md`. It holds no project's actual decisions. The target repo's
    own `spec/assurance/` is the **instance home** — every `AssuranceProfile`
    (`AP-*.md`), `MeasurementPlan` (`MP-*.md`), `ArchitectureDescription`
    (`AD-*.md`), `ComponentAssuranceContract` (`CAC-*.md`), and
@@ -50,7 +50,7 @@ It prints, in one place:
    accepted measurement-collection JSON files under `spec/evidence/measurements/`
    (a GitHub link to `agent-ix/qa-corpus`), plus a link to `agent-ix/quoin`'s own
    `spec/assurance/` — a live consumer's real, validated `AssuranceProfile` and
-   `MeasurementPlan` instances, not just skeletons.
+   `MeasurementPlan` instances, not just templates.
 3. **What each artifact actually requires**, derived live from the installed
    `schemas/*.schema.json` (so it can never drift from what Quire enforces),
    plus the measurement-collection and observation field checklist restated
@@ -87,14 +87,14 @@ a generic AssuranceProfile or MeasurementPlan when the stated decision does not
 justify one. Do not create one MeasurementPlan per related quantity, either —
 two related quantities (e.g. cost and latency for the same subject) belong
 under one plan's observations, distinguished by `dimensions` (see the worked
-example in the `MeasurementPlan` skeleton); the duplicate-observation check
+example in the `MeasurementPlan` template); the duplicate-observation check
 keys on metric plus dimensions together, so this does not collide.
 
 A plan that grades a tool against recorded ground-truth labels never reports
 a raw agreement/accuracy rate alone — state it next to the
 constant-predictor baseline (what a fixed, corpus-blind answer would score)
 and gate on the margin between them, per the worked example and formula in
-the `MeasurementPlan` skeleton. Compute the baseline from the corpus at
+the `MeasurementPlan` template. Compute the baseline from the corpus at
 measurement time; a hand-derived or previously-written percentage goes stale
 exactly like a hard-coded label would, and picking one constant across every
 answer-space family instead of one per family silently understates it.
@@ -103,7 +103,7 @@ When the decision owner states which way the metric should move, record it in
 the plan's optional `objective` block rather than only in prose:
 `direction` is one of `higher`, `lower`, `zero`, or `target`, and `bound` is
 the goal the metric should reach, required when `direction` is `target` (see
-the `MeasurementPlan` skeleton). `bound` is informational and never evaluated;
+the `MeasurementPlan` template). `bound` is informational and never evaluated;
 only `decision_rule` is. Do not invent an objective the owner has not stated.
 The objective may also carry optional steering fields, in units the plan's
 body states: `weight` (relative value, non-negative), `value_half_life` (how
@@ -176,7 +176,7 @@ any of them on an existing plan, also change `definition_version`, so results
 under the old and new definition are never compared as one series. Editing a
 protected file needs a new `definition_version` too.
 
-When an artifact is justified, render it from the installed module skeleton,
+When an artifact is justified, render it from the installed module template,
 write a same-directory staging file, validate it with Quire, and expose it only
 with an atomic rename after validation succeeds. A failed validation must leave
 the intended path absent.

@@ -21,7 +21,7 @@ const STAGED_NAMES: [&str; 5] = [
     "contracts",
     "fixtures",
     "schemas",
-    "skeletons",
+    "templates",
 ];
 
 struct TestDirectory {
@@ -60,7 +60,7 @@ fn complete_fixture(name: &str) -> TestDirectory {
     let directory = TestDirectory::new(name);
     let module = directory.path().join("engineering_assurance");
     write(&module.join("manifest.yaml"), b"name: fictional\n");
-    for name in ["contracts", "fixtures", "schemas", "skeletons"] {
+    for name in ["contracts", "fixtures", "schemas", "templates"] {
         write(
             &module.join(name).join("fictional.txt"),
             format!("{name} fixture\n").as_bytes(),
@@ -73,7 +73,7 @@ fn empty_fixture(name: &str) -> TestDirectory {
     let directory = TestDirectory::new(name);
     let module = directory.path().join("engineering_assurance");
     write(&module.join("manifest.yaml"), b"");
-    for name in ["contracts", "fixtures", "schemas", "skeletons"] {
+    for name in ["contracts", "fixtures", "schemas", "templates"] {
         fs::create_dir(module.join(name)).unwrap();
     }
     directory

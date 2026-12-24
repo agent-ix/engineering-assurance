@@ -64,7 +64,7 @@ configuration, artifacts, and qualification priorities.
 | Agent-evaluation scenarios | Port Engineering Assurance scenarios and assertions; keep cli-agent-evals host mechanics external. |
 | Repository qualification, package, and rights checks | Port existing checks; host files may remain declarative dispatch. |
 | Reusable producer execution | Execute an exact caller-declared producer through one bounded Rust library module; keep producer response semantics with the caller and evidence retention with Quoin. |
-| Schemas, manifests, skeletons, specifications, corpora, and generated fixtures | Keep in their suitable data or documentation formats. Generated source fixtures are inert test data. |
+| Schemas, manifests, templates, specifications, corpora, and generated fixtures | Keep in their suitable data or documentation formats. Generated source fixtures are inert test data. |
 
 ## Decision
 
@@ -80,7 +80,7 @@ adapters remain CLI-owned. A caller-owned typed Rust response adapter interprets
 the selected producer protocol; neither the library nor CLI infers verdicts
 from arbitrary stdout or persists authoritative evidence.
 
-Schemas, manifests, skeletons, skills, Markdown specifications, corpora, and
+Schemas, manifests, templates, skills, Markdown specifications, corpora, and
 generated cross-language fixtures remain data or documentation in their native
 formats. Makefiles, package manifests, and workflow files may remain thin host
 dispatch. They do not own semantic branches or assertions duplicated from Rust.

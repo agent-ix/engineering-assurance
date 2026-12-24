@@ -72,7 +72,7 @@ fn tc_111_real_wheel_and_npm_archives_install_and_agree() {
         "contracts",
         "fixtures",
         "schemas",
-        "skeletons",
+        "templates",
     ] {
         assert!(
             !root.join(staged).exists(),

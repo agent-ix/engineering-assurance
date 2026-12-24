@@ -49,8 +49,8 @@ fn validator(contract: &Value) -> Validator {
     jsonschema::draft202012::new(contract).expect("schema compiles")
 }
 
-fn skeleton_path(name: &str) -> PathBuf {
-    package_root().join("skeletons").join(name)
+fn template_path(name: &str) -> PathBuf {
+    package_root().join("templates").join(name)
 }
 
 fn onboarding_skill() -> String {
@@ -350,11 +350,11 @@ fn host_configuration_is_declarative_or_dispatches_to_the_native_cli() {
 
 #[test]
 #[trace("FR-003-AC-8")]
-fn every_schema_and_skeleton_is_valid() {
+fn every_schema_and_template_is_valid() {
     for artifact in manifest()["artifact_types"].as_array().unwrap() {
         let schema_path = package_root().join(artifact["frontmatter_schema_ref"].as_str().unwrap());
         let name = artifact["name"].as_str().unwrap();
-        let path = skeleton_path(&format!("{name}.md"));
+        let path = template_path(&format!("{name}.md"));
         let contract: Value = serde_json::from_str(&read(&schema_path)).unwrap();
         jsonschema::meta::validate(&contract)
             .unwrap_or_else(|e| panic!("{name} schema is not valid: {e}"));
@@ -493,12 +493,12 @@ fn objective_is_optional_and_target_requires_a_bound() {
 
 #[test]
 #[trace("FR-020-AC-1")]
-fn measurement_plan_skeleton_shows_a_valid_objective() {
-    let skeleton = frontmatter(&skeleton_path("MeasurementPlan.md"));
-    let direction = skeleton["objective"]["direction"].as_str().unwrap();
+fn measurement_plan_template_shows_a_valid_objective() {
+    let template = frontmatter(&template_path("MeasurementPlan.md"));
+    let direction = template["objective"]["direction"].as_str().unwrap();
     assert!(["higher", "lower", "zero", "target"].contains(&direction));
     assert_eq!(
-        schema_errors(&plan_validator(), &skeleton),
+        schema_errors(&plan_validator(), &template),
         [] as [std::string::String; 0]
     );
 }
@@ -662,17 +662,17 @@ fn population_set_and_exemption_are_optional_closed_declarations() {
 
 #[test]
 #[trace("FR-026-AC-5")]
-fn measurement_plan_skeleton_shows_the_steering_fields() {
-    let skeleton = frontmatter(&skeleton_path("MeasurementPlan.md"));
-    let objective = &skeleton["objective"];
+fn measurement_plan_template_shows_the_steering_fields() {
+    let template = frontmatter(&template_path("MeasurementPlan.md"));
+    let objective = &template["objective"];
     assert!(objective["weight"].as_f64().unwrap() > 0.0);
     assert!(objective["value_half_life"].as_f64().unwrap() > 0.0);
     assert!(objective["budget"].as_f64().unwrap() >= 0.0);
     assert_eq!(
-        schema_errors(&plan_validator(), &skeleton),
+        schema_errors(&plan_validator(), &template),
         [] as [std::string::String; 0]
     );
-    let body = read(&skeleton_path("MeasurementPlan.md"));
+    let body = read(&template_path("MeasurementPlan.md"));
     assert!(body.contains("## Steering Fields"));
     assert!(body.to_lowercase().contains("advisory only"));
     let skill = onboarding_skill();
@@ -1080,9 +1080,9 @@ fn estimator_is_a_closed_vocabulary() {
 
 #[test]
 #[trace("FR-021-AC-2")]
-fn measurement_plan_skeleton_shows_a_structured_decision_rule() {
-    let skeleton = frontmatter(&skeleton_path("MeasurementPlan.md"));
-    let design = &skeleton["statistical_design"];
+fn measurement_plan_template_shows_a_structured_decision_rule() {
+    let template = frontmatter(&template_path("MeasurementPlan.md"));
+    let design = &template["statistical_design"];
     assert_eq!(design["estimator"], "proportion");
     assert_eq!(
         design["decision_rule"],
@@ -1090,10 +1090,10 @@ fn measurement_plan_skeleton_shows_a_structured_decision_rule() {
     );
     // The objective's bound is an informational goal, distinct from the
     // evaluated threshold.
-    assert_eq!(skeleton["objective"]["direction"], "higher");
-    assert_eq!(skeleton["objective"]["bound"], 0.995);
+    assert_eq!(template["objective"]["direction"], "higher");
+    assert_eq!(template["objective"]["bound"], 0.995);
     assert_eq!(
-        schema_errors(&plan_validator(), &skeleton),
+        schema_errors(&plan_validator(), &template),
         [] as [std::string::String; 0]
     );
 }
@@ -1307,14 +1307,14 @@ fn procedure_and_apparatus_edit_plans_require_protected_apparatus() {
 
 #[test]
 #[trace("FR-024-AC-6")]
-fn measurement_plan_skeleton_shows_apparatus_and_negative_controls() {
-    let skeleton = frontmatter(&skeleton_path("MeasurementPlan.md"));
+fn measurement_plan_template_shows_apparatus_and_negative_controls() {
+    let template = frontmatter(&template_path("MeasurementPlan.md"));
     assert!(
-        skeleton["protected_apparatus"]
+        template["protected_apparatus"]
             .as_array()
             .is_some_and(|a| !a.is_empty())
     );
-    let controls = skeleton["negative_controls"]
+    let controls = template["negative_controls"]
         .as_array()
         .expect("negative_controls");
     assert_ne!(controls.as_slice(), [] as [Value; 0]);
@@ -1324,10 +1324,10 @@ fn measurement_plan_skeleton_shows_apparatus_and_negative_controls() {
         .collect();
     assert!(kinds.contains("apparatus-edit"));
     assert_eq!(
-        schema_errors(&plan_validator(), &skeleton),
+        schema_errors(&plan_validator(), &template),
         [] as [std::string::String; 0]
     );
-    let body = read(&skeleton_path("MeasurementPlan.md"));
+    let body = read(&template_path("MeasurementPlan.md"));
     assert!(body.contains("## Protected Apparatus"));
     assert!(body.contains("## Negative Controls"));
     let skill = onboarding_skill();
@@ -1340,7 +1340,7 @@ fn measurement_plan_skeleton_shows_apparatus_and_negative_controls() {
 }
 
 fn argument_with_top_claim(over: Value) -> Value {
-    let mut argument = frontmatter(&skeleton_path("AssuranceArgument.md"));
+    let mut argument = frontmatter(&template_path("AssuranceArgument.md"));
     let mut claim = argument["top_claim"]
         .as_object()
         .expect("top_claim")
@@ -1969,7 +1969,7 @@ fn hosted_ci_is_manual_only() {
 
 #[test]
 #[trace("FR-001-AC-3")]
-fn quire_accepts_every_skeleton_without_diagnostics() {
+fn quire_accepts_every_template_without_diagnostics() {
     let executable = std::env::var_os("QUIRE_BIN")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -1983,7 +1983,7 @@ fn quire_accepts_every_skeleton_without_diagnostics() {
         return;
     };
     let repo = root();
-    let documents: Vec<String> = glob_ext(&package_root().join("skeletons"), "md")
+    let documents: Vec<String> = glob_ext(&package_root().join("templates"), "md")
         .iter()
         .map(|p| {
             p.strip_prefix(&repo)
@@ -2020,7 +2020,7 @@ fn review_by_date_time_is_enforced_by_the_pattern_alone() {
     // The validator asserts no `format` by default for 2020-12, like quire, so
     // this proves the pattern carries the check.
     let v = validator(&schema("assurance-argument-frontmatter.schema"));
-    let mut document = frontmatter(&skeleton_path("AssuranceArgument.md"));
+    let mut document = frontmatter(&template_path("AssuranceArgument.md"));
     assert_eq!(schema_errors(&v, &document), [] as [std::string::String; 0]);
     let cases = [
         ("2030-01-01T00:00:00Z", true),

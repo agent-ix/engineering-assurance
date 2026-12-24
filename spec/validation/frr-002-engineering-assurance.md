@@ -114,7 +114,7 @@ Under IU-001, the features in this record are rated not-high because their own b
 |---|---|
 | Use valid, absent, conflicting, malformed, unavailable, and incomplete repository fixtures; assert reuse/no-authoring recommendations, bounded paths, and summary statuses for each case. | FR-001-AC-1–9 |
 | Inspect the packaged repository for exactly one canonical skill and its declared workflows; remove the target and move it outside the bundle in separate fixtures and assert discovery fails. | FR-002-AC-1–5 |
-| Build the wheel in a temporary directory and compare its member set with the required bundle; validate each included schema against its skeleton and the documented manifest contracts. | FR-003-AC-1–8 |
+| Build the wheel in a temporary directory and compare its member set with the required bundle; validate each included schema against its template and the documented manifest contracts. | FR-003-AC-1–8 |
 | Execute the five required scenario classes on all four supported hosts, including malformed and unavailable producer cases; assert both explicit terminal choices per host and no inferred decision. | FR-006-AC-1–7 |
 | Load each of the four original pilot invocations with ix-flow and compare the exported workflow names with the pre-promotion set; assert added or missing names fail. | FR-007-AC-1–4 |
 | Build a minimal downstream consumer against the root library and CLI; verify the default feature set is empty and feature-specific consumers resolve only the declared dependencies, including no serde_json for default-off consumers. | FR-014-AC-1–9, FR-014-AC-11 |

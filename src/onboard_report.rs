@@ -20,6 +20,7 @@ use serde::{
 };
 use serde_json::Value;
 
+use crate::onboarding_host::installed_template_dir;
 use crate::process_host::{self, ProcessError, ProcessLimits};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -187,7 +188,7 @@ struct Artifact {
 struct WorkingExamples {
     measurement_collections: MeasurementCollections,
     real_artifact_instances: LinkedExample,
-    skeletons: Vec<String>,
+    templates: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -1234,9 +1235,9 @@ fn schema_checklists(module_root: &Path) -> (BTreeMap<String, Checklist>, Vec<St
     (entries.into_iter().collect(), order)
 }
 
-const MODULE_RELATIONSHIP: &str = "engineering-assurance is the SCHEMA/SKELETON SOURCE: it supplies manifest.yaml, schemas/*.schema.json (what Quire validates), and skeletons/*.md (starting templates). It holds no project's actual decisions.";
+const MODULE_RELATIONSHIP: &str = "engineering-assurance is the SCHEMA/TEMPLATE SOURCE: it supplies manifest.yaml, schemas/*.schema.json (what Quire validates), and templates/*.md (starting templates). It holds no project's actual decisions.";
 const NO_ASSURANCE_NOTE: &str = "No spec/assurance/ yet — that is normal. Do not create one, or a generic AssuranceProfile/MeasurementPlan inside it, until a stated decision boundary justifies it.";
-const EXAMPLES_NOTE: &str = "agent-ix/quoin's own spec/assurance/ is a live consumer of this module — real, validated AssuranceProfile and MeasurementPlan instances, not just skeletons.";
+const EXAMPLES_NOTE: &str = "agent-ix/quoin's own spec/assurance/ is a live consumer of this module — real, validated AssuranceProfile and MeasurementPlan instances, not just templates.";
 const COLLECTION_URL: &str =
     "https://github.com/agent-ix/qa-corpus/tree/main/spec/evidence/measurements";
 const INSTANCE_URL: &str = "https://github.com/agent-ix/quoin/tree/main/spec/assurance";
@@ -1258,7 +1259,8 @@ fn directory_files(directory: &Path, suffix: Option<&str>) -> Vec<String> {
 }
 
 fn report(repo: &Path, module_root: &Path) -> Report {
-    let available = module_root.join("schemas").is_dir() && module_root.join("skeletons").is_dir();
+    let available =
+        module_root.join("schemas").is_dir() && installed_template_dir(module_root).is_dir();
     let module_root = available.then_some(module_root);
     let assurance = repo.join("spec/assurance");
     let (exists, existing_artifacts) = artifacts(repo);
@@ -1293,8 +1295,8 @@ fn report(repo: &Path, module_root: &Path) -> Report {
                 note: EXAMPLES_NOTE,
                 url: INSTANCE_URL,
             },
-            skeletons: module_root
-                .map_or_default(|root| directory_files(&root.join("skeletons"), None)),
+            templates: module_root
+                .map_or_default(|root| directory_files(&installed_template_dir(root), None)),
         },
         artifact_checklists,
         artifact_order,
@@ -1302,7 +1304,7 @@ fn report(repo: &Path, module_root: &Path) -> Report {
         next_steps: vec![
             "Decide the exact decision boundary and its human owner before authoring anything.",
             "Reuse an existing valid artifact in spec/assurance/ if one already covers the decision.",
-            "Author from the module's skeleton, not from memory.",
+            "Author from the module's template, not from memory.",
             "Validate with `quire validate --scope . 'spec/assurance/**/*.md'` before treating it as real.",
             "Enter a workflow (assurance-intake / architecture-evaluation / measurement-promotion / change-assurance) through ix-flow once the artifact is validated — see SKILL.md.",
         ],
@@ -1356,9 +1358,9 @@ fn print_report(report: &Report) {
         report.working_examples.real_artifact_instances.note,
         report.working_examples.real_artifact_instances.url
     );
-    if !report.working_examples.skeletons.is_empty() {
-        println!("\nCanonical starting skeletons in this module:");
-        for file in &report.working_examples.skeletons {
+    if !report.working_examples.templates.is_empty() {
+        println!("\nCanonical starting templates in this module:");
+        for file in &report.working_examples.templates {
             println!("  - {file}");
         }
     }

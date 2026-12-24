@@ -10,7 +10,7 @@ node_modules/
 /.agent-evals/
 /manifest.yaml
 /schemas/
-/skeletons/
+/templates/
 target/
 *-target/
 target-*/

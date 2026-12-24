@@ -20,7 +20,7 @@ use cap_std::{
 use engineering_assurance::onboarding::{
     ArtifactType, ArtifactValidation, Inventory, OnboardingPlan, OnboardingRequest,
     OnboardingResult, PublicationPlan, authored_result, frontmatter_type, plan,
-    render_from_skeleton,
+    render_from_template,
 };
 use ix_trace_rs::implements;
 use thiserror::Error;
@@ -93,13 +93,26 @@ fn selected_directory(value: &str, kind: RootKind) -> Result<PathBuf, Onboarding
         return Err(error("path is not a directory".to_owned()));
     }
     if matches!(kind, RootKind::Module)
-        && (!resolved.join("manifest.yaml").is_file() || !resolved.join("skeletons").is_dir())
+        && (!resolved.join("manifest.yaml").is_file()
+            || !installed_template_dir(&resolved).is_dir())
     {
         return Err(error(
             "path is not an installed Engineering Assurance module".to_owned(),
         ));
     }
     Ok(resolved)
+}
+
+/// The template folder of an installed module. Releases up to 0.20.0 name it
+/// `skeletons/` (PLAT-3119).
+pub(crate) fn installed_template_dir(module_root: &Path) -> PathBuf {
+    let current = module_root.join("templates");
+    let earlier = module_root.join("skeletons");
+    if !current.is_dir() && earlier.is_dir() {
+        earlier
+    } else {
+        current
+    }
 }
 
 fn inventory_repository(
@@ -374,14 +387,13 @@ fn publish(
     root_dir
         .create_dir_all(parent)
         .map_err(|source| target_error(&source))?;
-    let skeleton_path = module_root
-        .join("skeletons")
-        .join(format!("{}.md", plan.artifact_type));
-    let skeleton =
-        fs::read_to_string(&skeleton_path).map_err(|source| OnboardingHostError::Publication {
-            detail: format!("cannot read {}: {source}", skeleton_path.display()),
+    let template_path =
+        installed_template_dir(module_root).join(format!("{}.md", plan.artifact_type));
+    let template =
+        fs::read_to_string(&template_path).map_err(|source| OnboardingHostError::Publication {
+            detail: format!("cannot read {}: {source}", template_path.display()),
         })?;
-    let content = render_from_skeleton(plan.artifact_type, &skeleton, &plan.frontmatter).map_err(
+    let content = render_from_template(plan.artifact_type, &template, &plan.frontmatter).map_err(
         |source| OnboardingHostError::Publication {
             detail: source.to_string(),
         },
@@ -469,6 +481,23 @@ fn target_error(source: &io::Error) -> OnboardingHostError {
 fn publication_error(source: &io::Error) -> OnboardingHostError {
     OnboardingHostError::Publication {
         detail: source.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod template_dir_tests {
+    use super::*;
+
+    #[test]
+    fn a_module_released_before_the_rename_is_read_from_its_earlier_folder() {
+        let module = tempfile::tempdir().expect("directory");
+        let earlier = module.path().join("skeletons");
+        fs::create_dir(&earlier).expect("earlier folder");
+        assert_eq!(installed_template_dir(module.path()), earlier);
+
+        let current = module.path().join("templates");
+        fs::create_dir(&current).expect("current folder");
+        assert_eq!(installed_template_dir(module.path()), current);
     }
 }
 
