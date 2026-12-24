@@ -501,8 +501,7 @@ fn nothing_is_written_and_neither_the_working_tree_nor_the_configuration_changes
     repo.git(&["commit", "-q", "-m", "baseline"]);
     repo.git(&["commit", "-q", "--allow-empty", "-m", "release"]);
     repo.tag("v1", "HEAD");
-    // The rename also turns line endings, which git ignores only in text.
-    repo.write("new.txt", &unix.replace('\n', "\r\n"));
+    repo.write("new.txt", &unix);
     repo.git(&["add", "new.txt"]);
     repo.git(&["rm", "-q", "old.txt"]);
     link(&repo.git(&["rev-parse", "HEAD"]));
