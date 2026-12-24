@@ -46,7 +46,10 @@ ix-flow instead of replacing eight local frameworks with a ninth one.
 ## Verification
 
 Inspect the ownership registry, schema titles and record discriminators, and
-the complete package dependency/call surface.
+the complete package dependency/call surface. The source scan of
+`tests/sbom_start_points.rs` finds a verdict word searched for in a text, and
+process output compared or matched with one; output bound to another name is
+left to the inspection.
 
 ## Dependencies
 

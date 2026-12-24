@@ -134,6 +134,10 @@ pub(crate) enum AttestationVerifyError {
     Release,
     #[error("attestation-verify statement set is invalid")]
     Statement,
+    #[error(
+        "attestation-verify verification summary names no approvalSource, as written before version 0.13.0"
+    )]
+    SummaryWithoutApprovalSource,
     #[error("attestation-verify signed test result is not a clean pass: {0}")]
     Tests(TestRefusal),
     #[error("attestation-verify result cannot be encoded")]
@@ -153,6 +157,7 @@ impl AttestationVerifyError {
             Self::Unprotected => "policy_branch_unprotected",
             Self::Release => "release_not_verified",
             Self::Statement => "attestation_set_invalid",
+            Self::SummaryWithoutApprovalSource => "release_summary_approval_source_missing",
             Self::Tests(_) => "release_tests_not_passed",
             Self::Encoding => "attestation_verify_result_encoding_failed",
             Self::TrustRoot(error) => error.code(),
@@ -177,7 +182,13 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, AttestationVerifyError> {
     )
 }
 
-#[implements("FR-067-AC-9", "FR-068-AC-1", "FR-068-AC-8", "FR-068-AC-9")]
+#[implements(
+    "FR-067-AC-9",
+    "FR-068-AC-1",
+    "FR-068-AC-8",
+    "FR-068-AC-9",
+    "FR-068-AC-10"
+)]
 pub(crate) fn execute_with(
     bytes: &[u8],
     sources: &RoleSources<'_>,
@@ -226,6 +237,9 @@ pub(crate) fn execute_with(
     )
     .map_err(|error| match error {
         AttestationVerificationError::TestsNotPassed(tests) => AttestationVerifyError::Tests(tests),
+        AttestationVerificationError::SummaryWithoutApprovalSource => {
+            AttestationVerifyError::SummaryWithoutApprovalSource
+        }
         _ => AttestationVerifyError::Statement,
     })?;
     encode_result(request.tag, commit, approval, role_approvals)

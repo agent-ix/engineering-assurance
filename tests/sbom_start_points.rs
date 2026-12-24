@@ -432,11 +432,45 @@ fn is_component_member(text: &str) -> bool {
     text == "components" || text.starts_with("/components")
 }
 
-fn is_verdict_word(text: &str) -> bool {
-    matches!(
-        text.trim().to_ascii_lowercase().as_str(),
-        "pass" | "passed" | "fail" | "failed" | "success" | "verdict"
-    )
+/// Whether a text is, or holds as a word of a phrase, a verdict.
+fn names_a_verdict(text: &str) -> bool {
+    text.to_ascii_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .any(|word| {
+            matches!(
+                word,
+                "pass" | "passed" | "fail" | "failed" | "success" | "verdict"
+            )
+        })
+}
+
+/// Whether an expression reads the output of a process, going by its names.
+/// Output bound to another name is not followed; that is left to inspection.
+fn reads_process_output(expression: &syn::Expr) -> bool {
+    let mut mentions = Mentions::default();
+    mentions.visit_expr(expression);
+    mentions
+        .0
+        .iter()
+        .any(|m| m.contains("stdout") || m.contains("stderr") || m == "output")
+}
+
+fn is_verdict_literal(expression: &syn::Expr) -> bool {
+    let mut mentions = Mentions::default();
+    mentions.visit_expr(expression);
+    mentions.1.iter().any(|m| names_a_verdict(m))
+}
+
+/// The text literals of a `match` pattern.
+fn is_verdict_pattern(pattern: &syn::Pat) -> bool {
+    match pattern {
+        syn::Pat::Lit(literal) => {
+            matches!(&literal.lit, syn::Lit::Str(text) if names_a_verdict(&text.value()))
+        }
+        syn::Pat::Or(cases) => cases.cases.iter().any(is_verdict_pattern),
+        syn::Pat::TupleStruct(tuple) => tuple.elems.iter().any(is_verdict_pattern),
+        _ => false,
+    }
 }
 
 #[derive(Default)]
@@ -537,11 +571,31 @@ impl<'ast> Visit<'ast> for RustScan {
                 | "rfind"
                 | "matches"
                 | "strip_prefix"
-        ) && arguments.1.iter().any(|m| is_verdict_word(m))
+        ) && arguments.1.iter().any(|m| names_a_verdict(m))
         {
             self.verdict_scrapes = true;
         }
         syn::visit::visit_expr_method_call(self, call);
+    }
+
+    // Process output compared with a verdict.
+    fn visit_expr_binary(&mut self, binary: &'ast syn::ExprBinary) {
+        if matches!(binary.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_))
+            && ((reads_process_output(&binary.left) && is_verdict_literal(&binary.right))
+                || (reads_process_output(&binary.right) && is_verdict_literal(&binary.left)))
+        {
+            self.verdict_scrapes = true;
+        }
+        syn::visit::visit_expr_binary(self, binary);
+    }
+
+    fn visit_expr_match(&mut self, matched: &'ast syn::ExprMatch) {
+        if reads_process_output(&matched.expr)
+            && matched.arms.iter().any(|arm| is_verdict_pattern(&arm.pat))
+        {
+            self.verdict_scrapes = true;
+        }
+        syn::visit::visit_expr_match(self, matched);
     }
 
     fn visit_expr_index(&mut self, index: &'ast syn::ExprIndex) {
@@ -830,6 +884,16 @@ fn the_scan_tells_a_start_from_a_mention() {
     assert_eq!(seen("fn f(b: &Bom) { &b.components; }"), (0, 1, 0));
     assert_eq!(seen("fn f(o: &str) { o.contains(\"PASSED\"); }"), (0, 0, 1));
     assert_eq!(seen("fn f(p: &Path) { p.components(); }"), (0, 0, 0));
+    for scraped in [
+        "fn f(o: &str) { o.contains(\"tests passed\"); }",
+        "fn f(stdout: &str) { stdout.trim() == \"PASSED\"; }",
+        "fn f(o: Output) { \"failed\" != text(o.stderr); }",
+        "fn f(stdout: &str) { match stdout.trim() { \"PASSED\" => 0, _ => 1 }; }",
+    ] {
+        assert_eq!(seen(scraped), (0, 0, 1), "{scraped}");
+    }
+    // A verdict member of a parsed document is not process output.
+    assert_eq!(seen("fn f(r: &R) { r.result == \"PASSED\"; }"), (0, 0, 0));
 
     let rust = |text: &str| {
         let mut found = Found::default();

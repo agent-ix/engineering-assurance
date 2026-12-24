@@ -2554,7 +2554,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-111-AC-4", "FR-111-AC-5")]
+    #[trace("FR-111-AC-4", "FR-111-AC-5", "FR-066-AC-6")]
     #[allow(
         clippy::too_many_lines,
         reason = "one repository fixture carried through every gate outcome"

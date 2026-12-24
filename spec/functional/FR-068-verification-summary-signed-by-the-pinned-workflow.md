@@ -55,7 +55,7 @@ The summary states what the workflow verified: the verifier id is the workflow i
 | FR-068-AC-7 | A role status `not_retained` yields `PASSED` with `approvalSource` `signed_tag`; a role status `satisfied` yields `PASSED` with `per_pr_statements`; any other role status yields `FAILED`. `attestation-verify` accepts the first for a repository on sink `none` without a role re-check and rejects it for any other sink, and rejects `per_pr_statements` for sink `none`. | Test |
 | FR-068-AC-8 | A validly signed set whose summary says `PASSED` is refused with `release_tests_not_passed`, by `attestation-verify` and by `offline-verify`, when its Test Result is `FAILED` with a failed test, `PASSED` with a failed test, `FAILED` without one, `WARNED`, `PASSED` with a warned test, an unknown result or none, or when its list of failed tests is not a list. The refusal states the result and names the failed tests within its bounds. The same set with a clean `PASSED` verifies. The summary builder states `PASSED` for the clean form only, and a provider-signed set with one of the other forms is refused. | Test |
 | FR-068-AC-9 | For a release whose tag states `rejected`, `attestation-verify` answers `verified` and its result shows that meaning and the approver of the tag, and the role, approver and meaning of each retained approval. | Test |
-| FR-068-AC-10 | A summary that names no `approvalSource`, as versions before 0.13.0 wrote it, is refused; `offline-verify` reports `release_summary_approval_source_missing`. | Test |
+| FR-068-AC-10 | A summary that names no `approvalSource`, as versions before 0.13.0 wrote it, is refused; `attestation-verify` and `offline-verify` report `release_summary_approval_source_missing`. | Test |
 
 ## Dependencies
 

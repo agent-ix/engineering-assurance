@@ -677,6 +677,11 @@ impl Release {
     /// Signs another test result into the written set, and a summary that
     /// states `PASSED` over it.
     fn replace_test_result(&self, predicate: &Value) {
+        self.rewrite_set(predicate, |_| {});
+    }
+
+    /// Like [`Self::replace_test_result`], with a further edit of the summary.
+    fn rewrite_set(&self, predicate: &Value, edit: impl FnOnce(&mut Value)) {
         let root = self.root.path();
         let read = |name: &str| -> Value {
             let bytes = fs::read(root.join(format!("{name}.json"))).expect("statement");
@@ -694,6 +699,7 @@ impl Release {
         let mut summary = read("summary");
         assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
         summary["predicate"]["inputAttestations"][2]["digest"]["sha256"] = json!(digest);
+        edit(&mut summary);
         write("summary", &summary);
     }
 
@@ -792,6 +798,24 @@ fn a_set_with_an_unclean_test_result_is_refused_whatever_its_summary_says() {
     release.replace_test_result(&json!({"result": "FAILED", "failedTests": ["a\n\u{1b}[2Kb"]}));
     let (_, message) = release.refusal(&request);
     assert!(message.contains(r"a\n\u{1b}[2Kb"), "{message}");
+}
+
+#[trace("FR-068-AC-10")]
+#[test]
+fn a_summary_without_an_approval_source_is_named_as_such() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    let request = release.attestation_set();
+    release.rewrite_set(&json!({"result": "PASSED"}), |summary| {
+        summary["predicate"]
+            .as_object_mut()
+            .expect("predicate")
+            .remove("approvalSource")
+            .expect("the summary named its source");
+    });
+    let (code, message) = release.refusal(&request);
+    assert_eq!(code, "release_summary_approval_source_missing");
+    assert!(message.contains("names no approvalSource"), "{message}");
 }
 
 #[trace("FR-067-AC-4")]
