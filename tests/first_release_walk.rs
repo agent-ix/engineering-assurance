@@ -119,12 +119,6 @@ fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() 
     fs::write(walk.path("quoin"), "#!/bin/sh\necho '{\"anomalies\":[]}'\n").expect("stand-in");
     fs::set_permissions(walk.path("quoin"), fs::Permissions::from_mode(0o755)).expect("mode");
     fs::write(walk.path("snapshot.json"), "{}\n").expect("snapshot");
-    for (report, empty) in [
-        ("evidence-status.json", "{\"requirements\":[]}\n"),
-        ("soup-report.json", "{\"rows\":[]}\n"),
-    ] {
-        fs::write(walk.path("home/release-state").join(report), empty).expect("report");
-    }
     // The module where the README's `quoin module install` puts it.
     let modules = walk.path("home/.ix/filament/modules");
     fs::create_dir_all(&modules).expect("modules");

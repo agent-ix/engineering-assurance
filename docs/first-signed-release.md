@@ -28,6 +28,11 @@ the README describes. The release steps also need Quoin 0.46.0, which the README
 installs beside the current release and names `$QUOIN_0_46`. See
 [versions that work together](how-to-release.md#versions-that-work-together).
 
+The install commands do not bring their own prerequisites. Have these first:
+Node.js with npm, and an npm prefix that your user can write; a Rust toolchain
+with `cargo`, and a C compiler and linker; Git, OpenSSH and `jq`.
+Step 3 also uses `cargo-nextest` for a Rust repository.
+
 ### Versions this guide uses
 
 The install commands in the README name exactly these releases:
@@ -41,12 +46,10 @@ The install commands in the README name exactly these releases:
 | Quire | 0.58.0 | `quire validate`, `quire matrix` and `quire clauses evaluate` |
 | ix-flow | 0.3.5 | the release decision that `release` runs |
 
-Standing of this table: to be confirmed by the run.
+Standing of this table: run by an agent on 2026-12-24, see [the run record](first-signed-release-run.md).
 
 These are the newest releases on 2026-12-22, and Quoin 0.46.0 for the commands
-that later Quoin releases do not have. No run has gone through this guide with
-this set yet. The last [recorded run](first-value-rehearsal-result.md) used
-older releases.
+that later Quoin releases do not have.
 A run on the current main of the components is not a run of these releases; its
 record is kept outside this repository.
 
@@ -437,17 +440,27 @@ Finish and commit the release content first. The release command requires a
 clean working tree and a full clone. `v1.0.0` is an example tag; choose a new
 tag for the repository. The named decision owner must read the reports and
 decide that they are acceptable before running this command. Pass the snapshot
-created for the selected baseline:
+created for the selected baseline.
+
+First print the anomaly report that the command will read, and read it:
+
+```sh
+"$QUOIN_0_46" anomaly report --json > "$HOME/release-state/anomaly-report.json"
+cat "$HOME/release-state/anomaly-report.json"
+```
+
+Then release:
 
 ```sh
 engineering-assurance release v1.0.0 \
   --quoin "$QUOIN_0_46" \
-  --snapshot "$SNAPSHOT" \
-  --evidence-status "$HOME/release-state/evidence-status.json" \
-  --soup-report "$HOME/release-state/soup-report.json"
+  --snapshot "$SNAPSHOT"
 ```
 
-Omit either optional report flag when no such report applies. The command
+No step of this guide makes an evidence-status or a SOUP report. If you have one
+that the owner wants considered, add `--evidence-status <file>` or
+`--soup-report <file>`; a file that does not exist is refused with
+`release_input_unreadable`. The command
 records the approval choice, creates a release commit and signs its tag. It
 does not pause to display supplied report files for a separate review. It
 runs `release-verify` before pushing the tag. Use `--no-push` to make and
