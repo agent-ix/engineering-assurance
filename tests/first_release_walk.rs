@@ -97,7 +97,7 @@ impl Walk {
 }
 
 #[test]
-#[trace("FR-108-AC-15")]
+#[trace("FR-108-AC-15", "FR-093-AC-5")]
 fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() {
     let blocks = program_blocks(GUIDE);
     let started: Vec<&str> = blocks
@@ -144,6 +144,8 @@ fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() 
     ));
     // The guide makes a key on a security key, which a test does not have.
     walk.must(&blocks[1].replace("release-setup", "release-setup --key-type ed25519"));
+    let ssh = fs::metadata(walk.path("home/.ssh")).expect("key directory");
+    assert_eq!(ssh.permissions().mode() & 0o777, 0o700);
     walk.must("git add .engineering-assurance && git commit -q -m 'trust the release key'");
     walk.must(&blocks[2]);
     walk.must(&blocks[3]);
