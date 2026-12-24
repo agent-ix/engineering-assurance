@@ -58,6 +58,12 @@ pub(crate) fn check_signature(
     payload: &[u8],
 ) -> Option<CheckedSignature> {
     let signature = ssh_key::SshSig::from_pem(armored).ok()?;
+    // The decoder does not hold a key or a signature to the length it declares,
+    // and OpenSSH does. Only the one encoding of what was read is taken.
+    let written = signature.to_pem(ssh_key::LineEnding::LF).ok()?;
+    if !pem_body(written.as_bytes()).eq(pem_body(armored)) {
+        return None;
+    }
     let key = signature.public_key();
     if !signature.reserved().is_empty() {
         return None;
@@ -112,6 +118,15 @@ pub(crate) fn check_signature(
         },
         public_key,
     })
+}
+
+/// The base64 bytes of an armored block, however its lines are wrapped.
+fn pem_body(armored: &[u8]) -> impl Iterator<Item = &u8> {
+    armored
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.starts_with(b"-----"))
+        .flatten()
+        .filter(|byte| !byte.is_ascii_whitespace())
 }
 
 fn verifies(key: &VerificationKey, message: &[u8], signature: Option<Vec<u8>>) -> bool {
@@ -279,11 +294,12 @@ fn options_permit(options: &str, namespace: &str, unix_seconds: i64) -> Option<b
     {
         return None;
     }
-    Some(
-        in_namespace
-            && after.is_none_or(|after| unix_seconds >= after)
-            && before.is_none_or(|before| unix_seconds <= before),
-    )
+    Some(in_namespace && window_holds(after, before, unix_seconds))
+}
+
+/// Whether `at` is inside the window of an entry, both ends included.
+fn window_holds(after: Option<i64>, before: Option<i64>, at: i64) -> bool {
+    after.is_none_or(|after| at >= after) && before.is_none_or(|before| at <= before)
 }
 
 /// Splits an option list at the commas outside quotes.

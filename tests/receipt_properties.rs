@@ -257,20 +257,22 @@ impl Receipts {
             source_ref: Some(WRITER.source_reference.to_owned()),
             source_ref_prefix: None,
         };
-        verify_receipt_groups(
-            groups,
-            &ReceiptVerificationContext {
-                subject: &subject,
-                receipt_signer: &signer,
-                receipt_source: &source,
-                approval_signer: &signer,
-                role_policy,
-                approval_reader: &Retained(&self.approval),
-                private_destination: "fictional/records",
-                verifier: &self.verifier,
-            },
+        Some(
+            verify_receipt_groups(
+                groups,
+                &ReceiptVerificationContext {
+                    subject: &subject,
+                    receipt_signer: &signer,
+                    receipt_source: &source,
+                    approval_signer: &signer,
+                    role_policy,
+                    approval_reader: &Retained(&self.approval),
+                    private_destination: "fictional/records",
+                    verifier: &self.verifier,
+                },
+            )
+            .status,
         )
-        .ok()
     }
 
     /// The verdict of a note that holds these lines.
@@ -305,19 +307,17 @@ const fn own_status(group: Group) -> ReceiptStatus {
     }
 }
 
-/// What FR-078-AC-7 says of these groups: the latest one with a verified
-/// summary is the receipt, and without one the latest one is.
+/// What FR-078-AC-7 and AC-9 say of these groups, whose only damage is to a
+/// summary: the latest sound group is the receipt, a sound group beside a
+/// damaged one is `unverified_group`, and without a sound one the note reports
+/// the damage.
 fn specified(groups: &[Group]) -> ReceiptStatus {
-    let latest = |wanted: fn(&&Group) -> bool| {
-        let group = groups
-            .iter()
-            .filter(wanted)
-            .max_by_key(|group| group.second);
-        group.map(|group| own_status(*group))
-    };
-    latest(|group| group.damage != Damage::Summary)
-        .or_else(|| latest(|_| true))
-        .expect("a note holds a group")
+    let sound = groups.iter().filter(|group| group.damage == Damage::None);
+    match sound.clone().max_by_key(|group| group.second) {
+        None => ReceiptStatus::SignatureInvalid,
+        Some(latest) if sound.count() == groups.len() => own_status(*latest),
+        Some(_) => ReceiptStatus::UnverifiedGroup,
+    }
 }
 
 fn groups(damages: &'static [Damage]) -> impl Strategy<Value = Vec<Group>> {
@@ -363,11 +363,10 @@ fn a_covered_role_is_held_by_its_approver() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
 
-    /// The latest group with a verified summary decides, whatever the order of
-    /// the lines, and a summary that does not verify decides nothing beside one
-    /// that does.
+    /// The latest sound group decides, and a summary that does not verify
+    /// beside it is reported, whatever the order of the lines.
     #[test]
-    #[trace("FR-078-AC-7", "FR-078-AC-1")]
+    #[trace("FR-078-AC-7", "FR-078-AC-9", "FR-078-AC-1")]
     fn the_latest_verified_group_decides_in_any_line_order(
         (groups, lines) in groups(&[Damage::None, Damage::None, Damage::Summary])
             .prop_flat_map(|groups| {

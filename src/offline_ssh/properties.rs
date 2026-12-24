@@ -131,3 +131,34 @@ proptest! {
         prop_assert_eq!(options_permit(&empty, "git", middle), None);
     }
 }
+
+/// Every byte of an envelope, set to some other values, is refused. A declared
+/// length that says more than the envelope holds is one of them: `ssh-keygen`
+/// calls that message incomplete. Version 0 is left out, as OpenSSH reads it.
+#[test]
+#[trace("FR-114-AC-3")]
+fn no_replaced_envelope_byte_is_a_valid_signature() {
+    let payload = b"fictional payload";
+    let mut accepted = Vec::new();
+    for which in 0..5 {
+        let signature = key(which, 1).sign("git", payload);
+        let envelope = STANDARD
+            .decode(carrier_value(&signature).expect("armored"))
+            .expect("base64");
+        assert!(valid(&envelope, "git", payload));
+        for at in 0..envelope.len() {
+            for value in [0x00, 0x0a, 0x7f, envelope[at] ^ 1] {
+                let version_zero = at == 9 && value == 0;
+                if value == envelope[at] || version_zero {
+                    continue;
+                }
+                let mut changed = envelope.clone();
+                changed[at] = value;
+                if valid(&changed, "git", payload) {
+                    accepted.push((which, at, value));
+                }
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "(key, byte, value): {accepted:?}");
+}

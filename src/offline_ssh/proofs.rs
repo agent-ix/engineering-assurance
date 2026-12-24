@@ -3,7 +3,7 @@
 
 //! Kani proof of the length arithmetic of the SSH wire reader (FR-114).
 
-use super::ssh_string;
+use super::{ssh_string, window_holds};
 
 /// Longest input of the proof: a length and four bytes, twice.
 const BOUND: usize = 16;
@@ -41,4 +41,21 @@ fn an_ssh_string_is_the_declared_bytes_or_nothing() {
             kani::cover!(declared == Some(u64::from(u32::MAX)), "the largest length");
         }
     }
+}
+
+/// For every pair of optional ends and every instant, the window holds exactly
+/// when the instant is not before the first end and not after the last one.
+/// The proof takes the ends as read; it says nothing about their parsing.
+#[kani::proof]
+fn a_window_holds_exactly_between_its_ends() {
+    let after: Option<i64> = kani::any();
+    let before: Option<i64> = kani::any();
+    let at: i64 = kani::any();
+    let holds = window_holds(after, before, at);
+    let early = matches!(after, Some(after) if at < after);
+    let late = matches!(before, Some(before) if at > before);
+    assert!(holds == (!early && !late));
+    kani::cover!(holds && after == Some(at), "the first instant");
+    kani::cover!(holds && before == Some(at), "the last instant");
+    kani::cover!(late, "after the window");
 }

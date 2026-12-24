@@ -409,7 +409,7 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
 
 #[cfg(kani)]
 mod proofs {
-    use super::{ApprovalStatus, Changes, Facts, reasons};
+    use super::{ApprovalStatus, Changes, Facts, SignerAuthority, reasons};
     use crate::signature_grade::SignatureGrade;
 
     fn approval() -> ApprovalStatus {
@@ -446,6 +446,15 @@ mod proofs {
             snapshot_present_at_baseline: kani::any(),
             tag_object_matches: kani::any(),
             sbom_valid: kani::any(),
+            signer_authority: match kani::any::<u8>() % 6 {
+                0 => None,
+                1 => Some(SignerAuthority::Current),
+                2 => Some(SignerAuthority::NotCurrent),
+                3 => Some(SignerAuthority::ExpiresSoon),
+                4 => Some(SignerAuthority::WithoutEntry),
+                _ => Some(SignerAuthority::Unchecked),
+            },
+            meaning_approves: kani::any(),
         };
         let every_fact_holds = facts.approval == ApprovalStatus::Approved
             && facts.approver_is_decision_owner
@@ -455,11 +464,16 @@ mod proofs {
             && facts.changes.record_added
             && facts.changes.snapshot_added
             && facts.snapshot_present_at_baseline != Some(true)
-            && facts.sbom_valid != Some(false);
+            && facts.sbom_valid != Some(false)
+            && matches!(
+                facts.signer_authority,
+                None | Some(SignerAuthority::Current)
+            )
+            && facts.meaning_approves != Some(false);
         let count = reasons(&facts).len();
         assert!((count == 0) == every_fact_holds);
         kani::cover!(count == 0, "a release without a reason against it");
         kani::cover!(count == 1, "one reason alone");
-        kani::cover!(count == 8, "every reason an approved tag can have");
+        kani::cover!(count == 10, "every reason an approved tag can have");
     }
 }
