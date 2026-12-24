@@ -1053,6 +1053,10 @@ fn period_session_files_give_the_results_of_the_session_page() {
     let opened = &reports[3]["deficiencies"];
     assert_eq!(opened.as_array().unwrap().len(), 1);
     assert_eq!(&reports[4]["deficiencies"], opened);
+    for value in [&reports[0]["population_digest"], &opened[0]["id"]] {
+        let value = value.as_str().unwrap();
+        assert!(SESSION_PAGE.contains(value), "the page lacks {value}");
+    }
 
     for (name, status) in [
         ("review-verify.json", "verified"),
