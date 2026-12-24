@@ -120,6 +120,7 @@ fn embed_statements(
 
 /// Without `full` there is no program to carry them.
 #[cfg(not(feature = "full"))]
+#[allow(clippy::unnecessary_wraps, reason = "the signature is that of `full`")]
 fn embed_statements(
     _: &Path,
     _: &[build_selftest::ListedTest],

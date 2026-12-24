@@ -810,10 +810,11 @@ mod tests {
     #[test]
     #[trace("FR-118-AC-15")]
     fn an_absent_set_differs_from_an_empty_one() {
+        type Case<'a> = (Option<&'a [(&'a str, &'a str)]>, bool, Value);
         const VERSION: &str = "engineering-assurance 1.2.3";
         const DOCUMENTS: [(&str, &str); 1] = [("AN-009.md", "---\nid: AN-009\n---\n")];
         let documents = json!([{"path": "AN-009.md", "raw": "---\nid: AN-009\n---\n"}]);
-        let cases: [(Option<&[(&str, &str)]>, bool, Value); 3] = [
+        let cases: [Case; 3] = [
             (None, false, json!([])),
             (Some(&[]), true, json!([])),
             (Some(&DOCUMENTS), true, documents),

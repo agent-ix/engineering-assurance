@@ -464,14 +464,23 @@ fn a_test_without_its_program_is_not_executed_and_the_others_run() {
         let mut skipped = 0;
         for test in shipped() {
             let stated = result(&record, &test.id);
-            if test.programs.iter().any(|program| program == absent) {
-                skipped += 1;
+            // The folder holds only `git` and `ssh-keygen`, so a fault check
+            // also lacks the file tools it names.
+            let missing = test
+                .programs
+                .iter()
+                .filter(|program| !machine.at("tools").join(program).exists())
+                .collect::<Vec<_>>();
+            if missing.is_empty() {
+                assert_eq!(stated["status"], "pass", "{stated}");
+            } else {
+                skipped += usize::from(missing.iter().any(|program| *program == absent));
                 assert_eq!(stated["status"], "not-executed", "{stated}");
                 let detail = stated["detail"].as_str().expect("detail");
-                assert!(detail.contains(absent), "{detail}");
+                for program in missing {
+                    assert!(detail.contains(program.as_str()), "{detail}");
+                }
                 assert!(!machine.started().contains(&test.id));
-            } else {
-                assert_eq!(stated["status"], "pass", "{stated}");
             }
         }
         assert!(skipped > 0, "no shipped test needs {absent}");
