@@ -288,8 +288,9 @@ the decision boundary and its claims with the relevant owner. Pass an existing
 report to the release command with `--evidence-status <file>` or
 `--soup-report <file>` only when the owner wants it considered. The command
 does not present those files for review. The owner must generate and read the
-anomaly, evidence-status, and SOUP reports before invoking `release`; invoking
-that command records the owner's approval choice as part of the release.
+anomaly report before invoking `release`, and also read an evidence-status or
+SOUP report that the owner wants considered; invoking that command records the
+owner's approval choice as part of the release.
 When the owner needs a separate presentation followed by a decision, use the
 [manual release-decision workflow](how-to-release.md#by-hand), which returns a
 presentation before the owner submits a separate `decide` request.
