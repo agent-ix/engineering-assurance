@@ -129,7 +129,7 @@ Name a new file: an existing file is never overwritten.
 | --- | --- |
 | 0 | Each selected test is `pass`. |
 | 1 | The record is written and at least one test is not `pass`. Standard error names those tests. |
-| 2 | The run was refused or the record could not be written. The message says why. |
+| 2 | The run was refused, or the record or the kit could not be written. The message says why. With `selftest_kit_unwritable`, the record is written. |
 
 Each entry in `results` has the test's name, its status and the acceptance
 criteria it covers:
@@ -158,3 +158,5 @@ before you give it to someone else.
 | `selftest_version_unreadable` | Check that the program starts with `--version`. |
 | `selftest_process_cleanup_unavailable` | Run on a system that lets a process read its own entries under `/proc`. |
 | `selftest_record_unwritable` | Name a file in a folder you can write in. |
+| `selftest_kit_exists` | Give `--kit` a new file name that differs from the `--out` path. |
+| `selftest_kit_unwritable` | The record is written. Run again with `--kit` naming a new file in a folder you can write in. |

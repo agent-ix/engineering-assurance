@@ -63,6 +63,12 @@ qualified, and it leaves the tool classification to the customer's assessor.
 - When the kit cannot be written, the program SHALL exit 2 with `selftest_kit_unwritable`.
   The record stays retained.
 
+## Dependencies
+
+- **Upstream**: [FR-118](./FR-118-run-self-tests-against-the-installed-program.md) supplies
+  the run, its record and the shipped tests; ix-cli-kit FR-020 and FR-021 the kit renderer.
+- **Related**: quoin FR-297.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
