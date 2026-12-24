@@ -423,7 +423,7 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
     );
     check(facts.sbom_valid == Some(false), Check::SbomArtifactInvalid);
     if let Some(failed) = facts.change_report {
-        found.push(Reason::Check(failed));
+        check(true, failed);
     }
     for (authority, reason) in [
         (SignerAuthority::NotCurrent, Check::SignerNotCurrent),
