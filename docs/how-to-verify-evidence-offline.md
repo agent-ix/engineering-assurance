@@ -130,8 +130,13 @@ alice@example.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
      meaning: approved for release
    ```
 
-4. Compare `approver` with the `decision_owner` of the record. The command does
-   not compare them.
+   Version 0.20.0 prints the status line but not the `approver` and `meaning`
+   lines. With 0.20.0, read `approver` and `meaning` in the JSON result that the
+   command prints, under `checks[].outcome.result`.
+
+4. Read `meaning`, and compare `approver` with the `decision_owner` of the
+   record. The command does neither. With 0.20.0, take both from
+   `checks[].outcome.result` in the JSON result.
 
 ## Read what stands behind a positive status
 
@@ -192,6 +197,11 @@ text-direction marks, zero-width and tag characters.
 - **The release rules.** An `approval-tag` check of a release tag does not check
   what the release commit changes. [`release-verify`](how-to-release.md#by-hand)
   does.
+- **The release key rule.** The `approval-tag` route grades every tag, a release
+  tag too, with the `change_approval` rule of the verifier policy, not its
+  `release` rule. A release signed with a key that the `release` rule refuses can
+  read `approved` here, while `release-verify`, which applies the `release` rule,
+  refuses it.
 
 ## Name the revoked keys
 
