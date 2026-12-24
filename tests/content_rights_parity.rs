@@ -1016,6 +1016,8 @@ fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
         "client-evidence-service/Cargo.lock",
         "production-controls-service/Cargo.toml",
         "production-controls-service/Cargo.lock",
+        "fuzz/Cargo.toml",
+        "fuzz/Cargo.lock",
     ] {
         for suffix in ["", "?rev=fictional#fictional"] {
             assert_eq!(
@@ -1038,6 +1040,10 @@ fn shared_cli_dependency_allowance_is_exact_and_metadata_only() {
         "client-evidence-service/deny.toml",
         "production-controls-service/nested/Cargo.toml",
         "production-controls-service/deny.toml",
+        "fuzz/deny.toml",
+        "fuzz/nested/Cargo.toml",
+        "fuzz/src/lib.rs",
+        "fuzz/fuzz_targets/candidate.rs",
     ] {
         assert_ne!(
             findings(path, dependency.as_bytes(), &tokens),
@@ -1217,6 +1223,8 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
         "client-evidence-service/Cargo.lock",
         "production-controls-service/Cargo.toml",
         "production-controls-service/Cargo.lock",
+        "fuzz/Cargo.toml",
+        "fuzz/Cargo.lock",
         "src/content_rights.rs",
         "tests/content_rights_parity.rs",
     ] {
@@ -1241,6 +1249,10 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
         "client-evidence-service/deny.toml",
         "production-controls-service/nested/Cargo.lock",
         "production-controls-service/deny.toml",
+        "fuzz/deny.toml",
+        "fuzz/nested/Cargo.toml",
+        "fuzz/src/lib.rs",
+        "fuzz/fuzz_targets/candidate.rs",
         "src/other.rs",
     ] {
         assert!(
@@ -1252,7 +1264,7 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
 
 #[test]
 #[trace("FR-028-AC-5")]
-fn service_cargo_metadata_allowance_names_only_four_files() {
+fn service_cargo_metadata_allowance_names_only_the_listed_files() {
     let registry = concat!("https:", "//github.com/rust-lang/crates.io-index");
     let dependency = "https://github.com/agent-ix/ix-trace-rs?rev=fictional#fictional";
     for path in [
@@ -1260,12 +1272,15 @@ fn service_cargo_metadata_allowance_names_only_four_files() {
         "client-evidence-service/Cargo.lock",
         "production-controls-service/Cargo.toml",
         "production-controls-service/Cargo.lock",
+        "fuzz/Cargo.toml",
+        "fuzz/Cargo.lock",
     ] {
         for url in [registry, dependency] {
             assert!(findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
         }
         for url in [
             concat!("https:", "//github.com/agent-ix/ix-trace-rs-lookalike"),
+            concat!("https:", "//github.com/agent-ix-evil/ix-trace-rs"),
             "https://example.invalid/unapproved",
         ] {
             assert!(!findings(path, url.as_bytes(), &[]).is_empty(), "{path}");
@@ -1280,6 +1295,10 @@ fn service_cargo_metadata_allowance_names_only_four_files() {
         "production-controls-service/nested/Cargo.toml",
         "production-controls-service/nested/Cargo.lock",
         "production-controls-service/deny.toml",
+        "fuzz/deny.toml",
+        "fuzz/nested/Cargo.toml",
+        "fuzz/src/lib.rs",
+        "fuzz/fuzz_targets/candidate.rs",
         "production-controls-service-copy/Cargo.toml",
     ] {
         for url in [registry, dependency] {
