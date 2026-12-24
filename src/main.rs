@@ -69,6 +69,7 @@ mod release_input_host;
 mod release_outcome_tests;
 mod release_provenance_host;
 mod release_range_host;
+mod release_report_host;
 mod release_roles_host;
 mod release_setup_host;
 mod release_summary_host;

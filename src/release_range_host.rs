@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use crate::release_host::{GitFailure, commit_of, git};
+use crate::release_report_host::PreviousCommit;
 
 /// Why a tag and a baseline commit give no range.
 #[derive(Clone, Copy, Debug)]
@@ -28,12 +29,6 @@ impl From<GitFailure> for RangeError {
     fn from(_: GitFailure) -> Self {
         Self::Git
     }
-}
-
-/// A previous release: the release commit a tag peels to and its single parent.
-pub(crate) struct PreviousCommit {
-    pub(crate) commit: String,
-    pub(crate) baseline: String,
 }
 
 /// Resolves `tag` only as `refs/tags/<tag>` to a one-parent commit.

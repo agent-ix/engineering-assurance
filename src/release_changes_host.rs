@@ -9,6 +9,7 @@
 //! opens no run record.
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::PathBuf;
 
 use engineering_assurance::release_changes::{
@@ -198,18 +199,47 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseChangesError> {
 /// The net difference of the two baseline trees. Every setting that the
 /// repository's configuration or working tree could supply is fixed here:
 /// the rename limit, the ignoring of submodules, and the attributes that tell
-/// rename detection which files are binary.
-#[implements("FR-102-AC-1", "FR-102-AC-2", "FR-102-AC-4", "FR-102-AC-8")]
+/// rename detection which files are binary. The comparison runs in a scratch
+/// repository that reads the objects of the request's repository through an
+/// alternate and has no working tree, index, configuration or attributes, so
+/// that no git version can take any of them from the repository.
+#[implements(
+    "FR-102-AC-1",
+    "FR-102-AC-2",
+    "FR-102-AC-4",
+    "FR-102-AC-6",
+    "FR-102-AC-8"
+)]
 fn compare(
     request: &Request,
     previous: &str,
     baseline: &str,
 ) -> Result<(Vec<ChangedPath>, bool), ReleaseChangesError> {
-    let output = git(
+    let objects = git(
         &request.repository,
         &[
-            "-c",
-            &format!("attr.tree={baseline}"),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ],
+    )?;
+    if !objects.status.success() {
+        return Err(ReleaseChangesError::GitFailed);
+    }
+    let objects = String::from_utf8(objects.stdout).map_err(|_| ReleaseChangesError::GitFailed)?;
+    let scratch = tempfile::tempdir().map_err(|_| ReleaseChangesError::GitFailed)?;
+    let (root, info) = (scratch.path(), scratch.path().join("objects/info"));
+    fs::create_dir_all(&info)
+        .and_then(|()| fs::create_dir(root.join("refs")))
+        .and_then(|()| fs::write(root.join("HEAD"), "ref: refs/heads/none\n"))
+        .and_then(|()| fs::write(info.join("alternates"), objects))
+        .map_err(|_| ReleaseChangesError::GitFailed)?;
+    let git_dir = format!("--git-dir={}", root.display());
+    let output = git(
+        root,
+        &[
+            &git_dir,
             "diff-tree",
             "-r",
             "-z",

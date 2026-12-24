@@ -36,6 +36,7 @@ use crate::approval_verify_host::{GitsignEcho, ResultLine as ApprovalLine, Trust
 use crate::process_host::CompletedProcess;
 use crate::producer_identity::ProducerIdentity;
 use crate::release_range_host::{RangeError, previous_release, range_is_empty};
+use crate::release_report_host::{PreviousCommit, ReportSource, report_outcome};
 use crate::signature_verify_host::{
     AllowedSignersSource, CaptureFailure, GitsignRequest, LoadedGitsign, RegistryFailure,
     capture_allowed_signers, committed_optional_file, git_version, load_gitsign,
@@ -55,11 +56,34 @@ pub(crate) struct ReleaseDocument {
     pub(crate) baseline_commit: String,
     pub(crate) snapshot_path: String,
     pub(crate) sbom_artifact: Option<SbomArtifact>,
-    previous_release_tag: Option<String>,
-    change_report_path: Option<String>,
+    pub(crate) previous_release_tag: Option<String>,
+    pub(crate) change_report_path: Option<String>,
     pub(crate) decision_owner: String,
     #[serde(default)]
     accepted_anomalies: Vec<String>,
+}
+
+impl ReleaseDocument {
+    /// The path of the declared SBOM.
+    pub(crate) fn sbom_path(&self) -> Option<&str> {
+        self.sbom_artifact.as_ref().map(SbomArtifact::artifact_ref)
+    }
+
+    /// Whether the record is valid as the record at `record_path`: its paths
+    /// are distinct and the optional SBOM and change report are declared as
+    /// FR-047 and FR-103 require. Both verifiers decide this here.
+    pub(crate) fn is_valid_at(&self, record_path: &str) -> bool {
+        self.snapshot_path != record_path
+            && self
+                .sbom_artifact
+                .as_ref()
+                .is_none_or(|artifact| artifact.is_valid_for(record_path, &self.snapshot_path))
+            && is_change_report_valid(
+                self.previous_release_tag.as_deref(),
+                self.change_report_path.as_deref(),
+                (record_path, &self.snapshot_path, self.sbom_path()),
+            )
+    }
 }
 
 /// Git could not be run or its answer could not be read.
@@ -597,7 +621,7 @@ pub(crate) fn execute_with_report(bytes: &[u8]) -> Result<(Vec<u8>, String), Rel
     Ok((line, report))
 }
 
-enum VerifyError {
+pub(crate) enum VerifyError {
     Git,
     Encoding,
 }
@@ -775,44 +799,41 @@ fn commit_shape(
     })
 }
 
-/// The first failed check of the change report at `path`, in the order FR-103
-/// gives, or that every check passed. `parent` is the current baseline and `tag`
-/// names the previous release. Everything is read from git objects.
-#[implements(
-    "FR-103-AC-2",
-    "FR-103-AC-3",
-    "FR-103-AC-6",
-    "FR-103-AC-7",
-    "FR-103-AC-8"
-)]
-fn report_outcome(
-    repository: &Path,
-    release_commit: &str,
-    parent: &str,
-    (path, tag): (&str, &str),
-    added: bool,
-) -> Result<ReportOutcome, VerifyError> {
-    let listing = tree_entry(repository, release_commit, path)?;
-    let object = regular_file_object(&listing, path).filter(|_| added);
-    let Some(object) = object else {
-        return Ok(ReportOutcome::Missing);
-    };
-    let previous = match previous_release(repository, tag) {
-        Ok(previous) if previous.commit != release_commit => previous,
-        Ok(_) | Err(RangeError::TagUnknown | RangeError::NotReleaseCommit) => {
-            return Ok(ReportOutcome::PreviousInvalid);
-        }
-        Err(_) => return Err(VerifyError::Git),
-    };
-    match range_is_empty(repository, parent, Some(&previous.baseline)) {
-        Ok(_) => {}
-        Err(RangeError::NotAncestor | RangeError::NotOnFirstParent) => {
-            return Ok(ReportOutcome::PreviousInvalid);
-        }
-        Err(_) => return Err(VerifyError::Git),
+/// The Git objects of a repository, read with git processes.
+struct GitObjects<'a>(&'a Path);
+
+impl ReportSource for GitObjects<'_> {
+    type File = String;
+    type Failure = VerifyError;
+
+    fn is_present_at(&self, commit: &str, path: &str) -> Result<bool, VerifyError> {
+        Ok(object_at(self.0, commit, path)?.is_some())
     }
-    let bytes = blob(repository, &object)?.ok_or(VerifyError::Git)?;
-    Ok(ReportOutcome::of_report(&bytes, &previous.baseline, parent))
+
+    fn regular_file(&self, commit: &str, path: &str) -> Result<Option<String>, VerifyError> {
+        let listing = tree_entry(self.0, commit, path)?;
+        Ok(regular_file_object(&listing, path))
+    }
+
+    fn read(&self, file: &String) -> Result<Vec<u8>, VerifyError> {
+        blob(self.0, file)?.ok_or(VerifyError::Git)
+    }
+
+    fn previous_release(&self, tag: &str) -> Result<Option<PreviousCommit>, VerifyError> {
+        match previous_release(self.0, tag) {
+            Ok(previous) => Ok(Some(previous)),
+            Err(RangeError::TagUnknown | RangeError::NotReleaseCommit) => Ok(None),
+            Err(_) => Err(VerifyError::Git),
+        }
+    }
+
+    fn follows(&self, baseline: &str, previous: &str) -> Result<bool, VerifyError> {
+        match range_is_empty(self.0, baseline, Some(previous)) {
+            Ok(_) => Ok(true),
+            Err(RangeError::NotAncestor | RangeError::NotOnFirstParent) => Ok(false),
+            Err(_) => Err(VerifyError::Git),
+        }
+    }
 }
 
 /// Matches the declared SBOM against the regular Git blob at the same commit
@@ -925,25 +946,8 @@ fn verify(
     let Some(record_bytes) = blob(repository, &record_object)? else {
         return early(Check::RecordUnreadable);
     };
-    let Some(record) =
-        document::<ReleaseDocument>(&record_bytes, RELEASE_SCHEMA).filter(|record| {
-            record.snapshot_path != request.record_path
-                && record.sbom_artifact.as_ref().is_none_or(|artifact| {
-                    artifact.is_valid_for(&request.record_path, &record.snapshot_path)
-                })
-                && is_change_report_valid(
-                    record.previous_release_tag.as_deref(),
-                    record.change_report_path.as_deref(),
-                    (
-                        &request.record_path,
-                        &record.snapshot_path,
-                        record
-                            .sbom_artifact
-                            .as_ref()
-                            .map(SbomArtifact::artifact_ref),
-                    ),
-                )
-        })
+    let Some(record) = document::<ReleaseDocument>(&record_bytes, RELEASE_SCHEMA)
+        .filter(|record| record.is_valid_at(&request.record_path))
     else {
         return early(Check::RecordInvalid);
     };
@@ -985,7 +989,7 @@ fn verify(
             .as_deref()
             .map(|parent| {
                 report_outcome(
-                    repository,
+                    &GitObjects(repository),
                     &release_commit,
                     parent,
                     (path, tag),

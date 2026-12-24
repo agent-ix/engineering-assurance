@@ -240,6 +240,19 @@ fn a_report_that_is_not_added_as_a_file_is_missing() {
         &named("change_report_missing"),
     );
 
+    let replaced = self::scenario(&[("release/REL-2.changes.md/index.md", "earlier\n")]);
+    replaced.git(&["rm", "-q", "-r", "--", REPORT]);
+    let report = replaced.report();
+    replaced.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+    assert_refused(
+        &replaced.verdict(),
+        &[
+            "release_commit_changes_other_paths",
+            "change_report_missing",
+        ],
+        &named("change_report_missing"),
+    );
+
     let directory = self::scenario(&[]);
     directory.release(
         BOTH_FIELDS,
@@ -557,4 +570,242 @@ fn still_released(scenario: &Scenario) {
     let again = scenario.verdict();
     assert_eq!(again["status"], "released", "{again}");
     assert_eq!(again["change_report"], named("present"), "{again}");
+}
+
+#[trace("FR-047-AC-21")]
+#[test]
+fn a_bad_signature_or_a_mismatched_record_is_not_released_beside_a_passing_report() {
+    let signed_bad = scenario(&[]);
+    signed_bad.release_with_report();
+    rewrite_tag(&signed_bad.fixture, "v2", |object| {
+        object.replace("approved for release", "approved for something else")
+    });
+    assert_refused(&signed_bad.verdict(), &["signed_bad"], &named("present"));
+
+    let wrong_record = scenario(&[]);
+    let report = wrong_record.report();
+    let commit =
+        wrong_record.release_commit(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+    let other = wrong_record.git(&["rev-parse", &format!("{commit}:{REPORT}")]);
+    let message = format!(
+        "Release two\n\nApproved-Record-Id: REL-2\nApproved-Record-Digest: git-blob:{other}\n\
+         Signed-off-meaning: approved for release"
+    );
+    sign(&wrong_record.fixture, "a", "v2", &commit, &message);
+    assert_refused(
+        &wrong_record.verdict(),
+        &["wrong_record"],
+        &named("present"),
+    );
+}
+
+/// What `offline-verify` says of the release the scenario's `v2` tag names: the
+/// reasons of `not_released`, or the code of the refusal it stops at, which
+/// for a release that passes every check is the missing statements.
+fn offline(scenario: &Scenario) -> Result<Vec<String>, String> {
+    let root = scenario.fixture.root();
+    let file = |name: &str, content: &str| {
+        let path = root.join(name);
+        fs::write(&path, content).expect("trust file");
+        path.display().to_string()
+    };
+    let statement = |name: &str| {
+        json!({
+            "payload_path": root.join(format!("{name}.json")).display().to_string(),
+            "bundle_path": root.join(format!("{name}.bundle")).display().to_string(),
+        })
+    };
+    let sink = file(
+        "sink.json",
+        r#"{"protocol":"engineering-assurance.sink-config/v1","sink":"none"}"#,
+    );
+    let check = json!({
+        "id": "release",
+        "route": "release-attestation",
+        "artifact": scenario.repo().display().to_string(),
+        "trust": {
+            "repository": "fictional/project",
+            "base_branch": "main",
+            "tag": "v2",
+            "record_path": RECORD,
+            "allowed_signers_path": scenario.fixture.allowed().display().to_string(),
+            "trusted_root_path": root.join("no-root.json").display().to_string(),
+            "signer": {
+                "repository": "fictional/tooling",
+                "workflow_path": ".github/workflows/attest.yml",
+                "references": ["refs/tags/v1"],
+                "issuer": "https://issuer.example",
+                "transparency": "timestamp_only"
+            },
+            "source": {
+                "repository": "fictional/project",
+                "workflow_path": ".github/workflows/release.yml",
+                "event": "push",
+                "source_ref_prefix": "refs/tags/v"
+            },
+            "sink_config_path": sink,
+            "artifacts": [],
+            "statements": {
+                "provenance": statement("provenance"),
+                "sbom": statement("sbom"),
+                "test_result": statement("test-result"),
+                "summary": statement("summary"),
+            }
+        }
+    });
+    let request = json!({ "protocol": "portable-evidence-check/v1", "checks": [check] });
+    let output = run_command(
+        "offline-verify",
+        request.to_string().as_bytes(),
+        Some(std::path::Path::new("")),
+    );
+    let line: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|_| panic!("no result: {}", String::from_utf8_lossy(&output.stderr)));
+    let outcome = &line["checks"][0]["outcome"];
+    if outcome["kind"] == "refused" {
+        return Err(outcome["code"].as_str().expect("code").to_owned());
+    }
+    let result = &outcome["result"];
+    assert_eq!(result["status"], "not_released", "{line}");
+    Ok(result["reasons"]
+        .as_array()
+        .expect("reasons")
+        .iter()
+        .map(|reason| reason.as_str().expect("reason").to_owned())
+        .collect())
+}
+
+/// The releases both verifiers judge: each name with the scenario whose `v2`
+/// tag it signs.
+fn table() -> Vec<(&'static str, Scenario)> {
+    let wrong = "5".repeat(40);
+    let with_report = |fields: &str, files: &[(&str, Entry<'_>)]| {
+        let scenario = scenario(&[]);
+        scenario.release(fields, files);
+        scenario
+    };
+    let fields = |previous: &str, path: &str| {
+        format!("previous_release_tag: {previous}\nchange_report_path: {path}\n")
+    };
+    let mut cases = vec![
+        ("valid", {
+            let valid = scenario(&[]);
+            valid.release_with_report();
+            valid
+        }),
+        ("no report named", with_report("", &[])),
+        ("report missing", with_report(BOTH_FIELDS, &[])),
+    ];
+
+    let present = scenario(&[(REPORT, "an earlier report\n")]);
+    let report = present.report();
+    present.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+    cases.push(("report present at the baseline", present));
+
+    let replaced = scenario(&[("release/REL-2.changes.md/index.md", "earlier\n")]);
+    replaced.git(&["rm", "-q", "-r", "--", REPORT]);
+    let report = replaced.report();
+    replaced.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+    cases.push(("directory at the baseline replaced by the report", replaced));
+
+    let altered = scenario(&[]);
+    let report = format!(
+        "---\nid: CHG-2\ntitle: Changes\n---\n\n## Releases\n\n```\n- Previous baseline: `{}`\n\
+         - Current baseline: `{}`\n```\n",
+        altered.previous_baseline, altered.baseline
+    );
+    altered.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+    cases.push(("baselines only in a code block", altered));
+
+    let previous = scenario(&[]);
+    let report = report_text(&wrong, &previous.baseline);
+    previous.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+    cases.push(("wrong previous baseline", previous));
+
+    let current = scenario(&[]);
+    let report = report_text(&current.previous_baseline, &wrong);
+    current.release(BOTH_FIELDS, &[(REPORT, Entry::File(report.as_bytes()))]);
+    cases.push(("wrong current baseline", current));
+
+    for (name, previous_tag) in [
+        ("malformed previous tag", "\"v1..v2\""),
+        ("unknown previous tag", "v9"),
+    ] {
+        let scenario = scenario(&[]);
+        let report = scenario.report();
+        let record = fields(previous_tag, REPORT);
+        scenario.release(&record, &[(REPORT, Entry::File(report.as_bytes()))]);
+        cases.push((name, scenario));
+    }
+
+    let nested = scenario(&[]);
+    nested.git(&["tag", "-a", "-m", "nested", "nested", "v1"]);
+    let report = nested.report();
+    nested.release(
+        &fields("nested", REPORT),
+        &[(REPORT, Entry::File(report.as_bytes()))],
+    );
+    cases.push(("previous tag that names a tag", nested));
+
+    let branch = scenario(&[]);
+    branch.git(&["branch", "only-a-branch", "HEAD"]);
+    let report = branch.report();
+    branch.release(
+        &fields("only-a-branch", REPORT),
+        &[(REPORT, Entry::File(report.as_bytes()))],
+    );
+    cases.push(("previous tag that is a branch", branch));
+
+    for (name, path) in [
+        ("report path equal to the record", RECORD),
+        ("report path equal to the snapshot", SNAPSHOT),
+    ] {
+        let scenario = scenario(&[]);
+        scenario.release(&fields("v1", path), &[]);
+        cases.push((name, scenario));
+    }
+
+    cases.push((
+        "symbolic link",
+        with_report(BOTH_FIELDS, &[(REPORT, Entry::Link("REL-1.md"))]),
+    ));
+    cases.push((
+        "directory",
+        with_report(
+            BOTH_FIELDS,
+            &[("release/REL-2.changes.md/index.md", Entry::File(b"x\n"))],
+        ),
+    ));
+    let extra = scenario(&[]);
+    let report = extra.report();
+    extra.release(
+        BOTH_FIELDS,
+        &[
+            (REPORT, Entry::File(report.as_bytes())),
+            ("notes/extra.txt", Entry::File(b"extra\n")),
+        ],
+    );
+    cases.push(("an unnamed extra file", extra));
+    cases
+}
+
+#[trace("FR-114-AC-25", "FR-103-AC-3", "FR-103-AC-5", "FR-103-AC-6")]
+#[test]
+fn both_verifiers_reach_the_same_verdict_over_one_table_of_releases() {
+    let mut released = 0;
+    for (name, scenario) in table() {
+        let online = scenario.verdict();
+        let offline = offline(&scenario);
+        if online["status"] == "released" {
+            released += 1;
+            assert_eq!(
+                offline,
+                Err("release_statement_unavailable".to_owned()),
+                "{name}: {online}"
+            );
+        } else {
+            assert_eq!(offline, Ok(reasons(&online)), "{name}: {online}");
+        }
+    }
+    assert_eq!(released, 3, "valid, no report named and the nested tag");
 }

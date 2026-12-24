@@ -547,6 +547,47 @@ fn nothing_is_written_and_neither_the_working_tree_nor_the_configuration_changes
     assert_eq!(listed(&edited), listed(&first));
 }
 
+/// Forty lines that end in a carriage return, the same text as [`prose`]: git
+/// pairs the two files as a rename only when it reads them as text.
+fn crlf_prose(word: &str) -> String {
+    prose(word).replace('\n', "\r\n")
+}
+
+#[trace("FR-102-AC-6")]
+#[test]
+fn no_gitattributes_of_the_working_tree_the_index_or_the_repository_apply() {
+    let repo = Repo::new();
+    repo.release(&[("old.txt", &prose("moved"))]);
+    repo.git(&["mv", "old.txt", "new.txt"]);
+    repo.write("new.txt", &crlf_prose("moved"));
+    let baseline = repo.commit_all();
+    let renamed = json!([{ "path": "new.txt", "change": "renamed", "from": "old.txt" }]);
+    let first = changes(&repo, &baseline);
+    assert_eq!(first["changed_paths"], renamed);
+
+    let binary = "*.txt binary\n";
+    repo.write(".gitattributes", binary);
+    assert_eq!(
+        changes(&repo, &baseline)["changed_paths"],
+        renamed,
+        "an uncommitted .gitattributes"
+    );
+    repo.git(&["add", ".gitattributes"]);
+    assert_eq!(
+        changes(&repo, &baseline)["changed_paths"],
+        renamed,
+        "a staged .gitattributes"
+    );
+    repo.git(&["rm", "-q", "--cached", ".gitattributes"]);
+    fs::remove_file(repo.path().join(".gitattributes")).expect("remove");
+    repo.write(".git/info/attributes", binary);
+    assert_eq!(
+        changes(&repo, &baseline)["changed_paths"],
+        renamed,
+        "the repository's own attributes"
+    );
+}
+
 #[trace("FR-102-AC-7")]
 #[test]
 fn a_reported_path_that_is_not_utf8_refuses_the_whole_result() {
@@ -624,10 +665,9 @@ fn replace_refs_and_grafts_change_neither_list() {
     repo.git(&["replace", &baseline, &forged]);
     assert_eq!(repo.git(&["rev-parse", "main^{tree}"]), tree);
     fs::create_dir_all(repo.path().join(".git/info")).expect("directory");
-    repo.write(
-        ".git/info/grafts",
-        &format!("{middle}\n{baseline} {previous_baseline}\n"),
-    );
+    // Honoured, this graft leaves the baseline without a parent, so the
+    // previous baseline would not be its ancestor and the request would be refused.
+    repo.write(".git/info/grafts", &format!("{baseline}\n"));
 
     let after = run_with_path(&request(&repo, &baseline), None);
     assert_eq!(listed(&after), listed(&before));

@@ -317,7 +317,7 @@ release commit does not add the file as a regular file), `change_report_previous
 `change_report_mismatch` (the two baselines in the report differ from git's; the
 result gives `expected` and `found`). A failed check is also a reason for
 `not_released`. The command reads only these two identifiers; the rest of the
-report is for its readers.
+report is for its readers. `offline-verify` applies the same checks to the Git objects and gives the same reasons.
 
 ## Issue a release while its key is valid
 
