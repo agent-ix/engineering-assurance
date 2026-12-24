@@ -188,6 +188,8 @@ fn install(shell: &Shell, readme: &mut [Block], subsection: &str) -> Result<(), 
 fn release(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
     let text = read(&docs.join(GUIDE))?;
     let mut guide = blocks(&text);
+    // Section 5 runs on the other computer.
+    guide.retain(|b| !b.section.starts_with("5. "));
     let mut readme = blocks(&read(&docs.join("README.md"))?);
     let repo = home.join("adder");
     let origin = handover.join("origin.git");
@@ -364,10 +366,9 @@ fn release(docs: &Path, handover: &Path, home: PathBuf) -> Result<(), String> {
         ),
     )?;
 
-    // Section 5 runs on the other computer.
     let left: Vec<&str> = guide
         .iter()
-        .filter(|b| !b.taken && !b.section.starts_with("5. "))
+        .filter(|b| !b.taken)
         .map(|b| b.section.as_str())
         .chain(
             readme
