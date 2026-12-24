@@ -5,7 +5,8 @@
 
 use std::{
     ffi::OsStr,
-    io::{self, Read, Write},
+    fs::File,
+    io::{self, Read, Seek, Write},
     path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -13,9 +14,13 @@ use std::{
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
+use super::__private::CompletedProcess;
+
 /// An interactive Git ref update with bounded response reads and cleanup.
 pub struct GitRefTransaction {
     child: Child,
+    /// Standard error, kept in a file so that git never blocks on it.
+    errors: File,
     deadline: Instant,
 }
 
@@ -33,6 +38,7 @@ impl GitRefTransaction {
         removed_environment: &[&str],
         timeout: Duration,
     ) -> io::Result<Self> {
+        let errors = tempfile::tempfile()?;
         let mut command = Command::new(executable);
         command
             .args(global_arguments)
@@ -41,13 +47,14 @@ impl GitRefTransaction {
             .envs(environment.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::from(errors.try_clone()?));
         for name in removed_environment {
             command.env_remove(name);
         }
         let child = command.spawn()?;
         Ok(Self {
             child,
+            errors,
             deadline: Instant::now() + timeout,
         })
     }
@@ -99,8 +106,29 @@ fn no_response() -> io::Error {
     io::Error::other("Git ref transaction did not complete")
 }
 
-impl Drop for GitRefTransaction {
-    fn drop(&mut self) {
+const MAX_ERROR_BYTES: u64 = 64 * 1024;
+
+impl GitRefTransaction {
+    /// Ends the transaction, as dropping it does, and returns how git ended and
+    /// the start of what it wrote on standard error.
+    #[must_use]
+    pub fn finish(mut self) -> Option<CompletedProcess> {
+        self.close();
+        let status = self.child.wait().ok()?;
+        let mut stderr = Vec::new();
+        self.errors.rewind().ok()?;
+        (&mut self.errors)
+            .take(MAX_ERROR_BYTES)
+            .read_to_end(&mut stderr)
+            .ok()?;
+        Some(CompletedProcess {
+            status,
+            stdout: Vec::new(),
+            stderr,
+        })
+    }
+
+    fn close(&mut self) {
         // Closing input aborts an uncommitted transaction. Allow Git to clean up
         // its lock before escalating to a signal.
         drop(self.child.stdin.take());
@@ -118,6 +146,12 @@ impl Drop for GitRefTransaction {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+impl Drop for GitRefTransaction {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

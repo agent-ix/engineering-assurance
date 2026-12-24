@@ -55,16 +55,16 @@ fn verify(check: &Value) -> (Option<i32>, Value) {
 }
 
 /// The status of an approval tag with a second signature that `signer` made
-/// over the payload `signed`, checked against these allowed signers.
+/// over the payload after `change`, checked against these allowed signers.
 fn second_status(
     evidence: &Evidence,
     name: &str,
     signer: &TestKey,
-    signed: impl Fn(&str) -> String,
+    change: impl Fn(&str) -> String,
     allowed_signers: &str,
 ) -> (Option<i32>, Value) {
     let payload = tag_payload(name, &evidence.base, "REC-1", "sha256:one");
-    let signature = signer.sign(SECOND_SIGNATURE_NAMESPACE, signed(&payload).as_bytes());
+    let signature = signer.sign(SECOND_SIGNATURE_NAMESPACE, change(&payload).as_bytes());
     let value = carrier_value(&signature).expect("carrier value");
     let carried = append_carrier(&payload, &value).expect("payload with its carrier");
     evidence

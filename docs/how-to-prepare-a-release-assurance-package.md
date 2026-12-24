@@ -136,17 +136,24 @@ The members must agree with the evidence set:
 - each software subject has exactly one `software_archive` member whose file name
   is the subject's `artifactName` and whose bytes have its digest;
 - each evidence item's `location` is a member with the item's digest;
+- each name in `requiredPopulation` is the `evidenceId` of an evidence item that names at least one subject.
+  Otherwise `prepare` refuses with `assurance_package_required_evidence_missing`
+  and names what is missing, and `verify` reports `evidence_incomplete`;
 - the intended-use and policy references are `policy` or `evidence` members.
 
 ### Report request
 
 `prepare` runs `<rendererExecutable> dossier assurance-report --request
-<reportRequestPath>` in the package root.
+<reportRequestPath>` in the package root. If the program answers that it does not
+have this command, `prepare` runs `<rendererExecutable> assurance-report --request
+<reportRequestPath>`.
 
 #### Renderer
 
-Quoin 0.46.0 is the last Quoin release with this command, which moved to Dossier
-in Quoin 0.47.0. Install it outside the release checkout:
+Quoin 0.46.0 is the last Quoin release with `dossier assurance-report`, which moved
+to Dossier in Quoin 0.47.0. Either program can be the renderer: `prepare` goes by
+the answer of the program and not by its file name. This guide uses Quoin 0.46.0.
+Install it outside the release checkout:
 
 ```sh
 npm install --prefix "$HOME/.local/share/quoin-0.46.0" @agent-ix/quoin@0.46.0
@@ -164,7 +171,7 @@ macOS on arm64 and Windows on x64, where the file is `bin/quoin.exe`. Print the 
 sha256sum "$HOME"/.local/share/quoin-0.46.0/node_modules/@agent-ix/quoin-*/bin/quoin
 ```
 
-With a renderer that lacks the command, `prepare` stops with
+With a renderer that has neither command, `prepare` stops with
 `assurance_package_renderer_command_missing`. The message gives the
 install command above and the two request members to set.
 
@@ -251,7 +258,8 @@ Sealing needs more than `prepare` does. `release-seal` and `verify` require that
 
 - `expectedPopulation` declares at least one item, and a test activity satisfies
   each item. Without it `prepare` succeeds and sealing refuses the package.
-- every outcome in every test activity is `pass`.
+- the report has a test activity, every test activity has an entry, and every
+  outcome is `pass`.
 
 ## Handoff directory
 

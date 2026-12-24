@@ -23,6 +23,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::release_host::{GitFailure, commit_of, git, is_shallow};
+use crate::release_range_host::{RangeError, previous_release, range_is_empty};
 
 const REQUEST_PROTOCOL: &str = "engineering-assurance.release-history-request/v1";
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-history/v1";
@@ -119,6 +120,18 @@ impl From<GitFailure> for ReleaseHistoryError {
     }
 }
 
+impl From<RangeError> for ReleaseHistoryError {
+    fn from(error: RangeError) -> Self {
+        match error {
+            RangeError::TagUnknown => Self::PreviousTagUnknown,
+            RangeError::NotReleaseCommit => Self::PreviousNotReleaseCommit,
+            RangeError::NotAncestor => Self::PreviousNotAncestor,
+            RangeError::NotOnFirstParent => Self::PreviousNotOnFirstParent,
+            RangeError::Git => Self::GitFailed,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct PreviousRelease<'a> {
     tag: &'a str,
@@ -197,118 +210,20 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ReleaseHistoryError> {
     Ok(bytes)
 }
 
-/// A previous release: the release commit a tag peels to and its single parent.
-struct PreviousCommit {
-    commit: String,
-    baseline: String,
+/// A file under a directory and the first-parent commit that added it.
+pub(crate) struct AddedFile {
+    pub(crate) commit: String,
+    pub(crate) path: Vec<u8>,
 }
 
-fn previous_release(repository: &Path, tag: &str) -> Result<PreviousCommit, ReleaseHistoryError> {
-    let reference = format!("refs/tags/{tag}");
-    let object =
-        tag_object(repository, &reference)?.ok_or(ReleaseHistoryError::PreviousTagUnknown)?;
-    let commit =
-        commit_of(repository, &object)?.ok_or(ReleaseHistoryError::PreviousNotReleaseCommit)?;
-    let mut parents = commit_ids(
-        repository,
-        &[
-            "rev-list",
-            "--parents",
-            "-n",
-            "1",
-            "--end-of-options",
-            &commit,
-        ],
-    )?
-    .into_iter();
-    // The first id is the commit itself; the release commit has exactly one parent.
-    let (Some(_), Some(baseline), None) = (parents.next(), parents.next(), parents.next()) else {
-        return Err(ReleaseHistoryError::PreviousNotReleaseCommit);
-    };
-    Ok(PreviousCommit { commit, baseline })
-}
-
-/// The whitespace-separated ids git prints for `arguments`.
-fn commit_ids(repository: &Path, arguments: &[&str]) -> Result<Vec<String>, GitFailure> {
-    let output = git(repository, arguments)?;
-    if !output.status.success() {
-        return Err(GitFailure);
-    }
-    let text = String::from_utf8(output.stdout).map_err(|_| GitFailure)?;
-    Ok(text.split_whitespace().map(str::to_owned).collect())
-}
-
-/// The object id of the ref `reference` itself, or `None` when no such ref
-/// exists. Unlike `rev-parse`, `show-ref --verify` never guesses another ref.
-fn tag_object(repository: &Path, reference: &str) -> Result<Option<String>, GitFailure> {
-    let output = git(
-        repository,
-        &["show-ref", "--verify", "--hash", "--", reference],
-    )?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let text = String::from_utf8(output.stdout).map_err(|_| GitFailure)?;
-    let id = text.trim_end_matches('\n');
-    Ok((!id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| id.to_owned()))
-}
-
-/// Whether the range from `previous` to `baseline` holds no commit, after
-/// checking that `previous` is on the first-parent history of `baseline`.
-fn range_is_empty(
-    repository: &Path,
-    baseline: &str,
-    previous: Option<&str>,
-) -> Result<bool, ReleaseHistoryError> {
-    let Some(previous) = previous else {
-        return Ok(false);
-    };
-    if previous == baseline {
-        return Ok(true);
-    }
-    let ancestor = git(
-        repository,
-        &["merge-base", "--is-ancestor", previous, baseline],
-    )?;
-    match ancestor.status.code() {
-        Some(0) => {}
-        Some(1) => return Err(ReleaseHistoryError::PreviousNotAncestor),
-        _ => return Err(ReleaseHistoryError::GitFailed),
-    }
-    // The commits above `previous`: it is on the first-parent line exactly when
-    // the oldest of them has it as its first parent.
-    let excluded = format!("^{previous}");
-    let lines = git(
-        repository,
-        &[
-            "rev-list",
-            "--first-parent",
-            "--parents",
-            "--end-of-options",
-            baseline,
-            &excluded,
-        ],
-    )?;
-    if !lines.status.success() {
-        return Err(ReleaseHistoryError::GitFailed);
-    }
-    let text = String::from_utf8(lines.stdout).map_err(|_| GitFailure)?;
-    let oldest = text.lines().next_back().ok_or(GitFailure)?;
-    if oldest.split_whitespace().nth(1) == Some(previous) {
-        Ok(false)
-    } else {
-        Err(ReleaseHistoryError::PreviousNotOnFirstParent)
-    }
-}
-
-/// Records added by a commit of `range` and present at `baseline`, in result order.
-#[implements("FR-052-AC-6", "FR-052-AC-14", "FR-052-AC-18")]
-fn records_added(
+/// Every addition under `records_dir` on the first-parent history of `baseline`
+/// above `boundary`, newest commit first. A path added twice is listed twice.
+pub(crate) fn files_added(
     repository: &Path,
     baseline: &str,
     boundary: Option<&str>,
     records_dir: &str,
-) -> Result<Vec<RecordLine>, ReleaseHistoryError> {
+) -> Result<Vec<AddedFile>, GitFailure> {
     let mut arguments = vec![
         "--literal-pathspecs",
         "log",
@@ -319,6 +234,7 @@ fn records_added(
         "--raw",
         "-z",
         "--diff-filter=A",
+        "--no-show-signature",
         "--format=%H",
         "--end-of-options",
         baseline,
@@ -330,12 +246,10 @@ fn records_added(
     arguments.extend(["--", records_dir]);
     let output = git(repository, &arguments)?;
     if !output.status.success() {
-        return Err(ReleaseHistoryError::GitFailed);
+        return Err(GitFailure);
     }
-    let present = files_at(repository, baseline, records_dir)?;
-    // `log` lists newest first, so an older commit replaces a newer one.
     let mut commit = String::new();
-    let mut found: BTreeMap<(String, u64), RecordLine> = BTreeMap::new();
+    let mut added = Vec::new();
     let mut tokens = output
         .stdout
         .split(|byte| *byte == 0)
@@ -344,30 +258,49 @@ fn records_added(
         // `log` puts a newline between the commit line and its raw entries.
         let token = token.strip_prefix(b"\n").unwrap_or(token);
         if token.starts_with(b":") {
-            let path = tokens.next().ok_or(GitFailure)?;
-            if !present.contains_key(path) {
-                continue;
-            }
-            let (record_id, revision) = match record_of_path(records_dir, path) {
-                RecordPath::NotARecord => continue,
-                RecordPath::Unrepresentable => {
-                    return Err(ReleaseHistoryError::RecordUnrepresentable);
-                }
-                RecordPath::Record(record_id, revision) => (record_id, revision),
-            };
-            found.insert(
-                (record_id.to_owned(), revision),
-                RecordLine {
-                    record_id: record_id.to_owned(),
-                    revision,
-                    path: String::from_utf8_lossy(path).into_owned(),
-                    commit: commit.clone(),
-                    change_requests: Vec::new(),
-                },
-            );
+            added.push(AddedFile {
+                commit: commit.clone(),
+                path: tokens.next().ok_or(GitFailure)?.to_vec(),
+            });
         } else {
             commit = String::from_utf8(token.to_vec()).map_err(|_| GitFailure)?;
         }
+    }
+    Ok(added)
+}
+
+/// Records added by a commit of `range` and present at `baseline`, in result order.
+#[implements("FR-052-AC-6", "FR-052-AC-14", "FR-052-AC-18")]
+fn records_added(
+    repository: &Path,
+    baseline: &str,
+    boundary: Option<&str>,
+    records_dir: &str,
+) -> Result<Vec<RecordLine>, ReleaseHistoryError> {
+    let present = files_at(repository, baseline, records_dir)?;
+    let mut found: BTreeMap<(String, u64), RecordLine> = BTreeMap::new();
+    // Newest first, so an older commit replaces a newer one.
+    for AddedFile { commit, path } in files_added(repository, baseline, boundary, records_dir)? {
+        if !present.contains_key(&path) {
+            continue;
+        }
+        let (record_id, revision) = match record_of_path(records_dir, &path) {
+            RecordPath::NotARecord => continue,
+            RecordPath::Unrepresentable => {
+                return Err(ReleaseHistoryError::RecordUnrepresentable);
+            }
+            RecordPath::Record(record_id, revision) => (record_id.to_owned(), revision),
+        };
+        found.insert(
+            (record_id.clone(), revision),
+            RecordLine {
+                record_id,
+                revision,
+                path: String::from_utf8_lossy(&path).into_owned(),
+                commit,
+                change_requests: Vec::new(),
+            },
+        );
     }
     let mut records: Vec<RecordLine> = found.into_values().collect();
     for record in &mut records {
@@ -395,7 +328,7 @@ fn blob_bytes(repository: &Path, object: &str) -> Result<Vec<u8>, GitFailure> {
 
 /// The blob paths under `records_dir` at `commit`, each with its object id.
 #[implements("FR-052-AC-14")]
-fn files_at(
+pub(crate) fn files_at(
     repository: &Path,
     commit: &str,
     records_dir: &str,

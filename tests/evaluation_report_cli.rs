@@ -118,7 +118,7 @@ fn tc_129_cli_writes_the_retained_artifact_and_reports_incomplete_matrix() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(output.stderr, [] as [u8; 0]);
     let stdout = String::from_utf8(output.stdout).expect("stdout must be UTF-8");
-    assert!(stdout.contains("evaluation aggregate: 1/7 complete"));
+    assert!(stdout.contains("evaluation aggregate: 1/10 complete"));
     let artifact: Value = serde_json::from_slice(
         &fs::read(repository.path().join("artifacts/aggregate.json"))
             .expect("aggregate artifact must be readable"),
@@ -126,7 +126,7 @@ fn tc_129_cli_writes_the_retained_artifact_and_reports_incomplete_matrix() {
     .expect("aggregate artifact must decode");
     assert_eq!(artifact["schema"], "evaluation-aggregate-v1");
     assert_eq!(artifact["complete_cells"], 1);
-    assert_eq!(artifact["required_cells"], 7);
+    assert_eq!(artifact["required_cells"], 10);
     assert_eq!(artifact["models"]["claude"], "model-a");
     assert_eq!(artifact["reports"][0], "reports/claude.json");
 }

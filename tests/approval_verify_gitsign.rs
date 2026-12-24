@@ -53,6 +53,7 @@ done
 echo run >> "$d/invocations"
 status=0
 if [ -e "$d/exit_${id}_${iss}" ]; then read -r status < "$d/exit_${id}_${iss}"; fi
+if [ "$status" != 0 ]; then echo stand-in-gitsign-reason >&2; fi
 exit "$status"
 "#;
 
@@ -731,6 +732,36 @@ fn tc_1020_missing_gitsign_is_unverifiable_not_an_approval() {
     assert_eq!(missing["reason"], "gitsign_not_started", "{missing}");
     assert!(missing.get("approver").is_none(), "{missing}");
     assert!(missing.get("meaning").is_none(), "{missing}");
+}
+
+#[test]
+#[trace("FR-120-AC-3")]
+fn a_failed_gitsign_verification_shows_gitsigns_reason() {
+    let fixture = fixture();
+    forged_tag(&fixture, "v-cms", &good_message(), CMS_BLOCK);
+    fixture.script("exact_exact", 3);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+        .args(["approval-verify", "--request", "-"])
+        .env_clear()
+        .env("PATH", fixture.bin())
+        .env("HOME", fixture.root().join("home"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the Cargo-built CLI must start");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(request(&fixture, "v-cms", true).to_string().as_bytes())
+        .expect("request");
+    let output = child.wait_with_output().expect("output");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("gitsign ended with exit status: 3 and said: stand-in-gitsign-reason"),
+        "{output:?}"
+    );
 }
 
 #[test]

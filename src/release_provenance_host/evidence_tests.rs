@@ -14,7 +14,6 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use engineering_assurance::{
@@ -27,6 +26,7 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 use super::{OfflineReleaseExpectations, verify_gitlab_role_evidence, verify_gitlab_test_evidence};
+use crate::offline_ssh::ssh_key_fixture::TestKey;
 
 const PRINCIPAL: &str = "alice";
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -37,41 +37,36 @@ const TEST_NAMESPACE: &str = "provider-test-evidence-v1";
 struct Keys {
     directory: tempfile::TempDir,
     allowed_signers: PathBuf,
+    listed: TestKey,
+    other: TestKey,
 }
 
 impl Keys {
     fn new() -> Self {
         let directory = tempfile::tempdir().expect("temporary directory");
-        for name in ["listed", "other"] {
-            let output = Command::new("ssh-keygen")
-                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-                .arg(directory.path().join(name))
-                .output()
-                .expect("ssh-keygen starts");
-            assert!(output.status.success(), "{output:?}");
-        }
-        let public = fs::read_to_string(directory.path().join("listed.pub")).expect("public key");
+        let listed = TestKey::ed25519(1);
         let allowed_signers = directory.path().join("allowed-signers");
-        fs::write(&allowed_signers, format!("{PRINCIPAL} {public}")).expect("allowed signers");
+        fs::write(
+            &allowed_signers,
+            format!("{PRINCIPAL} {}\n", listed.public_line()),
+        )
+        .expect("allowed signers");
         Self {
             directory,
             allowed_signers,
+            listed,
+            other: TestKey::ed25519(2),
         }
     }
 
     fn sign(&self, key: &str, namespace: &str, record: &Value) -> String {
-        let payload = self.write(record);
-        let output = Command::new("ssh-keygen")
-            .args(["-Y", "sign", "-n", namespace, "-f"])
-            .arg(self.directory.path().join(key))
-            .arg(&payload)
-            .output()
-            .expect("ssh-keygen starts");
-        assert!(output.status.success(), "{output:?}");
-        let signature = payload.with_extension("json.sig");
-        let text = fs::read_to_string(&signature).expect("signature");
-        fs::remove_file(signature).expect("the next signature has the same path");
-        text
+        let key = match key {
+            "listed" => &self.listed,
+            "other" => &self.other,
+            _ => panic!("no key {key}"),
+        };
+        let bytes = serde_json_canonicalizer::to_vec(record).expect("canonical JSON");
+        key.sign(namespace, &bytes)
     }
 
     /// Writes the RFC 8785 bytes of `record`.
@@ -148,8 +143,19 @@ fn role_evidence_is_taken(
         roles: [("release".to_owned(), vec!["alice".to_owned()])].into(),
         agents: vec![],
     };
-    verify_gitlab_role_evidence(&keys.write(&record), &keys.allowed_signers, &policy, &run())
-        .is_ok()
+    let approving = [(
+        "release".to_owned(),
+        vec!["approved".to_owned()].try_into().expect("one meaning"),
+    )]
+    .into();
+    verify_gitlab_role_evidence(
+        &keys.write(&record),
+        &keys.allowed_signers,
+        &policy,
+        &approving,
+        &run(),
+    )
+    .is_ok()
 }
 
 fn test_evidence_is_taken(

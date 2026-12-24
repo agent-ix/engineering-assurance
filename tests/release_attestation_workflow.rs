@@ -9,10 +9,13 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 mod common;
+#[path = "support/openssh_release.rs"]
+mod openssh_release;
 #[path = "common/release_workflow.rs"]
 mod release_workflow;
 
 use common::is_structural_action_reference;
+use openssh_release::assert_openssh_release_is_authenticated;
 use release_workflow::assert_action_references_and_checkouts;
 
 fn repository_root() -> &'static Path {
@@ -294,7 +297,8 @@ fn signing_jobs_run_no_agent_or_repository_code() {
         "the reusable signing job is exercised"
     );
     // Each run step here is executed with a closed command set by
-    // `summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary`.
+    // `summary_step_signs_from_the_three_bundles_and_publishes_the_signed_summary`
+    // and, for the check of the files, by `run_attest_check`.
     let run_steps = reusable_steps
         .iter()
         .filter(|step| step["run"].is_string())
@@ -303,7 +307,9 @@ fn signing_jobs_run_no_agent_or_repository_code() {
     assert_eq!(
         run_steps,
         [
+            ATTEMPT_STEP,
             "Download trusted Engineering Assurance tooling",
+            "Check the files to sign against the verification",
             "Attest release verification summary"
         ]
     );
@@ -1126,22 +1132,9 @@ fn release_verification_uses_authenticated_openssh_10_6p2() {
         .iter()
         .find(|step| step["name"] == "Install verified OpenSSH 10.6p2")
         .expect("OpenSSH install step");
-    let mut script = install["run"].as_str().expect("OpenSSH install script");
-    for required in [
-        "export GNUPGHOME=\"$openssh_root/gnupg\"",
-        "gpg --no-options --batch --import RELEASE_KEY.asc",
-        "gpg --no-options --batch --export '7168B983815A5EEF59A4ADFD2A3F414E736060BA!' > \"$openssh_root/pinned-release.gpg\"",
-        "test -s \"$openssh_root/pinned-release.gpg\"",
-        "gpgv --keyring \"$openssh_root/pinned-release.gpg\" openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz",
-        "tar -xzf openssh-10.6p2.tar.gz",
-        "OpenSSH_10.6p2",
-        "$GITHUB_PATH",
-    ] {
-        let (_, remainder) = script
-            .split_once(required)
-            .unwrap_or_else(|| panic!("OpenSSH install script omits or misorders {required}"));
-        script = remainder;
-    }
+    assert_openssh_release_is_authenticated(
+        install["run"].as_str().expect("OpenSSH install script"),
+    );
 }
 
 fn assert_attest_job(workflow: &Value) {
@@ -1159,7 +1152,7 @@ fn assert_attest_job(workflow: &Value) {
         })
     );
     let attest_steps = attest["steps"].as_array().expect("attest steps");
-    assert_eq!(attest_steps.len(), 8);
+    assert_eq!(attest_steps.len(), 10);
     for step in attest_steps {
         let Some(reference) = step["uses"].as_str() else {
             continue;
@@ -1183,7 +1176,7 @@ fn assert_attest_job(workflow: &Value) {
             .is_some_and(|run| run.contains("release-summary --request"))
     }));
     assert_eq!(
-        attest_steps[1]["with"]["name"],
+        attest_steps[2]["with"]["name"],
         "${{ needs.verify.outputs.attestation_inputs_artifact }}"
     );
 }
@@ -1559,6 +1552,64 @@ fn step_script(workflow: &Value, job: &str, name: &str) -> String {
         .to_owned()
 }
 
+const ATTEMPT_STEP: &str = "Require a verification from this run attempt";
+
+#[trace("FR-067-AC-18", "FR-067-AC-19")]
+#[test]
+fn signing_jobs_refuse_a_verification_from_another_run_attempt_or_too_long_ago() {
+    let workflow = reusable_workflow();
+    let jobs = &workflow["jobs"];
+    assert_eq!(
+        jobs["verify"]["outputs"]["run_attempt"],
+        "${{ steps.release-verify.outputs.run_attempt }}"
+    );
+    assert_eq!(
+        jobs["verify"]["outputs"]["signer_current_until"],
+        "${{ steps.release-verify.outputs.signer_current_until }}"
+    );
+    let in_seconds =
+        |seconds: i64| (time::OffsetDateTime::now_utc().unix_timestamp() + seconds).to_string();
+    for job in ["attest", "package"] {
+        let first = &jobs[job]["steps"][0];
+        assert_eq!(first["name"], ATTEMPT_STEP, "{job}");
+        assert!(first.get("if").is_none(), "{job}");
+        assert_eq!(
+            first["env"],
+            serde_json::json!({
+                "VERIFIED_ATTEMPT": "${{ needs.verify.outputs.run_attempt }}",
+                "SIGNER_CURRENT_UNTIL": "${{ needs.verify.outputs.signer_current_until }}",
+            }),
+            "{job}"
+        );
+        for (verified, attempt, until, accepted) in [
+            ("1", "1", in_seconds(600), true),
+            ("2", "2", in_seconds(600), true),
+            ("1", "2", in_seconds(600), false),
+            ("", "1", in_seconds(600), false),
+            ("1", "1", in_seconds(-1), false),
+            ("1", "1", String::new(), false),
+            ("1", "1", "null".to_owned(), false),
+        ] {
+            let output = Command::new("bash")
+                .args([
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    first["run"].as_str().expect("script"),
+                ])
+                .env("VERIFIED_ATTEMPT", verified)
+                .env("SIGNER_CURRENT_UNTIL", &until)
+                .env("GITHUB_RUN_ATTEMPT", attempt)
+                .output()
+                .expect("bash starts");
+            let rendered = String::from_utf8_lossy(&output.stdout);
+            let context = format!("{job}, {verified:?} in {attempt} until {until:?}: {rendered}");
+            assert_eq!(output.status.success(), accepted, "{context}");
+            assert_eq!(rendered.contains("Re-run all jobs"), !accepted, "{context}");
+        }
+    }
+}
+
 #[trace("FR-111-AC-3")]
 #[test]
 fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
@@ -1592,9 +1643,10 @@ fn windows_sbom_flow_is_bounded_and_is_the_single_cyclonedx_statement_input() {
         .iter()
         .find(|step| step["name"] == "Attest CycloneDX SBOM")
         .expect("single SBOM statement");
+    assert_eq!(sbom["with"]["predicate-type"], "https://cyclonedx.org/bom");
     assert_eq!(
-        sbom["with"]["sbom-path"],
-        "attestation-inputs/sbom.cdx.json"
+        sbom["with"]["predicate-path"],
+        "attestation-inputs/attested-sbom.cdx.json"
     );
     assert_eq!(
         attest
@@ -1742,16 +1794,18 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
                 .expect("fixture shell");
             assert!(status.success(), "{script}");
         };
+        // A fictional version: the step takes every file name from what the
+        // tooling release resolves, not from its own text.
         // The checksum file is written over the listed content, so a different
         // listing stands for a tarball that was replaced after signing.
-        shell("tar -czf syft_1.57.1_linux_amd64.tar.gz syft");
+        shell("tar -czf syft_0.0.7_linux_amd64.tar.gz syft");
         shell(&format!(
-            "printf '%s  syft_1.57.1_linux_amd64.tar.gz\\n' \"$({listed_content} | shasum -a 256 | cut -d' ' -f1)\" > syft_1.57.1_checksums.txt"
+            "printf '%s  syft_0.0.7_linux_amd64.tar.gz\\n' \"$({listed_content} | shasum -a 256 | cut -d' ' -f1)\" > syft_0.0.7_checksums.txt"
         ));
         write_executable(
             &bin.join("gh"),
             &format!(
-                "#!/bin/sh\ncp '{0}'/syft_1.57.1_linux_amd64.tar.gz '{0}'/syft_1.57.1_checksums.txt \"$RUNNER_TEMP/syft/\"\n",
+                "#!/bin/sh\ncp '{0}'/syft_0.0.7_linux_amd64.tar.gz '{0}'/syft_0.0.7_checksums.txt \"$RUNNER_TEMP/syft/\"\n",
                 published.display()
             ),
         );
@@ -1761,7 +1815,7 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
                 concat!(
                     "#!/bin/sh\n",
                     "case \"$1\" in\n",
-                    "  release-tool-resolve) printf '%s\\n' '{{\"asset_name\":\"syft_1.57.1_linux_amd64.tar.gz\",\"release_tag\":\"v1.57.1\"}}' ;;\n",
+                    "  release-tool-resolve) printf '%s\\n' '{{\"asset_name\":\"syft_0.0.7_linux_amd64.tar.gz\",\"release_tag\":\"v0.0.7\",\"version\":\"0.0.7\"}}' ;;\n",
                     "  blob-signature-verify) printf '%s\\n' '{{\"status\":\"{}\"}}' ;;\n",
                     "  release-tool-install)\n",
                     "    shift; archive= checksums= destination=\n",
@@ -1798,7 +1852,7 @@ fn syft_is_extracted_only_from_a_tarball_its_signed_checksums_name() {
         (status.success(), runner_temp.join("syft/syft").exists())
     };
 
-    let tarball = "cat syft_1.57.1_linux_amd64.tar.gz";
+    let tarball = "cat syft_0.0.7_linux_amd64.tar.gz";
     assert_eq!(run("verified", tarball), (true, true));
     assert_eq!(run("verified", "echo other"), (false, false));
     assert_eq!(run("refused", tarball), (false, false));
@@ -1875,7 +1929,7 @@ fn release_verify_step_passes_the_committed_source_of_the_protected_base() {
     let captured = root.path().join("request.json");
     fs::write(
         tooling.join("engineering-assurance"),
-        "#!/bin/bash\nprintf '%s' \"$3\" > \"$REQUEST_CAPTURE\"\nprintf '%s\\n' '{\"status\":\"released\"}'\n",
+        "#!/bin/bash\nprintf '%s' \"$3\" > \"$REQUEST_CAPTURE\"\nprintf '%s\\n' '{\"status\":\"released\",\"signer_current_until\":\"2030-01-02T03:04:05Z\"}'\n",
     )
     .expect("stand-in");
     fs::set_permissions(
@@ -1890,6 +1944,7 @@ fn release_verify_step_passes_the_committed_source_of_the_protected_base() {
         .env("RUNNER_TEMP", &runner_temp)
         .env("GITHUB_WORKSPACE", &workspace)
         .env("GITHUB_OUTPUT", root.path().join("output"))
+        .env("GITHUB_RUN_ATTEMPT", "3")
         .env("INPUT_TAG", "v1.2.3")
         .env("RECORD_PATH", "records/release.md")
         .env("ALLOWED_SIGNERS_PATH", "allowed_signers")
@@ -1897,6 +1952,10 @@ fn release_verify_step_passes_the_committed_source_of_the_protected_base() {
         .output()
         .expect("run the production workflow step");
     assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(root.path().join("output")).expect("step outputs"),
+        "status=released\nrun_attempt=3\nsigner_current_until=1893553445\nrecord_sbom_digest=\n"
+    );
     let request: Value =
         serde_json::from_slice(&fs::read(captured).expect("request")).expect("request JSON");
     let allowed = format!("{base_commit}:allowed_signers");
@@ -1926,4 +1985,386 @@ fn git_in(repository: &std::path::Path, arguments: &[&str]) -> String {
         .expect("utf-8")
         .trim()
         .to_owned()
+}
+
+/// Each step that PowerShell runs, in every workflow, as (workflow, step,
+/// script). It is the shell of a Windows runner when the step names none.
+fn powershell_steps() -> Vec<(String, String, String)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).expect("workflows") {
+        let path = entry.expect("workflow entry").path();
+        let file = path.file_name().expect("file name").to_string_lossy();
+        let workflow: Value =
+            yaml_serde::from_slice(&fs::read(&path).expect("workflow")).expect("workflow YAML");
+        for job in workflow["jobs"].as_object().expect("jobs").values() {
+            let windows = format!("{} {}", job["runs-on"], job["strategy"]).contains("windows");
+            for step in job["steps"].as_array().into_iter().flatten() {
+                let powershell = match step["shell"].as_str() {
+                    Some(shell) => matches!(shell, "pwsh" | "powershell"),
+                    None => windows,
+                };
+                if let (true, Some(script)) = (powershell, step["run"].as_str()) {
+                    found.push((
+                        file.clone().into_owned(),
+                        step["name"].as_str().expect("step name").to_owned(),
+                        script.to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[trace("FR-111-AC-13")]
+#[test]
+fn no_powershell_step_assigns_a_variable_that_powershell_keeps() {
+    // `Get-Variable` of PowerShell 7.4.6, read-only and constant.
+    const KEPT: [&str; 19] = [
+        "enabledexperimentalfeatures",
+        "error",
+        "executioncontext",
+        "false",
+        "home",
+        "host",
+        "iscoreclr",
+        "islinux",
+        "ismacos",
+        "iswindows",
+        "pid",
+        "psculture",
+        "psedition",
+        "pshome",
+        "psstyle",
+        "psuiculture",
+        "psversiontable",
+        "shellid",
+        "true",
+    ];
+    let steps = powershell_steps();
+    assert_eq!(
+        steps
+            .iter()
+            .map(|(file, name, _)| (file.as_str(), name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "native-release-check.yml",
+                "Build the production controls program"
+            ),
+            (
+                "native-release-check.yml",
+                "Build the release binary and test it with an empty PATH"
+            ),
+            (
+                "native-release-check.yml",
+                "Check Windows process containment"
+            ),
+            (
+                "native-release-check.yml",
+                "Verify the exact macOS-signed fixture and native paths"
+            ),
+            (
+                "release-attestation.yml",
+                "Build the pinned Windows release-tool verifier"
+            ),
+            (
+                "release-attestation.yml",
+                "Resolve and install pinned Windows Syft"
+            ),
+        ]
+    );
+    for (file, name, script) in steps {
+        for line in script.to_lowercase().lines() {
+            for (at, _) in line.match_indices('$') {
+                let rest = &line[at + 1..];
+                let end = rest
+                    .find(|character: char| !(character.is_alphanumeric() || character == '_'))
+                    .unwrap_or(rest.len());
+                let (variable, after) = rest.split_at(end);
+                let after = after.trim_start();
+                let assigned = ["=", "+=", "-=", "*=", "/=", "%=", "??=", "++", "--", "in "]
+                    .iter()
+                    .any(|operator| after.starts_with(operator));
+                assert!(
+                    !(assigned && KEPT.contains(&variable)),
+                    "{file}: {name}: ${variable} is assigned: {line}"
+                );
+            }
+        }
+    }
+}
+
+#[trace("FR-111-AC-7")]
+#[test]
+fn the_github_set_has_the_predicate_types_of_the_gitlab_set() {
+    let workflow = reusable_workflow();
+    let steps = workflow["jobs"]["attest"]["steps"]
+        .as_array()
+        .expect("attest steps");
+    let step = |name: &str| {
+        steps
+            .iter()
+            .find(|step| step["name"] == name)
+            .unwrap_or_else(|| panic!("step {name}"))
+    };
+    // The attestation action writes SLSA provenance when no type is named; the
+    // summary is built by the same builder as the GitLab one.
+    let provenance = step("Attest SLSA provenance");
+    assert!(provenance["with"].get("predicate-type").is_none());
+    assert!(provenance["with"].get("sbom-path").is_none());
+    for (name, predicate) in [
+        (
+            "Attest CycloneDX SBOM",
+            engineering_assurance::attestation_verify::CYCLONEDX_PREDICATE,
+        ),
+        (
+            "Attest Quoin test result",
+            engineering_assurance::attestation_verify::TEST_RESULT_PREDICATE,
+        ),
+    ] {
+        assert_eq!(step(name)["with"]["predicate-type"], predicate, "{name}");
+    }
+    for name in [
+        "Attest SLSA provenance",
+        "Attest CycloneDX SBOM",
+        "Attest Quoin test result",
+    ] {
+        assert_eq!(
+            step(name)["with"]["subject-path"],
+            "release-artifacts/**",
+            "{name}"
+        );
+    }
+}
+
+/// Runs the Windows step as written. `EA_TEST_PWSH` names a PowerShell 7; on
+/// Linux it shows that the script ends, not that Windows runs it.
+#[cfg(all(unix, feature = "real-tool-tests"))]
+#[trace("FR-111-AC-13", "FR-066-AC-3")]
+#[test]
+fn powershell_runs_the_windows_sbom_step_to_its_end() {
+    let pwsh = std::path::PathBuf::from(
+        std::env::var_os("EA_TEST_PWSH").expect("EA_TEST_PWSH must be set"),
+    );
+    assert!(pwsh.is_absolute(), "EA_TEST_PWSH must be an absolute path");
+    let root = tempfile::tempdir().expect("workflow fixture root");
+    let (bin, temp, workspace) = (
+        root.path().join("bin"),
+        root.path().join("runner-temp"),
+        root.path().join("workspace"),
+    );
+    let tooling = workspace.join("ea-tooling-source/target/release");
+    for folder in [
+        &bin,
+        &temp,
+        &tooling,
+        &workspace.join("release-artifacts"),
+        &root.path().join("home"),
+    ] {
+        fs::create_dir_all(folder).expect("fixture folder");
+    }
+    fs::write(workspace.join("release-artifacts/app.zip"), "artifact").expect("artifact");
+    write_executable(&bin.join("gh"), "#!/bin/sh\nexit 0\n");
+    let syft = bin.join("syft-stand-in");
+    write_executable(
+        &syft,
+        "#!/bin/sh\n[ -f scan/release-artifacts/app.zip ] || exit 3\nprintf '%s' '{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}' > out/sbom.cdx.json\n",
+    );
+    let installed = temp.join("syft");
+    write_executable(
+        &tooling.join("engineering-assurance.exe"),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\nrelease-tool-resolve) echo '{{\"asset_name\":\"syft_1.57.1_windows_amd64.zip\",\"release_tag\":\"v1.57.1\",\"source_repository\":\"anchore/syft\"}}' ;;\nblob-signature-verify) echo '{{\"status\":\"verified\"}}' ;;\nrelease-tool-install) mkdir -p '{0}' && cp '{1}' '{0}/syft.exe' ;;\n*) exit 2 ;;\nesac\n",
+            installed.display(),
+            syft.display()
+        ),
+    );
+    // GitHub puts this line before a script with `shell: pwsh`.
+    let script = root.path().join("step.ps1");
+    fs::write(
+        &script,
+        format!(
+            "$ErrorActionPreference = 'stop'\n{}",
+            step_script(
+                &reusable_workflow(),
+                "windows-sbom",
+                "Resolve and install pinned Windows Syft"
+            )
+        ),
+    )
+    .expect("script");
+    let output = Command::new(pwsh)
+        .args(["-NoProfile", "-Command"])
+        .arg(format!(". '{}'", script.display()))
+        .current_dir(&workspace)
+        .env("HOME", root.path().join("home"))
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH")),
+        )
+        .env("RUNNER_TEMP", &temp)
+        .env("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1")
+        .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
+        .output()
+        .expect("PowerShell starts");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(workspace.join("sbom.cdx.json")).expect("the SBOM"),
+        "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}"
+    );
+}
+
+/// Runs the signing job's check as written, over one release file that the
+/// verification listed, with `change` made to the workspace after the listing.
+#[cfg(unix)]
+fn run_attest_check(
+    record_digest: &str,
+    change: impl FnOnce(&Path),
+) -> (std::process::Output, Option<Vec<u8>>) {
+    let root = tempfile::tempdir().expect("workflow fixture root");
+    let workspace = root.path().join("workspace");
+    let artifacts = workspace.join("release-artifacts");
+    let inputs = workspace.join("attestation-inputs");
+    fs::create_dir_all(&artifacts).expect("artifacts");
+    fs::create_dir_all(&inputs).expect("inputs");
+    fs::write(artifacts.join("tool.bin"), b"a").expect("artifact");
+    fs::write(
+        inputs.join("release-artifact-subjects.json"),
+        r#"[{"name":"tool.bin","digest":{"sha256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"}}]"#,
+    )
+    .expect("subject list");
+    fs::write(inputs.join("sbom.cdx.json"), GENERATED_SBOM).expect("generated SBOM");
+    fs::write(inputs.join("release-record-sbom.cdx.json"), "a").expect("recorded SBOM");
+    change(&workspace);
+    // Only these commands exist, so a step that runs anything else fails.
+    let bin = root.path().join("bin");
+    fs::create_dir_all(&bin).expect("fake commands");
+    link_commands(&bin, &["bash", "jq"]);
+    let output = Command::new(bin.join("bash"))
+        .args([
+            "-euo",
+            "pipefail",
+            "-c",
+            &step_script(
+                &reusable_workflow(),
+                "attest",
+                "Check the files to sign against the verification",
+            ),
+        ])
+        .current_dir(&workspace)
+        .env_clear()
+        .env("PATH", &bin)
+        .env("EA_TOOLING", env!("CARGO_BIN_EXE_engineering-assurance"))
+        .env("RECORD_SBOM_DIGEST", record_digest)
+        .output()
+        .expect("run the signing job's check");
+    let signed = fs::read(inputs.join("attested-sbom.cdx.json")).ok();
+    (output, signed)
+}
+
+#[cfg(unix)]
+const GENERATED_SBOM: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.7","version":1}"#;
+
+/// The digest of the one byte `a`, the recorded SBOM of the check's fixture.
+#[cfg(unix)]
+const RECORDED_DIGEST: &str =
+    "sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
+
+#[cfg(unix)]
+#[trace("FR-067-AC-23", "FR-066-AC-3")]
+#[test]
+fn the_signing_job_signs_the_recorded_sbom_when_the_record_binds_one() {
+    for (digest, expected) in [("", GENERATED_SBOM), (RECORDED_DIGEST, "a")] {
+        let (output, signed) = run_attest_check(digest, |_| {});
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(signed.as_deref(), Some(expected.as_bytes()));
+    }
+    for change in [
+        (|workspace: &Path| {
+            fs::remove_file(workspace.join("attestation-inputs/release-record-sbom.cdx.json"))
+                .expect("remove");
+        }) as fn(&Path),
+        |workspace: &Path| {
+            fs::write(
+                workspace.join("attestation-inputs/release-record-sbom.cdx.json"),
+                "b",
+            )
+            .expect("change");
+        },
+    ] {
+        let (output, signed) = run_attest_check(RECORDED_DIGEST, change);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains("::error::release_record_sbom_invalid: "),
+            "{output:?}"
+        );
+        assert_eq!(signed, None);
+    }
+    for generated in [
+        "",
+        "{}",
+        "[]",
+        "not json",
+        r#"{"bomFormat":"SPDX","specVersion":"1.6","version":1}"#,
+    ] {
+        let (output, signed) = run_attest_check("", |workspace| {
+            fs::write(
+                workspace.join("attestation-inputs/sbom.cdx.json"),
+                generated,
+            )
+            .expect("change");
+        });
+        assert_eq!(output.status.code(), Some(1), "{generated:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("::error::release_sbom_invalid: "),
+            "{generated:?}: {output:?}"
+        );
+        assert_eq!(signed, None);
+    }
+    let workflow = reusable_workflow();
+    let statement = workflow["jobs"]["attest"]["steps"]
+        .as_array()
+        .expect("attest steps")
+        .iter()
+        .find(|step| step["name"] == "Attest CycloneDX SBOM")
+        .expect("SBOM statement");
+    assert_eq!(
+        statement["with"]["predicate-path"],
+        "attestation-inputs/attested-sbom.cdx.json"
+    );
+    assert!(statement["with"].get("sbom-path").is_none());
+}
+
+#[cfg(unix)]
+#[trace("FR-067-AC-24", "FR-066-AC-5")]
+#[test]
+fn the_signing_job_compares_the_files_with_the_verified_subjects() {
+    for change in [
+        (|workspace: &Path| {
+            fs::write(workspace.join("release-artifacts/tool.bin"), b"b").expect("change");
+        }) as fn(&Path),
+        |workspace: &Path| {
+            fs::write(workspace.join("release-artifacts/added.bin"), b"a").expect("add");
+        },
+        |workspace: &Path| {
+            fs::rename(
+                workspace.join("release-artifacts/tool.bin"),
+                workspace.join("release-artifacts/other.bin"),
+            )
+            .expect("rename");
+        },
+    ] {
+        let (output, signed) = run_attest_check("", change);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains("::error::release_artifact_subjects_differ: "),
+            "{output:?}"
+        );
+        assert_eq!(signed, None);
+    }
 }

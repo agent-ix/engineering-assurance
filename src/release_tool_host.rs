@@ -166,6 +166,38 @@ mod tests {
         );
     }
 
+    /// The published Syft archives for macOS install here as far as a Linux run
+    /// can show: the pinned digest, the checksum row and the member. The caller
+    /// downloads the files; none is committed.
+    #[test]
+    #[trace("FR-119-AC-2")]
+    #[ignore = "needs the Syft macOS archives and checksum file in EA_SYFT_CHECKSUMS_DIR"]
+    fn the_published_macos_archives_install_a_syft_of_their_architecture() {
+        let directory = PathBuf::from(
+            std::env::var_os("EA_SYFT_CHECKSUMS_DIR").expect("EA_SYFT_CHECKSUMS_DIR"),
+        );
+        let checksums = fs::read(directory.join("syft_1.58.0_checksums.txt")).unwrap();
+        // The CPU types of a 64-bit Mach-O header.
+        for (architecture, cpu_type) in [("aarch64", 0x0100_000c_u32), ("x86_64", 0x0100_0007)] {
+            let entry = resolve_release_tool("macos", architecture).unwrap();
+            let mut archive = fs::read(directory.join(&entry.asset_name)).unwrap();
+            let destination = tempdir().unwrap();
+            let installed =
+                install_selected_entry(&entry, &archive, &checksums, destination.path()).unwrap();
+            let program = fs::read(installed).unwrap();
+            assert_eq!(program[..4], [0xcf, 0xfa, 0xed, 0xfe], "{architecture}");
+            assert_eq!(program[4..8], cpu_type.to_le_bytes(), "{architecture}");
+
+            let last = archive.len() - 1;
+            archive[last] ^= 1;
+            let refused = tempdir().unwrap();
+            assert!(matches!(
+                install_selected_entry(&entry, &archive, &checksums, refused.path()),
+                Err(ReleaseToolError::DigestMismatch)
+            ));
+        }
+    }
+
     #[test]
     #[trace("FR-111-AC-2")]
     fn installer_refuses_bad_digest_before_creating_destination() {

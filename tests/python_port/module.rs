@@ -1423,6 +1423,21 @@ fn onboarding_checklist_reports_the_nested_evidence_refs_condition() {
 }
 
 #[test]
+#[trace("NFR-003-AC-4")]
+fn the_wheel_declares_no_runtime_dependency() {
+    let repo = root();
+    assert!(!read(&repo.join("setup.cfg")).contains("install_requires"));
+    for file in glob_ext(&repo.join("engineering_assurance"), "py") {
+        let text = read(&file);
+        assert!(
+            !text.contains("import yaml") && !text.contains("jsonschema"),
+            "{} imports a package that the wheel does not declare",
+            file.display()
+        );
+    }
+}
+
+#[test]
 #[trace("FR-017-AC-4", "FR-070-AC-19")]
 fn packages_are_private_and_have_no_release_configuration() {
     let repo = root();
@@ -1461,7 +1476,9 @@ fn packages_are_private_and_have_no_release_configuration() {
             "change-receipt.yml",
             "ea-106-live.yml",
             "native-release-check.yml",
+            "real-tool-checks.yml",
             "release-attestation.yml",
+            "selftest-runner.yml",
             "tag-receipt.yml"
         ]
     );

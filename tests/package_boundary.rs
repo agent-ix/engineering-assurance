@@ -30,6 +30,60 @@ fn tc_096_root_package_exports_library_and_native_cli() {
     assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
+/// The version that each file of the package states, by path.
+fn stated_versions(read: impl Fn(&str) -> String) -> Vec<(&'static str, String)> {
+    let lines = [
+        ("engineering_assurance/manifest.yaml", "version: "),
+        ("setup.cfg", "version = "),
+    ];
+    let json = [
+        "package.json",
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        ".github/plugin/plugin.json",
+    ];
+    let line = |(path, key): (&'static str, &str)| {
+        let text = read(path);
+        let version = text.lines().find_map(|line| line.strip_prefix(key));
+        (path, version.unwrap_or("none").trim().to_owned())
+    };
+    let member = |path: &'static str| {
+        let document: serde_json::Value = serde_json::from_str(&read(path)).expect(path);
+        (
+            path,
+            document["version"].as_str().unwrap_or("none").to_owned(),
+        )
+    };
+    lines
+        .into_iter()
+        .map(line)
+        .chain(json.into_iter().map(member))
+        .collect()
+}
+
+#[trace("FR-003-AC-9")]
+#[test]
+fn every_manifest_of_the_package_states_the_release_version() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).expect("package file");
+    for (path, version) in stated_versions(read) {
+        assert_eq!(version, engineering_assurance::PACKAGE_VERSION, "{path}");
+    }
+
+    // The module that stayed at an earlier version is noticed.
+    let module = "engineering_assurance/manifest.yaml";
+    let stale = |path: &str| {
+        let text = read(path);
+        if path == module {
+            let stated = format!("version: {}", engineering_assurance::PACKAGE_VERSION);
+            text.replacen(&stated, "version: 0.0.1", 1)
+        } else {
+            text
+        }
+    };
+    assert_eq!(stated_versions(stale)[0], (module, "0.0.1".to_owned()));
+}
+
 /// Run the CLI with `args`, feeding `stdin`, and return its output.
 fn run_cli(args: &[&str], stdin: &[u8]) -> std::process::Output {
     use std::io::Write;
@@ -57,7 +111,7 @@ fn run_cli(args: &[&str], stdin: &[u8]) -> std::process::Output {
 fn tc_098_every_machine_facing_command_emits_one_versioned_json_result_on_stdout() {
     let missing = std::env::temp_dir().join("engineering-assurance-absent-root");
     let missing = missing.to_str().expect("temp path must be UTF-8");
-    let cases: [(&str, Vec<&str>, &[u8]); 19] = [
+    let cases: [(&str, Vec<&str>, &[u8]); 20] = [
         (
             "agent-evals-provider",
             vec!["agent-evals-provider", "--root", missing],
@@ -108,6 +162,11 @@ fn tc_098_every_machine_facing_command_emits_one_versioned_json_result_on_stdout
         (
             "release-decision",
             vec!["release-decision", "--request", "{not json"],
+            b"",
+        ),
+        (
+            "release-changes",
+            vec!["release-changes", "--request", "{not json"],
             b"",
         ),
         (

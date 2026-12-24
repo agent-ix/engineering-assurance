@@ -67,6 +67,92 @@ const MAIN_WORKFLOW: Workflow = Workflow {
 /// Path, kind and content of a package member.
 type Member = (&'static str, &'static str, Vec<u8>);
 
+/// The bundle `line` with one character of its signature changed.
+pub fn damaged(line: &str) -> String {
+    let mut bundle: Value = serde_json::from_str(line).expect("bundle is JSON");
+    let signature = bundle
+        .pointer_mut("/dsseEnvelope/signatures/0/sig")
+        .expect("bundle has a signature");
+    let mut text = signature.as_str().expect("signature is text").to_owned();
+    let changed = if text.as_bytes()[40] == b'A' {
+        "B"
+    } else {
+        "A"
+    };
+    text.replace_range(40..=40, changed);
+    *signature = text.into();
+    bundle.to_string()
+}
+
+/// Test results that are no clean pass, each with the lines a refusal states.
+pub fn unclean_tests() -> Vec<(Value, Vec<(&'static str, &'static str)>)> {
+    let failed = ("failed test", "signature-check");
+    let warned = ("warned test", "slow-check");
+    vec![
+        (
+            json!({"result": "FAILED", "failedTests": ["signature-check"]}),
+            vec![("test result", "FAILED"), failed],
+        ),
+        (
+            json!({"result": "PASSED", "failedTests": ["signature-check"]}),
+            vec![("test result", "PASSED"), failed],
+        ),
+        (
+            json!({"result": "FAILED", "failedTests": []}),
+            vec![("test result", "FAILED")],
+        ),
+        (
+            json!({"result": "WARNED", "warnedTests": ["slow-check"]}),
+            vec![("test result", "WARNED"), warned],
+        ),
+        (
+            json!({"result": "PASSED", "warnedTests": ["slow-check"]}),
+            vec![("test result", "PASSED"), warned],
+        ),
+        (json!({"result": "passed"}), vec![("test result", "passed")]),
+        (json!({"result": true}), vec![("test result", "true")]),
+        (json!({}), vec![("test result", "none stated")]),
+        (
+            json!({"result": "PASSED", "failedTests": "signature-check"}),
+            vec![
+                ("test result", "PASSED"),
+                ("failed test", "not a list: signature-check"),
+            ],
+        ),
+        (
+            json!({"result": "PASSED", "failedTests": null}),
+            vec![
+                ("test result", "PASSED"),
+                ("failed test", "not a list: null"),
+            ],
+        ),
+    ]
+}
+
+/// What a package says about its evidence and its tests.
+pub struct PackageContent {
+    /// Folder of the package, below the evidence folder.
+    pub folder: &'static str,
+    /// `requiredPopulation` of the evidence set, which holds `provenance` only.
+    pub required: Value,
+    /// `populationCompleteness.state` of the report.
+    pub population: &'static str,
+    /// `testActivities` of the report.
+    pub activities: Value,
+}
+
+impl PackageContent {
+    /// Evidence for the one required name and one passed test.
+    pub fn complete(folder: &'static str) -> Self {
+        Self {
+            folder,
+            required: json!(["provenance"]),
+            population: "complete",
+            activities: json!([{ "record": { "entries": [{ "outcome": "pass" }] } }]),
+        }
+    }
+}
+
 /// A fictional project with everything signed for it.
 pub struct Evidence {
     _directory: tempfile::TempDir,
@@ -78,10 +164,18 @@ pub struct Evidence {
     pub base: String,
     /// The commit that adds the release record.
     pub release: String,
+    /// The meaning a release tag made by [`Evidence::release_tag`] states.
+    pub tag_meaning: String,
+    /// The meaning the approval statement of a receipt states.
+    pub statement_meaning: String,
+    /// The test-result predicate of a receipt.
+    pub receipt_tests: Value,
+    /// The status of the change record of a receipt: `passed` or `failed`.
+    pub receipt_status: &'static str,
     /// Another commit on top of the base.
-    merged: String,
+    pub merged: String,
     allowed_signers: String,
-    trusted_root: String,
+    pub trusted_root: String,
 }
 
 impl Evidence {
@@ -103,6 +197,10 @@ impl Evidence {
             key: TestKey::ed25519(1),
             base,
             release: String::new(),
+            tag_meaning: "reviewed".to_owned(),
+            statement_meaning: "approve".to_owned(),
+            receipt_tests: passed_tests(),
+            receipt_status: "passed",
             merged,
             allowed_signers: String::new(),
             trusted_root: String::new(),
@@ -278,6 +376,45 @@ impl Evidence {
         self.repository.note(RECEIPT_NOTES_REF, commit, &note);
     }
 
+    /// The change record, test result and summary lines of one receipt of
+    /// `commit`, with an approval statement or without one.
+    pub fn receipt_lines(
+        &self,
+        commit: &str,
+        time_verified: &str,
+        passed: bool,
+        approved: bool,
+    ) -> [String; 3] {
+        let tests = if passed {
+            passed_tests()
+        } else {
+            failed_tests()
+        };
+        self.receipt_lines_with(commit, time_verified, passed, approved, &tests)
+    }
+
+    /// The same lines over another test result.
+    pub fn receipt_lines_with(
+        &self,
+        commit: &str,
+        time_verified: &str,
+        passed: bool,
+        approved: bool,
+        tests: &Value,
+    ) -> [String; 3] {
+        let group = self
+            .receipt_group(commit, time_verified, passed, approved, tests)
+            .1;
+        [&group.change_record, &group.test_result, &group.summary].map(Value::to_string)
+    }
+
+    /// Replaces the note of `commit`.
+    pub fn note_receipts(&self, commit: &str, lines: &[&str]) {
+        let note = lines.join("\n") + "\n";
+        self.repository
+            .note(RECEIPT_NOTES_REF, commit, note.as_bytes());
+    }
+
     fn receipt_trust(&self, commit: &str) -> Value {
         let (approval, note) = self.receipt_note(commit);
         self.repository.note(RECEIPT_NOTES_REF, commit, &note);
@@ -311,6 +448,25 @@ impl Evidence {
 
     /// The approval statement of `commit` and the receipt note that covers it.
     fn receipt_note(&self, commit: &str) -> (Vec<u8>, Vec<u8>) {
+        let (approval, bundles) = self.receipt_group(
+            commit,
+            "2026-01-01T00:00:00Z",
+            self.receipt_status == "passed",
+            true,
+            &self.receipt_tests,
+        );
+        (approval, bundles.encode_note().expect("receipt note"))
+    }
+
+    /// The approval statement of `commit` and a receipt that covers it.
+    fn receipt_group(
+        &self,
+        commit: &str,
+        time_verified: &str,
+        passed: bool,
+        approved: bool,
+        tests: &Value,
+    ) -> (Vec<u8>, ReceiptBundleSet) {
         let commit_sha256 = git_object_sha256(&self.repository.commit_bytes(commit));
         let subject = json!([{
             "name": PROJECT,
@@ -331,34 +487,39 @@ impl Evidence {
                 "approver": "github:123",
                 "approver_name": "alice",
                 "role": "engineer",
-                "meaning": "approve",
+                "meaning": self.statement_meaning,
                 "signed_at": "2026-01-01T00:00:00Z",
                 "head_commit": self.base,
                 "pull_request": PULL_REQUEST,
                 "merged_commit": commit
             }),
         );
-        let test_result = statement(&subject, TEST_RESULT_PREDICATE, &passed_tests());
+        let test_result = statement(&subject, TEST_RESULT_PREDICATE, tests);
+        let approvals = if approved {
+            json!([{
+                "role": "engineer",
+                "verdict": "covered",
+                "statement_digest": statement_digest(&approval)
+            }])
+        } else {
+            json!([{ "role": "engineer", "verdict": "missing" }])
+        };
         let zero = format!("sha256:{}", "0".repeat(64));
         let change_record = statement(
             &subject,
             CHANGE_RECORD_PREDICATE,
             &json!({
                 "record_id": "11111111-1111-4111-8111-111111111111",
-                "status": "passed",
+                "status": if passed { "passed" } else { "failed" },
                 "ticket": { "kind": "linear_issue", "id": "FIC-1" },
                 "criteria": [],
                 "spec_criteria": [],
                 "reviews": [],
-                "approvals": [{
-                    "role": "engineer",
-                    "verdict": "covered",
-                    "statement_digest": statement_digest(&approval)
-                }],
+                "approvals": approvals,
                 "test_results": statement_digest(&test_result),
                 "agent_bom": zero,
                 "private_form": zero,
-                "failures": []
+                "failures": if passed { json!([]) } else { json!(["gate_failed"]) }
             }),
         );
         let summary = statement(
@@ -366,14 +527,14 @@ impl Evidence {
             VERIFICATION_SUMMARY_PREDICATE,
             &json!({
                 "verifier": { "id": "fictional" },
-                "timeVerified": "2026-01-01T00:00:00Z",
+                "timeVerified": time_verified,
                 "resourceUri": "fictional",
                 "policy": { "uri": "fictional" },
                 "inputAttestations": [
                     { "uri": "change", "digest": { "sha256": statement_digest(&change_record) } },
                     { "uri": "test", "digest": { "sha256": statement_digest(&test_result) } }
                 ],
-                "verificationResult": "PASSED",
+                "verificationResult": if passed { "PASSED" } else { "FAILED" },
                 "verifiedLevels": []
             }),
         );
@@ -386,7 +547,7 @@ impl Evidence {
             test_result: bundle(&test_result),
             summary: bundle(&summary),
         };
-        (approval, bundles.encode_note().expect("receipt note"))
+        (approval, bundles)
     }
 
     pub fn release_record(&self) -> String {
@@ -405,7 +566,10 @@ impl Evidence {
 
     /// Tags `commit` as Alice's approval of the release record; returns `name`.
     pub fn release_tag<'a>(&self, name: &'a str, commit: &str, record_digest: &str) -> &'a str {
-        let payload = tag_payload(name, commit, "REL-1", record_digest);
+        let payload = tag_payload(name, commit, "REL-1", record_digest).replace(
+            "Signed-off-meaning: reviewed",
+            &format!("Signed-off-meaning: {}", self.tag_meaning),
+        );
         self.repository.tag(name, &self.signed_tag(&payload));
         name
     }
@@ -413,17 +577,52 @@ impl Evidence {
     /// The release attestation set. With `retained`, the approvals of the
     /// release commit are in its receipt rather than in the signed tag alone.
     pub fn release(&self, retained: bool) -> Value {
+        self.release_over(
+            retained,
+            &[("project.tar.gz", ARTIFACT)],
+            &passed_tests(),
+            true,
+        )
+    }
+
+    /// Like [`Self::release`], over the named release artifacts.
+    pub fn release_of(&self, retained: bool, artifacts: &[(&str, &[u8])]) -> Value {
+        self.release_over(retained, artifacts, &passed_tests(), true)
+    }
+
+    /// The same set over another test result, under a summary that states
+    /// `PASSED` whatever that result is.
+    pub fn release_with_tests(&self, retained: bool, tests: &Value) -> Value {
+        self.release_over(retained, &[("project.tar.gz", ARTIFACT)], tests, true)
+    }
+
+    /// The same set under a summary that names no `approvalSource`, as
+    /// versions before 0.13.0 wrote it.
+    pub fn release_without_approval_source(&self) -> Value {
+        let artifacts: &[(&str, &[u8])] = &[("project.tar.gz", ARTIFACT)];
+        self.release_over(false, artifacts, &passed_tests(), false)
+    }
+
+    fn release_over(
+        &self,
+        retained: bool,
+        artifacts: &[(&str, &[u8])],
+        tests: &Value,
+        names_approval_source: bool,
+    ) -> Value {
         let tag = self.release_tag("v1.0.0", &self.release, &self.record_digest());
-        let subject =
-            json!([{ "name": "project.tar.gz", "digest": { "sha256": sha256(ARTIFACT) } }]);
+        let subject: Value = artifacts
+            .iter()
+            .map(|(name, bytes)| json!({ "name": name, "digest": { "sha256": sha256(bytes) } }))
+            .collect();
         let provenance = statement(&subject, PROVENANCE_PREDICATE, &json!({}));
         let sbom = statement(&subject, CYCLONEDX_PREDICATE, &json!({}));
-        let test_result = statement(&subject, TEST_RESULT_PREDICATE, &passed_tests());
+        let test_result = statement(&subject, TEST_RESULT_PREDICATE, tests);
         let unsigned = |payload| SignedStatement {
             payload,
             bundle_json: "",
         };
-        let summary = build_verification_summary_with(
+        let mut summary = build_verification_summary_with(
             &SummaryFacts {
                 repository: PROJECT.to_owned(),
                 tag: tag.to_owned(),
@@ -457,18 +656,18 @@ impl Evidence {
                     .map_err(|_| AttestationVerificationError::PredicateInvalid)
             },
         )
-        .expect("release summary")
-        .canonical_bytes()
-        .expect("summary is JSON");
-        let sink = if retained {
-            json!({
-                "protocol": "engineering-assurance.sink-config/v1",
-                "sink": "private_store",
-                "private_store": { "destination": "fictional/records" }
-            })
-        } else {
-            json!({ "protocol": "engineering-assurance.sink-config/v1", "sink": "none" })
-        };
+        .expect("release summary");
+        summary
+            .predicate
+            .insert("verificationResult".to_owned(), json!("PASSED"));
+        if !names_approval_source {
+            summary
+                .predicate
+                .remove("approvalSource")
+                .expect("the summary named its source");
+        }
+        let summary = summary.canonical_bytes().expect("summary is JSON");
+        let sink = sink_config(retained);
         let files = |name: &str, payload: &[u8]| {
             let name = format!("{name}-{retained}");
             self.signed_files(&name, &RELEASE_WORKFLOW, &self.release, payload)
@@ -492,10 +691,10 @@ impl Evidence {
                     "source_ref_prefix": "refs/tags/v"
                 },
                 "sink_config_path": self.write_json(&format!("sink-{retained}"), &sink),
-                "artifacts": [{
-                    "name": "project.tar.gz",
-                    "path": self.write("project.tar.gz", ARTIFACT)
-                }],
+                "artifacts": artifacts
+                    .iter()
+                    .map(|(name, bytes)| json!({ "name": name, "path": self.write(name, bytes) }))
+                    .collect::<Vec<_>>(),
                 "statements": {
                     "provenance": files("provenance", &provenance),
                     "sbom": files("sbom", &sbom),
@@ -511,7 +710,7 @@ impl Evidence {
     }
 
     /// The assurance report over `provenance` and the manifest that binds it.
-    fn reports(&self, provenance: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    fn reports(&self, provenance: &[u8], content: &PackageContent) -> (Vec<u8>, Vec<u8>) {
         let report = json!({
             "protocol": "quoin.assurance-report/v1",
             "schemaVersion": 1,
@@ -524,8 +723,8 @@ impl Evidence {
                 "sha256": sha256(ARTIFACT),
                 "sourceRevision": self.release
             }],
-            "populationCompleteness": { "state": "complete" },
-            "testActivities": [{ "record": { "entries": [{ "outcome": "pass" }] } }],
+            "populationCompleteness": { "state": content.population },
+            "testActivities": content.activities,
             "sources": [{ "id": "provenance", "sha256": sha256(provenance) }]
         })
         .to_string()
@@ -549,7 +748,7 @@ impl Evidence {
     }
 
     /// The members of the assurance package and its evidence set digest.
-    fn package_members(&self) -> (Vec<Member>, String) {
+    fn package_members(&self, content: &PackageContent) -> (Vec<Member>, String) {
         let subject = json!({
             "protocol": "engineering-assurance.software-subject/v1",
             "schemaVersion": 1,
@@ -575,7 +774,7 @@ impl Evidence {
             "subjects": [subject],
             "intendedUse": null,
             "scope": "fictional",
-            "requiredPopulation": ["provenance"],
+            "requiredPopulation": content.required,
             "evidence": [{
                 "evidenceId": "provenance",
                 "location": "evidence/provenance.json",
@@ -595,7 +794,7 @@ impl Evidence {
         let evidence_digest = sha256(
             &serde_json_canonicalizer::to_vec(&evidence_set).expect("canonical evidence set"),
         );
-        let (report, report_manifest) = self.reports(&provenance);
+        let (report, report_manifest) = self.reports(&provenance, content);
         let members = vec![
             (
                 "evidence/evidence-set.json",
@@ -695,8 +894,14 @@ impl Evidence {
 
     /// A sealed assurance package.
     pub fn package(&self) -> Value {
-        let root = self.root.join("package");
-        let (members, evidence_digest) = self.package_members();
+        self.package_with(&PackageContent::complete("package"))
+    }
+
+    /// A sealed assurance package with the given content, signed like
+    /// [`Self::package`].
+    pub fn package_with(&self, content: &PackageContent) -> Value {
+        let root = self.root.join(content.folder);
+        let (members, evidence_digest) = self.package_members(content);
         let manifest_sha256 = self.seal_package(&root, &members, &evidence_digest);
         json!({
             "id": "package",
@@ -733,6 +938,19 @@ impl Evidence {
     }
 }
 
+/// Where a release keeps its records: a private store when `retained`.
+fn sink_config(retained: bool) -> Value {
+    if retained {
+        json!({
+            "protocol": "engineering-assurance.sink-config/v1",
+            "sink": "private_store",
+            "private_store": { "destination": "fictional/records" }
+        })
+    } else {
+        json!({ "protocol": "engineering-assurance.sink-config/v1", "sink": "none" })
+    }
+}
+
 /// The check of a tag that approves record REC-1.
 pub fn tag_check(evidence: &Evidence, id: &str, tag: &str) -> Value {
     json!({
@@ -750,6 +968,16 @@ pub fn tag_check(evidence: &Evidence, id: &str, tag: &str) -> Value {
 
 fn path_text(path: PathBuf) -> String {
     path.into_os_string().into_string().expect("UTF-8 path")
+}
+
+fn failed_tests() -> Value {
+    json!({
+        "result": "FAILED",
+        "configuration": {},
+        "passedTests": [],
+        "warnedTests": [],
+        "failedTests": ["fictional"]
+    })
 }
 
 fn passed_tests() -> Value {

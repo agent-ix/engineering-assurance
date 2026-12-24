@@ -24,9 +24,11 @@ see [the regulated assurance path](docs/regulated-assurance-path.md).
 - [Rate a tool feature for your own use](docs/how-to-accept-a-feature-risk-rating.md)
 - [Check pull request reviews against a role policy](docs/how-to-check-reviews-against-a-role-policy.md)
 - [Release](docs/how-to-release.md)
+- [Release provenance for macOS builds and SLSA build levels](docs/release-provenance.md)
 - [Prepare a release assurance package](docs/how-to-prepare-a-release-assurance-package.md)
 - [Check a released assurance package](docs/how-to-check-a-released-assurance-package.md)
 - [Verify evidence offline](docs/how-to-verify-evidence-offline.md)
+- [Run the self-tests on your machine](docs/how-to-run-the-self-tests.md)
 
 ## Setup
 
@@ -68,11 +70,15 @@ not resolved here.
 
 ### 1. Install the toolchain
 
+The commands name the releases of the
+[version table](docs/first-signed-release.md#versions-this-guide-uses) in the
+first-release guide.
+
 ```bash
 npm install --global \
-  @agent-ix/quire-cli \
-  @agent-ix/quoin \
-  @agent-ix/ix-flow
+  @agent-ix/quire-cli@0.58.0 \
+  @agent-ix/quoin@0.53.0 \
+  @agent-ix/ix-flow@0.3.5
 ```
 
 The guides for releases, risk records and measurement reports also use Quoin
@@ -93,9 +99,11 @@ Install the native CLI:
 ```bash
 cargo install \
   --git https://github.com/agent-ix/engineering-assurance \
+  --tag v0.20.0 \
   --locked \
   --features full \
-  --bin engineering-assurance
+  --bin engineering-assurance \
+  engineering-assurance
 ```
 
 `--features full` is required: `cargo install --path .` without it exits 0 but
@@ -103,12 +111,15 @@ installs nothing, because the binary requires `full`.
 
 ### 2. Install the Quire module
 
-Install the module directory. The `//engineering_assurance`
-suffix selects the module root inside this repository:
+Install the default modules, which hold the requirement types that `quire
+validate` checks, and then the module directory of this repository. The
+`//engineering_assurance` suffix selects the module root and `@v0.20.0` the
+release:
 
 ```bash
+quoin module ensure-defaults
 quoin module install \
-  github:agent-ix/engineering-assurance//engineering_assurance
+  github:agent-ix/engineering-assurance//engineering_assurance@v0.20.0
 ```
 
 The installed module contains `manifest.yaml`, `schemas/`, and `skeletons/`.
@@ -319,23 +330,26 @@ result protocols are described by their owning requirements. Only
 | `integration-evidence` | Verify Quire traceability. |
 | `content-rights-tree` | Inspect a Git-selected repository tree for rights violations. |
 | `agent-evals` / `agent-evals-provider` | Run or serve the Engineering Assurance evaluation contract. |
+| `agent-step-report` | Name every path and frontmatter member that an agent step changed (`--repository <path> --base <commit> --head <commit>`), or refuse a change of signers or workflows. |
 | `evaluation-aggregate` | Build a retained evaluation aggregate. |
 | `package-audit` / `package-lifecycle` | Audit private distributions and stage or refuse npm publication. |
 | `workflow-invariants` | Evaluate a closed workflow projection against named invariants. |
 | `producer-execute` | Run one bounded producer-execution request (`--request <json>` or `-`) and print the canonical result line; `--schema request\|result` prints the published schemas. |
-| `cedar-analysis` | Answer an authorization policy-analysis question set with Cedar symbolic analysis (`--questions <question-set.json> --result <result.json>`, with `--cedar`, `--cedar-version`, `--cvc5` and `--cvc5-version` naming the two programs and their releases) and write one verdict for each question. With `--change-impact --repository <root> --from <revision> --to <revision>` it reports instead whether the policy widened access between two git revisions. A `holds` verdict covers only requests and entities that conform to the supplied schema. |
+| `cedar-analysis` | Answer an authorization policy-analysis question set with Cedar symbolic analysis (`--questions <question-set.json> --result <result.json>`, with `--cedar`, `--cedar-version`, `--cvc5` and `--cvc5-version` naming the two programs and their releases) and write one verdict for each question. With `--change-impact --repository <root> --from <revision> --to <revision>` it reports instead whether the policy widened access between two git revisions. A `holds` verdict covers only requests and entities that conform to the supplied schema. See [what the analysis does not cover](docs/policy-analysis-limits.md). |
 | `scope-footprint` | Compare a declared change scope with the changed paths between two git revisions (`--request <json>` or `-`) and print a `complete`, `false_scope` or `incomplete` verdict. |
+| `selftest` | List (`--list`) or run (`--run`) the shipped tests of signature, approval and release verification against this installed program, and retain one run record. See [Run the self-tests on your machine](docs/how-to-run-the-self-tests.md). |
 | `signature-verify` | Report whether a commit or annotated tag carries a valid SSH signature, by delegating to `git verify-commit`, `git verify-tag` and `ssh-keygen` against an allowed-signers file, or a valid gitsign (Sigstore keyless) signature, by delegating to `gitsign` against a supplied certificate identity and OIDC issuer, mapped to a person by an identity registry read from a committed git revision (`--request <json>` or `-`), and print a `signed_valid`, `signed_untrusted`, `signed_bad`, `unsigned` or `unverifiable` verdict, or the [grade](docs/how-to-verify-a-signature.md#set-how-strong-a-signature-must-be) that replaces `signed_valid` when the key falls short of the verifier policy, with the `signer` principal the allowed-signers file maps the key to, or for gitsign the identity registry maps the identity to and the `Signed-off-meaning:` trailer values. |
 | `approval-verify` | Report whether a signed annotated git tag is a named person's approval of one exact change-assurance record, by running the `signature-verify` verification on the tag and comparing the `Approved-Record-Id` and `Approved-Record-Digest` trailers of the tag message to the supplied record id and digest (`--request <json>` or `-`), and print an `approved`, `wrong_record`, `untrusted_signer`, `meaning_missing`, `signed_bad`, `unsigned`, `unverifiable` or signature grade result that echoes the supplied trust input and, when approved, carries the `approver` principal, the `Signed-off-meaning:` values and the signing time as the signer's own claim, neither attested nor checked for plausibility (`signed_at` in UTC with its `signed_at_source`, or `signed_at_missing`). |
 | `approval-tag` | Write one signed annotated approval tag for a change-assurance record (`--request <json>` or `-`): the tag message is a subject paragraph, then the `Approved-Record-Id`, `Approved-Record-Digest` (the caller-supplied `sha256:` record digest, copied verbatim and never computed here) and caller-chosen `Signed-off-meaning:` trailers that `approval-verify` accepts. Git signs it through the caller's own configuration (`git tag -s`, SSH or `gitsign`), which signs without a terminal by default (agent or unlocked key); a request that names a `gesture` (`device_touch`, `agent_confirm` or `oidc_interactive`) instead gives git the caller's terminal and a 300 second deadline so a signer can ask a person, adds a fourth `Signing-Gesture` trailer and echoes the value, which is the caller's declaration and is never checked (see Signing gestures); an unsigned result is removed and refused; the command passes no key, never pushes, never edits configuration, and refuses, writing no tag, when the signing configuration, the record, the tag name or the meaning is missing or invalid. |
 | `approval-trail` | List, oldest first by the signer's claimed tagger date, every annotated git tag whose `Approved-Record-Id` trailer names a change-assurance record, each with its full `approval-verify` result and the tag object id, nothing hidden (`--request <json>` or `-`; `--format json` for the machine result, `--format table` for people). Annotated tags whose message cannot be read are listed by name in `unreadable` and make the result not `complete`; a truncated listing says so. The trail is read from git itself and from the tag receipts CI wrote under `refs/notes/assurance-tag-receipts` (the `tag_receipts` request member), so a deleted or changed tag is listed as `missing_tag` and a receipt that does not verify as `invalid_receipt`; the command keeps no log of its own and records no digest of the trail. |
-| `release-verify` | Report whether a signed annotated git tag is a named person's release of its parent commit (`--request <json>` or `-`), and print a `released` or `not_released` result listing every failed check in `reasons`. The release record is read from the commit the tag peels to, with git object access and never the working tree; its digest is the `git-blob:` object id git reports. The tag is verified as `approval-verify` verifies it, graded under the policy's `release` rule, and that result is carried as `approval`; the record must name the `decision_owner` the signer maps to, the release commit must be the single child of the baseline commit the record names and add only the record and the release evidence snapshot, and the snapshot is checked for presence, never read. A shallow clone is refused. A `released` result carries the release, the `baseline_commit`, the `approver`, the `Signed-off-meaning:` values, the signing time and the accepted anomalies. The command decides nothing: the person's signature is the decision. |
+| `release-verify` | Report whether a signed annotated git tag is a named person's release of its parent commit (`--request <json>` or `-`), and print a `released` or `not_released` result listing every failed check in `reasons`. The release record is read from the commit the tag peels to, with git object access and never the working tree; its digest is the `git-blob:` object id git reports. The tag is verified as `approval-verify` verifies it, graded under the policy's `release` rule, and that result is carried as `approval`; the record must name the `decision_owner` the signer maps to, the release commit must be the single child of the baseline commit the record names and add only the record and the release evidence snapshot, and the snapshot is checked for presence, never read. A record that names `change_report_path` (with `previous_release_tag`) also has the report added in the release commit, and the report's `## Releases` section must name the two baseline commits; the result's `change_report` member gives `absent`, or the report's path with `present` or the first failed check. A shallow clone is refused. A `released` result carries the release, the `baseline_commit`, the `approver`, the `Signed-off-meaning:` values, the signing time and the accepted anomalies. The command decides nothing: the person's signature is the decision. |
 | `release-setup` | Make (or `--reuse`) the maintainer's release signing key with `ssh-keygen -t <key-type> -O resident -O verify-required` (the type is passed through unchanged; default `ed25519-sk`), list it for the maintainer in `.engineering-assurance/allowed_signers` and set the repository's `gpg.format=ssh` and `user.signingkey`. It prints what it changed and commits nothing. |
 | `release` | Cut a signed release tag in one run: `quoin anomaly report --json` at the clean `HEAD` (`--quoin <program>` names Quoin 0.46.0, the last release with that command; the output is kept whatever its exit status), `release-decision` present and decide over that report (`--accept-anomaly <id or path>`, repeatable, must name every anomaly it lists and every unreadable path; `--evidence-status` and `--soup-report` are optional Quoin files; `--name` sets the release name, else the origin repository name), a one-parent release commit (record `release/<tag>.md` and snapshot `release/<tag>.snapshot.json`) built without moving the branch, a tag signed with the configured key (one key touch), `release-verify`, and a push of the tag alone when the status is `released`. It refuses a shallow clone, a dirty tree, an existing tag and a signer that `allowed_signers` does not list. |
 | `release-history` | List the change-assurance record files (`<records_dir>/<record_id>/<revision>.json`) added on the first-parent history of a baseline commit since the previous release's baseline (`--request <json>` or `-`). The previous release is named by its tag under `refs/tags/` (or `null` for a first release, which lists every record present at the baseline commit); the tag must peel to a one-parent commit, whose parent is the previous baseline. Each listed record carries the first-parent commit that added it (a merge commit for a record merged from a side branch), and the list is ordered by record id, revision (numeric) and commit. Paths alone decide: no record is opened, and no tag signature is checked (that is `release-verify`). Shallow clones are refused. The result is the data the quoin release record takes as its version history. |
-| `release-decision` | Drive the `release-decision` workflow (`--request <json>` or `-`). `present` reads the baseline commit from git objects and the evidence status, SOUP report, anomaly report (required), risk summary, overall residual-risk evaluation, risk management review and snapshot from supplied files, shows each as data or `not provided` (the three risk inputs are shown verbatim and never judged), and holds the run at the `hitl` gate. `decide` records the owner's explicit `release` or `reject`; a `release` needs every anomaly the report lists, and every unreadable path, named as accepted, refuses a `snapshot_path` that exists at the baseline commit or is not a repository path, and emits the Release document, its `record_path` and the tag message whose `Approved-Record-Digest: git-blob:` line the owner completes. The command creates no commit or tag, signs nothing and pushes nothing; the owner commits the record and the snapshot and signs with `git tag -s`, and `release-verify` reports whether that tag is the release. |
-| `feature-risk-rating` | Drive the human-gated `feature-risk-rating` proposal (`--request <json>` or `-`); the owner decides at the `hitl` gate, and the command emits a draft rating document and `git commit -S` command without committing or signing. `intended_use` is the repository's IntendedUse id (`IU-NNN`), and `assurance_activities` holds an `\| Activity \| Acceptance criterion \|` table; `present` runs `quire validate` on the draft and refuses one it rejects. |
-| `rating-acceptance` | Check each FeatureRiskRating document against the commit that last changed it by sending a `signature-verify` request with `approval_kind` `risk_rating`; only a mapped `signed_valid` commit by `rated_by` with the acceptance meaning is accepted. |
+| `release-decision` | Drive the `release-decision` workflow (`--request <json>` or `-`). `present` reads the baseline commit from git objects and the evidence status, SOUP report, anomaly report (required), risk summary, overall residual-risk evaluation, risk management review and snapshot from supplied files, shows each as data or `not provided` (the three risk inputs are shown verbatim and never judged), and holds the run at the `hitl` gate. A second `present` reads the files again: before a choice it shows their new content and names the inputs that changed, after a choice it refuses other content. `decide` records the owner's explicit `release` or `reject` on the presentation shown last (`presentation_sha256`); a `release` needs every anomaly the report lists, and every unreadable path, named as accepted, refuses a `snapshot_path` that exists at the baseline commit or is not a repository path, and emits the Release document, its `record_path` and the tag message whose `Approved-Record-Digest: git-blob:` line the owner completes. The command creates no commit or tag, signs nothing and pushes nothing; the owner commits the record and the snapshot and signs with `git tag -s`, and `release-verify` reports whether that tag is the release. |
+| `feature-risk-rating` | Drive the human-gated `feature-risk-rating` proposal (`--request <json>` or `-`); the owner decides at the `hitl` gate, and the command emits a draft rating document and `git commit -S` command without committing or signing. `intended_use` is the repository's IntendedUse id (`IU-NNN`), and `assurance_activities` holds an `\| Activity \| Acceptance criterion \|` table; `present` runs `quire validate` on the draft and refuses one it rejects. A second `present` shows the draft of the present input; `decide` needs the `presentation_sha256` of the draft shown last once a second `present` replaced a draft. |
+| `rating-acceptance` | Check each FeatureRiskRating document against the commit that last changed it by sending a `signature-verify` request with `approval_kind` `risk_rating`; only a mapped `signed_valid` commit by `rated_by` with the acceptance meaning is accepted. When it finds no rating, it exits 1. |
+| `release-changes` | List the paths that differ between the previous release's baseline and a baseline commit, and the evidence run records added in between (`--request <json>` or `-`, protocol `engineering-assurance.release-changes-request/v1`). The previous release is named by its tag and resolved as `release-history` resolves it; `null` is refused, because a first release has nothing to compare with. Each changed path is `added`, `modified`, `deleted` or `renamed` (with `from`), and `max_paths` (1 to 100000) bounds the list and sets `truncated`. `evidence_runs_dir` defaults to `spec/evidence/runs`. The command compares two commits, reads no working tree and opens no run record, and it does not say whether a change matters. |
 
 Run `engineering-assurance --help` or
 `engineering-assurance <command> --help` for argument details. Maintainer-only
@@ -343,6 +357,10 @@ commands do not make a release decision and should not be invoked as a
 substitute for the human workflow gates.
 
 ### Signing gestures
+
+The released command signs approval tags and release tags with the signer's Git SSH key,
+or an approval tag with `gitsign`. It does not sign through Signet. Only a command built
+with the feature `guided-approval` signs an approval tag that way.
 
 By default `approval-tag` signs without a terminal, so any process that can reach an
 unlocked `ssh-agent`, including an AI agent in the same session, can sign as a person.

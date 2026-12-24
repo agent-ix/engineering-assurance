@@ -38,6 +38,18 @@ test = false
 doc = false
 required-features = ["full"]
 
+# Makes the release asset of `selftest` runner files (`make selftest-runner`).
+[[example]]
+name = "package_selftest_runner"
+path = "examples/package_selftest_runner/main.rs"
+required-features = ["full"]
+
+# Names the built programs of a release and writes their checksums (FR-106).
+[[example]]
+name = "package_release_assets"
+path = "examples/package_release_assets/main.rs"
+required-features = ["full"]
+
 # Under the empty `default`, a test target builds only when the features it
 # imports are on (each needs at least `serde_json`, which only a capability
 # feature provides), so each declares them; `cargo test --all-features` runs
@@ -46,8 +58,18 @@ required-features = ["full"]
 # still auto-discovered; `default_features` needs no feature and is not listed.
 
 [[test]]
+name = "agent_step_report_cli"
+path = "tests/agent_step_report_cli.rs"
+required-features = ["full"]
+
+[[test]]
 name = "agent_evals_provider_cli"
 path = "tests/agent_evals_provider_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "offline_signer_contract"
+path = "tests/offline_signer_contract.rs"
 required-features = ["full"]
 
 [[test]]
@@ -231,6 +253,31 @@ path = "tests/scope_footprint.rs"
 required-features = ["full"]
 
 [[test]]
+name = "selftest_cli"
+path = "tests/selftest_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "signing_job_actions"
+path = "tests/signing_job_actions.rs"
+required-features = ["full"]
+
+[[test]]
+name = "sbom_start_points"
+path = "tests/sbom_start_points.rs"
+required-features = ["full"]
+
+[[test]]
+name = "real_tool_targets"
+path = "tests/real_tool_targets.rs"
+required-features = ["full"]
+
+[[test]]
+name = "selftest_command"
+path = "tests/selftest_command.rs"
+required-features = ["full"]
+
+[[test]]
 name = "semantic_exports"
 path = "tests/semantic_exports.rs"
 required-features = ["full"]
@@ -321,6 +368,21 @@ path = "tests/release_assurance_contracts.rs"
 required-features = ["release-assurance-contracts"]
 
 [[test]]
+name = "change_report"
+path = "tests/change_report.rs"
+required-features = ["release"]
+
+[[test]]
+name = "release_change_report_cli"
+path = "tests/release_change_report_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "release_changes_cli"
+path = "tests/release_changes_cli.rs"
+required-features = ["full"]
+
+[[test]]
 name = "release_history"
 path = "tests/release_history.rs"
 required-features = ["release-history"]
@@ -346,6 +408,11 @@ path = "tests/release_attestation_workflow.rs"
 required-features = ["full"]
 
 [[test]]
+name = "release_assets"
+path = "tests/release_assets.rs"
+required-features = ["full"]
+
+[[test]]
 name = "release_verify_cli"
 path = "tests/release_verify_cli.rs"
 required-features = ["full"]
@@ -353,6 +420,21 @@ required-features = ["full"]
 [[test]]
 name = "request_schema_cli"
 path = "tests/request_schema_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "signature_verify_command"
+path = "tests/signature_verify_command.rs"
+required-features = ["full"]
+
+[[test]]
+name = "release_verify_command"
+path = "tests/release_verify_command.rs"
+required-features = ["full"]
+
+[[test]]
+name = "approval_verify_command"
+path = "tests/approval_verify_command.rs"
 required-features = ["full"]
 
 [[test]]
@@ -378,11 +460,6 @@ required-features = ["signature-verify"]
 [[test]]
 name = "signature_verify_cli"
 path = "tests/signature_verify_cli.rs"
-required-features = ["full"]
-
-[[test]]
-name = "offline_signer_contract"
-path = "tests/offline_signer_contract.rs"
 required-features = ["full"]
 
 [[test]]
@@ -592,6 +669,7 @@ discovery = ["workflow", "dep:serde", "dep:serde_json", "dep:thiserror"]
 evaluation = [
   "evidence",
   "workflow",
+  "dep:ix-trace-rs",
   "dep:serde",
   "dep:serde_json",
   "dep:thiserror",
@@ -661,8 +739,16 @@ approval-tag = ["approval-verify"]
 approval-trail = ["approval-verify", "dep:serde"]
 # FR-047, FR-051: pure decision of whether a signed tag is a release of its
 # parent commit and the path and frontmatter rules it reads; the git adapter lives
-# in the binary.
-release = ["approval-verify", "dep:serde", "ix-signet/policy"]
+# in the binary. FR-103: the baseline identifiers of a committed change report,
+# read from its Markdown structure.
+release = [
+  "approval-verify",
+  "release-history",
+  "dep:pulldown-cmark",
+  "dep:serde",
+  "dep:thiserror",
+  "ix-signet/policy",
+]
 # FR-054 to FR-057: record forms, sink selection, the fail-closed leak check and
 # the sink layer. Pure: the log, the store, the visibility source and the
 # delegated signing stack are traits the caller supplies.
@@ -686,8 +772,9 @@ change-record = [
   "dep:thiserror",
   "dep:uuid",
 ]
-# FR-052: pure request rules, record path grammar and the change_requests
-# grammar of the release history; the git adapter lives in the binary.
+# FR-052, FR-102: pure request rules, record path grammar and the change_requests
+# grammar of the release history, and the release-changes result; the git
+# adapters live in the binary.
 release-history = ["dep:ix-trace-rs", "dep:serde", "dep:serde_json"]
 semantics = [
   "claim-strength",
@@ -719,6 +806,7 @@ attestation-verify = [
 receipt = [
   "attestation-verify",
   "change-record",
+  "dep:ix-trace-rs",
   "dep:time",
   "dep:serde",
   "dep:serde_json",
@@ -789,6 +877,7 @@ full = [
   "signature-verify",
   "ix-signet/runtime",
   "dep:ssh-key",
+  "dep:sha1",
   "source-audit",
   "structured-yaml",
   "workflow",
@@ -801,6 +890,7 @@ full = [
   "dep:child-tree-windows",
   "dep:der",
   "dep:ix-cli-kit",
+  "ix-cli-kit/evidence-kit",
   "dep:git2",
   "dep:prost",
   "dep:flate2",
@@ -833,10 +923,12 @@ cyclonedx-bom = { version = "0.9", optional = true }
 regex = { version = "1.13", optional = true }
 nix = { version = "0.31", default-features = false, features = ["fs", "signal", "term"], optional = true }
 prost = { version = "0.14", optional = true }
+pulldown-cmark = { version = "0.13", default-features = false, optional = true }
 rustix = { version = "1.1", features = ["fs", "process"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 serde_json_canonicalizer = { version = "0.3", optional = true }
+sha1 = { version = "0.10", optional = true }
 sha2 = { version = "0.10", optional = true }
 sigstore-sign = { version = "0.16", default-features = false, features = ["aws-lc-rs", "rustls", "tuf"], optional = true }
 sigstore-types = { version = "0.16", default-features = false, optional = true }
@@ -856,6 +948,10 @@ jsonwebtoken = { version = "11.1.0", default-features = false, features = ["aws_
 [target.'cfg(windows)'.dependencies]
 child-tree-windows = { version = "0.2.4", optional = true }
 
+[build-dependencies]
+# Reads the criterion statements the tool evidence kit prints (FR-122).
+ix-cli-kit = { git = "https://github.com/agent-ix/ix-cli-kit", branch = "main", version = "0.1.0", features = ["evidence-kit"], optional = true }
+
 [dev-dependencies]
 # Signs fixtures with key types that `sigstore-verify` verifies but does not generate.
 aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys"] }
@@ -872,7 +968,6 @@ exclude = ["campaign/generated/rust"]
 [workspace.lints.rust]
 missing_docs = "deny"
 unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 all = "warn"

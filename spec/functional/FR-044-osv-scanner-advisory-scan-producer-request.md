@@ -27,7 +27,7 @@ Engineering Assurance SHALL define the advisory-scan producer as one request sha
 `engineering-assurance.producer-execution-request/v1` protocol, run by the FR-029 `producer-execute`
 command. The scanner is **OSV-Scanner** (`google/osv-scanner`, Go, Apache-2.0), chosen by the owner. It reads
 the CycloneDX SBOM retained by a `completed` FR-038 run and produces a JSON report. Syft stays the only tool
-that generates an SBOM (NFR-006). The request names the retained SBOM as the one scan target and no
+that generates an SBOM of software components (NFR-006). The request names the retained SBOM as the one scan target and no
 directory, so OSV-Scanner is never given a source tree or image.
 
 OSV-Scanner is a replaceable tool. Engineering Assurance holds no OSV-Scanner report reader (FR-044-AC-10);

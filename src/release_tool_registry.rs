@@ -15,14 +15,31 @@ const REGISTRY_JSON: &str = include_str!("../spec/release-tool-downloads.json");
 const REGISTRY_PROTOCOL: &str = "engineering-assurance.release-tool-download-registry/v1";
 const LINUX_URL: &str = concat!(
     "https:",
-    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz"
 );
 const WINDOWS_URL: &str = concat!(
     "https:",
-    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_windows_amd64.zip"
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_windows_amd64.zip"
 );
-const LINUX_SHA256: &str = "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c";
-const WINDOWS_SHA256: &str = "3a01fe865076bb548352195b77e88fa4649277861ea458efe165c3a810b6dcc7";
+const MACOS_ARM64_URL: &str = concat!(
+    "https:",
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_darwin_arm64.tar.gz"
+);
+const MACOS_X86_64_URL: &str = concat!(
+    "https:",
+    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_darwin_amd64.tar.gz"
+);
+const LINUX_SHA256: &str = "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8";
+const WINDOWS_SHA256: &str = "ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f";
+
+const MACOS_ARM64_SHA256: &str = "24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053";
+const MACOS_X86_64_SHA256: &str =
+    "2c9a9b71cc4437e3cf32a4f1ff05867cb4afc8a8f7fa93ee1dc4dcd6de632cc4";
+/// The repository file that uses the Linux and Windows entries.
+const WORKFLOW_CONSUMER: &str = ".github/workflows/release-attestation.yml";
+/// The repository file that uses the macOS entries: no workflow runs on a Mac,
+/// so only the installer does.
+const INSTALLER_CONSUMER: &str = "src/release_tool_host.rs";
 
 /// A validated release-tool registry entry.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -92,7 +109,7 @@ pub enum ReleaseToolError {
 pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolError> {
     let registry: Registry =
         serde_json::from_slice(bytes).map_err(|_| ReleaseToolError::InvalidRegistry)?;
-    if registry.protocol != REGISTRY_PROTOCOL || registry.entries.len() != 2 {
+    if registry.protocol != REGISTRY_PROTOCOL || registry.entries.len() != 4 {
         return Err(ReleaseToolError::InvalidRegistry);
     }
     let mut tuples = std::collections::BTreeSet::new();
@@ -104,23 +121,40 @@ pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolErr
             return Err(ReleaseToolError::InvalidRegistry);
         }
     }
-    let linux = expected_entry(
-        "syft-linux-x86_64",
-        "linux",
-        "syft_1.57.1_linux_amd64.tar.gz",
-        LINUX_URL,
-        LINUX_SHA256,
-        "syft",
-    );
-    let windows = expected_entry(
-        "syft-windows-x86_64",
-        "windows",
-        "syft_1.57.1_windows_amd64.zip",
-        WINDOWS_URL,
-        WINDOWS_SHA256,
-        "syft.exe",
-    );
-    if !registry.entries.contains(&linux) || !registry.entries.contains(&windows) {
+    let expected = [
+        expected_entry(
+            ("linux", "x86_64"),
+            "syft_1.58.0_linux_amd64.tar.gz",
+            LINUX_URL,
+            LINUX_SHA256,
+            WORKFLOW_CONSUMER,
+        ),
+        expected_entry(
+            ("windows", "x86_64"),
+            "syft_1.58.0_windows_amd64.zip",
+            WINDOWS_URL,
+            WINDOWS_SHA256,
+            WORKFLOW_CONSUMER,
+        ),
+        expected_entry(
+            ("macos", "aarch64"),
+            "syft_1.58.0_darwin_arm64.tar.gz",
+            MACOS_ARM64_URL,
+            MACOS_ARM64_SHA256,
+            INSTALLER_CONSUMER,
+        ),
+        expected_entry(
+            ("macos", "x86_64"),
+            "syft_1.58.0_darwin_amd64.tar.gz",
+            MACOS_X86_64_URL,
+            MACOS_X86_64_SHA256,
+            INSTALLER_CONSUMER,
+        ),
+    ];
+    if !expected
+        .iter()
+        .all(|entry| registry.entries.contains(entry))
+    {
         return Err(ReleaseToolError::InvalidRegistry);
     }
     Ok(())
@@ -131,7 +165,7 @@ pub fn validate_release_tool_registry(bytes: &[u8]) -> Result<(), ReleaseToolErr
 /// # Errors
 ///
 /// Returns an error if the registry is invalid or the runner tuple is unsupported.
-#[implements("FR-111-AC-1", "FR-111-AC-2")]
+#[implements("FR-111-AC-1", "FR-111-AC-2", "FR-119-AC-2")]
 pub fn resolve_release_tool(
     os: &str,
     architecture: &str,
@@ -147,27 +181,27 @@ pub fn resolve_release_tool(
 }
 
 fn expected_entry(
-    id: &str,
-    os: &str,
+    (os, architecture): (&str, &str),
     asset_name: &str,
     source_url: &str,
     artifact_sha256: &str,
-    archive_member: &str,
+    consumer_path: &str,
 ) -> ReleaseToolEntry {
+    let archive_member = if os == "windows" { "syft.exe" } else { "syft" };
     ReleaseToolEntry {
-        id: id.to_owned(),
+        id: format!("syft-{os}-{architecture}"),
         os: os.to_owned(),
-        architecture: "x86_64".to_owned(),
+        architecture: architecture.to_owned(),
         source_repository: "anchore/syft".to_owned(),
-        version: "1.57.1".to_owned(),
-        release_tag: "v1.57.1".to_owned(),
+        version: "1.58.0".to_owned(),
+        release_tag: "v1.58.0".to_owned(),
         asset_name: asset_name.to_owned(),
         source_url: source_url.to_owned(),
         artifact_sha256: artifact_sha256.to_owned(),
         archive_member: archive_member.to_owned(),
         license: "Apache-2.0".to_owned(),
         rights_owner: "Anchore".to_owned(),
-        consumer_path: ".github/workflows/release-attestation.yml".to_owned(),
+        consumer_path: consumer_path.to_owned(),
     }
 }
 
@@ -178,7 +212,7 @@ mod tests {
 
     #[test]
     #[trace("FR-111-AC-1")]
-    fn registry_is_closed_exact_and_covers_only_linux_and_windows_x86_64() {
+    fn registry_is_closed_exact_and_covers_only_the_reviewed_platforms() {
         assert!(validate_release_tool_registry(REGISTRY_JSON.as_bytes()).is_ok());
         assert_eq!(
             resolve_release_tool("linux", "x86_64").unwrap().id,
@@ -188,24 +222,41 @@ mod tests {
             resolve_release_tool("windows", "x86_64").unwrap().id,
             "syft-windows-x86_64"
         );
+        for (architecture, asset, digest) in [
+            (
+                "aarch64",
+                "syft_1.58.0_darwin_arm64.tar.gz",
+                "24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053",
+            ),
+            (
+                "x86_64",
+                "syft_1.58.0_darwin_amd64.tar.gz",
+                "2c9a9b71cc4437e3cf32a4f1ff05867cb4afc8a8f7fa93ee1dc4dcd6de632cc4",
+            ),
+        ] {
+            let entry = resolve_release_tool("macos", architecture).unwrap();
+            assert_eq!(entry.asset_name, asset);
+            assert_eq!(entry.artifact_sha256, digest);
+            assert_eq!(entry.archive_member, "syft");
+        }
         assert!(matches!(
-            resolve_release_tool("darwin", "arm64"),
+            resolve_release_tool("linux", "aarch64"),
             Err(ReleaseToolError::UnsupportedTuple)
         ));
         for (old, changed) in [
-            ("1.57.1", "1.57.2"),
-            ("v1.57.1", "v1.57.2"),
+            ("1.58.0", "1.58.1"),
+            ("v1.58.0", "v1.58.1"),
             ("x86_64", "arm64"),
-            ("syft_1.57.1_linux_amd64.tar.gz", "syft_changed.tar.gz"),
+            ("syft_1.58.0_linux_amd64.tar.gz", "syft_changed.tar.gz"),
             (
                 concat!(
                     "https:",
-                    "//github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz"
+                    "//github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz"
                 ),
                 "https://example.invalid/changed",
             ),
             (
-                "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c",
+                "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8",
                 "a",
             ),
             (

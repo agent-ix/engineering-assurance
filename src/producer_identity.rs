@@ -22,10 +22,7 @@ impl ProducerIdentity {
     /// Samples the producer build identity and UTC host clock once.
     pub(crate) fn sample() -> Option<Self> {
         let now = OffsetDateTime::now_utc();
-        let generated_at = OffsetDateTime::from_unix_timestamp(now.unix_timestamp())
-            .ok()?
-            .format(&Rfc3339)
-            .ok()?;
+        let generated_at = utc_text(now.unix_timestamp())?;
         Some(Self {
             ea_version: env!("CARGO_PKG_VERSION"),
             ea_source_revision: option_env!("EA_SOURCE_REVISION").filter(|value| !value.is_empty()),
@@ -44,4 +41,15 @@ impl ProducerIdentity {
     pub(crate) fn generated_at(&self) -> &str {
         &self.generated_at
     }
+
+    /// The UTC time `seconds` after the clock sample.
+    pub(crate) fn time_after(&self, seconds: u32) -> Option<String> {
+        let sample = i64::try_from(self.generated_seconds).ok()?;
+        utc_text(sample.checked_add(i64::from(seconds))?)
+    }
+}
+
+fn utc_text(unix_seconds: i64) -> Option<String> {
+    let time = OffsetDateTime::from_unix_timestamp(unix_seconds).ok()?;
+    time.format(&Rfc3339).ok()
 }

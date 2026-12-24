@@ -271,6 +271,10 @@ pub(crate) mod tests {
             self.private_signatures.fetch_add(1, Ordering::SeqCst);
             FixtureSignatures.sign_without_public_log(bytes)
         }
+        fn sign_record_without_public_log(&self, bytes: &[u8]) -> Result<String, SigningFailed> {
+            self.private_signatures.fetch_add(1, Ordering::SeqCst);
+            FixtureSignatures.sign_record_without_public_log(bytes)
+        }
         fn signed_payload(&self, bundle: &str) -> Result<Vec<u8>, SigningFailed> {
             FixtureSignatures.signed_payload(bundle)
         }

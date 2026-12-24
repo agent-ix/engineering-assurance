@@ -56,8 +56,9 @@ The Syft producer definition fixes these fields of the request schema
   Syft producer definition.
 
 The version in `spec/fixtures/syft-supported-release.json` is the only
-supported Syft release. Its value is grounded in the Syft version recorded in
-the checked-in CycloneDX fixture metadata and the Syft integration test evidence.
+supported Syft release. Its value is grounded in a check of that release's
+output against the declared populations of FR-039, and in the Syft integration
+test evidence.
 These requirements make no package-population claim for another Syft release.
 A later release becomes supported only after its output has been checked
 against the declared populations and recorded by a specification change that
@@ -117,3 +118,13 @@ updates that support pin.
 
 - **Upstream**: [FR-019](./FR-019-bounded-producer-execution.md) owns the executor, request and states; [FR-029](./FR-029-producer-execute-command.md) owns the command.
 - **Downstream**: [FR-039](./FR-039-syft-sbom-evidence-ingestion.md) states what happens to the produced artifact.
+
+## Change history
+
+- 2026-12-22: The supported release moves from 1.57.1 to 1.58.0 (EA-308).
+  Syft 1.58.0 for Linux x86-64 was run with this definition's arguments and
+  environment over the five FR-039 fixtures. It wrote CycloneDX 1.7: three
+  `pkg:cargo/`, three `pkg:npm/` and three `pkg:pypi/` components, three
+  `library` components for the container archive with no `operating-system` or
+  `file` component, and for the licence fixture five components whose licences
+  equal the expected-result file.

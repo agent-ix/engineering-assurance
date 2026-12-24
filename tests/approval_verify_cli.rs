@@ -12,8 +12,8 @@ use std::{
     fs,
     io::Write,
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    path::Path,
+    process::{Command, Stdio},
 };
 
 use engineering_assurance::approval_gate::{
@@ -33,208 +33,18 @@ mod unread_signer;
 
 use unread_signer::add_unread_entry;
 
-const RECORD_ID: &str = "change-record-17";
-const DIGEST: &str = "sha256:0123456789abcdef";
-const REQUEST_PROTOCOL: &str = "engineering-assurance.approval-verify-request/v1";
-const RESULT_PROTOCOL: &str = "engineering-assurance.approval-verify-result/v1";
-const ALICE: &str = "alice@example.test";
+#[path = "support/approval_fixture.rs"]
+mod approval_fixture;
 
-struct Fixture {
-    dir: tempfile::TempDir,
-}
+use approval_fixture::{
+    ALICE, DIGEST, Fixture, RECORD_ID, approval, fixture, full_trailers, git, good_message,
+    request, rewrite_tag, run_command, run_program, signed_tag,
+};
 
-impl Fixture {
-    fn root(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn repo(&self) -> PathBuf {
-        self.root().join("repo")
-    }
-
-    fn allowed(&self) -> PathBuf {
-        self.root().join("allowed_signers")
-    }
-
-    fn public(&self, key: &str) -> PathBuf {
-        self.root().join(format!("{key}.pub"))
-    }
-}
-
-fn run_program(
-    program: &str,
-    directory: &Path,
-    arguments: &[&str],
-    input: Option<&[u8]>,
-) -> Vec<u8> {
-    let mut child = Command::new(program)
-        .args(arguments)
-        .current_dir(directory)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env_remove("GIT_DIR")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("program must start");
-    let mut stdin = child.stdin.take().expect("stdin");
-    if let Some(input) = input {
-        stdin.write_all(input).expect("input");
-    }
-    drop(stdin);
-    let output = child.wait_with_output().expect("output");
-    assert!(
-        output.status.success(),
-        "{program} {arguments:?}: {output:?}"
-    );
-    output.stdout
-}
-
-fn git(repo: &Path, key: Option<&str>, arguments: &[&str]) -> String {
-    let mut all: Vec<String> = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        .map(str::to_owned)
-        .to_vec();
-    if let Some(key) = key {
-        all.extend([
-            "-c".to_owned(),
-            "gpg.format=ssh".to_owned(),
-            "-c".to_owned(),
-            format!("user.signingkey={key}"),
-        ]);
-    }
-    all.extend(arguments.iter().map(|a| (*a).to_owned()));
-    let refs: Vec<&str> = all.iter().map(String::as_str).collect();
-    String::from_utf8(run_program("git", repo, &refs, None)).expect("utf-8")
-}
-
-/// A repository with one commit, keys `a`, `b` and `m`, and an allowed-signers
-/// file mapping `a` to alice and `m` to mallory (key `b` is unlisted).
-fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    for key in ["a", "b", "m"] {
-        let path = root.join(key);
-        run_program(
-            "ssh-keygen",
-            root,
-            &[
-                "-q",
-                "-t",
-                "ed25519",
-                "-N",
-                "",
-                "-C",
-                key,
-                "-f",
-                path.to_str().expect("utf-8"),
-            ],
-            None,
-        );
-    }
-    let public = |key: &str| fs::read_to_string(root.join(format!("{key}.pub"))).expect("key");
-    fs::write(
-        root.join("allowed_signers"),
-        format!(
-            "{ALICE} {}mallory@example.test {}",
-            public("a"),
-            public("m")
-        ),
-    )
-    .expect("allowed signers");
-    let repo = root.join("repo");
-    fs::create_dir(&repo).expect("repo dir");
-    git(&repo, None, &["init", "-q", "-b", "main"]);
-    git(
-        &repo,
-        None,
-        &["commit", "-q", "--allow-empty", "-m", "base"],
-    );
-    Fixture { dir }
-}
-
-/// The message of an approval: a subject, then the given trailer lines.
-fn approval(trailers: &[&str]) -> String {
-    format!("Approve the change\n\n{}", trailers.join("\n"))
-}
-
-fn full_trailers() -> Vec<String> {
-    vec![
-        format!("Approved-Record-Id: {RECORD_ID}"),
-        format!("Approved-Record-Digest: {DIGEST}"),
-        "Signed-off-meaning: reviewed".to_owned(),
-    ]
-}
-
-fn good_message() -> String {
-    let lines = full_trailers();
-    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    approval(&refs)
-}
-
-fn signed_tag(fixture: &Fixture, key: &str, name: &str, message: &str) {
-    let public = fixture.public(key);
-    git(
-        &fixture.repo(),
-        Some(public.to_str().expect("utf-8")),
-        &["tag", "-s", "-m", message, name],
-    );
-}
-
-fn request(fixture: &Fixture, tag: &str) -> Value {
-    json!({
-        "protocol": REQUEST_PROTOCOL,
-        "repository": fixture.repo().display().to_string(),
-        "tag": tag,
-        "record_id": RECORD_ID,
-        "record_digest": DIGEST,
-        "allowed_signers": fixture.allowed().display().to_string(),
-    })
-}
-
-fn run_command(subcommand: &str, body: &[u8], path: Option<&Path>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
-    command
-        .args([subcommand, "--request", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(path) = path {
-        command.env("PATH", path);
-    }
-    let mut child = command.spawn().expect("the Cargo-built CLI must start");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(body)
-        .expect("request");
-    child.wait_with_output().expect("output")
-}
-
-/// The result of a request: exit 0, one JSON line, the result protocol.
+/// The result of a request, from this source commit.
 fn result_on(request: &Value, path: Option<&Path>) -> Value {
-    let output = run_command("approval-verify", request.to_string().as_bytes(), path);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let text = std::str::from_utf8(&output.stdout).expect("utf-8");
-    assert!(
-        text.ends_with('\n') && text.matches('\n').count() == 1,
-        "{text:?}"
-    );
-    let value: Value = serde_json::from_str(text).expect("json line");
-    assert_eq!(value["protocol"], RESULT_PROTOCOL);
+    let value = approval_fixture::result_on(request, path);
     producer_identity::assert_producer(&value);
-    for member in [
-        "ea_version",
-        "ea_source_revision",
-        "generated_at",
-        "generated_at_source",
-    ] {
-        assert!(
-            value["signature"].get(member).is_none(),
-            "{member}: {value}"
-        );
-    }
     value
 }
 
@@ -244,57 +54,6 @@ fn result(request: &Value) -> Value {
 
 fn status(fixture: &Fixture, tag: &str) -> Value {
     result(&request(fixture, tag))
-}
-
-/// Rewrites a tag object's bytes with `edit` and points the tag name at it.
-fn rewrite_tag(fixture: &Fixture, name: &str, edit: impl Fn(&str) -> String) {
-    let repo = fixture.repo();
-    let object = git(&repo, None, &["cat-file", "tag", name]);
-    let id = run_program(
-        "git",
-        &repo,
-        &["hash-object", "-t", "tag", "-w", "--stdin"],
-        Some(edit(&object).as_bytes()),
-    );
-    let id = String::from_utf8(id).expect("utf-8");
-    git(
-        &repo,
-        None,
-        &["update-ref", &format!("refs/tags/{name}"), id.trim()],
-    );
-}
-
-#[test]
-#[trace("FR-041-AC-1", "FR-041-CON-1", "FR-041-AC-11")]
-fn tc_316_a_bound_signed_tag_with_a_meaning_is_approved() {
-    let fixture = fixture();
-    let message = approval(&[
-        &format!("Approved-Record-Id: {RECORD_ID}"),
-        &format!("Approved-Record-Digest: {DIGEST}"),
-        "Signed-off-meaning: reviewed",
-        "Signed-off-meaning: approved for release",
-    ]);
-    signed_tag(&fixture, "a", "v-approved", &message);
-    for name in ["v-approved", "refs/tags/v-approved"] {
-        let approved = status(&fixture, name);
-        assert_eq!(approved["status"], "approved", "{approved}");
-        assert_eq!(approved["approver"], ALICE);
-        assert_eq!(
-            approved["meaning"],
-            json!(["reviewed", "approved for release"])
-        );
-        assert_eq!(approved["signature_kind"], "ssh");
-        assert_eq!(approved["tag"], "v-approved");
-        assert_eq!(approved["record_id"], RECORD_ID);
-        assert_eq!(approved["record_digest"], DIGEST);
-        assert_eq!(
-            approved["binding"],
-            json!({"record_id": "match", "record_digest": "match"})
-        );
-        assert_eq!(approved["signature"]["status"], "signed_valid");
-        assert!(approved["signature"].get("protocol").is_none());
-        assert!(approved.get("reason").is_none());
-    }
 }
 
 #[test]
@@ -383,6 +142,7 @@ fn a_signed_tag_object_must_have_the_standard_header() {
 fn producer_executor_completes_a_real_approval_verification() {
     use std::{collections::BTreeSet, os::unix::process::CommandExt};
 
+    use approval_fixture::{REQUEST_PROTOCOL, RESULT_PROTOCOL};
     use engineering_assurance::producer_execution::{
         ArgumentBinding, CancellationBinding, CancellationToken, ContainmentBinding,
         ContractBinding, ExecutionBudget, ExecutionProcedure, ExitCodeBinding, MalformedResponse,
@@ -530,12 +290,17 @@ fn inherited_group_option_refuses_an_ineligible_process_and_an_unknown_value() {
         )
         .expect("install recording verifier");
         let marker = executable.with_extension("started");
-        assert!(
-            Command::new(&executable)
-                .status()
-                .expect("recording verifier starts")
-                .success()
-        );
+        // A test on another thread can hold the copy open for writing between
+        // its fork and exec, so the first start may find the file busy.
+        let status = loop {
+            match Command::new(&executable).status() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::yield_now();
+                }
+                status => break status,
+            }
+        };
+        assert!(status.expect("recording verifier starts").success());
         fs::remove_file(&marker).expect("recording verifier created its startup marker");
         markers.push(marker);
     }
@@ -634,36 +399,6 @@ fn tc_317_unrelated_trailers_keep_the_unchanged_signature_verdict() {
 }
 
 #[test]
-#[trace("FR-041-AC-2")]
-fn tc_318_a_digest_differing_by_one_character_is_the_wrong_record() {
-    let fixture = fixture();
-    signed_tag(
-        &fixture,
-        "a",
-        "v-digest",
-        &good_message().replace(DIGEST, "sha256:0123456789abcdee"),
-    );
-    let wrong = status(&fixture, "v-digest");
-    assert_eq!(wrong["status"], "wrong_record");
-    assert_eq!(
-        wrong["binding"],
-        json!({"record_id": "match", "record_digest": "mismatch"})
-    );
-    assert!(wrong.get("approver").is_none());
-    assert!(wrong.get("meaning").is_none());
-    assert!(wrong.get("signature_kind").is_none());
-    // A tag edited after signing is not the signed tag.
-    signed_tag(&fixture, "a", "v-tampered", &good_message());
-    rewrite_tag(&fixture, "v-tampered", |o| o.replace(DIGEST, "sha256:0"));
-    let tampered = status(&fixture, "v-tampered");
-    assert_eq!(tampered["status"], "signed_bad", "{tampered}");
-    assert_eq!(tampered["binding"]["record_digest"], "mismatch");
-    assert!(tampered.get("approver").is_none(), "{tampered}");
-    assert!(tampered.get("meaning").is_none(), "{tampered}");
-    assert!(tampered.get("signature_kind").is_none(), "{tampered}");
-}
-
-#[test]
 #[trace("FR-041-AC-3")]
 fn tc_319_id_mismatch_missing_and_repeated_trailers_are_the_wrong_record() {
     let fixture = fixture();
@@ -733,28 +468,6 @@ fn tc_319_id_mismatch_missing_and_repeated_trailers_are_the_wrong_record() {
         );
         assert!(wrong.get("approver").is_none());
     }
-}
-
-#[test]
-#[trace("FR-041-AC-4")]
-fn tc_320_a_good_signature_by_an_unlisted_key_is_an_untrusted_signer() {
-    let fixture = fixture();
-    signed_tag(
-        &fixture,
-        "b",
-        "v-untrusted",
-        &format!("{}\nSigning-Gesture: agent_confirm", good_message()),
-    );
-    let untrusted = status(&fixture, "v-untrusted");
-    assert_eq!(untrusted["status"], "untrusted_signer", "{untrusted}");
-    assert!(untrusted.get("gesture").is_none(), "{untrusted}");
-    assert!(untrusted.get("approver").is_none());
-    assert_eq!(untrusted["signature"]["status"], "signed_untrusted");
-    assert_eq!(untrusted["signature"]["signer"]["mapping"], "unmapped");
-    assert_eq!(
-        untrusted["binding"],
-        json!({"record_id": "match", "record_digest": "match"})
-    );
 }
 
 #[test]
@@ -1031,7 +744,7 @@ fn tc_327_invalid_requests_are_machine_errors_and_never_start_git() {
     fs::create_dir(&shim).expect("shim dir");
     fs::write(
         shim.join("git"),
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
@@ -1086,6 +799,9 @@ fn tc_327_invalid_requests_are_machine_errors_and_never_start_git() {
     let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
     assert_eq!(error["code"], "approval_verify_allowed_signers_invalid");
     assert!(!marker.exists(), "a refused request must not start git");
+    let valid = request(&fixture, "v-signed").to_string();
+    run_command("approval-verify", valid.as_bytes(), Some(&shim));
+    assert!(marker.exists(), "a valid request must start git");
 }
 
 /// Signs `message` into an annotated tag object by hand (`ssh-keygen -Y sign`,

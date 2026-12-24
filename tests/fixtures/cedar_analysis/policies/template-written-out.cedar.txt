@@ -1,0 +1,3 @@
+permit(principal == ClinicApp::User::"carol", action == ClinicApp::Action::"view", resource);
+permit(principal, action == ClinicApp::Action::"view", resource)
+when { principal == ClinicApp::User::"alice" };

@@ -323,7 +323,7 @@ fn a_prefix_tag_yields_one_signed_statement_for_the_pushed_tag_object() {
 }
 
 #[test]
-#[trace("FR-081-AC-2")]
+#[trace("FR-081-AC-2", "FR-081-AC-12")]
 fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repo = repository(directory.path());
@@ -352,6 +352,21 @@ fn no_prefix_no_member_a_bad_member_and_a_non_utf8_name_end_as_specified() {
     );
     let error = bad.err().expect("malformed member");
     assert_eq!(error.code(), "tag_receipt_policy_invalid");
+    // So does a typing error, which must not read as a policy without the member.
+    for (document, named) in [
+        (
+            r#"{"protocol":"engineering-assurance.receipt-policy/v1","tag_reciepts":{"prefixes":["a-"]}}"#,
+            "tag_reciepts",
+        ),
+        (r#"{"tag-receipts":{"prefixes":["a-"]}}"#, "tag-receipts"),
+        (r#"{"protocol":"something-else/v9"}"#, "protocol"),
+    ] {
+        let error = Protected::from_policy_bytes(Some(document.as_bytes()), true, Vec::new())
+            .err()
+            .expect("misspelled policy");
+        assert_eq!(error.code(), "tag_receipt_policy_invalid", "{document}");
+        assert!(error.to_string().contains(named), "{document}: {error}");
+    }
     // A tag name that is not valid UTF-8 fails the run.
     let mut request = record_request(&repo, "approve-1", &rev(&repo, "refs/tags/approve-1"), 1);
     request.tag_hex = "617070726f76652dff".to_owned();
@@ -615,17 +630,20 @@ fn remote_note(remote: &Path, commit: &str) -> Vec<String> {
 }
 
 #[test]
-#[trace("FR-081-AC-5", "FR-081-AC-7")]
+#[trace("FR-081-AC-5", "FR-081-AC-7", "FR-120-AC-1")]
 fn the_same_object_is_stored_once_and_a_new_object_adds_an_entry_to_the_tag_notes_only() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, clone) = remote_and_clone(directory.path(), "work");
     let commit = rev(&clone, "HEAD");
     let first = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    crate::process_host::take_reports();
     let stored = execute_note(&note_request(&clone, &commit, &first)).expect("stored");
     assert_eq!(
         serde_json::from_slice::<Value>(&stored).expect("json")["status"],
         "stored"
     );
+    // The remote had no receipt ref and the clone no note: answers, not failures.
+    assert_eq!(crate::process_host::take_reports(), "");
     let one = remote_note(&remote, &commit);
     assert_eq!(one.len(), 1);
     // Deleted and pushed again at the same object id: one entry.
@@ -654,7 +672,7 @@ fn the_same_object_is_stored_once_and_a_new_object_adds_an_entry_to_the_tag_note
 }
 
 #[test]
-#[trace("FR-081-AC-6")]
+#[trace("FR-081-AC-6", "FR-120-AC-3")]
 fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (remote, clone) = remote_and_clone(directory.path(), "work");
@@ -664,7 +682,7 @@ fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
     let hook = remote.join("hooks/pre-receive");
     std::fs::write(
         &hook,
-        "#!/bin/sh\necho rejected >> \"$GIT_DIR/rejections\"\nexit 1\n",
+        "#!/bin/sh\necho rejected >> \"$GIT_DIR/rejections\"\necho REJECT-BECAUSE-PROTECTED >&2\nexit 1\n",
     )
     .expect("hook");
     #[cfg(unix)]
@@ -673,8 +691,15 @@ fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     }
     let bundle = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    crate::process_host::take_reports();
     let error = execute_note(&note_request(&clone, &commit, &bundle)).expect_err("rejected");
     assert_eq!(error.code(), "tag_receipt_note_conflict");
+    let reports = crate::process_host::take_reports();
+    assert_eq!(
+        reports.matches("REJECT-BECAUSE-PROTECTED").count(),
+        1,
+        "{reports}"
+    );
     let rejections = std::fs::read_to_string(remote.join("rejections")).expect("count");
     assert_eq!(rejections.lines().count(), 6);
     assert!(
@@ -724,6 +749,49 @@ fn an_oversized_note_and_six_rejected_pushes_write_nothing() {
     let error = execute_note(&note_request(&clone, &commit, &bundle)).expect_err("too large");
     assert_eq!(error.code(), "tag_receipt_note_too_large");
     assert_eq!(rev_opt(&remote, TAG_RECEIPT_NOTES_REF), before);
+}
+
+#[cfg(unix)]
+#[test]
+#[trace("FR-120-AC-6")]
+fn a_retried_note_push_explains_only_its_final_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (remote, clone) = remote_and_clone(directory.path(), "work");
+    let commit = rev(&clone, "HEAD");
+    // The transport of a push, which git ends with status 128 when it fails.
+    let transport = directory.path().join("receive-pack");
+    git(
+        &clone,
+        &[
+            "config",
+            "remote.origin.receivepack",
+            transport.to_str().expect("utf-8"),
+        ],
+    );
+    let install = |body: &str| {
+        std::fs::write(&transport, format!("#!/bin/sh\n{body}")).expect("transport");
+        std::fs::set_permissions(&transport, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+    };
+
+    // Only the first push fails.
+    install(
+        "if [ ! -e \"$0.failed\" ]; then : > \"$0.failed\"; echo TRANSPORT-DOWN >&2; exit 1; fi\nexec git-receive-pack \"$@\"\n",
+    );
+    let bundle = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    crate::process_host::take_reports();
+    execute_note(&note_request(&clone, &commit, &bundle)).expect("stored on the second try");
+    assert_eq!(crate::process_host::take_reports(), "");
+    assert_eq!(remote_note(&remote, &commit).len(), 1);
+
+    // Every push fails.
+    install("echo TRANSPORT-DOWN >&2\nexit 1\n");
+    let other = statement_bundle("refs/tags/approve-1", &"b".repeat(40), &commit);
+    execute_note(&note_request(&clone, &commit, &other)).expect_err("never pushed");
+    let reports = crate::process_host::take_reports();
+    assert_eq!(reports.matches("TRANSPORT-DOWN").count(), 1, "{reports}");
 }
 
 #[test]
@@ -1232,4 +1300,58 @@ fn an_unobtainable_github_root_is_not_an_invalid_receipt() {
         .expect_err("no findings without the root");
     assert_eq!(error.code(), "github_trust_root_unavailable");
     assert!(error.to_string().contains("fixture outage"), "{error}");
+}
+
+/// Contents a power loss or a bad copy can leave in a ref file.
+const DAMAGED_REFS: [&str; 3] = ["", "garbage\n", "ref: refs/tags/none\n"];
+
+#[test]
+#[trace("FR-082-AC-16")]
+fn the_repository_check_refuses_a_damaged_tag_or_notes_ref_by_name() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let repo = repository(directory.path());
+    let commit = rev(&repo, "HEAD");
+    tag_message(&repo, "approve-1", "m", None);
+    let object = rev(&repo, "refs/tags/approve-1");
+    write_receipt(&repo, "refs/tags/approve-1", &object, &commit, &[], true);
+    for reference in ["refs/tags/approve-1", TAG_RECEIPT_NOTES_REF] {
+        assert_eq!(findings_of(&repo, &json!([]), &[]), []);
+        let file = repo.join(".git").join(reference);
+        let intact = std::fs::read(&file).expect("ref file");
+        for damage in DAMAGED_REFS {
+            std::fs::write(&file, damage).expect("damaged ref");
+            let error = repository_findings(
+                &repo,
+                &identities(),
+                &policy(&json!([])),
+                &FakeSource(FakeVerifier::default()),
+            )
+            .expect_err("a damaged ref is not an absent one");
+            assert_eq!(error.code(), "tag_receipt_git_failed", "{damage:?}");
+            assert!(error.to_string().contains(reference), "{error}");
+        }
+        std::fs::write(&file, intact).expect("intact ref");
+    }
+}
+
+#[test]
+#[trace("FR-076-AC-8")]
+fn a_damaged_notes_ref_takes_no_tag_receipt() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (remote, clone) = remote_and_clone(directory.path(), "work");
+    let commit = rev(&clone, "HEAD");
+    let bundle = statement_bundle("refs/tags/approve-1", &"a".repeat(40), &commit);
+    let file = clone.join(".git").join(TAG_RECEIPT_NOTES_REF);
+    std::fs::create_dir_all(file.parent().expect("notes folder")).expect("notes folder");
+    for damage in DAMAGED_REFS {
+        std::fs::write(&file, damage).expect("damaged ref");
+        let error = execute_note(&note_request(&clone, &commit, &bundle))
+            .expect_err("earlier receipts may be lost");
+        assert_eq!(error.code(), "tag_receipt_git_failed", "{damage:?}");
+        assert_eq!(std::fs::read_to_string(&file).expect("ref file"), damage);
+        assert_eq!(remote_note(&remote, &commit), Vec::<String>::new());
+    }
+    std::fs::remove_file(&file).expect("remove");
+    execute_note(&note_request(&clone, &commit, &bundle)).expect("an absent ref is empty");
+    assert_eq!(remote_note(&remote, &commit).len(), 1);
 }

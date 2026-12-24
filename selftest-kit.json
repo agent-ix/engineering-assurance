@@ -1,0 +1,238 @@
+[
+  {
+    "name": "Signature verification",
+    "use": "State whether a commit or tag is signed by a key that the allowed-signers file names.",
+    "wrongResult": "An unsigned, altered or untrusted commit or tag is accepted as signed, so a change nobody vouched for enters a release.",
+    "noticed": "Verify the same object with `git verify-commit` or `git verify-tag` and the same allowed-signers file.",
+    "tests": [
+      {
+        "name": "tc_250_valid_commit_and_tag_are_signed_valid",
+        "checks": "A commit and an annotated tag signed by a listed key are `signed_valid`, and a branch name resolves like a commit id.",
+        "criteria": [
+          {
+            "id": "FR-036-AC-1",
+            "checked": "Both are `signed_valid`, the commit result carries the key fingerprint and the tag result none.",
+            "notChecked": ""
+          },
+          {
+            "id": "FR-036-AC-15",
+            "checked": "A `signed_valid` commit verdict carries the resolved commit id.",
+            "notChecked": "The other verdicts, and the failures that carry `null`."
+          },
+          {
+            "id": "FR-036-CON-1",
+            "checked": "A listed key that git accepts gives `signed_valid`.",
+            "notChecked": "That no other case gives `signed_valid`."
+          }
+        ]
+      },
+      {
+        "name": "tc_251_unsigned_commit_and_tag_are_unsigned",
+        "checks": "An unsigned commit and an unsigned annotated tag are `unsigned` and state no key.",
+        "criteria": [
+          {
+            "id": "FR-036-AC-2",
+            "checked": "Both are `unsigned`.",
+            "notChecked": ""
+          }
+        ]
+      },
+      {
+        "name": "tc_252_unlisted_key_is_untrusted_and_altered_objects_are_bad",
+        "checks": "An unlisted key gives `signed_untrusted` and a commit or tag altered after signing gives `signed_bad`.",
+        "criteria": [
+          {
+            "id": "FR-036-AC-3",
+            "checked": "A commit and a tag by an unlisted key, and each altered after signing.",
+            "notChecked": "The behaviour with any one Git or OpenSSH version."
+          },
+          {
+            "id": "FR-036-AC-15",
+            "checked": "The `signed_untrusted` and `signed_bad` commit verdicts carry the resolved commit id.",
+            "notChecked": "The `unverifiable` verdict and the failures that carry `null`."
+          }
+        ]
+      },
+      {
+        "name": "a_signed_verdict_on_an_unsigned_commit_fails_the_signature_check",
+        "checks": "`tc_251_unsigned_commit_and_tag_are_unsigned` must pass on the installed program and fail on this fault; `not noticed` means one of the two did not hold.",
+        "fault": "`signature-verify` reports `signed_valid` where it found `unsigned`.",
+        "criteria": [
+          {
+            "id": "FR-122-AC-5",
+            "checked": "For this one fault, the named test passes on the installed program and fails on the altered one.",
+            "notChecked": "Other faults."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Approval verification",
+    "use": "State whether a signed tag approves one record at one digest.",
+    "wrongResult": "A record is reported approved when nobody with the authority approved it, or approved another version of it.",
+    "noticed": "Read the tag message and verify its signature with `git verify-tag`; compare the record id and digest by hand.",
+    "tests": [
+      {
+        "name": "tc_316_a_bound_signed_tag_with_a_meaning_is_approved",
+        "checks": "A tag signed by a listed key with the record id, digest and a meaning is `approved` by that principal.",
+        "criteria": [
+          {
+            "id": "FR-041-AC-1",
+            "checked": "`approved` with the approver, the meanings in order, the signature kind and the tag name.",
+            "notChecked": ""
+          },
+          {
+            "id": "FR-041-CON-1",
+            "checked": "A tag that meets every condition is `approved`.",
+            "notChecked": "That a tag missing any one condition is not."
+          },
+          {
+            "id": "FR-041-AC-11",
+            "checked": "",
+            "notChecked": "That other statuses exit 0, and the verdict of a tag with unrelated trailers."
+          }
+        ]
+      },
+      {
+        "name": "tc_318_a_digest_differing_by_one_character_is_the_wrong_record",
+        "checks": "A tag with another digest is `wrong_record`, and a tag edited after signing is `signed_bad`.",
+        "criteria": [
+          {
+            "id": "FR-041-AC-2",
+            "checked": "`wrong_record` with the digest `mismatch` and no approver.",
+            "notChecked": ""
+          }
+        ]
+      },
+      {
+        "name": "tc_320_a_good_signature_by_an_unlisted_key_is_an_untrusted_signer",
+        "checks": "A matching tag signed by an unlisted key is `untrusted_signer` and names no approver.",
+        "criteria": [
+          {
+            "id": "FR-041-AC-4",
+            "checked": "`untrusted_signer`, no approver, and a `signed_untrusted` signature with mapping `unmapped`.",
+            "notChecked": ""
+          }
+        ]
+      },
+      {
+        "name": "an_approval_of_the_wrong_record_fails_the_approval_check",
+        "checks": "`tc_318_a_digest_differing_by_one_character_is_the_wrong_record` must pass on the installed program and fail on this fault; `not noticed` means one of the two did not hold.",
+        "fault": "`approval-verify` reports `approved` where it found `wrong_record`.",
+        "criteria": [
+          {
+            "id": "FR-122-AC-5",
+            "checked": "For this one fault, the named test passes on the installed program and fails on the altered one.",
+            "notChecked": "Other faults."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Release verification",
+    "use": "State whether a signed release tag releases the baseline its record names.",
+    "wrongResult": "An unauthorized or altered release is reported as released, so it is shipped or relied on.",
+    "noticed": "Read the release record, verify the tag with `git verify-tag` and compare the release commit with its baseline.",
+    "tests": [
+      {
+        "name": "tc_380_a_signed_release_of_the_parent_commit_is_released",
+        "checks": "A tag signed by the decision owner on the single child of the baseline is `released`, and its tree adds only the record and snapshot.",
+        "criteria": [
+          {
+            "id": "FR-047-AC-1",
+            "checked": "`released` with the approver, meaning, signing time source and baseline commit.",
+            "notChecked": ""
+          },
+          {
+            "id": "FR-047-AC-25",
+            "checked": "A release with no declared SBOM is `released` without `sbom_artifact`.",
+            "notChecked": "The cases with a declared SBOM."
+          },
+          {
+            "id": "FR-051-AC-1",
+            "checked": "`released` with the snapshot path, and the two paths that differ.",
+            "notChecked": ""
+          }
+        ]
+      },
+      {
+        "name": "tc_382_a_mapped_signer_who_is_not_the_decision_owner_does_not_release",
+        "checks": "A tag by a listed signer who is not the decision owner is `not_released`.",
+        "criteria": [
+          {
+            "id": "FR-047-AC-3",
+            "checked": "`not_released` with `decision_owner_mismatch` and no release member.",
+            "notChecked": ""
+          }
+        ]
+      },
+      {
+        "name": "tc_385_a_tag_edited_after_signing_is_signed_bad",
+        "checks": "A tag edited after signing is `not_released` with `signed_bad`.",
+        "criteria": [
+          {
+            "id": "FR-047-AC-4",
+            "checked": "A bad signature is not released and carries `signed_bad`.",
+            "notChecked": "The unsigned, lightweight, unmapped-key and no-meaning cases."
+          }
+        ]
+      },
+      {
+        "name": "a_release_by_the_wrong_signer_fails_the_release_check",
+        "checks": "`tc_382_a_mapped_signer_who_is_not_the_decision_owner_does_not_release` must pass on the installed program and fail on this fault; `not noticed` means one of the two did not hold.",
+        "fault": "`release-verify` reports `released` where it found `not_released`.",
+        "criteria": [
+          {
+            "id": "FR-122-AC-5",
+            "checked": "For this one fault, the named test passes on the installed program and fails on the altered one.",
+            "notChecked": "Other faults."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Self-test",
+    "use": "State the version of the installed release and list every test it ships.",
+    "wrongResult": "Evidence is attributed to a release it did not come from, or a test is left off the list so that nobody sees it did not run.",
+    "noticed": "Compare `engineering-assurance --version` with the release that was installed. Compare `expectedTests` in the run record with `selftest-tests.txt` at the release tag.",
+    "tests": [
+      {
+        "name": "the_program_under_test_is_the_release_this_test_was_built_for",
+        "checks": "`engineering-assurance --version` states the release the runner was built for.",
+        "criteria": [
+          {
+            "id": "FR-118-AC-22",
+            "checked": "",
+            "notChecked": "That the test fails when the program states another release."
+          }
+        ]
+      },
+      {
+        "name": "the_program_under_test_lists_its_shipped_tests",
+        "checks": "`selftest --list` states every shipped test id in order.",
+        "criteria": [
+          {
+            "id": "FR-118-AC-1",
+            "checked": "The ids, in list order, and exit status 0.",
+            "notChecked": "That no runner need be installed."
+          }
+        ]
+      },
+      {
+        "name": "a_list_that_drops_tests_fails_the_self_test_check",
+        "checks": "`the_program_under_test_lists_its_shipped_tests` must pass on the installed program and fail on this fault; `not noticed` means one of the two did not hold.",
+        "fault": "`selftest --list` states only its first two ids.",
+        "criteria": [
+          {
+            "id": "FR-122-AC-5",
+            "checked": "For this one fault, the named test passes on the installed program and fails on the altered one.",
+            "notChecked": "Other faults."
+          }
+        ]
+      }
+    ]
+  }
+]

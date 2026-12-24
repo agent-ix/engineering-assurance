@@ -74,9 +74,10 @@ fn script_of(text: &str, step: &str) -> String {
         .join("\n")
 }
 
-fn job_permissions(text: &str) -> Vec<String> {
+fn job_permissions(text: &str, job: &str) -> Vec<String> {
     let lines = text.lines().collect::<Vec<_>>();
-    let jobs = lines.iter().position(|line| *line == "jobs:").unwrap();
+    let name = format!("  {job}:");
+    let jobs = lines.iter().position(|line| *line == name).unwrap();
     let start = lines[jobs..]
         .iter()
         .position(|line| line.trim() == "permissions:")
@@ -109,6 +110,7 @@ fn no_script_interpolates_an_expression() {
 }
 
 #[test]
+#[trace("FR-104-AC-1")]
 fn the_agent_step_takes_the_contract_inputs() {
     let text = workflow("agent-step.yml");
     assert!(text.contains("  workflow_call:\n"));
@@ -118,6 +120,7 @@ fn the_agent_step_takes_the_contract_inputs() {
         "tracker_url:",
         "request_id:",
         "claude-code-version:",
+        "ea_tooling_tag:",
         "anthropic_api_key:",
     ] {
         assert!(
@@ -134,6 +137,11 @@ fn release_attestation_uses_one_source_built_windows_syft_sbom_without_linux_exe
     assert!(text.contains("runs-on: windows-2025"));
     assert!(text.contains("$entry = (& $ea release-tool-resolve | ConvertFrom-Json)"));
     assert!(text.contains("--checksums $checksums"));
+    assert!(text.contains("syft_$($entry.version)_checksums.txt"));
+    assert!(
+        !text.contains("syft_1."),
+        "the workflow names no Syft version"
+    );
     assert!(text.contains("WaitForExit(120000)"));
     assert!(text.contains("$process.Kill($true)"));
     assert!(!text.contains("producer-execute --request $request"));
@@ -162,10 +170,14 @@ fn step_and_request_id_are_checked_before_any_install() {
 #[test]
 fn the_agent_step_can_only_push_a_branch_and_open_a_draft() {
     let text = workflow("agent-step.yml");
+    assert_eq!(job_permissions(&text, "agent-step"), ["contents: read"]);
     assert_eq!(
-        job_permissions(&text),
-        vec!["contents: write", "pull-requests: write"]
+        job_permissions(&text, "propose"),
+        ["contents: write", "pull-requests: write"]
     );
+    let (_, jobs) = text.split_once("\njobs:\n").unwrap();
+    let names = jobs.lines().filter(|line| indent(line) == 2);
+    assert_eq!(names.collect::<Vec<_>>(), ["  agent-step:", "  propose:"]);
     for forbidden in [
         "gh pr review",
         "gh pr merge",
@@ -188,9 +200,12 @@ fn the_draft_pull_request_records_its_provenance() {
         "Propose the change as a draft pull request",
     );
     assert!(script.contains("gh pr create --draft"));
+    assert!(
+        script.contains("'- Subject: `%s`\\n'"),
+        "body lacks Subject"
+    );
     for field in [
         "Step",
-        "Subject",
         "Tracker issue",
         "Request id",
         "Agent",
@@ -198,7 +213,7 @@ fn the_draft_pull_request_records_its_provenance() {
         "Base commit",
     ] {
         assert!(
-            script.contains(&format!("'- {field}: %s\\n'")),
+            script.contains(&format!("'- {field}: %s\\n")),
             "body lacks {field}"
         );
     }
@@ -217,7 +232,7 @@ fn the_agent_reads_and_edits_files_only() {
 #[test]
 fn record_events_is_read_only_and_takes_its_inputs() {
     let text = workflow("record-events.yml");
-    assert_eq!(job_permissions(&text), vec!["contents: read"]);
+    assert_eq!(job_permissions(&text, "deliver"), ["contents: read"]);
     for input in [
         "base:",
         "head:",
@@ -366,6 +381,13 @@ fn a_quoin_version_without_the_events_command_is_refused_before_any_install() {
         );
         assert!(printed.contains("`quoin events`"), "{printed}");
         assert!(printed.contains("quoin-version to 0.46.0"), "{printed}");
+        assert!(
+            printed.contains(
+                "The command left Quoin in 0.47.0; \
+                 later versions use the client sender delivered with the command"
+            ),
+            "{printed}"
+        );
         assert_eq!(npm, None, "{version}");
     }
     let (installed, printed, npm) = install("0.46");
@@ -448,5 +470,91 @@ fn published_quoin_reports_the_events_of_a_push_or_its_version_is_refused() {
             "{version}: {stderr}"
         );
         assert!(!install(version).0, "{version}");
+    }
+}
+
+#[trace("FR-104-AC-16")]
+#[test]
+fn a_subject_or_tracker_url_that_could_hide_the_report_is_refused() {
+    let script = script_of(&workflow("agent-step.yml"), "Check the step and request id");
+    let directory = tempfile::tempdir().expect("temporary folder");
+    let steps = directory.path().join(".github/agent-steps");
+    std::fs::create_dir_all(&steps).expect("folder");
+    std::fs::write(steps.join("triage.md"), "prompt\n").expect("prompt");
+    let check = |subject: &str, tracker_url: &str| {
+        let output = Command::new("bash")
+            .args(["--noprofile", "--norc", "-c"])
+            .arg(&script)
+            .current_dir(directory.path())
+            .env_remove("BASH_ENV")
+            .env("STEP", "triage")
+            .env("REQUEST_ID", "r-1")
+            .env("SUBJECT", subject)
+            .env("TRACKER_URL", tracker_url)
+            .output()
+            .expect("the step runs");
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).expect("UTF-8"),
+        )
+    };
+    let url = "https://tracker.example.test/issue/AB-12?view=1#top";
+    for (subject, tracker_url) in [("AN-001", ""), ("AB-12", url), ("fictional/repo#7", url)] {
+        assert!(check(subject, tracker_url).0, "{subject} {tracker_url}");
+    }
+    // The shape a controlled-document import sends, without and with its
+    // training part, and a title in another language at the length limit.
+    let document = "CTRL demo-dms tenant=site-alpha doc=DOC-0001@3.0 rev=C approved 2026-01-15";
+    let training = format!("{document} | AS-1/DT-2/CP-3 learner-7/M-4 2026-01-20T09:00:00Z passed");
+    let longest = "Ü".repeat(200);
+    let quoted_url = "https://files.example.test/_api/GetFileById('a1')/$value";
+    for (subject, tracker_url) in [
+        (document, url),
+        (training.as_str(), url),
+        (longest.as_str(), ""),
+        ("AN-001", quoted_url),
+    ] {
+        let (passed, printed) = check(subject, tracker_url);
+        assert!(passed, "{subject} {tracker_url}: {printed}");
+    }
+    let too_long = "a".repeat(201);
+    for subject in [
+        "",
+        too_long.as_str(),
+        "AN-001\r",
+        "AN\t001",
+        "AN-001\u{1b}[2J",
+        "AN-001\u{85}",
+        "AN-001\u{2028}",
+        "AN `001",
+        "AN > 001",
+    ] {
+        let (passed, printed) = check(subject, "");
+        assert!(!passed, "{subject:?}");
+        assert!(
+            printed.contains("::error::agent_step_bad_subject"),
+            "{printed}"
+        );
+    }
+    for (subject, tracker_url, code) in [
+        ("AN-001\n<!--", "", "agent_step_bad_subject"),
+        ("AN-001 <!--", "", "agent_step_bad_subject"),
+        (
+            "AN-001",
+            "https://x.test/\n<!--",
+            "agent_step_bad_tracker_url",
+        ),
+        (
+            "AN-001",
+            "https://x.test/<!--",
+            "agent_step_bad_tracker_url",
+        ),
+        ("AN-001", "https://x.test/`a", "agent_step_bad_tracker_url"),
+        ("AN-001", "https://x.test/\"a", "agent_step_bad_tracker_url"),
+        ("AN-001", "<!--", "agent_step_bad_tracker_url"),
+    ] {
+        let (passed, printed) = check(subject, tracker_url);
+        assert!(!passed, "{subject:?} {tracker_url:?}");
+        assert!(printed.contains(&format!("::error::{code}")), "{printed}");
     }
 }

@@ -4,6 +4,7 @@
 //! Synthetic protocol coverage for the Rust-owned agent-evaluation provider.
 
 use std::{
+    ffi::OsString,
     fs,
     io::Write,
     process::{Command, Output, Stdio},
@@ -12,6 +13,9 @@ use std::{
 use ix_trace_rs::trace;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+#[path = "support/agent_evals_approval.rs"]
+mod approval;
 
 fn identity(name: &str) -> Value {
     json!({"name": name, "version": "0.2.4"})
@@ -80,6 +84,11 @@ fn request(
 }
 
 fn invoke(root: &TempDir, request: &Value) -> Output {
+    invoke_with_path(root, request, None)
+}
+
+/// Runs the provider with `path` as its program search path, when one is given.
+fn invoke_with_path(root: &TempDir, request: &Value, path: Option<OsString>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
     command.args([
         "agent-evals-provider",
@@ -90,6 +99,9 @@ fn invoke(root: &TempDir, request: &Value) -> Output {
         "EA_EVAL_GOVERNING_PATH",
         root.path().join(".agent-evals/governing-codex.json"),
     );
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

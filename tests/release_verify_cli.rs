@@ -5,6 +5,8 @@
 //! repositories whose release tags are signed with fictional ed25519 keys
 //! generated inside each test.
 
+#[path = "support/key_validity.rs"]
+mod key_validity;
 #[path = "support/temporary_folder.rs"]
 mod temporary_folder;
 
@@ -13,7 +15,7 @@ use std::{
     fs,
     io::Write,
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output, Stdio},
 };
 
@@ -37,6 +39,7 @@ use engineering_assurance::{
     },
 };
 use ix_trace_rs::trace;
+use key_validity::{git_judges_at_claimed_date, hours_from_now, keygen_path, minutes_from_now};
 use serde_json::{Value, json};
 
 #[path = "support/verifier_marker.rs"]
@@ -45,6 +48,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "support/producer_identity.rs"]
 mod producer_identity;
+#[path = "support/second_signature.rs"]
+mod second;
 #[path = "support/unread_signer.rs"]
 mod unread_signer;
 
@@ -53,20 +58,30 @@ use engineering_assurance::release::{MAX_SBOM_BYTES, SBOM_MEDIA_TYPE, SbomArtifa
 use sha2::{Digest, Sha256};
 use unread_signer::add_unread_entry;
 
-const REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
-const RESULT_PROTOCOL: &str = "engineering-assurance.release-verify-result/v1";
-const ALICE: &str = "alice@example.test";
-const RECORD_PATH: &str = "release/REL-1.md";
-const SNAPSHOT_PATH: &str = "release/snapshot.json";
 const SBOM_PATH: &str = "release/shipped.cdx.json";
 const EMPTY_BOM: &str =
     "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"version\":1,\"components\":[]}\n";
 const SHIPPED_BOM: &str = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"version\":1,\"components\":[{\"type\":\"library\",\"name\":\"juniper-parser\",\"version\":\"1.0.0\"}]}\n";
-const FILES: [(&str, &str); 3] = [
-    ("spec/a.md", "spec a\n"),
-    ("soup/s.md", "soup s\n"),
-    ("evidence/e.txt", "evidence e\n"),
-];
+
+#[path = "support/release_fixture.rs"]
+mod release_fixture;
+
+use release_fixture::{
+    ALICE, Fixture, RECORD_PATH, Release, SNAPSHOT_PATH, assert_not_released, commit_baseline,
+    commit_files, digest_at, fixture, git, head, message, reasons, record_text, request,
+    rewrite_tag, run_command, run_program, sign, standard,
+};
+
+/// The result of a request, from this source commit.
+fn result_on(request: &Value, path: Option<&Path>) -> Value {
+    let value = release_fixture::result_on(request, path);
+    producer_identity::assert_producer(&value);
+    value
+}
+
+fn verdict(fixture: &Fixture, tag: &str) -> Value {
+    result_on(&request(fixture, tag), None)
+}
 
 const APPROVAL_FIXTURE_REPOSITORY: &str = "agent-ix/approval-fixture";
 const WRITER_WORKFLOW: &str = ".github/workflows/statement-writer.yml";
@@ -131,190 +146,6 @@ impl BundleVerifier for FixtureStatementVerifier {
     }
 }
 
-struct Fixture {
-    dir: tempfile::TempDir,
-}
-
-impl Fixture {
-    fn root(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn repo(&self) -> PathBuf {
-        self.root().join("repo")
-    }
-
-    fn allowed(&self) -> PathBuf {
-        self.root().join("allowed_signers")
-    }
-
-    fn public(&self, key: &str) -> PathBuf {
-        self.root().join(format!("{key}.pub"))
-    }
-}
-
-fn run_program(
-    program: &str,
-    directory: &Path,
-    arguments: &[&str],
-    input: Option<&[u8]>,
-) -> Vec<u8> {
-    let mut child = Command::new(program)
-        .args(arguments)
-        .current_dir(directory)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env_remove("GIT_DIR")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("program must start");
-    let mut stdin = child.stdin.take().expect("stdin");
-    if let Some(input) = input {
-        stdin.write_all(input).expect("input");
-    }
-    drop(stdin);
-    let output = child.wait_with_output().expect("output");
-    assert!(
-        output.status.success(),
-        "{program} {arguments:?}: {output:?}"
-    );
-    output.stdout
-}
-
-fn git(repo: &Path, key: Option<&str>, arguments: &[&str]) -> String {
-    let mut all: Vec<String> = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        .map(str::to_owned)
-        .to_vec();
-    if let Some(key) = key {
-        all.extend([
-            "-c".to_owned(),
-            "gpg.format=ssh".to_owned(),
-            "-c".to_owned(),
-            format!("user.signingkey={key}"),
-        ]);
-    }
-    all.extend(arguments.iter().map(|a| (*a).to_owned()));
-    let refs: Vec<&str> = all.iter().map(String::as_str).collect();
-    String::from_utf8(run_program("git", repo, &refs, None))
-        .expect("utf-8")
-        .trim_end()
-        .to_owned()
-}
-
-/// An empty repository, keys `a`, `b` and `m`, and an allowed-signers file
-/// mapping `a` to alice and `m` to mallory (key `b` is unlisted).
-fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    for key in ["a", "b", "m"] {
-        let path = root.join(key);
-        run_program(
-            "ssh-keygen",
-            root,
-            &[
-                "-q",
-                "-t",
-                "ed25519",
-                "-N",
-                "",
-                "-C",
-                key,
-                "-f",
-                path.to_str().expect("utf-8"),
-            ],
-            None,
-        );
-    }
-    let public = |key: &str| fs::read_to_string(root.join(format!("{key}.pub"))).expect("key");
-    fs::write(
-        root.join("allowed_signers"),
-        format!(
-            "{ALICE} {}mallory@example.test {}",
-            public("a"),
-            public("m")
-        ),
-    )
-    .expect("allowed signers");
-    let repo = root.join("repo");
-    fs::create_dir(&repo).expect("repo dir");
-    git(&repo, None, &["init", "-q", "-b", "main"]);
-    Fixture { dir }
-}
-
-/// Writes `files` into the working tree, stages exactly those paths and
-/// commits them on the current branch. Returns the new commit.
-fn commit_files(fixture: &Fixture, files: &[(&str, &str)], message: &str) -> String {
-    let repo = fixture.repo();
-    for (path, content) in files {
-        let target = repo.join(path);
-        fs::create_dir_all(target.parent().expect("parent")).expect("directories");
-        fs::write(target, content).expect("file");
-        git(&repo, None, &["add", "--", path]);
-    }
-    git(&repo, None, &["commit", "-q", "-m", message]);
-    head(fixture)
-}
-
-fn head(fixture: &Fixture) -> String {
-    git(&fixture.repo(), None, &["rev-parse", "HEAD"])
-}
-
-/// Commits three files and the `extra` ones; returns the baseline commit.
-fn commit_baseline(fixture: &Fixture, extra: &[(&str, &str)]) -> String {
-    let mut files: Vec<(&str, &str)> = FILES.to_vec();
-    files.extend_from_slice(extra);
-    commit_files(fixture, &files, "baseline")
-}
-fn record_text(baseline_commit: &str, snapshot_path: &str, owner: &str) -> String {
-    format!(
-        "---\nid: REL-1\ntitle: Release one\ntype: Release\nname: Release one\n\
-         baseline_commit: \"{baseline_commit}\"\n\
-         snapshot_path: {snapshot_path}\ndecision_owner: {owner}\n\
-         accepted_anomalies:\n  - minor cosmetic defect\n---\n\nThe release record.\n"
-    )
-}
-
-/// What a release commit holds.
-struct Release {
-    record: String,
-    snapshot_path: String,
-    snapshot: Option<String>,
-    extra: Vec<(String, String)>,
-}
-
-impl Release {
-    fn standard(baseline: &str) -> Self {
-        Self {
-            record: record_text(baseline, SNAPSHOT_PATH, ALICE),
-            snapshot_path: SNAPSHOT_PATH.to_owned(),
-            snapshot: Some("{\"evidence\":\"snapshot\"}\n".to_owned()),
-            extra: Vec::new(),
-        }
-    }
-
-    fn declare_sbom(&mut self, artifact: &Value) {
-        self.record = self.record.replacen(
-            "accepted_anomalies:",
-            &format!("sbom_artifact: {artifact}\naccepted_anomalies:"),
-            1,
-        );
-    }
-
-    /// Commits the release on the current branch; returns the commit.
-    fn commit(&self, fixture: &Fixture) -> String {
-        let mut files: Vec<(&str, &str)> = vec![(RECORD_PATH, self.record.as_str())];
-        if let Some(snapshot) = &self.snapshot {
-            files.push((self.snapshot_path.as_str(), snapshot.as_str()));
-        }
-        for (path, content) in &self.extra {
-            files.push((path.as_str(), content.as_str()));
-        }
-        commit_files(fixture, &files, "release")
-    }
-}
-
 fn sbom_binding(path: &str, bytes: &[u8]) -> Value {
     json!({
         "artifact_ref": path,
@@ -344,39 +175,33 @@ fn artifact_at(fixture: &Fixture, commit: &str, path: &str) -> Vec<u8> {
     )
 }
 
-/// The `git-blob:` digest of the record at `commit`.
-fn digest_at(fixture: &Fixture, commit: &str) -> String {
-    let id = git(
-        &fixture.repo(),
-        None,
-        &["rev-parse", &format!("{commit}:{RECORD_PATH}")],
-    );
-    format!("git-blob:{id}")
-}
-
-fn message(digest: &str) -> String {
-    format!(
-        "Release one\n\nApproved-Record-Id: REL-1\nApproved-Record-Digest: {digest}\n\
-         Signed-off-meaning: approved for release"
-    )
-}
-
-fn sign(fixture: &Fixture, key: &str, name: &str, commit: &str, message: &str) {
-    let public = fixture.public(key);
-    git(
-        &fixture.repo(),
-        Some(public.to_str().expect("utf-8")),
-        &["tag", "-s", "-m", message, name, commit],
-    );
-}
-
-/// Baseline, release commit and a tag signed by alice: the valid release.
-fn standard(fixture: &Fixture) -> (String, String) {
-    let baseline = commit_baseline(fixture, &[]);
-    let release = Release::standard(&baseline).commit(fixture);
-    let digest = digest_at(fixture, &release);
-    sign(fixture, "a", "v1", &release, &message(&digest));
-    (baseline, release)
+/// A tag signed with the public key or certificate file `key`, whose tagger
+/// date is `date`.
+fn sign_at(fixture: &Fixture, key: &Path, date: &str, name: &str, commit: &str, message: &str) {
+    let output = Command::new("git")
+        .current_dir(fixture.repo())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_COMMITTER_DATE", date)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &format!("user.signingkey={}", key.display()),
+            "tag",
+            "-s",
+            "-m",
+            message,
+            name,
+            commit,
+        ])
+        .output()
+        .expect("start git tag");
+    assert!(output.status.success(), "{output:?}");
 }
 
 /// Produces and fixture-verifies a real writer output for the first commit in
@@ -466,36 +291,6 @@ fn verified_approval_statement_fixture(head_commit: &str) -> String {
     json!({"statement": statement, "signature_bundle": written.signature_bundle}).to_string()
 }
 
-fn request(fixture: &Fixture, tag: &str) -> Value {
-    json!({
-        "protocol": REQUEST_PROTOCOL,
-        "repository": fixture.repo().display().to_string(),
-        "tag": tag,
-        "record_path": RECORD_PATH,
-        "allowed_signers": fixture.allowed().display().to_string(),
-    })
-}
-
-fn run_command(subcommand: &str, body: &[u8], path: Option<&Path>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
-    command
-        .args([subcommand, "--request", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(path) = path {
-        command.env("PATH", path);
-    }
-    let mut child = command.spawn().expect("the Cargo-built CLI must start");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(body)
-        .expect("request");
-    child.wait_with_output().expect("output")
-}
-
 fn run_release_command_with_report(request: &Value, report: &Path) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"));
     command
@@ -512,30 +307,6 @@ fn run_release_command_with_report(request: &Value, report: &Path) -> Output {
         .write_all(request.to_string().as_bytes())
         .expect("request");
     child.wait_with_output().expect("output")
-}
-
-fn result_on(request: &Value, path: Option<&Path>) -> Value {
-    let output = run_command("release-verify", request.to_string().as_bytes(), path);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let text = std::str::from_utf8(&output.stdout).expect("utf-8");
-    assert!(
-        text.ends_with('\n') && text.matches('\n').count() == 1,
-        "{text:?}"
-    );
-    let value: Value = serde_json::from_str(text).expect("json line");
-    assert_eq!(value["protocol"], RESULT_PROTOCOL);
-    producer_identity::assert_producer(&value);
-    if let Some(approval) = value.get("approval") {
-        for member in [
-            "ea_version",
-            "ea_source_revision",
-            "generated_at",
-            "generated_at_source",
-        ] {
-            assert_eq!(approval[member], value[member], "{member}: {value}");
-        }
-    }
-    value
 }
 
 /// Removes execution-time metadata while preserving the release verdict and
@@ -560,34 +331,8 @@ fn without_generated_at(result: &Value) -> Value {
     result
 }
 
-fn verdict(fixture: &Fixture, tag: &str) -> Value {
-    result_on(&request(fixture, tag), None)
-}
-
-fn reasons(result: &Value) -> Vec<String> {
-    result["reasons"]
-        .as_array()
-        .expect("reasons")
-        .iter()
-        .map(|reason| reason.as_str().expect("reason text").to_owned())
-        .collect()
-}
-
-/// Asserts `not_released` with exactly the listed reasons.
-fn assert_not_released(result: &Value, expected: &[&str]) {
-    assert_eq!(result["status"], "not_released", "{result}");
-    assert_eq!(reasons(result), expected, "{result}");
-    for member in [
-        "release",
-        "release_commit",
-        "baseline_commit",
-        "approver",
-        "meaning",
-        "signed_at",
-    ] {
-        assert!(result.get(member).is_none(), "{member}: {result}");
-    }
-}
+/// Where a repository names the meanings that approve a release.
+const MEANINGS_PATH: &str = ".engineering-assurance/release-meanings.json";
 
 const VERIFY_STEP: &str = "Verify the signed release tag against protected policy";
 
@@ -675,6 +420,7 @@ fn assert_workflow_rejects_release_verdict(result: &Value) {
         .env("RECORD_PATH", "release/REL-1.md")
         .env("ALLOWED_SIGNERS_PATH", "allowed_signers")
         .env("GITHUB_WORKSPACE", temp.path())
+        .env("GITHUB_RUN_ATTEMPT", "1")
         .output()
         .expect("release verification workflow step starts");
     assert_eq!(output.status.code(), Some(1));
@@ -701,64 +447,6 @@ fn tc_1203_not_released_result_without_approval_carries_producer_identity() {
     assert_eq!(result["status"], "not_released");
     assert!(result.get("approval").is_none());
     producer_identity::assert_producer(&result);
-}
-
-/// Rewrites a tag object's bytes with `edit` and points the tag name at it.
-fn rewrite_tag(fixture: &Fixture, name: &str, edit: impl Fn(&str) -> String) {
-    let repo = fixture.repo();
-    let object = git(&repo, None, &["cat-file", "tag", name]);
-    let id = run_program(
-        "git",
-        &repo,
-        &["hash-object", "-t", "tag", "-w", "--stdin"],
-        Some(edit(&object).as_bytes()),
-    );
-    let id = String::from_utf8(id).expect("utf-8");
-    git(
-        &repo,
-        None,
-        &["update-ref", &format!("refs/tags/{name}"), id.trim()],
-    );
-}
-
-#[test]
-#[trace("FR-047-AC-1", "FR-047-AC-25", "FR-051-AC-1")]
-fn tc_380_a_signed_release_of_the_parent_commit_is_released() {
-    let fixture = fixture();
-    let (baseline, release_commit) = standard(&fixture);
-    let result = verdict(&fixture, "v1");
-    assert_eq!(result["status"], "released", "{result}");
-    assert_eq!(result["reasons"], json!([]));
-    assert_eq!(result["approver"], ALICE);
-    assert_eq!(result["meaning"], json!(["approved for release"]));
-    assert_eq!(result["signed_at_source"], "tagger_date");
-    assert!(
-        result["signed_at"]
-            .as_str()
-            .is_some_and(|t| t.ends_with('Z'))
-    );
-    assert_eq!(
-        result["release"],
-        json!({"id": "REL-1", "name": "Release one", "snapshot_path": SNAPSHOT_PATH})
-    );
-    assert_eq!(result["baseline_commit"], baseline);
-    assert_eq!(result["release_commit"], release_commit);
-    assert!(result.get("baseline").is_none(), "{result}");
-    assert!(result.get("absent_items").is_none(), "{result}");
-    assert_eq!(
-        result["accepted_anomalies"],
-        json!(["minor cosmetic defect"])
-    );
-    assert_eq!(result["approval"]["status"], "approved");
-    // The tag's tree is the baseline plus the record and the snapshot only.
-    let changed = git(
-        &fixture.repo(),
-        None,
-        &["diff-tree", "-r", "--name-only", &baseline, "v1^{commit}"],
-    );
-    let mut paths: Vec<&str> = changed.lines().collect();
-    paths.sort_unstable();
-    assert_eq!(paths, [RECORD_PATH, SNAPSHOT_PATH]);
 }
 
 #[test]
@@ -1072,6 +760,59 @@ fn an_approved_replacement_tag_cannot_authenticate_another_release_commit() {
 }
 
 #[test]
+#[trace("FR-047-AC-34")]
+fn a_release_report_names_the_approver_the_meaning_and_the_times() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let release = Release::standard(&baseline).commit(&fixture);
+    let digest = digest_at(&fixture, &release);
+    let rejecting = message(&digest).replace(
+        "Signed-off-meaning: approved for release",
+        "Signed-off-meaning: rejected\u{202e}",
+    );
+    sign(&fixture, "a", "v1", &release, &rejecting);
+    let report = fixture.root().join("report.txt");
+    let output = run_release_command_with_report(&request(&fixture, "v1"), &report);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let verdict: Value = serde_json::from_slice(&output.stdout).expect("machine verdict");
+    assert_eq!(verdict["status"], "released", "{verdict}");
+    let text = fs::read_to_string(report).expect("plain-text report");
+    let approver = verdict["approval"]["approver"].as_str().expect("approver");
+    let claimed = verdict["approval"]["signed_at"]
+        .as_str()
+        .expect("claimed time");
+    let lines = format!(
+        "\nApproval source: signed tag\n\
+         Approver: {approver}\n\
+         Meaning: rejected\\u{{202e}}\n\
+         Claimed time: {claimed} (tagger date, the signer's claim)\n\
+         Trusted time: none (ssh_signature); the claimed time is not attested\n"
+    );
+    assert!(text.contains(&lines), "{text}");
+}
+
+#[test]
+#[trace("FR-047-AC-35")]
+fn an_empty_snapshot_is_reported_as_not_read() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let mut empty = Release::standard(&baseline);
+    empty.snapshot = Some("{}\n".to_owned());
+    let release = empty.commit(&fixture);
+    let digest = digest_at(&fixture, &release);
+    sign(&fixture, "a", "v1", &release, &message(&digest));
+    let report = fixture.root().join("report.txt");
+    let output = run_release_command_with_report(&request(&fixture, "v1"), &report);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let verdict: Value = serde_json::from_slice(&output.stdout).expect("machine verdict");
+    assert_eq!(verdict["status"], "released", "{verdict}");
+    assert_eq!(verdict["release"]["snapshot_contents"], "not_read");
+    let text = fs::read_to_string(report).expect("plain-text report");
+    let line = format!("\nRelease snapshot: {SNAPSHOT_PATH} (contents not read)\n");
+    assert!(text.contains(&line), "{text}");
+}
+
+#[test]
 #[trace("FR-047-AC-20")]
 fn release_verify_writes_a_plain_report_of_the_machine_verdict() {
     let fixture = fixture();
@@ -1158,21 +899,6 @@ fn tc_381_a_record_edited_after_the_message_was_composed_is_the_wrong_record() {
 }
 
 #[test]
-#[trace("FR-047-AC-3")]
-fn tc_382_a_mapped_signer_who_is_not_the_decision_owner_does_not_release() {
-    let fixture = fixture();
-    let baseline = commit_baseline(&fixture, &[]);
-    let release = Release::standard(&baseline).commit(&fixture);
-    let digest = digest_at(&fixture, &release);
-    sign(&fixture, "m", "v1", &release, &message(&digest));
-    let result = verdict(&fixture, "v1");
-    assert_eq!(result["status"], "not_released", "{result}");
-    assert_eq!(reasons(&result), ["decision_owner_mismatch"]);
-    assert_eq!(result["approval"]["approver"], "mallory@example.test");
-    assert!(result.get("release").is_none());
-}
-
-#[test]
 #[trace("FR-047-AC-4", "FR-067-AC-2")]
 fn tc_383_an_unsigned_annotated_tag_is_unsigned() {
     let fixture = fixture();
@@ -1204,19 +930,6 @@ fn tc_384_a_lightweight_tag_is_unsigned() {
     let result = verdict(&fixture, "v1");
     assert_not_released(&result, &["unsigned"]);
     assert_eq!(result["approval"]["status"], "unsigned");
-}
-
-#[test]
-#[trace("FR-047-AC-4")]
-fn tc_385_a_tag_edited_after_signing_is_signed_bad() {
-    let fixture = fixture();
-    standard(&fixture);
-    rewrite_tag(&fixture, "v1", |object| {
-        object.replace("approved for release", "approved for something else")
-    });
-    let result = verdict(&fixture, "v1");
-    assert_not_released(&result, &["signed_bad"]);
-    assert_eq!(result["approval"]["status"], "signed_bad");
 }
 
 #[test]
@@ -1829,7 +1542,7 @@ fn tc_408_the_approval_member_equals_the_approval_verify_output() {
 }
 
 #[test]
-#[trace("FR-047-AC-10", "FR-053-AC-2")]
+#[trace("FR-047-AC-10", "FR-047-AC-27", "FR-053-AC-2")]
 fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
     let fixture = fixture();
     standard(&fixture);
@@ -1838,7 +1551,7 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
     fs::create_dir(&shim).expect("shim dir");
     fs::write(
         shim.join("git"),
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .expect("shim");
     fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).expect("mode");
@@ -1861,6 +1574,30 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
         ),
         ("glob record path", json!({"record_path": "release/*.md"})),
         ("gitsign empty", json!({"gitsign": {}})),
+        (
+            "signer question in words",
+            json!({"require_current_signer": "yes"}),
+        ),
+        (
+            "no seconds",
+            json!({"require_current_signer": true, "current_signer_for_seconds": 0}),
+        ),
+        (
+            "more than a day",
+            json!({"require_current_signer": true, "current_signer_for_seconds": 86401}),
+        ),
+        (
+            "seconds without the signer question",
+            json!({"current_signer_for_seconds": 3600}),
+        ),
+        ("no meanings", json!({"approving_meanings": null})),
+        ("empty meanings", json!({"approving_meanings": []})),
+        ("blank meaning", json!({"approving_meanings": [" "]})),
+        ("other meanings", json!({"approving_meanings": {"a": 1}})),
+        (
+            "meanings outside a commit",
+            json!({"approving_meanings": "/release-meanings.json"}),
+        ),
     ];
     for (label, mutation) in mutations {
         let mut body = request(&fixture, "v1");
@@ -1885,6 +1622,13 @@ fn tc_409_invalid_requests_are_machine_errors_and_never_start_git() {
     let error: Value = serde_json::from_slice(&output.stdout).expect("error json");
     assert_eq!(error["code"], "release_verify_allowed_signers_invalid");
     assert!(!marker.exists(), "a refused request must not start git");
+
+    // The same request with usable values of both new members gets to git.
+    let mut body = request(&fixture, "v1");
+    body["require_current_signer"] = json!(true);
+    body["approving_meanings"] = json!(["approved for release"]);
+    run_command("release-verify", body.to_string().as_bytes(), Some(&shim));
+    assert!(marker.exists(), "a valid request must start git");
 }
 
 #[test]
@@ -2027,9 +1771,11 @@ fn tc_411_a_snapshot_that_is_not_json_does_not_change_the_verdict_or_the_members
         keys
     };
     assert_eq!(members(&result), members(&reference));
-    // The only snapshot member is the path the record names.
     assert_eq!(result["release"]["snapshot_path"], SNAPSHOT_PATH);
-    assert_eq!(members(&result["release"]), ["id", "name", "snapshot_path"]);
+    assert_eq!(
+        members(&result["release"]),
+        ["id", "name", "snapshot_contents", "snapshot_path"]
+    );
 }
 
 #[test]
@@ -2261,30 +2007,14 @@ fn a_removed_signer_cannot_use_a_backdated_claim_against_the_current_policy() {
         .join("\n");
     let current = commit_files(&fixture, &[(POLICY, &remaining)], "remove earlier signer");
     let next = Release::standard(&current).commit(&fixture);
-    let output = Command::new("git")
-        .current_dir(fixture.repo())
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
-        .args([
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "gpg.format=ssh",
-            "-c",
-            &format!("user.signingkey={}", fixture.public("a").display()),
-            "tag",
-            "-s",
-            "-m",
-            &message(&digest_at(&fixture, &next)),
-            "later",
-            &next,
-        ])
-        .output()
-        .expect("start git tag");
-    assert!(output.status.success(), "{output:?}");
+    sign_at(
+        &fixture,
+        &fixture.public("a"),
+        "2000-01-01T00:00:00Z",
+        "later",
+        &next,
+        &message(&digest_at(&fixture, &next)),
+    );
 
     let mut live = request(&fixture, "later");
     live["allowed_signers"] = json!(format!("{current}:{POLICY}"));
@@ -2301,6 +2031,315 @@ fn a_removed_signer_cannot_use_a_backdated_claim_against_the_current_policy() {
     let replayed = result_on(&historical, None);
     assert_eq!(replayed["status"], "released", "{replayed}");
     assert_eq!(replayed["trust"]["allowed_signers_commit"], earlier);
+}
+
+#[test]
+#[trace("FR-109-AC-11")]
+fn an_earlier_release_stays_verifiable_after_its_signer_has_expired() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    signed_in_2019(&fixture, &baseline, &fixture.public("a"));
+    fs::write(
+        fixture.allowed(),
+        limited_alice(&fixture, "valid-before=\"20200101Z\""),
+    )
+    .expect("expired mapping");
+    let verified = result_on(&request(&fixture, "v1"), None);
+    assert_eq!(verified["status"], "released", "{verified}");
+    assert_eq!(verified["signed_at"], SIGNED_IN_2019, "{verified}");
+    assert_eq!(verified["trusted_at_missing"], "ssh_signature");
+}
+
+const SIGNED_IN_2019: &str = "2019-06-01T12:00:00Z";
+const SECONDS_IN_2019: u64 = 1_559_390_400;
+
+/// Commits the standard release and signs it as `v1` with a date in 2019.
+fn signed_in_2019(fixture: &Fixture, baseline: &str, key: &Path) {
+    let release = Release::standard(baseline).commit(fixture);
+    let decision = message(&digest_at(fixture, &release));
+    sign_at(fixture, key, SIGNED_IN_2019, "v1", &release, &decision);
+}
+
+/// The entry of alice for the key `a` with `options`.
+fn limited_alice(fixture: &Fixture, options: &str) -> String {
+    let public = fs::read_to_string(fixture.public("a")).expect("key");
+    format!("{ALICE} {options} {public}")
+}
+
+/// The verdict on `v1` for a caller that issues on the result.
+fn verdict_for_issuance(fixture: &Fixture) -> Value {
+    let mut asked = request(fixture, "v1");
+    asked["require_current_signer"] = json!(true);
+    result_on(&asked, None)
+}
+
+#[test]
+#[trace("FR-047-AC-27")]
+fn a_release_to_issue_needs_a_signer_whose_entry_is_valid_now() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    signed_in_2019(&fixture, &baseline, &fixture.public("a"));
+    for (options, current) in [
+        ("valid-before=\"20200101Z\"", false),
+        ("valid-before=\"20900101Z\"", true),
+        ("", true),
+    ] {
+        fs::write(fixture.allowed(), limited_alice(&fixture, options)).expect("signers");
+        let mut unasked = request(&fixture, "v1");
+        assert_eq!(result_on(&unasked, None)["status"], "released", "{options}");
+        unasked["require_current_signer"] = json!(false);
+        assert_eq!(result_on(&unasked, None)["status"], "released", "{options}");
+        let result = verdict_for_issuance(&fixture);
+        if current {
+            assert_eq!(result["status"], "released", "{options}: {result}");
+        } else {
+            assert_not_released(&result, &["signer_not_current"]);
+            assert_eq!(result["approval"]["status"], "approved", "{result}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-27")]
+fn a_release_to_issue_needs_a_certificate_that_is_valid_now() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    for (validity, current) in [("20190101:20200101", false), ("20190101:20900101", true)] {
+        let fixture = fixture();
+        // The key `m` is the certificate authority that certifies the key `a`.
+        run_program(
+            "ssh-keygen",
+            fixture.root(),
+            &[
+                "-q", "-s", "m", "-I", "a", "-n", ALICE, "-V", validity, "a.pub",
+            ],
+            None,
+        );
+        let authority = fs::read_to_string(fixture.public("m")).expect("authority");
+        fs::write(
+            fixture.allowed(),
+            format!("{ALICE} cert-authority {authority}"),
+        )
+        .expect("signers");
+        let baseline = commit_baseline(&fixture, &[]);
+        signed_in_2019(&fixture, &baseline, &fixture.public("a-cert"));
+        assert_eq!(verdict(&fixture, "v1")["status"], "released", "{validity}");
+        let result = verdict_for_issuance(&fixture);
+        if current {
+            assert_eq!(result["status"], "released", "{validity}: {result}");
+        } else {
+            assert_not_released(&result, &["signer_not_current"]);
+        }
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-30")]
+fn a_release_to_issue_needs_a_second_key_that_is_valid_now() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let release = Release::standard(&baseline).commit(&fixture);
+    second::generate(fixture.root(), "companion", "ed25519");
+    second::dual_tag_at(
+        &fixture.repo(),
+        ("v1", &release),
+        (&fixture.root().join("a"), &fixture.root().join("companion")),
+        &format!("{}\n", message(&digest_at(&fixture, &release))),
+        SECONDS_IN_2019,
+    );
+    for (limit, current) in [
+        ("valid-before=\"20200101Z\"", false),
+        ("valid-before=\"20900101Z\"", true),
+        ("", true),
+    ] {
+        let companion = second::limited_line(ALICE, fixture.root(), "companion", limit);
+        let signers = format!("{}{companion}", limited_alice(&fixture, ""));
+        fs::write(fixture.allowed(), signers).expect("signers");
+        let evidence = verdict(&fixture, "v1");
+        assert_eq!(evidence["status"], "released", "{limit}: {evidence}");
+        let result = verdict_for_issuance(&fixture);
+        if current {
+            assert_eq!(result["status"], "released", "{limit}: {result}");
+        } else {
+            assert_not_released(&result, &["signer_not_current"]);
+        }
+    }
+}
+
+/// The verdict on `v1` for a caller whose later steps issue within an hour.
+fn verdict_for_an_hour(fixture: &Fixture) -> Value {
+    let mut asked = request(fixture, "v1");
+    asked["require_current_signer"] = json!(true);
+    asked["current_signer_for_seconds"] = json!(3600);
+    result_on(&asked, None)
+}
+
+/// Asserts what a caller learns about a signer who is valid now and, when
+/// `lasts`, in an hour too.
+fn assert_lasts_an_hour(fixture: &Fixture, lasts: bool, label: &str) {
+    let now = verdict_for_issuance(fixture);
+    assert_eq!(now["status"], "released", "{label}: {now}");
+    assert!(now.get("signer_current_until").is_none(), "{label}: {now}");
+    let result = verdict_for_an_hour(fixture);
+    if !lasts {
+        assert_not_released(&result, &["signer_expires_soon"]);
+        assert!(result.get("signer_current_until").is_none(), "{result}");
+        return;
+    }
+    assert_eq!(result["status"], "released", "{label}: {result}");
+    let instant = |name: &str| {
+        let text = result[name].as_str().expect(name);
+        let format = &time::format_description::well_known::Rfc3339;
+        time::OffsetDateTime::parse(text, format).expect(name)
+    };
+    assert_eq!(
+        instant("signer_current_until") - instant("generated_at"),
+        time::Duration::hours(1),
+        "{label}: {result}"
+    );
+}
+
+#[test]
+#[trace("FR-047-AC-33")]
+fn a_later_issuing_step_needs_keys_that_are_valid_until_then() {
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    let release = Release::standard(&baseline).commit(&fixture);
+    second::generate(fixture.root(), "companion", "ed25519");
+    second::dual_tag_at(
+        &fixture.repo(),
+        ("v1", &release),
+        (&fixture.root().join("a"), &fixture.root().join("companion")),
+        &format!("{}\n", message(&digest_at(&fixture, &release))),
+        SECONDS_IN_2019,
+    );
+    let until = |minutes| format!("valid-before=\"{}Z\"", minutes_from_now(minutes));
+    for (first, companion, lasts) in [
+        (until(30), String::new(), false),
+        (String::new(), until(30), false),
+        (until(120), until(120), true),
+        (String::new(), String::new(), true),
+    ] {
+        let companion = second::limited_line(ALICE, fixture.root(), "companion", &companion);
+        let signers = format!("{}{companion}", limited_alice(&fixture, &first));
+        fs::write(fixture.allowed(), &signers).expect("signers");
+        assert_lasts_an_hour(&fixture, lasts, &signers);
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-33")]
+fn a_later_issuing_step_needs_a_certificate_that_is_valid_until_then() {
+    for (validity, lasts) in [("-1h:+30m", false), ("-1h:+2h", true)] {
+        let fixture = fixture();
+        // The key `m` is the certificate authority that certifies the key `a`.
+        run_program(
+            "ssh-keygen",
+            fixture.root(),
+            &[
+                "-q", "-s", "m", "-I", "a", "-n", ALICE, "-V", validity, "a.pub",
+            ],
+            None,
+        );
+        let authority = fs::read_to_string(fixture.public("m")).expect("authority");
+        fs::write(
+            fixture.allowed(),
+            format!("{ALICE} cert-authority {authority}"),
+        )
+        .expect("signers");
+        let baseline = commit_baseline(&fixture, &[]);
+        let release = Release::standard(&baseline).commit(&fixture);
+        let decision = message(&digest_at(&fixture, &release));
+        sign(&fixture, "a-cert", "v1", &release, &decision);
+        assert_lasts_an_hour(&fixture, lasts, validity);
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-31")]
+fn a_check_that_ends_without_an_answer_says_nothing_about_the_key() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    let fixture = fixture();
+    let baseline = commit_baseline(&fixture, &[]);
+    signed_in_2019(&fixture, &baseline, &fixture.public("a"));
+    let mut asked = request(&fixture, "v1");
+    asked["require_current_signer"] = json!(true);
+    let whole = keygen_path(&fixture.root().join("whole"), None);
+    let released = result_on(&asked, Some(Path::new(&whole)));
+    assert_eq!(released["status"], "released", "{released}");
+    let faulty = keygen_path(&fixture.root().join("faulty"), Some("20190601120000"));
+    let incomplete = result_on(&asked, Some(Path::new(&faulty)));
+    assert_not_released(&incomplete, &["signer_check_incomplete"]);
+}
+
+#[test]
+#[trace("FR-047-AC-31")]
+fn a_gitsign_release_tag_has_no_entry_whose_dates_could_be_judged() {
+    const ISSUER: &str = "https://issuer.example.test";
+    let fixture = fixture();
+    standard(&fixture);
+    rewrite_tag(&fixture, "v1", |object| {
+        let (payload, _) = object.split_once("-----BEGIN ").expect("signature");
+        format!("{payload}-----BEGIN SIGNED MESSAGE-----\nAAAA\n-----END SIGNED MESSAGE-----\n")
+    });
+    let registry = json!({
+        "protocol": "engineering-assurance.gitsign-identity-registry/v1",
+        "entries": [{
+            "certificate_identity": ALICE, "certificate_oidc_issuer": ISSUER, "principal": ALICE,
+        }],
+    });
+    commit_registry(&fixture, &registry.to_string());
+    // A stand-in that accepts every signature.
+    let bin = fixture.root().join("gitsign-bin");
+    fs::create_dir(&bin).expect("stand-in directory");
+    fs::write(bin.join("gitsign"), "#!/bin/sh\nexit 0\n").expect("stand-in");
+    fs::set_permissions(bin.join("gitsign"), fs::Permissions::from_mode(0o755)).expect("mode");
+    let inherited = std::env::var_os("PATH").expect("PATH");
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
+        .expect("PATH");
+    let mut asked = request(&fixture, "v1");
+    asked["gitsign"] = json!({
+        "certificate_identity": ALICE, "certificate_oidc_issuer": ISSUER,
+    });
+    asked["identity_registry"] = json!("registry:registry.json");
+    let released = result_on(&asked, Some(Path::new(&path)));
+    assert_eq!(released["status"], "released", "{released}");
+    asked["require_current_signer"] = json!(true);
+    let result = result_on(&asked, Some(Path::new(&path)));
+    assert_not_released(&result, &["gitsign_signer_not_accepted"]);
+}
+
+#[test]
+#[trace("FR-047-AC-32")]
+fn a_refused_signer_is_explained_on_standard_error() {
+    let fixture = fixture();
+    standard(&fixture);
+    let explained = |options: &str| {
+        fs::write(fixture.allowed(), limited_alice(&fixture, options)).expect("signers");
+        let body = request(&fixture, "v1").to_string();
+        let output = run_command("release-verify", body.as_bytes(), None);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).expect("result");
+        (result, String::from_utf8(output.stderr).expect("UTF-8"))
+    };
+    let (result, log) = explained(&format!("valid-before=\"{}Z\"", hours_from_now(-24)));
+    assert_not_released(&result, &["untrusted_signer"]);
+    assert_eq!(log.lines().count(), 1, "{log}");
+    for part in ["untrusted_signer: ", "does not list", "validity dates"] {
+        assert!(log.contains(part), "{part}: {log}");
+    }
+    let (result, log) = explained(&format!("valid-before=\"{}Z\"", hours_from_now(24)));
+    assert_eq!(result["status"], "released", "{result}");
+    assert_eq!(log, "");
 }
 
 #[test]
@@ -2627,16 +2666,38 @@ fn verify_step_with_real_verifier(base_key: &str, tagged_key: &str) -> Output {
     let tagged_signers = signers(tagged_key);
     let baseline = commit_baseline(&fixture, &[("allowed_signers", &tagged_signers)]);
     commit_signed_release(&fixture, &Release::standard(&baseline), "v1");
+    run_verify_step(&fixture, &signers(base_key), &tagged_signers)
+}
 
+/// Runs the workflow's verification step on the release `v1` of `fixture`, whose
+/// tree lists `tagged_signers`. The commit of the protected base lists
+/// `base_signers`; its uncommitted working tree lists `tagged_signers`.
+fn run_verify_step(fixture: &Fixture, base_signers: &str, tagged_signers: &str) -> Output {
+    run_verify_step_with(fixture, base_signers, tagged_signers, None)
+}
+
+/// As [`run_verify_step`], with `meanings` as the meanings file of the commit of
+/// the protected base.
+fn run_verify_step_with(
+    fixture: &Fixture,
+    base_signers: &str,
+    tagged_signers: &str,
+    meanings: Option<&str>,
+) -> Output {
     let workspace = fixture.root().join("workspace");
     let base = workspace.join("protected-base");
     fs::create_dir_all(&base).expect("protected base");
     fs::rename(fixture.repo(), workspace.join("source")).expect("source checkout");
     git(&base, None, &["init", "-q", "-b", "main"]);
-    fs::write(base.join("allowed_signers"), signers(base_key)).expect("base signers");
+    fs::write(base.join("allowed_signers"), base_signers).expect("base signers");
     git(&base, None, &["add", "allowed_signers"]);
+    if let Some(meanings) = meanings {
+        fs::create_dir(base.join(".engineering-assurance")).expect("policy folder");
+        fs::write(base.join(MEANINGS_PATH), meanings).expect("meanings");
+        git(&base, None, &["add", MEANINGS_PATH]);
+    }
     git(&base, None, &["commit", "-qm", "protected policy"]);
-    fs::write(base.join("allowed_signers"), &tagged_signers).expect("base working tree");
+    fs::write(base.join("allowed_signers"), tagged_signers).expect("base working tree");
     assert_eq!(
         fs::read_to_string(workspace.join("source/allowed_signers")).expect("source signers"),
         tagged_signers
@@ -2663,6 +2724,7 @@ fn verify_step_with_real_verifier(base_key: &str, tagged_key: &str) -> Output {
         .current_dir(&workspace)
         .env("RUNNER_TEMP", &runner_temp)
         .env("GITHUB_WORKSPACE", &workspace)
+        .env("GITHUB_RUN_ATTEMPT", "1")
         .env("GITHUB_OUTPUT", fixture.root().join("github-output"))
         .env("INPUT_TAG", "v1")
         .env("RECORD_PATH", RECORD_PATH)
@@ -2693,6 +2755,120 @@ fn the_workflow_step_judges_a_tag_by_the_signers_committed_to_the_protected_base
 }
 
 #[test]
+#[trace("FR-067-AC-14")]
+fn the_workflow_step_attests_no_release_of_a_signer_who_is_not_valid_now() {
+    if !git_judges_at_claimed_date() {
+        return;
+    }
+    for (options, current) in [
+        ("valid-before=\"20200101Z\"", false),
+        ("valid-before=\"20900101Z\"", true),
+    ] {
+        let fixture = fixture();
+        let signers = limited_alice(&fixture, options);
+        let baseline = commit_baseline(&fixture, &[("allowed_signers", &signers)]);
+        signed_in_2019(&fixture, &baseline, &fixture.public("a"));
+        let mut plain = request(&fixture, "v1");
+        plain["allowed_signers"] = json!(format!("{baseline}:allowed_signers"));
+        assert_eq!(result_on(&plain, None)["status"], "released", "{options}");
+
+        let output = run_verify_step(&fixture, &signers, &signers);
+        let rendered = String::from_utf8_lossy(&output.stdout);
+        if current {
+            assert!(output.status.success(), "{output:?}");
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            for part in [
+                "::error::signer_not_current:",
+                "Sign the release tag again with a key that is valid now.",
+                "::error::release_verify_status=not_released",
+            ] {
+                assert!(rendered.contains(part), "{part}: {rendered}");
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-067-AC-17")]
+fn the_workflow_step_explains_a_tag_signed_after_its_key_expired() {
+    for (hours, valid) in [(-24, false), (24, true)] {
+        let fixture = fixture();
+        let limit = format!("valid-before=\"{}Z\"", hours_from_now(hours));
+        let signers = limited_alice(&fixture, &limit);
+        let baseline = commit_baseline(&fixture, &[("allowed_signers", &signers)]);
+        commit_signed_release(&fixture, &Release::standard(&baseline), "v1");
+        let output = run_verify_step(&fixture, &signers, &signers);
+        let rendered = String::from_utf8_lossy(&output.stdout);
+        if valid {
+            assert!(output.status.success(), "{output:?}");
+            assert!(!rendered.contains("::error::"), "{rendered}");
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            for part in [
+                "::error::untrusted_signer: ",
+                "does not list",
+                "validity dates",
+            ] {
+                assert!(rendered.contains(part), "{part}: {rendered}");
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-067-AC-19")]
+fn the_workflow_step_needs_a_signer_who_is_valid_for_another_hour() {
+    for (minutes, lasts) in [(30, false), (120, true)] {
+        let fixture = fixture();
+        let limit = format!("valid-before=\"{}Z\"", minutes_from_now(minutes));
+        let signers = limited_alice(&fixture, &limit);
+        let baseline = commit_baseline(&fixture, &[("allowed_signers", &signers)]);
+        commit_signed_release(&fixture, &Release::standard(&baseline), "v1");
+        let started = time::OffsetDateTime::now_utc().unix_timestamp();
+        let output = run_verify_step(&fixture, &signers, &signers);
+        if lasts {
+            assert!(output.status.success(), "{output:?}");
+            let outputs =
+                fs::read_to_string(fixture.root().join("github-output")).expect("step outputs");
+            let until: i64 = outputs
+                .lines()
+                .find_map(|line| line.strip_prefix("signer_current_until="))
+                .expect("the later instant")
+                .parse()
+                .expect("Unix seconds");
+            let ended = time::OffsetDateTime::now_utc().unix_timestamp();
+            assert!(
+                (started + 3600..=ended + 3600).contains(&until),
+                "{outputs}"
+            );
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let rendered = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                rendered.contains("::error::signer_expires_soon: "),
+                "{rendered}"
+            );
+        }
+    }
+}
+
+#[test]
+#[trace("FR-067-AC-17")]
+fn the_workflow_step_names_the_error_of_a_verification_that_did_not_finish() {
+    let fixture = fixture();
+    let signers = limited_alice(&fixture, "");
+    let baseline = commit_baseline(&fixture, &[("allowed_signers", &signers)]);
+    commit_signed_release(&fixture, &Release::standard(&baseline), "v1");
+    // The list of the protected base is larger than a signer list may be.
+    let output = run_verify_step(&fixture, &"#".repeat(1024 * 1024 + 1), &signers);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let rendered = String::from_utf8_lossy(&output.stdout);
+    let expected = "::error::release_verify_allowed_signers_invalid: ";
+    assert!(rendered.contains(expected), "{rendered}");
+}
+
+#[test]
 #[trace("FR-037-AC-27")]
 fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
     let fixture = fixture();
@@ -2709,6 +2885,292 @@ fn an_unusable_temporary_folder_is_not_reported_as_a_bad_signer_list() {
         temporary_folder::assert_machine_error(
             &output,
             "release_verify_temporary_folder_unwritable",
+        );
+    }
+}
+
+/// Signs `tag` on a new standard release, with one `Signed-off-meaning` for each
+/// of `meanings`.
+fn signed_with_meanings(fixture: &Fixture, release: &str, tag: &str, meanings: &[&str]) {
+    let lines = meanings
+        .iter()
+        .map(|meaning| format!("Signed-off-meaning: {meaning}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let text = message(&digest_at(fixture, release))
+        .replace("Signed-off-meaning: approved for release", &lines);
+    sign(fixture, "a", tag, release, &text);
+}
+
+/// A meanings file that lists `meanings`.
+fn meanings_file(meanings: &[&str]) -> String {
+    json!({
+        "protocol": "engineering-assurance.release-meanings/v1", "release_tag": meanings,
+    })
+    .to_string()
+}
+
+/// Meanings files that say nothing usable, with what is wrong with each.
+fn unusable_meanings_files() -> [(&'static str, String); 9] {
+    let protocol = "engineering-assurance.release-meanings/v1";
+    let approved = "approved for release";
+    [
+        ("empty file", String::new()),
+        ("not JSON", "approved for release\n".to_owned()),
+        ("a bare list", json!([approved]).to_string()),
+        (
+            "the values without their names",
+            json!([protocol, [approved]]).to_string(),
+        ),
+        (
+            "unknown member",
+            json!({"protocol": protocol, "release_tag": [approved], "release_tags": []})
+                .to_string(),
+        ),
+        ("missing member", json!({"protocol": protocol}).to_string()),
+        (
+            "other protocol",
+            json!({"protocol": "other/v1", "release_tag": [approved]}).to_string(),
+        ),
+        ("empty list", meanings_file(&[])),
+        ("blank meaning", meanings_file(&[approved, " "])),
+    ]
+}
+
+#[test]
+#[trace("FR-047-AC-28")]
+fn a_meaning_that_the_caller_does_not_list_does_not_approve_a_release() {
+    const APPROVED: &str = "approved for release";
+    let fixture = fixture();
+    let (_, release) = standard(&fixture);
+    for (index, meanings) in [
+        &["rejected: do not release"][..],
+        &["Approved for release"],
+        &["approved  for release"],
+        &[APPROVED, "rejected"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tag = format!("other-{index}");
+        signed_with_meanings(&fixture, &release, &tag, meanings);
+        let mut asked = request(&fixture, &tag);
+        let plain = result_on(&asked, None);
+        assert_eq!(plain["status"], "released", "{meanings:?}: {plain}");
+        assert_eq!(plain["meaning"], json!(meanings), "{plain}");
+        assert!(plain.get("approving_meanings").is_none(), "{plain}");
+
+        asked["approving_meanings"] = json!([APPROVED]);
+        let result = result_on(&asked, None);
+        assert_not_released(&result, &["meaning_not_approving"]);
+        assert_eq!(result["approval"]["meaning"], json!(meanings), "{result}");
+        assert_eq!(result["approving_meanings"], json!([APPROVED]), "{result}");
+
+        asked["approving_meanings"] = json!([&[APPROVED], meanings].concat());
+        assert_eq!(result_on(&asked, None)["status"], "released");
+    }
+}
+
+#[test]
+#[trace("FR-047-AC-29")]
+fn a_committed_file_names_the_meanings_and_only_its_absence_means_the_default() {
+    const OWN: &str = "Freigabe erteilt";
+    let fixture = fixture();
+    let (_, release) = standard(&fixture);
+    signed_with_meanings(&fixture, &release, "own", &[OWN]);
+    let repo = fixture.repo();
+    let folder = repo.join(".engineering-assurance");
+    let judged = |tag: &str, address: &str| {
+        let mut asked = request(&fixture, tag);
+        asked["approving_meanings"] = json!(address);
+        run_command("release-verify", asked.to_string().as_bytes(), None)
+    };
+    let result = |tag: &str, address: &str| -> Value {
+        let output = judged(tag, address);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("result")
+    };
+    let refused = |address: &str, label: &str| {
+        let output = judged("v1", address);
+        assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).expect("machine error");
+        assert_eq!(
+            error["code"], "release_verify_approving_meanings_invalid",
+            "{label}"
+        );
+        assert!(
+            error.to_string().contains(MEANINGS_PATH),
+            "{label}: {error}"
+        );
+    };
+    let commit = |label: &str| {
+        git(&repo, None, &["add", "-A"]);
+        git(&repo, None, &["commit", "-qm", label]);
+        format!("{}:{MEANINGS_PATH}", head(&fixture))
+    };
+
+    let absent = format!("{release}:{MEANINGS_PATH}");
+    assert_eq!(result("v1", &absent)["status"], "released");
+    let without = result("own", &absent);
+    assert_not_released(&without, &["meaning_not_approving"]);
+    assert_eq!(
+        without["approving_meanings"],
+        json!(["approved for release"])
+    );
+
+    fs::create_dir(&folder).expect("policy folder");
+    fs::write(folder.join("other.json"), "{}").expect("other file");
+    let folder_only = commit("folder without the file");
+    assert_eq!(result("v1", &folder_only)["status"], "released");
+
+    fs::write(repo.join(MEANINGS_PATH), meanings_file(&[OWN])).expect("meanings");
+    let own = commit("own wording");
+    assert_eq!(result("own", &own)["status"], "released");
+    // The file replaces the default.
+    assert_not_released(&result("v1", &own), &["meaning_not_approving"]);
+
+    refused(&format!("no-such-branch:{MEANINGS_PATH}"), "no revision");
+    for (label, content) in unusable_meanings_files() {
+        fs::write(repo.join(MEANINGS_PATH), content).expect("meanings");
+        refused(&commit(label), label);
+    }
+
+    // The listing still names the file, but its content cannot be read.
+    let content = meanings_file(&["approved for release", "unreadable"]);
+    fs::write(repo.join(MEANINGS_PATH), content).expect("meanings");
+    let unreadable = commit("content that git loses");
+    let object = git(&repo, None, &["rev-parse", &unreadable]);
+    let object = object.trim();
+    fs::remove_file(
+        repo.join(".git/objects")
+            .join(&object[..2])
+            .join(&object[2..]),
+    )
+    .expect("loose object");
+    refused(&unreadable, "unreadable blob");
+    // Staging again must not look for the lost object.
+    fs::write(repo.join(MEANINGS_PATH), meanings_file(&[OWN])).expect("meanings");
+
+    fs::rename(repo.join(MEANINGS_PATH), folder.join("elsewhere.json")).expect("move");
+    std::os::unix::fs::symlink("elsewhere.json", repo.join(MEANINGS_PATH)).expect("symlink");
+    refused(&commit("symbolic link"), "symbolic link");
+    fs::remove_file(repo.join(MEANINGS_PATH)).expect("remove link");
+    fs::create_dir(repo.join(MEANINGS_PATH)).expect("directory");
+    fs::write(repo.join(MEANINGS_PATH).join("inner"), "{}").expect("inner");
+    refused(&commit("directory"), "directory");
+    fs::rename(&folder, repo.join("policy")).expect("move folder");
+    std::os::unix::fs::symlink("policy", &folder).expect("folder link");
+    refused(&commit("linked folder"), "linked folder");
+}
+
+/// The workflow step on a release of alice whose tag states `meaning`, with
+/// `tagged` as the meanings file of the tagged tree and `base` as that of the
+/// protected base.
+fn verify_step_on_meaning(meaning: &str, tagged: Option<&str>, base: Option<&str>) -> Output {
+    let fixture = fixture();
+    let signers = limited_alice(&fixture, "");
+    let mut files = vec![("allowed_signers", signers.as_str())];
+    if let Some(tagged) = tagged {
+        files.push((MEANINGS_PATH, tagged));
+    }
+    let baseline = commit_baseline(&fixture, &files);
+    let release = Release::standard(&baseline).commit(&fixture);
+    signed_with_meanings(&fixture, &release, "v1", &[meaning]);
+    run_verify_step_with(&fixture, &signers, &signers, base)
+}
+
+#[test]
+#[trace("FR-067-AC-15")]
+fn the_workflow_step_attests_no_release_whose_tag_says_rejected() {
+    let rejected = verify_step_on_meaning("rejected: do not release", None, None);
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let rendered = String::from_utf8_lossy(&rejected.stdout);
+    for part in [
+        "::error::meaning_not_approving:",
+        "rejected: do not release",
+        "approved for release",
+        MEANINGS_PATH,
+        "release_tag",
+        "::error::release_verify_status=not_released",
+    ] {
+        assert!(rendered.contains(part), "{part}: {rendered}");
+    }
+    let approved = verify_step_on_meaning("approved for release", None, None);
+    assert!(approved.status.success(), "{approved:?}");
+}
+
+#[test]
+#[trace("FR-067-AC-16")]
+fn the_workflow_step_takes_own_wording_from_the_protected_base_only() {
+    const OWN: &str = "Freigabe erteilt";
+    let own = meanings_file(&[OWN]);
+    for tagged in [None, Some(own.as_str())] {
+        let output = verify_step_on_meaning(OWN, tagged, None);
+        assert_eq!(output.status.code(), Some(1), "{tagged:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("::error::meaning_not_approving:"),
+            "{tagged:?}: {output:?}"
+        );
+    }
+    let listed = verify_step_on_meaning(OWN, None, Some(&own));
+    assert!(listed.status.success(), "{listed:?}");
+
+    for (label, content) in unusable_meanings_files() {
+        let output = verify_step_on_meaning("approved for release", None, Some(&content));
+        assert!(!output.status.success(), "{label}: {output:?}");
+        let rendered = String::from_utf8_lossy(&output.stdout);
+        for part in [
+            "::error::release_verify_approving_meanings_invalid:",
+            MEANINGS_PATH,
+        ] {
+            assert!(rendered.contains(part), "{label}, {part}: {rendered}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-067-AC-22")]
+fn the_workflow_step_retains_the_sbom_that_the_record_binds() {
+    const MALFORMED: &str = "{invalid CycloneDX";
+    for supplied in [None, Some(SHIPPED_BOM), Some(MALFORMED)] {
+        let fixture = fixture();
+        let signers = limited_alice(&fixture, "");
+        let baseline = commit_baseline(&fixture, &[("allowed_signers", &signers)]);
+        let mut release = Release::standard(&baseline);
+        if let Some(content) = supplied {
+            release.declare_sbom(&sbom_binding(SBOM_PATH, content.as_bytes()));
+            release
+                .extra
+                .push((SBOM_PATH.to_owned(), content.to_owned()));
+        }
+        commit_signed_release(&fixture, &release, "v1");
+        let output = run_verify_step(&fixture, &signers, &signers);
+        let retained = fixture
+            .root()
+            .join("workspace/attestation-inputs/release-record-sbom.cdx.json");
+        if supplied == Some(MALFORMED) {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let rendered = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                rendered.contains("::error::release_sbom_invalid: "),
+                "{rendered}"
+            );
+            assert!(!retained.exists());
+            continue;
+        }
+        assert!(output.status.success(), "{output:?}");
+        let outputs =
+            fs::read_to_string(fixture.root().join("github-output")).expect("step outputs");
+        let digest = supplied.map_or_else(String::new, |content| {
+            format!("sha256:{:x}", Sha256::digest(content.as_bytes()))
+        });
+        assert!(
+            outputs.contains(&format!("record_sbom_digest={digest}\n")),
+            "{outputs}"
+        );
+        assert_eq!(
+            fs::read(retained).ok(),
+            supplied.map(|content| content.as_bytes().to_vec())
         );
     }
 }

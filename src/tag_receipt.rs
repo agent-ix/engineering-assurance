@@ -11,7 +11,7 @@
 //! git and signing live in the binary's adapter. A receipt records what was
 //! pushed and never what the tag means.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,12 @@ pub const MAX_RECORD_IDS: usize = 64;
 /// Longest `Approved-Record-Id` value a readable receipt carries, in bytes.
 pub const MAX_RECORD_ID_BYTES: usize = 256;
 
+const RECEIPT_POLICY_PROTOCOL: &str = "engineering-assurance.receipt-policy/v1";
+const MAX_GATES: usize = 256;
+const MAX_GATE_NAME_BYTES: usize = 256;
+const MAX_GATE_ARGUMENTS: usize = 256;
+const MAX_GATE_ARGUMENT_BYTES: usize = 16_384;
+const MAX_GRACE_MINUTES: u16 = 1440;
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const MAX_PREFIXES: usize = 16;
 const MAX_PREFIX_BYTES: usize = 128;
@@ -47,6 +53,143 @@ const MAX_REASON_BYTES: usize = 1024;
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 #[error("tag_receipt_policy_invalid")]
 pub struct TagReceiptPolicyInvalid;
+
+/// Why a receipt policy document is refused.
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum ReceiptPolicyError {
+    /// The document breaks the closed schema.
+    #[error("the receipt policy breaks its closed schema: {detail}")]
+    Document {
+        /// What the reader met and what it expected.
+        detail: String,
+    },
+    /// The document has another protocol.
+    #[error("the receipt policy must have the protocol engineering-assurance.receipt-policy/v1")]
+    Protocol,
+    /// A member has a value outside its bounds.
+    #[error("the member {member} of the receipt policy is outside its bounds")]
+    Bounds {
+        /// The member.
+        member: &'static str,
+    },
+    /// The `tag_receipts` member breaks its closed schema.
+    #[error("the tag_receipts member of the receipt policy is invalid")]
+    TagReceipts,
+}
+
+/// One gate command of the receipt policy.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptGate {
+    /// The name the gate result carries.
+    pub name: String,
+    /// The command and its arguments.
+    pub argv: Vec<String>,
+}
+
+impl ReceiptGate {
+    fn is_valid(&self) -> bool {
+        !self.name.is_empty()
+            && self.name.len() <= MAX_GATE_NAME_BYTES
+            && !self.argv.is_empty()
+            && self.argv.len() <= MAX_GATE_ARGUMENTS
+            && self
+                .argv
+                .iter()
+                .all(|argument| !argument.is_empty() && argument.len() <= MAX_GATE_ARGUMENT_BYTES)
+    }
+}
+
+/// The receipt policy (FR-075). Every command reads it through this type. A
+/// member is `None` only when the document leaves it out; the command that needs
+/// it refuses then.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReceiptPolicy {
+    /// The gate commands of a change receipt.
+    pub gates: Option<Vec<ReceiptGate>>,
+    /// The first commit that needs a change receipt.
+    pub adopted_at: Option<String>,
+    /// How long a receipt run may take before its commit counts as missing.
+    pub grace_minutes: Option<u16>,
+    /// The tags that get a receipt.
+    pub tag_receipts: Option<TagReceiptPolicy>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceiptPolicyWire {
+    protocol: String,
+    #[serde(default, deserialize_with = "present")]
+    gates: Option<Vec<ReceiptGate>>,
+    #[serde(default, deserialize_with = "present")]
+    adopted_at: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    grace_minutes: Option<u16>,
+    #[serde(default, deserialize_with = "present")]
+    tag_receipts: Option<Value>,
+}
+
+/// A member that is there has a value; a `null` is not an absent member.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+impl ReceiptPolicy {
+    /// Reads one receipt policy document.
+    ///
+    /// # Errors
+    ///
+    /// [`ReceiptPolicyError`] for a document that breaks the closed schema.
+    #[implements("FR-075-AC-10", "FR-081-AC-12", "FR-043-AC-38")]
+    pub fn parse(bytes: &[u8]) -> Result<Self, ReceiptPolicyError> {
+        // Serde also reads a struct from a list of its values.
+        if !bytes.trim_ascii_start().starts_with(b"{") {
+            return Err(ReceiptPolicyError::Document {
+                detail: "it is not a JSON object".to_owned(),
+            });
+        }
+        let wire: ReceiptPolicyWire =
+            serde_json::from_slice(bytes).map_err(|error| ReceiptPolicyError::Document {
+                detail: error.to_string(),
+            })?;
+        if wire.protocol != RECEIPT_POLICY_PROTOCOL {
+            return Err(ReceiptPolicyError::Protocol);
+        }
+        if let Some(gates) = &wire.gates {
+            let names: BTreeSet<&str> = gates.iter().map(|gate| gate.name.as_str()).collect();
+            if gates.is_empty()
+                || gates.len() > MAX_GATES
+                || names.len() != gates.len()
+                || !gates.iter().all(ReceiptGate::is_valid)
+            {
+                return Err(ReceiptPolicyError::Bounds { member: "gates" });
+            }
+        }
+        if wire
+            .grace_minutes
+            .is_some_and(|minutes| minutes > MAX_GRACE_MINUTES)
+        {
+            return Err(ReceiptPolicyError::Bounds {
+                member: "grace_minutes",
+            });
+        }
+        Ok(Self {
+            gates: wire.gates,
+            adopted_at: wire.adopted_at,
+            grace_minutes: wire.grace_minutes,
+            tag_receipts: wire
+                .tag_receipts
+                .as_ref()
+                .map(TagReceiptPolicy::parse)
+                .transpose()
+                .map_err(|_| ReceiptPolicyError::TagReceipts)?,
+        })
+    }
+}
 
 /// A person's acceptance of one specific finding (FR-082).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,12 +219,10 @@ impl TagReceiptPolicy {
     ///
     /// # Errors
     ///
-    /// [`TagReceiptPolicyInvalid`] when the document is not a JSON object or
-    /// the member breaks its closed schema.
-    pub fn from_receipt_policy(bytes: &[u8]) -> Result<Option<Self>, TagReceiptPolicyInvalid> {
-        let document: Value = serde_json::from_slice(bytes).map_err(|_| TagReceiptPolicyInvalid)?;
-        let object = document.as_object().ok_or(TagReceiptPolicyInvalid)?;
-        object.get("tag_receipts").map(Self::parse).transpose()
+    /// [`ReceiptPolicyError`] when the document or the member breaks its closed
+    /// schema.
+    pub fn from_receipt_policy(bytes: &[u8]) -> Result<Option<Self>, ReceiptPolicyError> {
+        ReceiptPolicy::parse(bytes).map(|policy| policy.tag_receipts)
     }
 
     /// Validates one `tag_receipts` member.

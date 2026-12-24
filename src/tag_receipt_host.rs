@@ -35,8 +35,9 @@ use engineering_assurance::{
     signature_verify::trailer_values,
     tag_receipt::{
         Candidate, FindingStatus, InvalidReason, Judged, MissingTagReason, NoteUpdate,
-        RecordTrailers, SignerSet, TAG_RECEIPT_NOTES_REF, TagFinding, TagReceiptError,
-        TagReceiptPolicy, TagReceiptStatement, add_entry, compare, note_lines, verify_line,
+        ReceiptPolicyError, RecordTrailers, SignerSet, TAG_RECEIPT_NOTES_REF, TagFinding,
+        TagReceiptError, TagReceiptPolicy, TagReceiptStatement, add_entry, compare, note_lines,
+        verify_line,
     },
 };
 use ix_trace_rs::implements;
@@ -47,18 +48,17 @@ use thiserror::Error;
 
 use crate::github_trust_root_host::{TrustRootError, fetched_github_root, verifier_from};
 use crate::receipt_host::{
-    GitError, GitHubVisibility, gh_api_json, git_command, git_object_digest, git_output,
-    git_show_base_file, git_with_input, is_full_object_id, run_host_tool, valid_branch,
-    valid_github_repository,
+    GitError, GitHubVisibility, gh_api_json, git_base_file_exists, git_command, git_object_digest,
+    git_output, git_show_base_file, git_show_optional_base_file, git_with_input, is_full_object_id,
+    report_answer_status, valid_branch, valid_github_repository,
 };
-use crate::signature_verify_host::{load_listed_tag, run_git};
+use crate::signature_verify_host::{list_refs, load_listed_tag, run_git};
 
 const RECORD_REQUEST_PROTOCOL: &str = "engineering-assurance.tag-receipt-record-request/v1";
 const RECORD_RESULT_PROTOCOL: &str = "engineering-assurance.tag-receipt-record-result/v1";
 const NOTE_REQUEST_PROTOCOL: &str = "engineering-assurance.tag-receipt-note-request/v1";
 const NOTE_RESULT_PROTOCOL: &str = "engineering-assurance.tag-receipt-note-result/v1";
 const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
-const MAX_POLICY_BYTES: usize = 1024 * 1024;
 /// The first push and the five retries FR-081 allows.
 const PUSH_ATTEMPTS: usize = 6;
 /// Most notes one read examines.
@@ -77,9 +77,9 @@ pub(crate) enum TagReceiptHostError {
     /// The request is not an exact request of its command.
     #[error("tag receipt request is invalid")]
     Invalid,
-    /// The `tag_receipts` policy member breaks its closed schema.
-    #[error("the tag_receipts member of the receipt policy is invalid")]
-    PolicyInvalid,
+    /// The receipt policy or its `tag_receipts` member breaks its closed schema.
+    #[error(transparent)]
+    PolicyInvalid(ReceiptPolicyError),
     /// The tag name is not valid UTF-8.
     #[error("the tag name is not valid UTF-8")]
     RefNameInvalid,
@@ -101,6 +101,14 @@ pub(crate) enum TagReceiptHostError {
     /// Git could not be read or written.
     #[error("git could not be read or written")]
     Git,
+    /// Git skips damaged refs, so what they name cannot be judged.
+    #[error(
+        "git skips the damaged ref {refs}; restore it, for example with `git fetch`, and run the command again"
+    )]
+    DamagedRefs {
+        /// The full ref names.
+        refs: String,
+    },
     /// A result could not be encoded.
     #[error("the result could not be encoded")]
     Encoding,
@@ -115,14 +123,14 @@ impl TagReceiptHostError {
         match self {
             Self::Unreadable => "tag_receipt_request_unreadable",
             Self::Invalid => "tag_receipt_request_invalid",
-            Self::PolicyInvalid => "tag_receipt_policy_invalid",
+            Self::PolicyInvalid(_) => "tag_receipt_policy_invalid",
             Self::RefNameInvalid => "tag_receipt_ref_name_invalid",
             Self::InputMismatch => "tag_receipt_input_mismatch",
             Self::SigningUnavailable => "tag_receipt_signing_unavailable",
             Self::NoteTooLarge => "tag_receipt_note_too_large",
             Self::NoteConflict => "tag_receipt_note_conflict",
             Self::LeakCheckRefused => "tag_receipt_leak_check_refused",
-            Self::Git => "tag_receipt_git_failed",
+            Self::Git | Self::DamagedRefs { .. } => "tag_receipt_git_failed",
             Self::Encoding => "tag_receipt_result_encoding_failed",
             Self::TrustRoot(error) => error.code(),
         }
@@ -195,7 +203,7 @@ impl Protected {
         let policy = policy
             .map(TagReceiptPolicy::from_receipt_policy)
             .transpose()
-            .map_err(|_| TagReceiptHostError::PolicyInvalid)?
+            .map_err(TagReceiptHostError::PolicyInvalid)?
             .flatten();
         Ok(Self {
             policy,
@@ -225,45 +233,27 @@ impl Protected {
         } else {
             Visibility::Public
         };
-        let public_linear_teams = git_show_base_file(&request.repository, &base_commit, SINKS_PATH)
-            .ok()
-            .and_then(|bytes| SinkConfig::parse(&bytes).ok())
-            .and_then(|config| {
-                resolve_sink_for_repository(Some(&config), visibility, &request.github_repository)
+        let public_linear_teams =
+            git_show_optional_base_file(&request.repository, &base_commit, SINKS_PATH)
+                .ok()
+                .flatten()
+                .and_then(|bytes| SinkConfig::parse(&bytes).ok())
+                .and_then(|config| {
+                    resolve_sink_for_repository(
+                        Some(&config),
+                        visibility,
+                        &request.github_repository,
+                    )
                     .ok()
-            })
-            .map_or_default(|selection| selection.public_linear_teams);
+                })
+                .map_or_default(|selection| selection.public_linear_teams);
         Self::from_policy_bytes(policy.as_deref(), private, public_linear_teams)
     }
 }
 
-/// Tests whether the protected commit's tree names the policy file. `ls-tree`
-/// exits successfully with empty output for a genuine absence; a missing
-/// commit, unreadable repository or failed Git process remains an error.
+/// Tests whether the protected commit's tree names the policy file.
 fn policy_file_exists(repository: &Path, commit: &str) -> Result<bool, ()> {
-    let output = run_host_tool(
-        std::ffi::OsStr::new("git"),
-        &[
-            std::ffi::OsStr::new("-C"),
-            repository.as_os_str(),
-            std::ffi::OsStr::new("ls-tree"),
-            std::ffi::OsStr::new("-z"),
-            std::ffi::OsStr::new("--name-only"),
-            std::ffi::OsStr::new("--full-tree"),
-            std::ffi::OsStr::new(commit),
-            std::ffi::OsStr::new("--"),
-            std::ffi::OsStr::new(POLICY_PATH),
-        ],
-        None,
-        MAX_POLICY_BYTES,
-    )?;
-    if output.is_empty() {
-        Ok(false)
-    } else if output.strip_suffix(&[0]) == Some(POLICY_PATH.as_bytes()) {
-        Ok(true)
-    } else {
-        Err(())
-    }
+    git_base_file_exists(repository, commit, POLICY_PATH)
 }
 
 /// Whether the repository is private and the commit its protected default
@@ -579,8 +569,10 @@ pub(crate) fn execute_note(bytes: &[u8]) -> Result<Vec<u8>, TagReceiptHostError>
     })
 }
 
+/// The value of `reference`; `None` also when there is no such ref, which git
+/// answers with status 1.
 fn ref_value(repository: &Path, reference: &str) -> Option<String> {
-    git_output(
+    git_command(
         repository,
         &[
             "rev-parse",
@@ -589,20 +581,36 @@ fn ref_value(repository: &Path, reference: &str) -> Option<String> {
             "--end-of-options",
             reference,
         ],
+        None,
     )
     .ok()
-    .and_then(|out| String::from_utf8(out).ok())
+    .filter(|output| output.status.success())
+    .and_then(|output| String::from_utf8(output.stdout).ok())
     .map(|text| text.trim_end().to_owned())
 }
 
+/// Runs a git command that must succeed.
 fn git_ok(repository: &Path, arguments: &[&str]) -> bool {
-    git_command(repository, arguments, None).is_ok_and(|output| output.status.success())
+    git_command(repository, arguments, None).is_ok_and(|output| {
+        if !output.status.success() {
+            report_answer_status(&output);
+        }
+        output.status.success()
+    })
+}
+
+/// Whether the remote may hold `reference`. A remote that cannot be listed
+/// counts as one that does not: git has said why, and the push says it again.
+fn remote_holds(repository: &Path, remote: &str, reference: &str) -> bool {
+    git_command(repository, &["ls-remote", remote, reference], None)
+        .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
 }
 
 fn store(request: &NoteRequest) -> Result<&'static str, TagReceiptHostError> {
     let repository = request.repository.as_path();
+    require_undamaged(repository, TAG_RECEIPT_NOTES_REF)?;
     let before = ref_value(repository, TAG_RECEIPT_NOTES_REF);
-    let outcome = store_attempts(request, repository);
+    let outcome = crate::process_host::report_last_try_only(|| store_attempts(request, repository));
     if outcome.is_err() {
         // Leave no partial local note behind after a failure.
         match &before {
@@ -627,10 +635,12 @@ fn store_attempts(
     for _ in 0..PUSH_ATTEMPTS {
         // A remote without the ref is an empty remote set, not an error.
         git_ok(repository, &["update-ref", "-d", REMOTE_NOTES_REF]);
-        git_ok(
-            repository,
-            &["fetch", "--no-tags", &request.remote, &refspec],
-        );
+        if remote_holds(repository, &request.remote, TAG_RECEIPT_NOTES_REF) {
+            git_ok(
+                repository,
+                &["fetch", "--no-tags", &request.remote, &refspec],
+            );
+        }
         if let Some(remote) = ref_value(repository, REMOTE_NOTES_REF) {
             match ref_value(repository, TAG_RECEIPT_NOTES_REF) {
                 None => {
@@ -706,8 +716,10 @@ fn store_attempts(
                 .map_err(|_| TagReceiptHostError::Git)?;
             }
         }
-        if git_ok(repository, &["push", &request.remote, &push]) {
-            return Ok("stored");
+        match git_command(repository, &["push", &request.remote, &push], None) {
+            Ok(output) if output.status.success() => return Ok("stored"),
+            Ok(output) => report_answer_status(&output),
+            Err(_) => {}
         }
     }
     Err(TagReceiptHostError::NoteConflict)
@@ -870,6 +882,31 @@ impl<'a> Trust<'a> {
     }
 }
 
+/// Refuses names of refs that git skipped as damaged.
+fn refuse_skipped(skipped: &[Vec<u8>]) -> Result<(), TagReceiptHostError> {
+    if skipped.is_empty() {
+        return Ok(());
+    }
+    let refs = skipped
+        .iter()
+        .map(|name| engineering_assurance::approval_trail::escape_name(name).0)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(TagReceiptHostError::DamagedRefs { refs })
+}
+
+/// Refuses a `reference` that is damaged. Git reads such a notes ref as if it
+/// were absent.
+#[implements("FR-043-AC-37", "FR-076-AC-8", "FR-082-AC-16")]
+pub(crate) fn require_undamaged(
+    repository: &Path,
+    reference: &str,
+) -> Result<(), TagReceiptHostError> {
+    let listing =
+        list_refs(repository, reference, "objectname", 0).ok_or(TagReceiptHostError::Git)?;
+    refuse_skipped(&listing.skipped)
+}
+
 /// Every line of every note under the tag receipt notes ref, each verified.
 /// An absent notes ref is an empty set.
 #[implements("FR-101-AC-4")]
@@ -877,6 +914,7 @@ pub(crate) fn read_candidates(
     repository: &Path,
     trust: &Trust<'_>,
 ) -> Result<Vec<Candidate>, TagReceiptHostError> {
+    require_undamaged(repository, TAG_RECEIPT_NOTES_REF)?;
     let listing = run_git(
         repository,
         &["notes", "--ref", TAG_RECEIPT_NOTES_REF, "list"],
@@ -915,37 +953,33 @@ pub(crate) fn read_candidates(
     Ok(candidates)
 }
 
-/// The current `refs/tags/*` with the object id each names. A name that is not
-/// UTF-8 can be neither receipted nor match a prefix, so it is left out.
-pub(crate) fn current_tags(
-    repository: &Path,
-) -> Result<BTreeMap<String, String>, TagReceiptHostError> {
-    let output = run_git(
-        repository,
-        &[
-            "for-each-ref",
-            "--format=%(refname)%00%(objectname)",
-            "refs/tags",
-        ],
-    )
-    .map_err(|_| TagReceiptHostError::Git)?;
-    if !output.status.success() {
-        return Err(TagReceiptHostError::Git);
-    }
-    let mut tags = BTreeMap::new();
-    for line in output.stdout.split(|byte| *byte == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let mut parts = line.splitn(2, |byte| *byte == 0);
-        let (Some(name), Some(object)) = (parts.next(), parts.next()) else {
-            return Err(TagReceiptHostError::Git);
-        };
-        if let (Ok(name), Ok(object)) = (std::str::from_utf8(name), std::str::from_utf8(object)) {
-            tags.insert(name.to_owned(), object.to_owned());
-        }
-    }
-    Ok(tags)
+/// The current `refs/tags/*`.
+pub(crate) struct CurrentTags {
+    /// The object id of each ref. A name that is not UTF-8 can be neither
+    /// receipted nor match a prefix, so it is left out.
+    pub(crate) objects: BTreeMap<String, String>,
+    /// The refs that git skipped because they are damaged.
+    skipped: Vec<Vec<u8>>,
+}
+
+/// Reads the current `refs/tags/*`.
+pub(crate) fn current_tags(repository: &Path) -> Result<CurrentTags, TagReceiptHostError> {
+    let listing =
+        list_refs(repository, "refs/tags", "objectname", 0).ok_or(TagReceiptHostError::Git)?;
+    let objects = listing
+        .refs
+        .into_iter()
+        .filter_map(|(name, object)| {
+            Some((
+                String::from_utf8(name).ok()?,
+                String::from_utf8(object).ok()?,
+            ))
+        })
+        .collect();
+    Ok(CurrentTags {
+        objects,
+        skipped: listing.skipped,
+    })
 }
 
 /// The SHA-256 of the raw bytes of every live tag object a verified receipt
@@ -988,8 +1022,9 @@ pub(crate) fn repository_findings(
     let trust = Trust::new(identities, source)?;
     let candidates = read_candidates(repository, &trust)?;
     let tags = current_tags(repository)?;
-    let digests = live_object_digests(repository, &candidates, &tags)?;
-    Ok(compare(&candidates, &tags, &digests, policy))
+    refuse_skipped(&tags.skipped)?;
+    let digests = live_object_digests(repository, &candidates, &tags.objects)?;
+    Ok(compare(&candidates, &tags.objects, &digests, policy))
 }
 
 /// The reason of a tag finding: why a receipted tag is missing, or why a

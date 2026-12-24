@@ -12,6 +12,9 @@
 #[cfg(feature = "private-git-store")]
 pub mod private_git_store;
 
+#[cfg(feature = "full")]
+mod contained;
+
 #[cfg(feature = "guided-approval")]
 mod git_ref_transaction;
 
@@ -2485,6 +2488,9 @@ fn captured_stream(captured: CapturedBytes) -> CapturedStream {
 pub mod __private {
     #[cfg(feature = "guided-approval")]
     pub use super::git_ref_transaction::GitRefTransaction;
+
+    #[cfg(feature = "full")]
+    pub use super::contained::{EndedProcess, adopt_descendants, run_to_end};
 
     use std::{ffi::OsStr, path::Path, process::ExitStatus, time::Duration};
 

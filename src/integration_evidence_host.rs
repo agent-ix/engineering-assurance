@@ -298,16 +298,20 @@ fn run_coverage(root: &Path, quire: &OsStr) -> Result<CoverageDocument, Integrat
         root.as_os_str(),
         OsStr::new("--json"),
     ];
-    let output = process_host::run_configured(
-        quire,
-        &arguments,
-        Some(root),
-        &[],
-        &[],
-        ProcessLimits {
-            timeout: COVERAGE_TIMEOUT,
-            max_output_bytes: MAX_OUTPUT_BYTES,
-        },
+    let output = process_host::watched(
+        "quire coverage",
+        &[0],
+        process_host::run_configured(
+            quire,
+            &arguments,
+            Some(root),
+            &[],
+            &[],
+            ProcessLimits {
+                timeout: COVERAGE_TIMEOUT,
+                max_output_bytes: MAX_OUTPUT_BYTES,
+            },
+        ),
     )
     .map_err(|error| map_quire_process(&error))?;
     if !output.status.success() {
@@ -553,13 +557,17 @@ fn find_executable(name: &str, path: &OsStr) -> Option<PathBuf> {
 }
 
 fn command_version(executable: &Path) -> Option<String> {
-    let output = process_host::run(
-        executable.as_os_str(),
-        &[OsStr::new("--version")],
-        ProcessLimits {
-            timeout: VERSION_TIMEOUT,
-            max_output_bytes: 8 * 1024,
-        },
+    let output = process_host::watched(
+        &executable.display().to_string(),
+        &[0],
+        process_host::run(
+            executable.as_os_str(),
+            &[OsStr::new("--version")],
+            ProcessLimits {
+                timeout: VERSION_TIMEOUT,
+                max_output_bytes: 8 * 1024,
+            },
+        ),
     )
     .ok()?;
     if !output.status.success() {
@@ -753,5 +761,27 @@ mod tests {
             !rendered.contains("invalid document"),
             "a repository gap must not be described as a tool malfunction"
         );
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_failed_quire_or_runtime_run_shows_its_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let program = failing_program(directory.path());
+        assert!(run_coverage(directory.path(), program.as_os_str()).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
+        assert!(command_version(&program).is_none());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
     }
 }

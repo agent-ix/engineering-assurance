@@ -11,9 +11,9 @@ const source = dirname(fileURLToPath(import.meta.url));
 const target = resolve(source, "../schemas");
 const roots = {
   Release: "release-frontmatter.schema.json",
-  ControlPeriodRequest: "control-period-request-v1.schema.json",
+  ControlPeriodRequest: "control-period-request-v2.schema.json",
   SampleSelection: "control-period-selection-v1.schema.json",
-  ControlPeriodReport: "control-period-report-v1.schema.json",
+  ControlPeriodReport: "control-period-report-v2.schema.json",
   AccessReviewVerificationProjection: "access-review-verification-projection-v1.schema.json",
 };
 

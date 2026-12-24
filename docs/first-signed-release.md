@@ -28,6 +28,31 @@ the README describes. The release steps also need Quoin 0.46.0, which the README
 installs beside the current release and names `$QUOIN_0_46`. See
 [versions that work together](how-to-release.md#versions-that-work-together).
 
+The install commands do not bring their own prerequisites. Have these first:
+Node.js with npm, and an npm prefix that your user can write; a Rust toolchain
+with `cargo`, and a C compiler and linker; Git, OpenSSH and `jq`.
+Step 3 also uses `cargo-nextest` for a Rust repository.
+
+### Versions this guide uses
+
+The install commands in the README name exactly these releases:
+
+| Component | Release | Used for |
+| --- | --- | --- |
+| Engineering Assurance | 0.20.0 | the `engineering-assurance` commands |
+| Engineering Assurance module | 0.20.0 | schemas and skeletons; the module of release 0.20.0 calls itself 0.9.0, later ones the release |
+| Quoin | 0.53.0 | `quoin module` and `quoin evidence` |
+| Quoin for the release steps | 0.46.0 | `$QUOIN_0_46`: `release snapshot`, and the anomaly report that `release` reads |
+| Quire | 0.58.0 | `quire validate`, `quire matrix` and `quire clauses evaluate` |
+| ix-flow | 0.3.5 | the release decision that `release` runs |
+
+Standing of this table: run by an agent on 2026-12-24, see [the run record](first-signed-release-run.md).
+
+These are the newest releases on 2026-12-22, and Quoin 0.46.0 for the commands
+that later Quoin releases do not have.
+A run on the current main of the components is not a run of these releases; its
+record is kept outside this repository.
+
 Use Git and OpenSSH with SSH signature support on the release and independent
 verification hosts. Check `git --version` and `ssh -V`. Engineering Assurance
 passes the signed tag's UTC timestamp to `ssh-keygen` as `verify-time` with a
@@ -118,8 +143,11 @@ implement and to related requirements.
 
 For Rust, add `ix-trace-rs` to `[dependencies]` when tracing production
 implementation markers, or to `[dev-dependencies]` when only tests need trace
-markers. Use the version or revision selected by your repository's dependency
-policy. Import `implements` in the implementation module and `trace` in the
+markers. The library is not on crates.io: take it from the Git repository
+`agent-ix/ix-trace-rs` on GitHub, at the tag or revision that your repository's
+dependency policy selects, such as `v0.1.3`. The
+[Engineering Assurance manifest](../Cargo.toml) has an `ix-trace-rs` dependency
+line to copy; leave out `optional` there. Import `implements` in the implementation module and `trace` in the
 test module; for the example above, the complete shape is:
 
 ```rust
@@ -155,7 +183,9 @@ quire validate --scope . 'spec/**/*.md'
 quire matrix
 ```
 
-Confirm that `FR-001-AC-1` is tagged by the implementation and test markers.
+Confirm that `FR-001-AC-1` is `tagged`. The binder that the matrix lists is the
+test's `#[trace]` line. `#[implements]` records which code the criterion covers;
+it is not evidence and is not listed as a binder.
 The matrix also reports uncovered design relations. `quire matrix --strict`
 is a repository-wide gate: it requires every live requirement's design
 relation to be covered. Run it after the repository has authored a design
@@ -189,16 +219,55 @@ manual GitHub steps.
 ### Prepare the release signer before the final baseline
 
 The signer trust file must be in place before you select the final release
-baseline. The named release owner runs:
+baseline. Release 0.20.0 does not create the directory of the key file, and on
+an account that has no `~/.ssh` the command fails with
+`release_setup_keygen_failed`. Create the directory first:
+
+```sh
+mkdir -p -m 700 "$HOME/.ssh"
+```
+
+Then the named release owner runs:
 
 ```sh
 engineering-assurance release-setup
 ```
 
+As written, this makes an `ed25519-sk` key and needs a FIDO2 security key;
+without one it fails with `release_setup_keygen_failed`. On a machine without a
+security key, add `--key-type ed25519 --key "$HOME/.ssh/release"` to make a
+software key; `ssh-keygen` asks for its passphrase. To use a key that you
+already have, pass `--reuse --key <path>`.
+
 Review and merge the `.engineering-assurance/allowed_signers` change through
 the repository's normal review process. Ensure the repository also has its
-project-owned, committed `spec/soup/` inventory. If you need to add or change
-it, commit that before the evidence run. Then run CI on the candidate code,
+project-owned, committed `spec/soup/` inventory: one record for each third-party
+component that the release relies on. If you need to add or change it, commit
+that before the evidence run. A record is a file such as
+`spec/soup/SOUP-001.md`:
+
+```markdown
+---
+id: SOUP-001
+title: "Trace marker library"
+type: soup_record
+object: soup_record
+purl: "pkg:cargo/ix-trace-rs@0.1.3"
+version: "0.1.3"
+---
+# Trace marker library
+
+## Properties
+
+| Field | Type | Multiplicity | Constraints |
+| --- | --- | --- | --- |
+| component_id | UUID | 1..1 | identity |
+| purl | String | 1..1 | minLength: 1 |
+```
+
+To make records from a CycloneDX or SPDX inventory instead, run
+`"$QUOIN_0_46" soup promote <inventory.json>`.
+Then run CI on the candidate code,
 record its result as described below, and commit the generated run record.
 That final evidence commit is the baseline used for release history and the
 snapshot. If any commit or merge changes the repository after you generate
@@ -219,31 +288,80 @@ the decision boundary and its claims with the relevant owner. Pass an existing
 report to the release command with `--evidence-status <file>` or
 `--soup-report <file>` only when the owner wants it considered. The command
 does not present those files for review. The owner must generate and read the
-anomaly, evidence-status, and SOUP reports before invoking `release`; invoking
-that command records the owner's approval choice as part of the release.
+anomaly report before invoking `release`, and also read an evidence-status or
+SOUP report that the owner wants considered; invoking that command records the
+owner's approval choice as part of the release.
 When the owner needs a separate presentation followed by a decision, use the
 [manual release-decision workflow](how-to-release.md#by-hand), which returns a
 presentation before the owner submits a separate `decide` request.
 
-To retain test evidence from CI, declare a suite in
-`spec/evidence/suites.md` and make the CI job retain its JUnit result file as a
-workflow artifact. After downloading the result from the selected successful
-workflow run, record it in the repository evidence store:
+To retain test evidence from CI, declare a suite in `spec/evidence/suites.md`:
+
+```markdown
+---
+id: SUR-001
+type: SuiteRegistry
+title: "Release evidence suites"
+---
+# SUR-001: Release evidence suites
+
+## Suites
+
+| ID | Name | Command | Tool | Evidence Kind |
+| --- | --- | --- | --- | --- |
+| SUITE-001 | Library tests | `cargo nextest run --profile ci` | cargo-nextest | Unit |
+```
+
+Make the CI job retain its test result file as a workflow artifact. For Rust,
+cargo-nextest writes a JUnit file. Add this to
+`.config/nextest.toml`; `cargo nextest run --profile ci` then writes
+`target/nextest/ci/junit.xml`:
+
+```toml
+[profile.ci.junit]
+path = "junit.xml"
+```
+
+Quoin binds a result to a criterion only through a trace id in the result. It
+reads one from a JUnit test case that has
+`<property name="trace" value="FR-001-AC-1"/>`. nextest writes no such property,
+and `#[trace]` does not add one, so recording its file with `--adapter junit`
+binds nothing. Write the outcomes as entries instead. Make one entry for each
+tagged test: `symbol` is the test's name, `outcome` is what the JUnit file of the
+CI run says (`pass`, `fail`, `error` or `skip`), and `traceIds` holds the ids of
+the test's `#[trace]` line. `cargo test` writes no JUnit file; if that is what
+CI runs, `outcome` is `pass` for a `test <name> ... ok` line of its output and
+`fail` for a `FAILED` line.
 
 ```sh
 mkdir -p "$HOME/release-state"
+```
+
+For the example above, save this as
+`$HOME/release-state/test-results.json`:
+
+```json
+{"entries": [{"symbol": "tests::add_sums_two_integers", "outcome": "pass", "traceIds": ["FR-001-AC-1"]}]}
+```
+
+Then record the run in the repository evidence store:
+
+```sh
+RUN_TIME='<end of the CI run, such as 2026-01-31T12:00:00Z>'
 quoin evidence record --repo . --suite SUITE-001 \
-  --tool "your-test-runner 1.0.0" --adapter junit \
-  --results "$HOME/release-state/test-results.xml" \
-  --timestamp 2026-11-25T00:00:00Z
+  --tool "cargo-nextest 0.9.154" --adapter entries \
+  --results "$HOME/release-state/test-results.json" \
+  --timestamp "$RUN_TIME" --json
 quoin evidence audit --repo . --json > "$HOME/release-state/evidence-audit.json"
 ```
 
-Replace the suite, tool version, file, and timestamp with the actual CI
-result. Review the audit. If it reports a missing current mock inspection,
+Replace the suite, tool version, entries, and `RUN_TIME` with those of the
+actual CI result. The record's output names your criterion under `bound`; if it
+is empty, the entries carry no trace id that a requirement states. Review the
+audit. If it reports a missing current mock inspection,
 run `quoin evidence inspect-mocks --repo . --suite SUITE-001` for that suite
 and repeat the audit. Retain the inspection and audit results with the run.
-Commit the generated record under `spec/evidence/runs/` with the project
+Commit the generated records under `spec/evidence/` with the project
 evidence and identify that commit as the release baseline. Create release
 history for that exact baseline:
 
@@ -262,28 +380,30 @@ engineering-assurance release-history --request - \
   > "$HOME/release-state/release-history.json"
 ```
 
-Generate the clause-binding report with Quire's clause-set evaluator. Select
-the module that contains the clause set the owner chose, its authority, set
-id, exact version, and any applicable context dimensions. The command writes
-the JSON binding report Quoin reads:
+Generate the clause-binding report with Quire's clause-set evaluator. The owner
+chooses the clause set: its authority, set id, exact version, and any context
+dimensions. Quire needs `--module` for the module that holds the set and for
+every module that one references. This example evaluates `nist/sp800-53@5.2.0`
+at `baseline=low`, with the modules that `quoin module ensure-defaults`
+installs. It shows the shape of the command and is no advice on what applies to
+your product:
 
 ```sh
-QUIRE_MODULE=/absolute/path/to/selected-module
-QUIRE_AUTHORITY=your-authority-id
-QUIRE_SET=your-set-id
-QUIRE_VERSION=1.0.0
-quire clauses evaluate --module "$QUIRE_MODULE" \
-  --authority "$QUIRE_AUTHORITY" \
-  --set "$QUIRE_SET" \
-  --version "$QUIRE_VERSION" \
+MODULES="$HOME/.ix/filament/modules"
+quire clauses evaluate \
+  --module "$MODULES/spec-objects-security" \
+  --module "$MODULES/spec-artifacts-iso" \
+  --module "$MODULES/spec-artifacts-process" \
+  --module "$MODULES/spec-objects-architecture" \
+  --module "$MODULES/spec-objects-safety" \
+  --module "$MODULES/spec-objects-business" \
+  --authority nist --set sp800-53 --version 5.2.0 \
+  --context baseline=low \
   --format json > "$HOME/release-state/binding.json"
 ```
 
-Replace the example values with the selected module directory and exact
-clause-set identifiers. If the selected module references other modules,
-repeat `--module` for the dependency roots as well so Quire loads the closed
-module set. Add one `--context key=value` option for each fact
-needed to evaluate applicability. Review the report's `binding`,
+Replace the set and modules with the owner's choice. Add one
+`--context key=value` option for each fact needed to evaluate applicability. Review the report's `binding`,
 `not_binding`, and `unresolved` outcomes; an unresolved clause names missing
 context and remains unresolved until you evaluate it with that fact declared.
 For selecting applicable clause sets and facts, use the policy and context
@@ -303,7 +423,7 @@ SNAPSHOT="$HOME/release-state/release-snapshot-$BASELINE-$(date -u +%Y%m%dT%H%M%
   --baseline-commit "$BASELINE" \
   --history "$HOME/release-state/release-history.json" \
   --binding "$HOME/release-state/binding.json" \
-  --as-of 2026-11-25T00:00:00Z \
+  --as-of "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --out "$SNAPSHOT"
 ```
 
@@ -321,17 +441,27 @@ Finish and commit the release content first. The release command requires a
 clean working tree and a full clone. `v1.0.0` is an example tag; choose a new
 tag for the repository. The named decision owner must read the reports and
 decide that they are acceptable before running this command. Pass the snapshot
-created for the selected baseline:
+created for the selected baseline.
+
+First print the anomaly report that the command will read, and read it:
+
+```sh
+"$QUOIN_0_46" anomaly report --json > "$HOME/release-state/anomaly-report.json"
+cat "$HOME/release-state/anomaly-report.json"
+```
+
+Then release:
 
 ```sh
 engineering-assurance release v1.0.0 \
   --quoin "$QUOIN_0_46" \
-  --snapshot "$SNAPSHOT" \
-  --evidence-status "$HOME/release-state/evidence-status.json" \
-  --soup-report "$HOME/release-state/soup-report.json"
+  --snapshot "$SNAPSHOT"
 ```
 
-Omit either optional report flag when no such report applies. The command
+No step of this guide makes an evidence-status or a SOUP report. If you have one
+that the owner wants considered, add `--evidence-status <file>` or
+`--soup-report <file>`; a file that does not exist is refused with
+`release_input_unreadable`. The command
 records the approval choice, creates a release commit and signs its tag. It
 does not pause to display supplied report files for a separate review. It
 runs `release-verify` before pushing the tag. Use `--no-push` to make and
@@ -384,3 +514,6 @@ repository's authorized records. File the gap with the team that owns the
 affected behavior or specification, and link it to the release or onboarding
 work that exposed it. Do not add operational evidence, private research, or
 workstation paths to this public repository.
+
+To test this guide with a person who did not build the product, use the
+[session page](session-first-signed-release.md).

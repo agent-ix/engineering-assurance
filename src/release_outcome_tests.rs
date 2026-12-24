@@ -139,6 +139,10 @@ impl Signer for Outcomes<'_> {
     fn signed_payload(&self, _: &str) -> Result<Vec<u8>, SigningFailed> {
         Ok(self.last.borrow().clone())
     }
+
+    fn verification_bundle(&self, bundle: &str) -> Result<String, SigningFailed> {
+        engineering_assurance::attestation_signing::record_signature_bundle(bundle)
+    }
 }
 
 struct LocalStore(String);
@@ -265,6 +269,29 @@ impl Release {
     }
 
     fn with_sink(required_roles: &[&str], unstaffed: &[&str], sink: &Value) -> Self {
+        Self::build(required_roles, unstaffed, sink, None)
+    }
+
+    /// A release whose protected base has this meanings file.
+    fn with_meanings(required_roles: &[&str], meanings: &Value) -> Self {
+        Self::build(
+            required_roles,
+            &[],
+            &json!({
+                "protocol": "engineering-assurance.sink-config/v1",
+                "sink": "private_store",
+                "private_store": {"destination": "fictional/private-records"}
+            }),
+            Some(meanings),
+        )
+    }
+
+    fn build(
+        required_roles: &[&str],
+        unstaffed: &[&str],
+        sink: &Value,
+        meanings: Option<&Value>,
+    ) -> Self {
         let root = tempfile::tempdir().expect("fixture root");
         let key = root.path().join("key");
         run(
@@ -285,6 +312,13 @@ impl Release {
                 continue;
             }
             fs::write(policy_directory.join(name), bytes).expect("policy file");
+        }
+        if let Some(meanings) = meanings {
+            fs::write(
+                policy_directory.join("release-meanings.json"),
+                meanings.to_string(),
+            )
+            .expect("meanings file");
         }
         fs::write(repository.join("a.md"), "item\n").expect("item");
         git(&repository, &["init", "-q", "-b", "main"]);
@@ -342,10 +376,14 @@ impl Release {
 
     /// Point `v1` at the release commit, signed or merely annotated.
     fn tag(&self, signed: bool) {
+        self.tag_stating(signed, "approved");
+    }
+
+    fn tag_stating(&self, signed: bool, meaning: &str) {
         let repository = self.repository();
         let record = git(&repository, &["rev-parse", "HEAD:record.md"]);
         let message = format!(
-            "R\n\nApproved-Record-Id: REL-1\nApproved-Record-Digest: git-blob:{record}\nSigned-off-meaning: approved"
+            "R\n\nApproved-Record-Id: REL-1\nApproved-Record-Digest: git-blob:{record}\nSigned-off-meaning: {meaning}"
         );
         let key = format!(
             "user.signingkey={}",
@@ -406,6 +444,11 @@ impl Release {
 
     /// Retain one published approval of `role` by the policy's `index`th person.
     fn approve(&self, role: &str, index: u8) {
+        self.approve_stating(role, index, "approve release");
+    }
+
+    /// Retain one published approval that states `meaning`.
+    fn approve_stating(&self, role: &str, index: u8, meaning: &str) {
         let signatures = Signatures;
         let outcomes = Outcomes {
             last: Vec::new().into(),
@@ -426,22 +469,6 @@ impl Release {
             "git",
         )
         .expect("publisher is listed");
-        let id = RecordId::from_random_bytes([index + 1; 16]);
-        let public = PublicRecord::from_json(
-            json!({
-                "protocol": "engineering-assurance.record-public/v1",
-                "record_id": id.as_str(),
-                "kind": "approval",
-                "subject": {"kind": "repo", "id": REPOSITORY},
-                "references": [],
-                "hashes": {"statement": format!("sha256:{}", "0".repeat(64))},
-                "verdicts": {"approval": "satisfied"},
-                "timestamps": {"created": "2026-11-14T10:00:00Z"}
-            })
-            .to_string()
-            .as_bytes(),
-        )
-        .expect("public form");
         let statement = json!({
             "_type": engineering_assurance::attestation_signing::STATEMENT_V1_TYPE,
             "subject": [{"name": REPOSITORY, "digest": {
@@ -452,7 +479,7 @@ impl Release {
                 "approver": format!("github:{}", 1234 + u32::from(index)),
                 "approver_name": "fixture person",
                 "role": role,
-                "meaning": "approve release",
+                "meaning": meaning,
                 "signed_at": "2026-11-14T10:00:00Z",
                 "head_commit": self.commit,
                 "pull_request": format!("{REPOSITORY}#27"),
@@ -460,6 +487,23 @@ impl Release {
             }
         });
         let canonical = serde_json_canonicalizer::to_vec(&statement).expect("canonical");
+        let digest = sigstore_verify::crypto::sha256(&canonical).to_hex();
+        let id = RecordId::from_random_bytes([index + 1; 16]);
+        let public = PublicRecord::from_json(
+            json!({
+                "protocol": "engineering-assurance.record-public/v1",
+                "record_id": id.as_str(),
+                "kind": "approval",
+                "subject": {"kind": "repo", "id": REPOSITORY},
+                "references": [],
+                "hashes": {"statement": format!("sha256:{digest}")},
+                "verdicts": {"approval": "satisfied"},
+                "timestamps": {"created": "2026-11-14T10:00:00Z"}
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .expect("public form");
         let mut private = PrivateRecord::new(public.record_id.clone());
         private.statement = Some(json!({
             "statement": statement,
@@ -471,8 +515,9 @@ impl Release {
             .expect("record prepares");
         let mut signed = public.clone();
         let public_bytes = public.signed_bytes().expect("public bytes");
-        signed.signature =
-            Some(Signature::try_from(signature_of(&public_bytes, REPOSITORY)).expect("bundle"));
+        // The production signer stores the base64 of the bundle in this member.
+        let bundle = STANDARD.encode(signature_of(&public_bytes, REPOSITORY));
+        signed.signature = Some(Signature::try_from(bundle).expect("bundle"));
         store
             .write_public(destination, &signed)
             .expect("public form");
@@ -497,7 +542,7 @@ impl Release {
     /// The role evaluation's result code, or the satisfied pull request.
     fn roles(&self, pull_requests: Option<Value>) -> Result<String, &'static str> {
         self.outcome(pull_requests).map(|outcome| match outcome {
-            release_roles_host::RoleOutcome::Satisfied(pull_request) => pull_request,
+            release_roles_host::RoleOutcome::Satisfied(found) => found.pull_request,
             release_roles_host::RoleOutcome::NotRetained => "not_retained".to_owned(),
         })
     }
@@ -629,6 +674,42 @@ impl Release {
         .into_bytes()
     }
 
+    /// Signs another test result into the written set, and a summary that
+    /// states `PASSED` over it.
+    fn replace_test_result(&self, predicate: &Value) {
+        self.rewrite_set(predicate, |_| {});
+    }
+
+    /// Like [`Self::replace_test_result`], with a further edit of the summary.
+    fn rewrite_set(&self, predicate: &Value, edit: impl FnOnce(&mut Value)) {
+        let root = self.root.path();
+        let read = |name: &str| -> Value {
+            let bytes = fs::read(root.join(format!("{name}.json"))).expect("statement");
+            serde_json::from_slice(&bytes).expect("statement JSON")
+        };
+        let write = |name: &str, statement: &Value| {
+            let payload = serde_json_canonicalizer::to_vec(statement).expect("canonical");
+            fs::write(root.join(format!("{name}.json")), &payload).expect("payload");
+            fs::write(root.join(format!("{name}.bundle")), dsse(&payload)).expect("bundle");
+            sigstore_verify::crypto::sha256(&payload).to_hex()
+        };
+        let mut tests = read("test_result");
+        tests["predicate"] = predicate.clone();
+        let digest = write("test_result", &tests);
+        let mut summary = read("summary");
+        assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
+        summary["predicate"]["inputAttestations"][2]["digest"]["sha256"] = json!(digest);
+        edit(&mut summary);
+        write("summary", &summary);
+    }
+
+    fn refusal(&self, request: &[u8]) -> (&'static str, String) {
+        let gh = self.gh(Some(self.merged()));
+        let error = attestation_verify_host::execute_with(request, &self.sources(&gh))
+            .expect_err("the set is refused");
+        (error.code(), error.to_string())
+    }
+
     fn verify_set(&self, request: &[u8]) -> Result<Value, &'static str> {
         self.verify_set_with(request, Some(self.merged()))
     }
@@ -688,6 +769,53 @@ fn statements_pending_then_the_same_release_attests_and_verifies() {
     assert_eq!(summary["subject"][2]["digest"]["gitCommit"], release.commit);
     assert_eq!(summary["predicate"]["verificationResult"], "PASSED");
     assert!(!summary.to_string().contains("snapshot-bytes"));
+}
+
+#[trace("FR-068-AC-8")]
+#[test]
+fn a_set_with_an_unclean_test_result_is_refused_whatever_its_summary_says() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    let request = release.attestation_set();
+    for clean in [
+        json!({"result": "PASSED"}),
+        json!({"result": "PASSED", "failedTests": [], "warnedTests": []}),
+    ] {
+        release.replace_test_result(&clean);
+        assert_eq!(
+            release.verify_set(&request).expect("set verifies")["status"],
+            "verified"
+        );
+    }
+    for (tests, lines) in crate::offline_evidence::unclean_tests() {
+        release.replace_test_result(&tests);
+        let (code, message) = release.refusal(&request);
+        assert_eq!(code, "release_tests_not_passed", "{tests}");
+        for (label, value) in lines {
+            assert!(message.contains(&format!("{label} {value:?}")), "{message}");
+        }
+    }
+    release.replace_test_result(&json!({"result": "FAILED", "failedTests": ["a\n\u{1b}[2Kb"]}));
+    let (_, message) = release.refusal(&request);
+    assert!(message.contains(r"a\n\u{1b}[2Kb"), "{message}");
+}
+
+#[trace("FR-068-AC-10")]
+#[test]
+fn a_summary_without_an_approval_source_is_named_as_such() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    let request = release.attestation_set();
+    release.rewrite_set(&json!({"result": "PASSED"}), |summary| {
+        summary["predicate"]
+            .as_object_mut()
+            .expect("predicate")
+            .remove("approvalSource")
+            .expect("the summary named its source");
+    });
+    let (code, message) = release.refusal(&request);
+    assert_eq!(code, "release_summary_approval_source_missing");
+    assert!(message.contains("names no approvalSource"), "{message}");
 }
 
 #[trace("FR-067-AC-4")]
@@ -861,5 +989,114 @@ fn release_roles_name_an_unobtainable_trust_root() {
     assert_eq!(
         outcome.map(|_| ()).map_err(|error| error.code()),
         Err("github_trust_root_unavailable")
+    );
+}
+
+impl Release {
+    /// What `release-roles` prints, or its code and message.
+    fn release_roles(&self) -> Result<Value, (&'static str, String)> {
+        let gh = self.gh(Some(self.merged()));
+        let request = json!({
+            "protocol": release_roles_host::REQUEST_PROTOCOL,
+            "repository": self.repository(),
+            "github_repository": REPOSITORY,
+            "base_branch": "main",
+            "tag": "v1",
+            "commit": self.commit,
+        });
+        release_roles_host::execute_with(request.to_string().as_bytes(), &self.sources(&gh))
+            .map(|line| serde_json::from_slice(&line).expect("result"))
+            .map_err(|error| (error.code(), error.to_string()))
+    }
+}
+
+fn role_meanings(roles: &Value) -> Value {
+    json!({
+        "protocol": "engineering-assurance.release-meanings/v1",
+        "release_tag": ["approved"],
+        "roles": roles
+    })
+}
+
+#[trace("FR-067-AC-20")]
+#[test]
+fn a_role_approval_outside_the_meanings_file_is_refused_by_name() {
+    let listed = role_meanings(&json!({"release_owner": ["approve release"]}));
+    let release = Release::with_meanings(&["release_owner"], &listed);
+    release.approve_stating("release_owner", 0, "rejected");
+    let (code, message) = release.release_roles().expect_err("rejected");
+    assert_eq!(code, "release_roles_meaning_not_approving");
+    for part in ["release_owner", "github:1234", "\"rejected\""] {
+        assert!(message.contains(part), "{message}");
+    }
+    // A second, listed approval of the role does not outvote it.
+    release.approve("release_owner", 1);
+    assert_eq!(
+        release.release_roles().expect_err("still rejected").0,
+        "release_roles_meaning_not_approving"
+    );
+
+    let release = Release::with_meanings(&["release_owner"], &listed);
+    release.approve("release_owner", 0);
+    let result = release.release_roles().expect("a listed meaning");
+    assert_eq!(result["status"], "satisfied");
+    assert_eq!(
+        result["approvals"],
+        json!([{"role": "release_owner", "approver": "github:1234", "meaning": "approve release"}])
+    );
+
+    for (roles, code) in [
+        (
+            json!({"security": ["approve release"]}),
+            "release_roles_approving_meanings_missing",
+        ),
+        (
+            json!({"release_owner": []}),
+            "release_roles_approving_meanings_invalid",
+        ),
+        (Value::Null, "release_roles_approving_meanings_invalid"),
+    ] {
+        let release = Release::with_meanings(&["release_owner"], &role_meanings(&roles));
+        release.approve("release_owner", 0);
+        assert_eq!(
+            release.release_roles().expect_err("refused").0,
+            code,
+            "{roles}"
+        );
+    }
+}
+
+#[trace("FR-067-AC-21")]
+#[test]
+fn without_role_meanings_a_role_approval_is_shown_and_not_judged() {
+    let tag_only = json!({
+        "protocol": "engineering-assurance.release-meanings/v1",
+        "release_tag": ["approved"]
+    });
+    for release in [
+        Release::new(&["release_owner"], &[]),
+        Release::with_meanings(&["release_owner"], &tag_only),
+    ] {
+        release.approve_stating("release_owner", 0, "rejected");
+        let result = release.release_roles().expect("not judged");
+        assert_eq!(result["status"], "satisfied");
+        assert_eq!(result["approvals"][0]["meaning"], "rejected");
+    }
+}
+
+#[trace("FR-068-AC-9")]
+#[test]
+fn a_verified_set_states_what_the_tag_and_the_roles_say() {
+    let release = Release::new(&["release_owner"], &[]);
+    release.approve("release_owner", 0);
+    release.tag_stating(true, "rejected");
+    let request = release.attestation_set();
+    let result = release.verify_set(&request).expect("verified");
+    assert_eq!(result["status"], "verified");
+    assert_eq!(result["approval"]["meaning"], json!(["rejected"]));
+    assert_eq!(result["approval"]["approver"], OWNER);
+    assert_eq!(
+        result["role_approvals"],
+        json!([{"role": "release_owner", "approver": "github:1234", "meaning": "approve release"}])
     );
 }

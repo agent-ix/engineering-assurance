@@ -12,7 +12,7 @@ use engineering_assurance::assurance_package::request::Transparency;
 use engineering_assurance::attestation_signing::{SourceWorkflowPolicy, VerificationFailure};
 use engineering_assurance::attestation_verify::{
     ApprovalSource, ArtifactSubject, AttestationVerificationError, ExpectedRelease, ReleaseInputs,
-    ReleaseVerdicts, SignedStatement, canonical_digest, policy_uri, verifier_id,
+    ReleaseVerdicts, SignedStatement, canonical_digest, check_test_result, policy_uri, verifier_id,
     verify_release_attestation_set,
 };
 use engineering_assurance::offline_verify::{
@@ -23,7 +23,7 @@ use engineering_assurance::record_sink::config::{
     SinkConfig, SinkKind, Visibility, resolve_sink_for_repository,
 };
 use engineering_assurance::release::{
-    Changes, Check, Facts, MAX_SBOM_BYTES, Reason, SBOM_MEDIA_TYPE, SbomArtifact,
+    Changes, Check, Facts, MAX_SBOM_BYTES, RELEASE_RECORD_DIGEST_PREFIX, Reason, SBOM_MEDIA_TYPE,
     is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
@@ -35,24 +35,28 @@ use crate::attestation_verify_host::{
     MAX_ARTIFACT_BYTES, MAX_ARTIFACTS, MAX_DOCUMENT_BYTES, absolute_file, read_bounded,
     sha256_canonical_bytes, sha256_file,
 };
-use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget};
+use crate::offline_git::{Commit, LocalGitError, LocalRepository, TagTarget, TreeEntry};
 use crate::offline_verify_host::{
-    MAX_TRUST_BYTES, Refusal, TagSigners, bundle_verifier, encode, receipt, signer,
+    MAX_TRUST_BYTES, Refusal, TagSigners, bundle_verifier, encode, receipt, signer, tag_approval,
 };
 use crate::receipt_host::{valid_branch, valid_github_repository};
 use crate::release_host::{RELEASE_SCHEMA, ReleaseDocument, document};
+use crate::release_report_host::{PreviousCommit, ReportSource, report_outcome};
 
 /// Largest release record read.
 const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
+/// Largest change report read.
+const MAX_REPORT_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Verifies the attestation set of the release a tag names. A tag that is not a
 /// release is reported with the FR-047 reasons.
-#[implements("FR-114-AC-7")]
+#[implements("FR-114-AC-7", "FR-114-AC-21")]
 pub(crate) fn verify(
     repository: &LocalRepository,
     trust: &ReleaseAttestationTrust,
     host_seconds: u64,
     facts: &mut Vec<Fact>,
+    basis: &mut Vec<Fact>,
 ) -> Result<Value, Refusal> {
     let [signer_ref] = trust.signer.references.as_slice() else {
         return Err("signer_identity_invalid");
@@ -68,7 +72,7 @@ pub(crate) fn verify(
         return Err("release_input_invalid");
     }
 
-    let (commit, failed) = release(repository, trust, host_seconds, facts)?;
+    let (commit, failed) = release(repository, trust, host_seconds, facts, basis)?;
     if !failed.is_empty() {
         return Ok(json!({
             "status": "not_released",
@@ -76,7 +80,7 @@ pub(crate) fn verify(
             "reasons": encode(&failed)?,
         }));
     }
-    let approval_source = approval_source(repository, trust, &commit)?;
+    let (approval_source, receipt_tests) = approval_source(repository, trust, &commit, basis)?;
 
     let provenance = Statement::read(&trust.statements.provenance)?;
     let sbom = Statement::read(&trust.statements.sbom)?;
@@ -113,12 +117,52 @@ pub(crate) fn verify(
         },
         summary.signed(),
     )
-    .map_err(failure_code)?;
-    Ok(json!({
+    .map_err(|error| {
+        if let AttestationVerificationError::TestsNotPassed(tests) = &error {
+            // Above the lines that state what was checked.
+            let lines = tests.lines().iter();
+            facts.splice(0..0, lines.map(|(label, value)| Fact::new(label, value)));
+        }
+        failure_code(&error)
+    })?;
+    // A set over any other test result is refused.
+    basis.push(Fact::new("release test result", "PASSED"));
+    let mut result = json!({
         "status": "verified",
         "tag": trust.tag,
         "commit": commit.id,
-    }))
+    });
+    // The release rests on the receipt, so what the receipt warns of is part
+    // of its result.
+    if !receipt_tests.is_empty() {
+        facts.splice(0..0, receipt_test_facts(&receipt_tests));
+        result["test_results"] = Value::Array(receipt_tests);
+    }
+    Ok(result)
+}
+
+/// The report lines for the test results of the receipt, within the bounds of
+/// a refused release test result.
+#[implements("FR-114-AC-22")]
+pub(crate) fn receipt_test_facts(tests: &[Value]) -> Vec<Fact> {
+    tests
+        .iter()
+        .filter_map(|test| check_test_result(|name| test.get(name)).err())
+        .flat_map(|stated| {
+            stated
+                .lines()
+                .iter()
+                .map(|(label, value)| {
+                    let label = match *label {
+                        "failed test" => "receipt failed test",
+                        "warned test" => "receipt warned test",
+                        _ => "receipt test result",
+                    };
+                    Fact::new(label, value.clone())
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The commit a release tag names and every failed FR-047 check.
@@ -128,9 +172,14 @@ fn release(
     trust: &ReleaseAttestationTrust,
     host_seconds: u64,
     checked: &mut Vec<Fact>,
+    basis: &mut Vec<Fact>,
 ) -> Result<(Commit, Vec<Reason>), Refusal> {
     let git = LocalGitError::code;
-    let signers = TagSigners::capture(&trust.allowed_signers_path, trust.gitsign.as_ref())?;
+    let signers = TagSigners::capture(
+        &trust.allowed_signers_path,
+        trust.revoked_keys_path.as_deref(),
+        trust.gitsign.as_ref(),
+    )?;
     let target = repository.tag(&trust.tag).map_err(git)?;
     let TagTarget::Annotated {
         commit: Some(commit),
@@ -147,17 +196,13 @@ fn release(
     let Ok(record_bytes) = repository.blob(&entry, MAX_RECORD_BYTES) else {
         return Ok((commit, vec![Reason::Check(Check::RecordUnreadable)]));
     };
-    let record = document::<ReleaseDocument>(&record_bytes, RELEASE_SCHEMA).filter(|record| {
-        record.snapshot_path != trust.record_path
-            && record.sbom_artifact.as_ref().is_none_or(|artifact| {
-                artifact.is_valid_for(&trust.record_path, &record.snapshot_path)
-            })
-    });
+    let record = document::<ReleaseDocument>(&record_bytes, RELEASE_SCHEMA)
+        .filter(|record| record.is_valid_at(&trust.record_path));
     let Some(record) = record else {
         return Ok((commit, vec![Reason::Check(Check::RecordInvalid)]));
     };
 
-    let record_digest = format!("git-blob:{}", entry.id);
+    let record_digest = format!("{RELEASE_RECORD_DIGEST_PREFIX}{}", entry.id);
     checked.push(Fact::new("record id", &record.id));
     checked.push(Fact::new("record digest", &record_digest));
     let approval = signers.check(
@@ -166,6 +211,7 @@ fn release(
         ApprovalKind::Release,
         host_seconds,
     )?;
+    basis.extend(tag_approval(&signers, approval.approval()));
     let facts = facts(repository, trust, &commit, &record, &approval)?;
     Ok((commit, reasons(&facts)))
 }
@@ -202,10 +248,8 @@ fn facts(
             .iter()
             .any(|change| change.added && change.path == path.as_bytes())
     };
-    let sbom_path = record
-        .sbom_artifact
-        .as_ref()
-        .map(SbomArtifact::artifact_ref);
+    let sbom_path = record.sbom_path();
+    let report_path = record.change_report_path.as_deref();
     let sbom_valid = match &record.sbom_artifact {
         Some(artifact) => {
             let path = artifact.artifact_ref();
@@ -223,6 +267,20 @@ fn facts(
         }
         None => None,
     };
+    let change_report = match (report_path, record.previous_release_tag.as_deref()) {
+        (Some(path), Some(tag)) => match commit.parents.as_slice() {
+            [parent] => report_outcome(
+                &Objects(repository),
+                &commit.id,
+                parent,
+                (path, tag),
+                added(path),
+            )?
+            .failed_check(),
+            _ => None,
+        },
+        _ => None,
+    };
     Ok(Facts {
         approval: approval.status(),
         approver_is_decision_owner: approval
@@ -237,6 +295,7 @@ fn facts(
                     Some(trust.record_path.as_str()),
                     Some(record.snapshot_path.as_str()),
                     sbom_path,
+                    report_path,
                 ]
                 .into_iter()
                 .flatten()
@@ -249,18 +308,68 @@ fn facts(
         // One object named the commit and carried the approval.
         tag_object_matches: true,
         sbom_valid,
+        change_report,
+        // An offline check authorizes nothing now.
+        signer_authority: None,
+        meaning_approves: None,
     })
+}
+
+/// The Git objects of the repository, read in process.
+struct Objects<'a>(&'a LocalRepository);
+
+impl ReportSource for Objects<'_> {
+    type File = TreeEntry;
+    type Failure = Refusal;
+
+    fn is_present_at(&self, commit: &str, path: &str) -> Result<bool, Refusal> {
+        let commit = self.0.commit(commit).map_err(LocalGitError::code)?;
+        let entry = self.0.entry(&commit, path).map_err(LocalGitError::code)?;
+        Ok(entry.is_some())
+    }
+
+    fn regular_file(&self, commit: &str, path: &str) -> Result<Option<TreeEntry>, Refusal> {
+        let commit = self.0.commit(commit).map_err(LocalGitError::code)?;
+        let entry = self.0.entry(&commit, path).map_err(LocalGitError::code)?;
+        Ok(entry.filter(|entry| entry.regular))
+    }
+
+    fn read(&self, file: &TreeEntry) -> Result<Vec<u8>, Refusal> {
+        self.0
+            .blob(file, MAX_REPORT_BYTES)
+            .map_err(LocalGitError::code)
+    }
+
+    fn previous_release(&self, tag: &str) -> Result<Option<PreviousCommit>, Refusal> {
+        let git = LocalGitError::code;
+        let Some(commit) = self.0.peeled_tag_commit(tag).map_err(git)? else {
+            return Ok(None);
+        };
+        let parents = self.0.commit(&commit).map_err(git)?.parents;
+        Ok(match <[String; 1]>::try_from(parents) {
+            Ok([baseline]) => Some(PreviousCommit { commit, baseline }),
+            Err(_) => None,
+        })
+    }
+
+    fn follows(&self, baseline: &str, previous: &str) -> Result<bool, Refusal> {
+        self.0
+            .is_first_parent_ancestor(baseline, previous)
+            .map_err(LocalGitError::code)
+    }
 }
 
 /// Where the approvals of the release are: in the signed tag when the sink
 /// configuration retains no statements, and otherwise in a verified receipt
-/// for the same repository and commit.
-#[implements("FR-114-AC-7")]
+/// for the same repository and commit, with the test results that receipt
+/// shows as no clean pass.
+#[implements("FR-114-AC-7", "FR-114-AC-22")]
 fn approval_source(
     repository: &LocalRepository,
     trust: &ReleaseAttestationTrust,
     commit: &Commit,
-) -> Result<ApprovalSource, Refusal> {
+    basis: &mut Vec<Fact>,
+) -> Result<(ApprovalSource, Vec<Value>), Refusal> {
     let visibility = match trust.signer.transparency {
         Transparency::PublicLog => Visibility::Public,
         Transparency::TimestampOnly => Visibility::Private,
@@ -273,14 +382,15 @@ fn approval_source(
         })
         .ok_or("sink_config_invalid")?;
     if sink.sink == SinkKind::None {
-        return Ok(ApprovalSource::SignedTag);
+        return Ok((ApprovalSource::SignedTag, Vec::new()));
     }
     let input = trust.receipt.as_ref().ok_or("release_receipt_missing")?;
     if input.repository != trust.repository || input.commit != commit.id {
         return Err("release_receipt_subject_mismatch");
     }
-    if receipt(repository, input)?.status == ReceiptStatus::Verified {
-        Ok(ApprovalSource::PerPrStatements)
+    let receipt = receipt(repository, input, basis)?;
+    if receipt.status == ReceiptStatus::Verified {
+        Ok((ApprovalSource::PerPrStatements, receipt.test_results))
     } else {
         Err("release_receipt_not_verified")
     }
@@ -337,7 +447,7 @@ impl Statement {
     }
 }
 
-const fn failure_code(error: AttestationVerificationError) -> Refusal {
+const fn failure_code(error: &AttestationVerificationError) -> Refusal {
     match error {
         AttestationVerificationError::Signature(VerificationFailure::InvalidSignature) => {
             "release_statement_signature_invalid"
@@ -351,6 +461,10 @@ const fn failure_code(error: AttestationVerificationError) -> Refusal {
         | AttestationVerificationError::PredicateInvalid
         | AttestationVerificationError::DigestUnavailable => "release_statement_invalid",
         AttestationVerificationError::SummaryInvalid => "release_summary_mismatch",
+        AttestationVerificationError::SummaryWithoutApprovalSource => {
+            "release_summary_approval_source_missing"
+        }
         AttestationVerificationError::NotPassed => "release_not_verified",
+        AttestationVerificationError::TestsNotPassed(_) => "release_tests_not_passed",
     }
 }

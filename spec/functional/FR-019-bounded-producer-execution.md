@@ -24,7 +24,7 @@ That adapter SHALL launch the pinned Syft executable directly with
 `Start-Process`, capture stdout and stderr, apply a 120-second deadline, kill
 the process tree on timeout, and publish no SBOM unless Syft exits normally and
 the resulting CycloneDX document validates. No other producer may use this
-exception; the Linux release path continues through this library boundary.
+exception.
 
 ## Inputs
 

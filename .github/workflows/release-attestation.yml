@@ -57,6 +57,9 @@ jobs:
       attestation_inputs_artifact: ${{ steps.attestation-artifact-name.outputs.name }}
       release_commit: ${{ steps.roles.outputs.commit }}
       release_status: ${{ steps.release-verify.outputs.status }}
+      run_attempt: ${{ steps.release-verify.outputs.run_attempt }}
+      signer_current_until: ${{ steps.release-verify.outputs.signer_current_until }}
+      record_sbom_digest: ${{ steps.release-verify.outputs.record_sbom_digest }}
       role_status: ${{ steps.roles.outputs.status }}
       assurance_package_policy_sha256: ${{ steps.package-preflight.outputs.policy_sha256 }}
     steps:
@@ -219,19 +222,54 @@ jobs:
           base_commit="$(git -C protected-base rev-parse HEAD)"
           git -C source fetch --no-tags --quiet "$GITHUB_WORKSPACE/protected-base" HEAD
           allowed_signers="$base_commit:$ALLOWED_SIGNERS_PATH"
+          meanings_path=.engineering-assurance/release-meanings.json
           request="$(jq -n \
             --arg tag "$INPUT_TAG" \
             --arg repository "$GITHUB_WORKSPACE/source" \
             --arg record_path "$RECORD_PATH" \
             --arg allowed_signers "$allowed_signers" \
-            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers}')"
-          result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-verify --request "$request")"
+            --arg approving_meanings "$base_commit:$meanings_path" \
+            '{protocol:"engineering-assurance.release-verify-request/v1",repository:$repository,tag:$tag,record_path:$record_path,allowed_signers:$allowed_signers,require_current_signer:true,current_signer_for_seconds:3600,approving_meanings:$approving_meanings}')"
+          reasons="$RUNNER_TEMP/release-verify-reasons.txt"
+          if ! result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-verify --request "$request" 2>"$reasons")"; then
+            cat "$reasons" >&2
+            echo "::error::$(jq -r '"\(.code): \(.message)"' <<<"$result" || echo release_verify_failed)"
+            exit 1
+          fi
           status="$(jq -r '.status // "unknown"' <<<"$result")"
           if [[ "$status" != "released" ]]; then
+            while IFS= read -r reason; do
+              echo "::error::$reason"
+            done <"$reasons"
+            if jq -e 'any(.reasons[]?; . == "meaning_not_approving")' <<<"$result" >/dev/null; then
+              echo "::error::meaning_not_approving: the release tag states $(jq -c '.approval.meaning' <<<"$result"), and this repository accepts only $(jq -c '.approving_meanings' <<<"$result"). If the stated words approve a release here, add them exactly as written to release_tag in $meanings_path on the default branch, then run this workflow again. If they do not approve, the release is not approved."
+            fi
             echo "::error::release_verify_status=$status"
             exit 1
           fi
-          echo "status=$status" >> "$GITHUB_OUTPUT"
+          # The signing job signs the SBOM the record binds, from these bytes.
+          sbom_artifact="$(jq -c '.release.sbom_artifact // empty' <<<"$result")"
+          record_sbom_digest=""
+          if [[ -n "$sbom_artifact" ]]; then
+            request="$(jq -n \
+              --arg repository "$GITHUB_WORKSPACE/source" \
+              --arg commit "$(jq -r '.release_commit' <<<"$result")" \
+              --argjson sbom_artifact "$sbom_artifact" \
+              --arg output_path "$GITHUB_WORKSPACE/attestation-inputs/release-record-sbom.cdx.json" \
+              '{protocol:"engineering-assurance.release-record-sbom-request/v1",repository:$repository,commit:$commit,sbom_artifact:$sbom_artifact,output_path:$output_path}')"
+            if ! written="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-record-sbom --request "$request")"; then
+              echo "::error::$(jq -r '"\(.code): \(.message)"' <<<"$written" || echo release_record_sbom_failed)"
+              exit 1
+            fi
+            record_sbom_digest="$(jq -r '.digest' <<<"$written")"
+          fi
+          signer_current_until="$(jq -r '.signer_current_until | fromdateiso8601' <<<"$result")"
+          {
+            echo "status=$status"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "signer_current_until=$signer_current_until"
+            echo "record_sbom_digest=$record_sbom_digest"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Prepare an isolated Quoin tool directory
         shell: bash
@@ -350,15 +388,16 @@ jobs:
           release_tool="$($EA_TOOLING release-tool-resolve)"
           syft_asset="$(jq -r '.asset_name' <<<"$release_tool")"
           syft_tag="$(jq -r '.release_tag' <<<"$release_tool")"
+          syft_checksums="syft_$(jq -r '.version' <<<"$release_tool")_checksums.txt"
           gh release download "$syft_tag" \
             --repo anchore/syft \
             --pattern "$syft_asset" \
-            --pattern syft_1.57.1_checksums.txt \
-            --pattern syft_1.57.1_checksums.txt.sigstore.json \
+            --pattern "$syft_checksums" \
+            --pattern "$syft_checksums.sigstore.json" \
             --dir "$RUNNER_TEMP/syft"
           request="$(jq -n \
-            --arg file_path "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt" \
-            --arg bundle_path "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt.sigstore.json" \
+            --arg file_path "$RUNNER_TEMP/syft/$syft_checksums" \
+            --arg bundle_path "$RUNNER_TEMP/syft/$syft_checksums.sigstore.json" \
             '{protocol:"engineering-assurance.blob-signature-verify-request/v1",file_path:$file_path,bundle_path:$bundle_path,repository:"anchore/syft",workflow_path:".github/workflows/release.yaml",ref:"refs/heads/main"}')"
           result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" blob-signature-verify --request "$request")"
           if [[ "$(jq -r '.status // "unknown"' <<<"$result")" != "verified" ]]; then
@@ -367,7 +406,7 @@ jobs:
           fi
           "$EA_TOOLING" release-tool-install \
             --archive "$RUNNER_TEMP/syft/$syft_asset" \
-            --checksums "$RUNNER_TEMP/syft/syft_1.57.1_checksums.txt" \
+            --checksums "$RUNNER_TEMP/syft/$syft_checksums" \
             --destination "$RUNNER_TEMP/syft"
 
       - name: Verify exact merged-commit approval roles
@@ -393,6 +432,10 @@ jobs:
           roles_exit=0
           result="$("$RUNNER_TEMP/ea-tooling/engineering-assurance" release-roles --request "$request")" || roles_exit=$?
           status="$(jq -r '.status // "unknown"' <<<"$result" || true)"
+          if [[ "$roles_exit" -ne 0 ]]; then
+            jq -r '"::error::\(.code): \(.message)"' <<<"$result" || true
+          fi
+          jq -r '.approvals[]? | "release approval: role \(.role | @json), approver \(.approver | @json), meaning \(.meaning | @json)"' <<<"$result" || true
           if [[ "$roles_exit" -eq 0 && "$status" == "not_retained" ]]; then
             : # a sink of none retains no approval statements; the signed tag is the approval
           elif [[ -z "$STORE_TOKEN" ]]; then
@@ -448,11 +491,12 @@ jobs:
           $download = Join-Path $env:RUNNER_TEMP "syft-download"
           New-Item -ItemType Directory -Force -Path $download | Out-Null
           gh release download $entry.release_tag --repo $entry.source_repository --pattern $entry.asset_name --dir $download
-          gh release download $entry.release_tag --repo $entry.source_repository --pattern "syft_1.57.1_checksums.txt" --pattern "syft_1.57.1_checksums.txt.sigstore.json" --dir $download
+          $checksumName = "syft_$($entry.version)_checksums.txt"
+          gh release download $entry.release_tag --repo $entry.source_repository --pattern $checksumName --pattern "$checksumName.sigstore.json" --dir $download
           if ($LASTEXITCODE -ne 0) { throw "Pinned Syft download failed" }
           $archive = Join-Path $download $entry.asset_name
-          $checksums = Join-Path $download "syft_1.57.1_checksums.txt"
-          $bundle = Join-Path $download "syft_1.57.1_checksums.txt.sigstore.json"
+          $checksums = Join-Path $download $checksumName
+          $bundle = Join-Path $download "$checksumName.sigstore.json"
           $verifyRequest = @{ protocol = "engineering-assurance.blob-signature-verify-request/v1"; file_path = $checksums; bundle_path = $bundle; repository = "anchore/syft"; workflow_path = ".github/workflows/release.yaml"; ref = "refs/heads/main" } | ConvertTo-Json -Compress
           $verified = (& $ea blob-signature-verify --request $verifyRequest | ConvertFrom-Json)
           if ($LASTEXITCODE -ne 0 -or $verified.status -ne "verified") { throw "Syft checksum signature verification failed" }
@@ -462,17 +506,17 @@ jobs:
           $syft = Join-Path $install "syft.exe"
           $root = Join-Path $env:RUNNER_TEMP "syft-root"
           $out = Join-Path $root "out"
-          $home = Join-Path $out "home"
+          $syftHome = Join-Path $out "home"
           $xdg = Join-Path $out "xdg"
           $tmp = Join-Path $out "tmp"
-          New-Item -ItemType Directory -Force -Path $home, $xdg, $tmp, (Join-Path $root "scan") | Out-Null
+          New-Item -ItemType Directory -Force -Path $syftHome, $xdg, $tmp, (Join-Path $root "scan") | Out-Null
           New-Item -ItemType File -Force -Path (Join-Path $out "empty-config.yaml") | Out-Null
           Copy-Item -Recurse -Force release-artifacts (Join-Path $root "scan/release-artifacts")
           $env:SYFT_CHECK_FOR_APP_UPDATE = "false"
           $env:SYFT_CACHE_DIR = Join-Path $out "cache"
           $env:SYFT_FILE_METADATA_SELECTION = "none"
-          $env:HOME = $home
-          $env:XDG_CONFIG_HOME = $home
+          $env:HOME = $syftHome
+          $env:XDG_CONFIG_HOME = $syftHome
           $env:XDG_CONFIG_DIRS = $xdg
           $env:TMPDIR = $tmp
           $stdout = Join-Path $out "syft.stdout"
@@ -506,6 +550,22 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Require a verification from this run attempt
+        shell: bash
+        env:
+          VERIFIED_ATTEMPT: ${{ needs.verify.outputs.run_attempt }}
+          SIGNER_CURRENT_UNTIL: ${{ needs.verify.outputs.signer_current_until }}
+        run: |
+          set -euo pipefail
+          if [[ "$VERIFIED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::release_verification_from_another_attempt: this job signs only after a release verification in the same run attempt, because the signer may have expired or been removed since. Re-run all jobs."
+            exit 1
+          fi
+          if [[ ! "$SIGNER_CURRENT_UNTIL" =~ ^[0-9]+$ ]] || (( $(date +%s) > SIGNER_CURRENT_UNTIL )); then
+            echo "::error::release_verification_too_old: this job started later than the time until which the verification checked the keys of the release tag. Re-run all jobs."
+            exit 1
+          fi
+
       - name: Download release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -524,30 +584,6 @@ jobs:
           name: windows-release-sbom
           path: attestation-inputs
 
-      - name: Attest SLSA provenance
-        id: provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-artifacts/**
-          create-storage-record: false
-
-      - name: Attest CycloneDX SBOM
-        id: sbom
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-artifacts/**
-          sbom-path: attestation-inputs/sbom.cdx.json
-          create-storage-record: false
-
-      - name: Attest Quoin test result
-        id: test-result
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-artifacts/**
-          predicate-type: "https://in-toto.io/attestation/test-result/v0.1"
-          predicate-path: attestation-inputs/test-result.json
-          create-storage-record: false
-
       - name: Download trusted Engineering Assurance tooling
         shell: bash
         env:
@@ -561,6 +597,52 @@ jobs:
             --pattern engineering-assurance \
             --dir "$RUNNER_TEMP/ea-tooling"
           chmod 0755 "$RUNNER_TEMP/ea-tooling/engineering-assurance"
+
+      - name: Check the files to sign against the verification
+        shell: bash
+        env:
+          EA_TOOLING: ${{ runner.temp }}/ea-tooling/engineering-assurance
+          RECORD_SBOM_DIGEST: ${{ needs.verify.outputs.record_sbom_digest }}
+        run: |
+          set -euo pipefail
+          request="$(jq -n \
+            --arg artifacts_directory release-artifacts \
+            --arg subjects_path attestation-inputs/release-artifact-subjects.json \
+            --arg record_sbom_digest "$RECORD_SBOM_DIGEST" \
+            --arg record_sbom_path attestation-inputs/release-record-sbom.cdx.json \
+            --arg generated_sbom_path attestation-inputs/sbom.cdx.json \
+            --arg output_path attestation-inputs/attested-sbom.cdx.json \
+            '{protocol:"engineering-assurance.release-attest-inputs-request/v1",artifacts_directory:$artifacts_directory,subjects_path:$subjects_path,record_sbom_digest:$record_sbom_digest,record_sbom_path:$record_sbom_path,generated_sbom_path:$generated_sbom_path,output_path:$output_path}')"
+          if ! result="$("$EA_TOOLING" release-attest-inputs --request "$request")"; then
+            echo "::error::$(jq -r '"\(.code): \(.message)"' <<<"$result" || echo release_attest_inputs_failed)"
+            exit 1
+          fi
+          echo "The CycloneDX statement is made over this SBOM: $(jq -r '.sbom_source' <<<"$result")"
+
+      - name: Attest SLSA provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-artifacts/**
+          create-storage-record: false
+
+      - name: Attest CycloneDX SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-artifacts/**
+          predicate-type: "https://cyclonedx.org/bom"
+          predicate-path: attestation-inputs/attested-sbom.cdx.json
+          create-storage-record: false
+
+      - name: Attest Quoin test result
+        id: test-result
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-artifacts/**
+          predicate-type: "https://in-toto.io/attestation/test-result/v0.1"
+          predicate-path: attestation-inputs/test-result.json
+          create-storage-record: false
 
       # The attestation action cannot sign a gitCommit subject, so the summary
       # is signed by the trusted tooling under the same workflow identity.
@@ -618,6 +700,22 @@ jobs:
     outputs:
       assurance_package_artifact: ${{ steps.seal-package.outputs.name }}
     steps:
+      - name: Require a verification from this run attempt
+        shell: bash
+        env:
+          VERIFIED_ATTEMPT: ${{ needs.verify.outputs.run_attempt }}
+          SIGNER_CURRENT_UNTIL: ${{ needs.verify.outputs.signer_current_until }}
+        run: |
+          set -euo pipefail
+          if [[ "$VERIFIED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::release_verification_from_another_attempt: this job signs only after a release verification in the same run attempt, because the signer may have expired or been removed since. Re-run all jobs."
+            exit 1
+          fi
+          if [[ ! "$SIGNER_CURRENT_UNTIL" =~ ^[0-9]+$ ]] || (( $(date +%s) > SIGNER_CURRENT_UNTIL )); then
+            echo "::error::release_verification_too_old: this job started later than the time until which the verification checked the keys of the release tag. Re-run all jobs."
+            exit 1
+          fi
+
       - name: Download verified attestation inputs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

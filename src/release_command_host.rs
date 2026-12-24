@@ -18,7 +18,7 @@ use std::{
 };
 
 use engineering_assurance::approval_verify::RECORD_DIGEST_TRAILER;
-use engineering_assurance::release::{MAX_SBOM_BYTES, SbomArtifact, is_sbom_path};
+use engineering_assurance::release::{MAX_SBOM_BYTES, RELEASE_MEANING, SbomArtifact, is_sbom_path};
 use ix_trace_rs::implements;
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -26,14 +26,14 @@ use thiserror::Error;
 use crate::approval_tag_host::{ApprovalTagError, Git, SecondFailure, SecondSigner, SigningRun};
 use crate::process_host::{self, ProcessLimits};
 use crate::quoin_release::{MissingCommand, QuoinCommand};
+use crate::release_decision_host::ReleaseId;
 use crate::release_setup_host::{ALLOWED_SIGNERS_PATH, absolute_key_path, read_public_key};
 use crate::signature_verify_host::AllowedSignersSource;
-use crate::{release_decision_host, release_host};
+use crate::{release_decision_host, release_host, release_input_host};
 
 const RESULT_PROTOCOL: &str = "engineering-assurance.release-result/v1";
 const DECISION_REQUEST_PROTOCOL: &str = "engineering-assurance.release-decision-request/v1";
 const VERIFY_REQUEST_PROTOCOL: &str = "engineering-assurance.release-verify-request/v1";
-const MEANING: &str = "approved for release";
 const MAX_TAG_BYTES: usize = 100;
 /// The most bytes of the anomaly report kept, as the decision workflow's input limit.
 const MAX_ANOMALY_REPORT_BYTES: usize = release_decision_host::MAX_PRESENTATION_BYTES;
@@ -77,6 +77,8 @@ pub(crate) enum ReleaseError {
         "the SBOM path {0:?} is invalid, conflicts with another release file or exists at the baseline"
     )]
     SbomPathInvalid(String),
+    #[error("{0} is not a CycloneDX JSON document of version 1.3 to 1.7")]
+    SbomInvalid(String),
     #[error("the anomaly report cannot be read: {0}")]
     AnomalyReportUnreadable(String),
     #[error(transparent)]
@@ -133,6 +135,7 @@ impl ReleaseError {
             }
             Self::QuoinCommandMissing(_) => "release_quoin_command_missing",
             Self::SbomPathInvalid(_) => "release_sbom_path_invalid",
+            Self::SbomInvalid(_) => "release_sbom_invalid",
             Self::TagExists(_) => "release_tag_exists",
             Self::RemoteUnavailable => "release_remote_unavailable",
             Self::DecisionOwnerMissing => "release_decision_owner_missing",
@@ -314,6 +317,9 @@ fn push_tag(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
     if pushed.status.success() {
         Ok(())
     } else {
+        if pushed.status.code() == Some(1) {
+            process_host::report_failure("git push", Ok(&pushed));
+        }
         Err(ReleaseError::PushFailed)
     }
 }
@@ -406,7 +412,7 @@ fn name_of_url(url: &str) -> Option<String> {
 /// The output of `quoin anomaly report --json` at the clean `HEAD`. Quoin exits
 /// 1 when the report lists an unreadable document and still writes the JSON, so
 /// the output is kept whatever the exit status; it must be one JSON object.
-#[implements("FR-094-AC-6", "FR-094-AC-11")]
+#[implements("FR-094-AC-6", "FR-094-AC-11", "FR-094-AC-16")]
 fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError> {
     let unreadable = |detail: String| ReleaseError::AnomalyReportUnreadable(detail);
     let completed = process_host::run_configured(
@@ -420,7 +426,13 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
             max_output_bytes: MAX_ANOMALY_REPORT_BYTES,
         },
     )
-    .map_err(|error| unreadable(format!("{} did not run: {error}", options.quoin)))?;
+    .map_err(|error| {
+        unreadable(format!(
+            "{} {}",
+            options.quoin,
+            process_host::failure_reason(Err(&error))
+        ))
+    })?;
     let report: Value = serde_json::from_slice(&completed.stdout)
         .ok()
         .filter(Value::is_object)
@@ -429,8 +441,9 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
                 .map_or_else(
                     || {
                         unreadable(format!(
-                            "{} anomaly report --json did not write one JSON object",
-                            options.quoin
+                            "{} anomaly report --json did not write one JSON object; it {}",
+                            options.quoin,
+                            process_host::failure_reason(Ok(&completed))
                         ))
                     },
                     ReleaseError::QuoinCommandMissing,
@@ -439,6 +452,8 @@ fn anomaly_report(options: &Options, top: &Path) -> Result<Vec<u8>, ReleaseError
     serde_json::to_vec(&report).map_err(|_| ReleaseError::Encoding)
 }
 
+/// How a run that gave no usable result ended and what it said: its standard
+/// error, else its standard output.
 fn check_tag_name(git: &Git<'_>, tag: &str) -> Result<(), ReleaseError> {
     let plain = tag.len() <= MAX_TAG_BYTES
         && tag
@@ -547,7 +562,7 @@ struct CapturedSbom {
     bytes: Vec<u8>,
 }
 
-#[implements("FR-094-AC-9", "FR-094-AC-10")]
+#[implements("FR-094-AC-9", "FR-094-AC-10", "FR-094-AC-15")]
 fn capture_sbom(
     options: &Options,
     repository: &Path,
@@ -598,6 +613,9 @@ fn capture_sbom(
     file.take(MAX_SBOM_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| unreadable(&error.to_string()))?;
+    if !release_input_host::is_cyclonedx_document(&bytes) {
+        return Err(ReleaseError::SbomInvalid(source.display().to_string()));
+    }
     let artifact = SbomArtifact::capture(target.clone(), &bytes)
         .ok_or_else(|| unreadable("the file exceeds the input limit"))?;
     Ok(Some(CapturedSbom { artifact, bytes }))
@@ -624,7 +642,7 @@ struct Run<'a> {
 }
 
 /// `present`, then `decide` with the choice `release`.
-#[implements("FR-094-AC-9")]
+#[implements("FR-094-AC-9", "FR-094-AC-13")]
 fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
     let Run {
         options,
@@ -683,6 +701,15 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
         "soup_report": options.soup_report.as_deref().map(absolute),
     }));
     let presentation = run_decision(&present)?;
+    if let Some(inputs) = presentation["replaced"]["inputs"].as_array() {
+        let names: Vec<&str> = inputs.iter().filter_map(Value::as_str).collect();
+        writeln!(
+            std::io::stderr().lock(),
+            "This run replaces what an earlier try for this tag and commit showed: {}",
+            names.join(", ")
+        )
+        .map_err(|_| ReleaseError::Io)?;
+    }
     if let Some(artifact) = sbom_artifact {
         if presentation["presentation"].get("sbom_artifact") != Some(&json!(artifact)) {
             return Err(ReleaseError::DecisionIncomplete);
@@ -699,8 +726,9 @@ fn decide(run: &Run<'_>) -> Result<Decision, ReleaseError> {
     let decide = with(json!({
         "operation": "decide",
         "choice": "release",
-        "meaning": MEANING,
+        "meaning": RELEASE_MEANING,
         "accepted_anomalies": options.accept_anomalies,
+        "presentation_sha256": presentation["presentation_sha256"],
     }));
     let output = run_decision(&decide)?;
     let release = &output["release"];
@@ -720,12 +748,11 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 fn run_decision(request: &Value) -> Result<Value, ReleaseError> {
-    let bytes =
-        release_decision_host::execute(request.to_string().as_bytes()).map_err(|error| {
-            ReleaseError::Decision {
-                code: error.code(),
-                message: error.to_string(),
-            }
+    // The id of this command comes from the clock, so a run keeps its first.
+    let bytes = release_decision_host::execute(request.to_string().as_bytes(), ReleaseId::OfTheRun)
+        .map_err(|error| ReleaseError::Decision {
+            code: error.code(),
+            message: error.to_string(),
         })?;
     serde_json::from_slice(&bytes).map_err(|_| ReleaseError::DecisionIncomplete)
 }
@@ -844,4 +871,78 @@ fn verify(top: &Path, tag: &str, record_path: &str) -> Result<Verified, ReleaseE
         status: result["status"].as_str().unwrap_or("unknown").to_owned(),
         reasons: result["reasons"].to_string(),
     })
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{failing_program, take_reports};
+
+    fn git_in(repository: &Path, arguments: &[&str]) {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repository)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+            ])
+            .args(arguments)
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "{arguments:?}");
+    }
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_push_and_an_unreadable_origin_show_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let origin = directory.path().join("origin.git");
+        let work = directory.path().join("work");
+        fs::create_dir_all(&origin).expect("origin");
+        fs::create_dir_all(&work).expect("work");
+        git_in(&work, &["init", "--quiet"]);
+        git_in(
+            &work,
+            &[
+                "commit",
+                "--quiet",
+                "--no-gpg-sign",
+                "--allow-empty",
+                "-m",
+                "base",
+            ],
+        );
+        git_in(&work, &["-c", "tag.gpgSign=false", "tag", "v1"]);
+        let git = Git { repository: &work };
+
+        assert!(check_tag_absent(&git, "v2", true).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("origin"), "{reports}");
+        assert!(push_tag(&git, "v1").is_err());
+        let reports = take_reports();
+        assert!(reports.contains("origin"), "{reports}");
+        git_in(&origin, &["init", "--quiet", "--bare"]);
+        let hook = origin.join("hooks/pre-receive");
+        fs::copy(failing_program(directory.path()), &hook).expect("rejecting hook");
+        git_in(
+            &work,
+            &[
+                "remote",
+                "add",
+                "origin",
+                origin.to_str().expect("UTF-8 path"),
+            ],
+        );
+        assert!(matches!(
+            push_tag(&git, "v1"),
+            Err(ReleaseError::PushFailed)
+        ));
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-program-reason"), "{reports}");
+    }
 }

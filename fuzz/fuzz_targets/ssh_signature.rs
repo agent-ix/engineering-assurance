@@ -44,7 +44,13 @@ fuzz_target!(|input: &[u8]| {
         offline_ssh::check_signature(armored.as_bytes(), namespace, payload)
             .is_some_and(|checked| checked.valid)
     };
-    let known = ENVELOPES.contains(&envelope);
+    // The version is outside the signed data, and `ssh-keygen` reads version 0
+    // as it reads version 1; it is the last byte of the four after the magic.
+    let mut as_version_one = envelope.clone();
+    if let Some(version @ 0) = as_version_one.get_mut(9) {
+        *version = 1;
+    }
+    let known = ENVELOPES.contains(&as_version_one);
     assert_eq!(valid("git", PAYLOAD), known);
     assert!(!valid("file", PAYLOAD));
     assert!(!valid("git", b"another payload"));

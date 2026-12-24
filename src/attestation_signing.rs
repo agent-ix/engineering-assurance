@@ -1390,9 +1390,22 @@ impl Signer for SigstoreSigner {
     }
 
     fn verification_bundle(&self, bundle: &str) -> Result<String, SinkSigningFailed> {
-        let decoded = STANDARD.decode(bundle).map_err(|_| SinkSigningFailed)?;
-        String::from_utf8(decoded).map_err(|_| SinkSigningFailed)
+        record_signature_bundle(bundle)
     }
+}
+
+/// The Sigstore bundle JSON held by the `signature` member of a public record
+/// form. The member is the padded base64 of that JSON. The signer that writes
+/// it and every reader that verifies it use this one decoder.
+///
+/// # Errors
+///
+/// Returns a signing failure when the member is not base64 of UTF-8 text.
+#[cfg(feature = "full")]
+#[implements("FR-107-AC-8")]
+pub fn record_signature_bundle(signature: &str) -> Result<String, SinkSigningFailed> {
+    let decoded = STANDARD.decode(signature).map_err(|_| SinkSigningFailed)?;
+    String::from_utf8(decoded).map_err(|_| SinkSigningFailed)
 }
 
 #[cfg(feature = "full")]
@@ -2395,6 +2408,22 @@ mod tests {
         assert!(
             matches!(artifact, sigstore_types::Artifact::Blob(bytes) if bytes == b"signed bytes")
         );
+    }
+
+    #[trace("FR-111-AC-7")]
+    #[test]
+    fn private_signing_names_no_public_signing_instance() {
+        let source = include_str!("attestation_signing.rs");
+        for signature in [
+            "async fn sign_statement_without_public_log_with<",
+            "async fn sign_private_payload_with<",
+        ] {
+            let start = source.find(signature).expect("private signing function");
+            let body = &source[start..];
+            let body = &body[..body.find("\n}\n").expect("end of the function")];
+            assert!(body.contains("SigstoreInstance::GitHub"), "{signature}");
+            assert!(!body.contains("PublicGood"), "{signature}");
+        }
     }
 
     #[trace("FR-064-AC-1")]

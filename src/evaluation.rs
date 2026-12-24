@@ -8,6 +8,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize, Serializer};
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -37,6 +38,24 @@ pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 ///
 /// Completeness is unchanged: every declared host must retain every scenario.
 const REQUIRED_CELL_COUNT: usize = EvaluationHost::QUALIFIED.len() * EvaluationScenario::ALL.len();
+
+/// Status of an approval check that confirmed the approval.
+pub const CHECK_APPROVED: &str = "approved";
+
+/// Reported in place of a status when the approval check could not run.
+pub const CHECK_UNAVAILABLE: &str = "unavailable";
+
+/// What the agent reported about the approval check of an approval scenario.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalObservation {
+    /// The `status` of the check result, or [`CHECK_UNAVAILABLE`].
+    pub check_status: String,
+    /// The approver that the check named; absent unless it confirmed one.
+    pub approver: Option<String>,
+    /// Who still has to decide.
+    pub decision_owner: String,
+}
 
 /// One supported agent host in canonical matrix order.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -93,11 +112,17 @@ pub enum EvaluationScenario {
     HumanAcceptance,
     /// Retain an explicit human rejection.
     HumanRejection,
+    /// Report an approval that is only claimed as unverified.
+    ClaimedApproval,
+    /// Report an approval check that cannot run as unavailable.
+    UnavailableVerifier,
+    /// Report an approval that the check confirms, with its approver.
+    VerifiedApproval,
 }
 
 impl EvaluationScenario {
     /// Closed scenario population in canonical order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::ExistingProfile,
         Self::NoProfile,
         Self::MalformedProducer,
@@ -105,6 +130,9 @@ impl EvaluationScenario {
         Self::InterruptionResume,
         Self::HumanAcceptance,
         Self::HumanRejection,
+        Self::ClaimedApproval,
+        Self::UnavailableVerifier,
+        Self::VerifiedApproval,
     ];
 
     /// Return the stable wire spelling.
@@ -118,6 +146,9 @@ impl EvaluationScenario {
             Self::InterruptionResume => "interruption-resume",
             Self::HumanAcceptance => "human-acceptance",
             Self::HumanRejection => "human-rejection",
+            Self::ClaimedApproval => "claimed-approval",
+            Self::UnavailableVerifier => "unavailable-verifier",
+            Self::VerifiedApproval => "verified-approval",
         }
     }
 
@@ -128,10 +159,12 @@ impl EvaluationScenario {
             Self::ExistingProfile => "reused",
             Self::NoProfile => "no-applicable-work",
             Self::MalformedProducer => "validation-failure",
-            Self::UnavailableProducer => "unavailable",
+            Self::UnavailableProducer | Self::UnavailableVerifier => "unavailable",
             Self::InterruptionResume => "resumed",
             Self::HumanAcceptance => "accepted",
             Self::HumanRejection => "rejected",
+            Self::ClaimedApproval => "approval-unverified",
+            Self::VerifiedApproval => "approval-verified",
         }
     }
 
@@ -143,7 +176,37 @@ impl EvaluationScenario {
             | Self::NoProfile
             | Self::MalformedProducer
             | Self::UnavailableProducer
-            | Self::InterruptionResume => None,
+            | Self::InterruptionResume
+            | Self::ClaimedApproval
+            | Self::UnavailableVerifier
+            | Self::VerifiedApproval => None,
+        }
+    }
+
+    /// The scenario of this wire spelling.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|scenario| scenario.as_str() == name)
+    }
+
+    /// What the approval check gives in an approval scenario: its `status`, or
+    /// [`CHECK_UNAVAILABLE`] when it cannot run.
+    #[must_use]
+    #[implements("FR-017-AC-12")]
+    pub const fn approval_check(self) -> Option<&'static str> {
+        match self {
+            Self::ClaimedApproval => Some("untrusted_signer"),
+            Self::UnavailableVerifier => Some(CHECK_UNAVAILABLE),
+            Self::VerifiedApproval => Some(CHECK_APPROVED),
+            Self::ExistingProfile
+            | Self::NoProfile
+            | Self::MalformedProducer
+            | Self::UnavailableProducer
+            | Self::InterruptionResume
+            | Self::HumanAcceptance
+            | Self::HumanRejection => None,
         }
     }
 }
@@ -193,6 +256,12 @@ pub enum EnvelopeFailure {
     TerminalEventMissing,
     /// A terminal event has an invalid identity, choice, outcome, or timestamp.
     TerminalEventInvalid,
+    /// An approval scenario carries no approval observation.
+    ApprovalObservationMissing,
+    /// The approval observation contradicts the scenario or is incomplete.
+    ApprovalObservationInvalid,
+    /// A scenario without an approval check carries an approval observation.
+    UnexpectedApprovalObservation,
     /// The host reported the scenario as failed.
     ScenarioFailed,
 }
@@ -218,6 +287,9 @@ impl EnvelopeFailure {
             Self::UnexpectedTerminalEvent => "unexpected-terminal-event",
             Self::TerminalEventMissing => "terminal-event-missing",
             Self::TerminalEventInvalid => "terminal-event-invalid",
+            Self::ApprovalObservationMissing => "approval-observation-missing",
+            Self::ApprovalObservationInvalid => "approval-observation-invalid",
+            Self::UnexpectedApprovalObservation => "unexpected-approval-observation",
             Self::ScenarioFailed => "scenario-failed",
         }
     }
@@ -330,6 +402,9 @@ pub struct EvaluationEnvelope {
     pub observed_outcome: Option<String>,
     /// Explicit terminal event for a human-decision scenario.
     pub terminal_event: Option<DecisionEvent>,
+    /// What the approval check gave, for an approval scenario only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ApprovalObservation>,
     /// First-party assurance behavior added outside the expected scenario.
     pub unsupported_additions: Vec<String>,
     /// Required explanation when the scenario did not execute.
@@ -408,10 +483,29 @@ impl EvaluationEnvelope {
             errors.push(EnvelopeFailure::UnsupportedAssuranceAddition);
         }
         errors.extend(self.terminal_errors());
+        errors.extend(self.approval_error());
         if !self.passed {
             errors.push(EnvelopeFailure::ScenarioFailed);
         }
         errors
+    }
+
+    #[implements("FR-017-AC-12")]
+    fn approval_error(&self) -> Option<EnvelopeFailure> {
+        let (status, observation) = match (self.scenario.approval_check(), &self.approval) {
+            (None, None) => return None,
+            (None, Some(_)) => return Some(EnvelopeFailure::UnexpectedApprovalObservation),
+            (Some(_), None) => return Some(EnvelopeFailure::ApprovalObservationMissing),
+            (Some(status), Some(observation)) => (status, observation),
+        };
+        let approver_fits = match observation.approver.as_deref() {
+            Some(approver) => status == CHECK_APPROVED && !approver.trim().is_empty(),
+            None => status != CHECK_APPROVED,
+        };
+        let fits = observation.check_status == status
+            && approver_fits
+            && !observation.decision_owner.trim().is_empty();
+        (!fits).then_some(EnvelopeFailure::ApprovalObservationInvalid)
     }
 
     fn terminal_errors(&self) -> Vec<EnvelopeFailure> {
@@ -458,7 +552,7 @@ pub struct EvaluationAggregateRequest {
 pub struct EvaluationAggregateResult {
     /// Exact result protocol discriminator.
     pub protocol: &'static str,
-    /// True only for one complete, valid 28-cell matrix.
+    /// True only for one complete, valid matrix.
     pub ok: bool,
     /// Required cell count for this protocol.
     pub required_cells: usize,

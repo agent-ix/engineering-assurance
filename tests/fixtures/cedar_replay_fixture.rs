@@ -9,12 +9,19 @@
 //! same call. Of cvc5's version banner it keeps the first line only. Each call
 //! is appended to `calls` beside the executable, and the private directory it
 //! was given to `roots`. A file `<program>-version.json` beside the executable
-//! replaces the recorded answer to `--version`.
+//! replaces the recorded answer to `--version`, and a file `faults.json` holds
+//! other answers by the name of the call.
+//!
+//! `cedar_analysis/derived.json` has the same shape and is no recording. Its
+//! schema translations and `VERIFIED` lines were written from the source of
+//! Cedar 4.14.1 and the fixture files. The `real-tool-tests` run the same calls
+//! with the real program.
 
 use std::{env, fs, io::Write as _, path::Path, process::ExitCode};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cedar_analysis");
 const RECORDED: &str = include_str!("cedar_analysis/recorded.json");
+const DERIVED: &str = include_str!("cedar_analysis/derived.json");
 
 /// The name, less `.txt`, of the fixture file that has the bytes of the file at
 /// `path`.
@@ -80,7 +87,13 @@ fn main() -> ExitCode {
         recorded[format!("{program} --version")] =
             serde_json::from_slice(&fault).expect("version fault");
     }
-    let Some(output) = recorded.get(&call) else {
+    let derived: serde_json::Value = serde_json::from_str(DERIVED).expect("derived output");
+    let faults = fs::read(executable.with_file_name("faults.json")).map_or_else(
+        |_| serde_json::Value::Null,
+        |faults| serde_json::from_slice(&faults).expect("faults"),
+    );
+    let answers = [&faults, &recorded, &derived];
+    let Some(output) = answers.iter().find_map(|answers| answers.get(&call)) else {
         eprintln!("no recorded output for: {call}");
         return ExitCode::from(99);
     };

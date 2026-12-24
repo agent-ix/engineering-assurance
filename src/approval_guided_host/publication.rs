@@ -15,7 +15,7 @@ use engineering_assurance::producer_execution::__private::GitRefTransaction;
 use ix_trace_rs::implements;
 
 use crate::{
-    process_host::{self, CompletedProcess, ProcessLimits},
+    process_host::{self, CompletedProcess, ProcessError, ProcessLimits},
     signature_verify_host::{REMOVED_ENVIRONMENT, resolve_program},
 };
 
@@ -79,7 +79,7 @@ impl<'a> Publication<'a> {
         let args = self.args(operation);
         let directory = Some(self.repository);
         let removed = REMOVED_ENVIRONMENT.map(OsStr::new);
-        match input {
+        let outcome = match input {
             Some(input) => process_host::run_configured_stdin(
                 self.executable.as_os_str(),
                 &args,
@@ -97,14 +97,17 @@ impl<'a> Publication<'a> {
                 &removed,
                 GIT_LIMITS,
             ),
-        }
-        .map_err(|_| GuidedError::Publication)
+        };
+        process_host::watched("git", &[0, 1], outcome).map_err(|_| GuidedError::Publication)
     }
 
     fn capture(&self, operation: &[&str]) -> Result<Vec<u8>, GuidedError> {
         let args: Vec<_> = operation.iter().map(OsStr::new).collect();
         let result = self.run(&args, None)?;
         if !result.status.success() {
+            if result.status.code() == Some(1) {
+                process_host::report_failure("git", Ok(&result));
+            }
             return Err(GuidedError::Publication);
         }
         Ok(result.stdout)
@@ -150,13 +153,13 @@ impl<'a> Publication<'a> {
         Ok(oid.to_owned())
     }
 
+    #[implements("FR-120-AC-3")]
     fn publish(
         &self,
         reference: &str,
         oid: &str,
         acknowledged: impl FnOnce(&mut GitRefTransaction) -> bool,
     ) -> Result<(), GuidedError> {
-        let failed = |_| GuidedError::Publication;
         let mut transaction = GitRefTransaction::start(
             &self.executable,
             &self.args(&[]),
@@ -165,7 +168,45 @@ impl<'a> Publication<'a> {
             &REMOVED_ENVIRONMENT,
             GIT_LIMITS.timeout,
         )
-        .map_err(failed)?;
+        .map_err(|error| {
+            process_host::report_failure(
+                "git update-ref",
+                Err(&ProcessError::Unavailable {
+                    detail: error.to_string(),
+                }),
+            );
+            GuidedError::Publication
+        })?;
+        match self.run_transaction(&mut transaction, reference, oid, acknowledged) {
+            Ok(confirmed) => {
+                drop(transaction);
+                if confirmed || self.names_direct(reference, oid) {
+                    Ok(())
+                } else {
+                    Err(GuidedError::Publication)
+                }
+            }
+            Err(error) => {
+                if let Some(ended) = transaction.finish()
+                    && !ended.status.success()
+                {
+                    process_host::report_failure("git update-ref", Ok(&ended));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Creates `reference` in the open transaction and says whether git
+    /// acknowledged the commit.
+    fn run_transaction(
+        &self,
+        transaction: &mut GitRefTransaction,
+        reference: &str,
+        oid: &str,
+        acknowledged: impl FnOnce(&mut GitRefTransaction) -> bool,
+    ) -> Result<bool, GuidedError> {
+        let failed = |_| GuidedError::Publication;
         transaction.send("start\n").map_err(failed)?;
         transaction.expect(b"start: ok\n").map_err(failed)?;
         transaction
@@ -182,13 +223,7 @@ impl<'a> Publication<'a> {
             return Err(GuidedError::Publication);
         }
         transaction.send("commit\n").map_err(failed)?;
-        let confirmed = acknowledged(&mut transaction);
-        drop(transaction);
-        if confirmed || self.names_direct(reference, oid) {
-            Ok(())
-        } else {
-            Err(GuidedError::Publication)
-        }
+        Ok(acknowledged(transaction))
     }
 
     fn names_direct(&self, reference: &str, oid: &str) -> bool {
@@ -261,5 +296,44 @@ mod tests {
         });
         assert!(matches!(result, Err(GuidedError::Publication)));
         assert!(git.is_symbolic("refs/tags/symbolic").expect("symbolic ref"));
+    }
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::{broken_repository, take_reports};
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_refused_ref_transaction_shows_gits_reason() {
+        let repo = tempfile::tempdir().expect("fixture repo");
+        let git = Publication::new(repo.path()).expect("isolated publication");
+        git.initialize_fixture().expect("initial commit");
+        let head = git.capture(&["rev-parse", "HEAD"]).expect("object ID");
+        let oid = std::str::from_utf8(&head).expect("Git text").trim_end();
+        git.capture(&["update-ref", "refs/tags/taken", oid])
+            .expect("existing ref");
+        take_reports();
+        assert!(git.publish("refs/tags/taken", oid, |_| false).is_err());
+        let reports = take_reports();
+        assert!(
+            reports.contains("git update-ref") && reports.contains("refs/tags/taken"),
+            "{reports}"
+        );
+    }
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_git_run_of_the_approval_publication_shows_gits_reason() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        broken_repository(directory.path());
+        let publication = Publication::new(directory.path()).expect("publication");
+        assert!(publication.capture(&["rev-parse", "HEAD"]).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("stand-in-git-dir"), "{reports}");
     }
 }

@@ -399,3 +399,29 @@ fn tc_238_invalid_requests_yield_machine_errors_and_exit_two() {
         .expect("start");
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+#[trace("FR-120-AC-1")]
+fn a_failed_git_run_shows_its_reason_and_an_absent_revision_does_not() {
+    let repo = repository();
+    let root = repo.path();
+    write(root, "src/a/one.rs", "changed\n");
+    commit_all(root, "in scope");
+    for candidate in ["HEAD", "no-such-revision"] {
+        let output = run(&request(root, "HEAD~1", candidate, &["src/a"]));
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{candidate}");
+    }
+
+    let broken = tempfile::tempdir().expect("tempdir");
+    write(
+        broken.path(),
+        ".git",
+        "gitdir: /nonexistent/stand-in-git-dir\n",
+    );
+    let output = run(&request(broken.path(), "HEAD~1", "HEAD", &["src/a"]));
+    assert_eq!(verdict(&output)["footprint_available"], false);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("stand-in-git-dir"),
+        "{output:?}"
+    );
+}

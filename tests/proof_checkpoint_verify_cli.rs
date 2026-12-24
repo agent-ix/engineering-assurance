@@ -358,6 +358,68 @@ fn tc_1024_changed_or_missing_checkpoint_fields_never_verify() {
 }
 
 #[test]
+#[trace("FR-080-AC-4")]
+fn each_scope_field_that_differs_gives_wrong_checkpoint() {
+    let fixture = fixture();
+    for (trailer, value, field) in [
+        ("Proof-Record-Id", "record-other", "record_id"),
+        ("Proof-Record-Revision", "4", "record_revision"),
+        (
+            "Proof-Candidate-Revision",
+            "candidate-10",
+            "candidate_revision",
+        ),
+        ("Proof-Id", "proof-18", "proof_id"),
+        ("Proof-Attestation-Id", "attestation-6", "attestation_id"),
+    ] {
+        let message = checkpoint_message(&[(trailer, value)]);
+        let object_id = signed_tag(&fixture, field, &message);
+        let output = result(run_request(&request(&fixture, field, &object_id)));
+        assert_eq!(output["status"], "wrong_checkpoint", "{field}");
+        assert_eq!(output["checkpoint"][field]["status"], "mismatch", "{field}");
+        assert!(output["signer"].is_null(), "{field}");
+    }
+}
+
+#[test]
+#[trace("FR-080-AC-6")]
+fn a_commit_a_note_or_an_unresolved_ref_is_never_a_checkpoint() {
+    let fixture = fixture();
+    let commit = git(&fixture, &["rev-parse", "HEAD"]).trim().to_owned();
+    git(&fixture, &["tag", "lightweight", &commit]);
+    git(
+        &fixture,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "notes",
+            "add",
+            "-m",
+            &checkpoint_message(&[]),
+            &commit,
+        ],
+    );
+    let note = git(&fixture, &["notes", "list", &commit]).trim().to_owned();
+    git(&fixture, &["tag", "note", &note]);
+    for (name, object_id) in [
+        ("lightweight", commit.as_str()),
+        ("note", note.as_str()),
+        ("no-such-ref", commit.as_str()),
+    ] {
+        let output = run_request(&request(&fixture, name, object_id));
+        let answer: Value = serde_json::from_slice(&output.stdout).expect("machine answer");
+        assert!(
+            answer["status"].is_string() || answer["code"].is_string(),
+            "{name}: {answer}"
+        );
+        assert_ne!(answer["status"], "verified", "{name}");
+        assert!(answer["signer"].is_null(), "{name}");
+    }
+}
+
+#[test]
 #[trace("FR-080-AC-3", "FR-080-AC-4")]
 fn tc_1024_absent_and_repeated_trailers_are_classified_without_verifying() {
     for (name, message, field, expected_status) in [

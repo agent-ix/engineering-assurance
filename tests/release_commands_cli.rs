@@ -405,6 +405,14 @@ fn release_setup_refusals_change_nothing() {
         ),
         "release_setup_principal_missing",
     );
+    // A file where the key directory belongs.
+    let blocker = fixture.path("blocker");
+    fs::write(&blocker, "").expect("blocker");
+    let below = blocker.join("key").display().to_string();
+    refused(
+        &cli(&repo, &["release-setup", "--key", &below]),
+        "release_setup_io_failed",
+    );
     for checked in [&repo, &bare.repo()] {
         assert!(!checked.join(".engineering-assurance").exists());
         let configured = Command::new("git")
@@ -988,6 +996,84 @@ fn release_refuses_a_quoin_that_does_not_run_or_prints_no_json_object() {
     assert_eq!(local_tags(&fixture.repo()), "");
 }
 
+/// A stand-in `quoin` whose whole run is `script`. Returns its path.
+fn quoin_running(fixture: &Fixture, label: &str, script: &str) -> String {
+    let quoin = fixture.path(&format!("quoin-{label}"));
+    fs::write(&quoin, format!("#!/bin/sh\n{script}\n")).expect("stand-in");
+    fs::set_permissions(&quoin, fs::Permissions::from_mode(0o755)).expect("mode");
+    quoin.display().to_string()
+}
+
+/// The message of a `release` refused because it could not read the anomaly
+/// report of `quoin`. No tag is written.
+fn unreadable_report_message(fixture: &Fixture, quoin: &str) -> String {
+    let output = release(fixture, &["--no-push", "--quoin", quoin]);
+    refused(&output, "release_input_unreadable");
+    assert_eq!(local_tags(&fixture.repo()), "");
+    let value = json(&output);
+    let message = value["message"].as_str().expect("message");
+    assert!(message.contains(quoin), "{message}");
+    message.to_owned()
+}
+
+#[trace("FR-094-AC-16")]
+#[test]
+fn release_shows_the_reason_the_anomaly_report_gave() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let cases: [(&str, &str, &[&str]); 6] = [
+        (
+            "no-spec",
+            "echo './spec: No such file or directory' >&2\nexit 1",
+            &["./spec: No such file or directory", "exit status: 1"],
+        ),
+        (
+            "stdout-only",
+            "echo 'the store is locked'\nexit 3",
+            &["the store is locked", "exit status: 3"],
+        ),
+        (
+            "signal",
+            "echo 'about to stop' >&2\nkill -KILL $$",
+            &["about to stop", "signal: 9"],
+        ),
+        ("silent", "exit 4", &["exit status: 4", "wrote nothing"]),
+        (
+            "control",
+            "printf 'one\\ntwo\\033[31m\\n' >&2\nexit 1",
+            &["one two [31m"],
+        ),
+        (
+            "long",
+            "{ printf BEGIN; head -c 5000 /dev/zero | tr '\\0' x; printf END; } >&2\nexit 1",
+            &["BEGINxxx", " [...] ", "xxxEND"],
+        ),
+    ];
+    for (label, script, parts) in cases {
+        let quoin = quoin_running(&fixture, label, script);
+        let message = unreadable_report_message(&fixture, &quoin);
+        for part in parts {
+            assert!(message.contains(part), "{label}: {part}: {message}");
+        }
+        assert!(!message.contains(char::is_control), "{label}: {message:?}");
+        assert!(message.chars().count() < 2_500, "{label}: {message}");
+    }
+
+    // Standard error holds the reason when both streams hold text.
+    let quoin = quoin_running(
+        &fixture,
+        "both",
+        "echo 'partial output'\necho 'the real reason' >&2\nexit 1",
+    );
+    let message = unreadable_report_message(&fixture, &quoin);
+    assert!(message.contains("the real reason"), "{message}");
+    assert!(!message.contains("partial output"), "{message}");
+
+    let missing = fixture.path("no-such-quoin").display().to_string();
+    let message = unreadable_report_message(&fixture, &missing);
+    assert!(message.contains("No such file or directory"), "{message}");
+}
+
 /// The part of `message` between backticks that starts with `start`.
 fn quoted<'a>(message: &'a str, start: &str) -> &'a str {
     message
@@ -1070,9 +1156,7 @@ fn path_with_npm(fixture: &Fixture) -> OsString {
     )
     .expect("npm");
     fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).expect("mode");
-    let inherited = std::env::var_os("PATH").expect("PATH");
-    std::env::join_paths(std::iter::once(directory).chain(std::env::split_paths(&inherited)))
-        .expect("PATH")
+    prefixed_path(directory)
 }
 
 #[trace("FR-094-AC-11")]
@@ -1131,10 +1215,13 @@ fn published_quoin_reports_the_anomalies_of_a_release_or_is_refused_by_name() {
     let repo = fixture.repo();
 
     // Quoin 0.46.0 reads `spec` and fails without it: not a missing command.
-    refused(
-        &release_with(&fixture, quoin_releases::WITH_COMMANDS, &[]),
-        "release_input_unreadable",
-    );
+    let without_spec = release_with(&fixture, quoin_releases::WITH_COMMANDS, &[]);
+    refused(&without_spec, "release_input_unreadable");
+    let value = json(&without_spec);
+    let message = value["message"].as_str().expect("message");
+    for part in ["spec", "No such file or directory"] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
 
     let anomalies = repo.join("spec/anomalies");
     fs::create_dir_all(&anomalies).expect("directory");
@@ -1383,6 +1470,153 @@ fn release_adds_a_second_signature_or_leaves_no_tag() {
     assert!(last.starts_with("Second-Signature: "), "{last}");
 }
 
+/// The inherited `PATH` with `directory` first.
+fn prefixed_path(directory: PathBuf) -> OsString {
+    let inherited = std::env::var_os("PATH").expect("PATH");
+    std::env::join_paths(std::iter::once(directory).chain(std::env::split_paths(&inherited)))
+        .expect("PATH")
+}
+
+/// The shell blocks of the release guide that sign a release tag again.
+fn signing_again_blocks() -> Vec<&'static str> {
+    let guide = include_str!("../docs/how-to-release.md");
+    let (_, section) = guide
+        .split_once("\n## Issue a release while its key is valid\n")
+        .expect("section");
+    let section = section.split("\n## ").next().expect("section text");
+    section
+        .split("```sh\n")
+        .skip(1)
+        .map(|rest| rest.split_once("```").expect("closed block").0)
+        .collect()
+}
+
+/// Runs the guide's blocks in one shell, for the tag [`TAG`] and with the keys
+/// that the guide names in the home of `fixture`, and returns the verdict.
+fn sign_again(fixture: &Fixture, blocks: &[&str]) -> Value {
+    let script = blocks.concat().replace("v1.0.0", TAG);
+    let bin = fixture.path("bin");
+    fs::create_dir(&bin).expect("program directory");
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+        bin.join("engineering-assurance"),
+    )
+    .expect("program");
+    let output = Command::new("bash")
+        .args(["-euo", "pipefail", "-c", &script])
+        .current_dir(fixture.repo())
+        .env("HOME", fixture.root.path())
+        .env("PATH", prefixed_path(bin))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("SSH_AUTH_SOCK")
+        .output()
+        .expect("bash starts");
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).expect("UTF-8");
+    let verdict = text.lines().find(|line| line.starts_with('{'));
+    serde_json::from_str(verdict.expect("a verdict")).expect("verdict JSON")
+}
+
+/// The verdict on [`TAG`] for a caller that issues on the result.
+fn verdict_for_issuance(repo: &Path) -> Value {
+    let request = json!({
+        "protocol": "engineering-assurance.release-verify-request/v1",
+        "repository": repo, "tag": TAG, "record_path": format!("release/{TAG}.md"),
+        "allowed_signers": repo.join(".engineering-assurance/allowed_signers"),
+        "require_current_signer": true,
+    });
+    json(&cli(
+        repo,
+        &["release-verify", "--request", &request.to_string()],
+    ))
+}
+
+#[trace("FR-094-AC-14")]
+#[test]
+fn the_guide_signs_a_release_again_after_its_key_expired() {
+    for dual in [false, true] {
+        let fixture = fixture(true);
+        let repo = fixture.repo();
+        fs::create_dir(fixture.path(".ssh")).expect("key directory");
+        for name in ["release-next", "release-companion"] {
+            second::generate(&fixture.path(".ssh"), name, "ed25519");
+        }
+        let remote = fixture.path("remote.git").display().to_string();
+        run(
+            "git",
+            fixture.root.path(),
+            &["init", "-q", "--bare", &remote],
+        );
+        git(&repo, &["remote", "add", "origin", &remote]);
+        setup(&fixture);
+        let signers = repo.join(".engineering-assurance/allowed_signers");
+        let entry = |limit: &str| {
+            let own = second::limited_line(OWNER, fixture.root.path(), "key", limit);
+            let keys = fixture.path(".ssh");
+            let next = second::signer_line(OWNER, &keys, "release-next");
+            let companion = second::signer_line(OWNER, &keys, "release-companion");
+            format!("{own}{next}{companion}")
+        };
+        fs::write(&signers, entry("")).expect("signers");
+        git(
+            &repo,
+            &["commit", "-q", "-a", "-m", "list the keys of the owner"],
+        );
+
+        let companion = fixture.path(".ssh/release-companion").display().to_string();
+        let extra = ["--second-signature-key", companion.as_str()];
+        let extra = if dual { extra.as_slice() } else { &[] };
+        let output = release_invocation(&fixture, &repo, extra)
+            .env("GIT_COMMITTER_DATE", "2019-06-01T12:00:00Z")
+            .output()
+            .expect("release starts");
+        assert!(output.status.success(), "{output:?}");
+        let commit = git(&repo, &["rev-parse", &format!("{TAG}^{{commit}}")]);
+        let first = tag_object(&repo);
+        assert_eq!(first.contains("\nSecond-Signature: "), dual, "{first}");
+
+        fs::write(&signers, entry("valid-before=\"20200101Z\"")).expect("signers");
+        let expired = verdict_for_issuance(&repo);
+        // With a second signature, the command dates the tag itself: now.
+        let reason = if dual {
+            "untrusted_signer"
+        } else {
+            "signer_not_current"
+        };
+        assert_eq!(expired["reasons"], json!([reason]), "{expired}");
+
+        let blocks: Vec<&str> = signing_again_blocks()
+            .into_iter()
+            .filter(|block| dual || !block.contains("Second-Signature: %s"))
+            .collect();
+        let signed = sign_again(&fixture, &blocks);
+        assert_eq!(signed["status"], "released", "{signed}");
+        assert_eq!(verdict_for_issuance(&repo)["status"], "released");
+        let evidence = &signed["approval"]["signature"]["grading"]["second_signature"];
+        assert_eq!(
+            evidence,
+            if dual { "verified" } else { "absent" },
+            "{signed}"
+        );
+        assert_eq!(
+            git(&repo, &["rev-parse", &format!("{TAG}^{{commit}}")]),
+            commit
+        );
+        let message = |object: &str| {
+            let (_, rest) = object.split_once("\n\n").expect("message");
+            let end = rest.find("Second-Signature: ").or(rest.find("-----BEGIN "));
+            rest[..end.expect("signature")].to_owned()
+        };
+        assert_eq!(message(&tag_object(&repo)), message(&first));
+        let tag = format!("refs/tags/{TAG}");
+        assert_eq!(
+            run("git", &fixture.path("remote.git"), &["rev-parse", &tag]),
+            git(&repo, &["rev-parse", &tag])
+        );
+    }
+}
+
 #[trace("FR-037-AC-27", "FR-098-AC-8")]
 #[test]
 fn release_names_the_temporary_folder_when_it_cannot_hold_the_signer_list() {
@@ -1478,4 +1712,176 @@ fn a_release_rule_requiring_post_quantum_is_met_by_an_enrolled_companion() {
     );
     assert!(output.status.success(), "{output:?}");
     assert_eq!(json(&output)["status"], "released");
+}
+
+/// The presentation that the decision run of `TAG` retains.
+fn retained_presentation(repo: &Path) -> Value {
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    let status = Command::new("ix-flow")
+        .args(["status", &format!("release-{TAG}-{}", &head[..12])])
+        .arg("--state-dir")
+        .arg(repo.join(".git/engineering-assurance/release"))
+        .arg("--json")
+        .output()
+        .expect("ix-flow starts");
+    json(&status)["data"]["items"]["release_presentation"][0].clone()
+}
+
+#[trace("FR-094-AC-13")]
+#[test]
+fn a_repeated_release_decides_on_the_reports_as_they_are_now() {
+    let evidence = |status: &str| {
+        format!(
+            r#"{{"requirements":[{{"criteria":[{{"id":"FR-1-AC-1","evidence_status":"{status}"}}]}}]}}"#
+        )
+    };
+    let soup = |version: &str| format!(r#"{{"rows":[{{"purl":"pkg:cargo/widget@{version}"}}]}}"#);
+    let one = r#"{"anomalies":[{"id":"AN-1","status":"open"}]}"#;
+    let two = r#"{"anomalies":[{"id":"AN-1","status":"open"},{"id":"AN-2","status":"open"}]}"#;
+
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let paths = ["evidence.json", "soup.json", "snapshot.json"]
+        .map(|name| fixture.path(name).display().to_string());
+    let write = |evidence_text: &str, soup_text: &str, snapshot_text: &str| {
+        for (path, text) in paths.iter().zip([evidence_text, soup_text, snapshot_text]) {
+            fs::write(path, text).expect("input");
+        }
+    };
+    let run = |quoin: &str, accepted: &[&str]| {
+        let mut arguments = vec!["--no-push", "--quoin", quoin];
+        for (option, path) in ["--evidence-status", "--soup-report", "--snapshot"]
+            .iter()
+            .zip(&paths)
+        {
+            arguments.extend([*option, path]);
+        }
+        for id in accepted {
+            arguments.extend(["--accept-anomaly", *id]);
+        }
+        release(&fixture, &arguments)
+    };
+    let first_quoin = fake_quoin(&fixture, "one", one, 0);
+    let second_quoin = fake_quoin(&fixture, "two", two, 0);
+
+    write(&evidence("bound"), &soup("1.0.0"), "first snapshot");
+    refused(&run(&first_quoin, &[]), "anomaly_not_accepted");
+    let first = retained_presentation(&repo);
+
+    // Each file alone, and then the anomaly report.
+    for (evidence_text, soup_text, snapshot_text, option) in [
+        (
+            evidence("stale"),
+            soup("1.0.0"),
+            "first snapshot",
+            "evidence_status",
+        ),
+        (
+            evidence("stale"),
+            soup("2.0.0"),
+            "first snapshot",
+            "soup_report",
+        ),
+        (
+            evidence("stale"),
+            soup("2.0.0"),
+            "second snapshot",
+            "snapshot_file",
+        ),
+    ] {
+        write(&evidence_text, &soup_text, snapshot_text);
+        let retry = run(&first_quoin, &[]);
+        refused(&retry, "anomaly_not_accepted");
+        let shown = String::from_utf8_lossy(&retry.stderr).into_owned();
+        assert!(
+            shown.contains(&format!("showed: {option}\n")),
+            "{option}: {shown}"
+        );
+    }
+    let retry = run(&second_quoin, &["AN-1"]);
+    refused(&retry, "anomaly_not_accepted");
+    assert!(
+        json(&retry)["message"]
+            .as_str()
+            .expect("message")
+            .contains("AN-2"),
+        "{retry:?}"
+    );
+    assert_eq!(local_tags(&repo), "");
+
+    let accepted = run(&second_quoin, &["AN-1", "AN-2"]);
+    assert!(accepted.status.success(), "{accepted:?}");
+    let last = retained_presentation(&repo);
+    assert_eq!(
+        last["evidence_status"]["criteria"][0]["evidence_status"],
+        "stale"
+    );
+    assert_eq!(
+        last["soup"]["report"]["document"]["rows"][0]["purl"],
+        "pkg:cargo/widget@2.0.0"
+    );
+    assert_eq!(last["snapshot"]["file"]["text"], "second snapshot");
+    assert_eq!(last["anomalies"]["items"][1]["id"], "AN-2");
+    assert_eq!(last["release_id"], first["release_id"]);
+    let record = git(&repo, &["show", &format!("{TAG}:release/{TAG}.md")]);
+    assert!(
+        record.contains("accepted_anomalies:\n  - \"AN-1\"\n  - \"AN-2\"\n---"),
+        "{record}"
+    );
+    let release_id = last["release_id"].as_str().expect("release_id");
+    assert!(record.contains(&format!("id: {release_id}\n")), "{record}");
+}
+
+#[trace("FR-094-AC-13")]
+#[test]
+fn a_first_release_with_the_same_reports_is_refused_for_the_same_anomaly() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let quoin = fake_quoin(
+        &fixture,
+        "two",
+        r#"{"anomalies":[{"id":"AN-1","status":"open"},{"id":"AN-2","status":"open"}]}"#,
+        0,
+    );
+    let refusal = release(
+        &fixture,
+        &["--no-push", "--quoin", &quoin, "--accept-anomaly", "AN-1"],
+    );
+    refused(&refusal, "anomaly_not_accepted");
+    let shown = String::from_utf8_lossy(&refusal.stderr);
+    assert!(!shown.contains("earlier try"), "{shown}");
+}
+
+#[trace("FR-094-AC-15")]
+#[test]
+fn release_refuses_an_sbom_that_is_not_a_cyclonedx_document_before_signing() {
+    let fixture = fixture(true);
+    setup(&fixture);
+    let repo = fixture.repo();
+    let source = fixture.path("input.json");
+    for content in [
+        "not json",
+        "[]",
+        "{}",
+        r#"{"components":5}"#,
+        r#"{"bomFormat":"SPDX","specVersion":"1.6","version":1}"#,
+        r#"{"bomFormat":"CycloneDX","version":1}"#,
+        r#"{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":5}"#,
+    ] {
+        fs::write(&source, content).expect("SBOM input");
+        let output = release(
+            &fixture,
+            &[
+                "--no-push",
+                "--sbom",
+                source.to_str().expect("source path"),
+                "--sbom-path",
+                SBOM_PATH,
+            ],
+        );
+        refused(&output, "release_sbom_invalid");
+    }
+    assert_eq!(local_tags(&repo), "");
+    assert!(!repo.join(".git/engineering-assurance/release").exists());
 }

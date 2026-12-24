@@ -94,7 +94,7 @@ pub(crate) fn read_public_key(path: &Path) -> Option<(String, String)> {
     Some((fields.next()?.to_owned(), fields.next()?.to_owned()))
 }
 
-#[implements("FR-093-AC-1", "FR-093-AC-2", "FR-093-AC-3")]
+#[implements("FR-093-AC-1", "FR-093-AC-2", "FR-093-AC-3", "FR-093-AC-5")]
 pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
     let here = std::env::current_dir().map_err(|_| ReleaseSetupError::NotARepository)?;
     let git = Git { repository: &here };
@@ -176,6 +176,15 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseSetupError> {
 /// Run `ssh-keygen` with the key type exactly as given, with the terminal in
 /// the foreground so that a touch or PIN prompt reaches the person.
 fn generate_key(repository: &Path, key_type: &str, key: &Path) -> Result<(), ReleaseSetupError> {
+    if let Some(directory) = key.parent() {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(directory)
+            .map_err(|_| ReleaseSetupError::Io(directory.to_path_buf()))?;
+    }
     let (program, search) =
         resolve_program("ssh-keygen").map_err(|_| ReleaseSetupError::KeygenFailed)?;
     let arguments = [
@@ -199,13 +208,17 @@ fn generate_key(repository: &Path, key_type: &str, key: &Path) -> Result<(), Rel
     } else {
         process_host::run_configured
     };
-    let output = run(
-        program.as_os_str(),
-        &arguments,
-        Some(repository),
-        &environment,
-        &removed,
-        limits,
+    let output = process_host::watched(
+        "ssh-keygen",
+        &[0],
+        run(
+            program.as_os_str(),
+            &arguments,
+            Some(repository),
+            &environment,
+            &removed,
+            limits,
+        ),
     )
     .map_err(|_| ReleaseSetupError::KeygenFailed)?;
     if output.status.success() {
@@ -237,4 +250,23 @@ fn add_allowed_signer(path: &Path, line: &str) -> Result<&'static str, ReleaseSe
     }
     fs::write(path, updated).map_err(|_| io())?;
     Ok("added")
+}
+
+#[cfg(test)]
+mod child_reason_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::process_host::take_reports;
+
+    #[trace("FR-120-AC-3")]
+    #[test]
+    fn a_failed_key_generation_shows_that_ssh_keygen_ended() {
+        let directory = tempfile::tempdir().expect("directory");
+        take_reports();
+        let key = directory.path().join("key");
+        assert!(generate_key(directory.path(), "no-such-key-type", &key).is_err());
+        let reports = take_reports();
+        assert!(reports.contains("ssh-keygen ended with"), "{reports}");
+    }
 }

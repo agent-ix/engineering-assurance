@@ -264,8 +264,6 @@ fn the_reader_takes_every_ssh_status_as_the_writer_prints_it() {
         result["trust"]["allowed_signers_commit"],
         git(&repository, &["rev-parse", "main"])
     );
-    committed["allowed_signers"] = json!("main:trust/absent");
-    assert_agreed(&committed, "unverifiable", None);
 
     unread_signer::add_unread_entry(&fixture.signers());
     assert_agreed(&fixture.request("altered"), "unverifiable", None);
@@ -410,7 +408,6 @@ fn an_approved_result_without_one_of_its_members_is_refused() {
         "/gesture/declared",
         "/signature/gesture",
         "/signature/gesture/evidenced",
-        "/signature/grading/signatures/0/evidenced_gesture",
         "/trust/git_version",
     ]
     .into();

@@ -8,7 +8,7 @@
 //! decides what a run means.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -19,9 +19,11 @@ use engineering_assurance::{
         AnalysisResult, DocumentError, Guard, MAX_INPUT_BYTES, Observation, PRIVATE_DIRECTORIES,
         PolicyFiles, Primitive, Question, QuestionResult, QuestionSet, QuestionSetStatus,
         RequestEnvironment, RequestProfile, Tool, Tools, classify, diagnostic, environment_guard,
-        question_guard, staged_schema_path,
+        not_analysed, question_guard, staged_schema_path, translated_schema,
     },
-    policy_change_impact::{Comparison, Revisions, TO_POLICIES, compare},
+    policy_change_impact::{
+        Comparison, Revisions, SchemaEnvironmentsError, TO_POLICIES, compare, schema_environments,
+    },
     producer_execution::{ProducerExecutionRequest, ProducerExecutionResult},
 };
 use ix_trace_rs::implements;
@@ -30,6 +32,7 @@ use thiserror::Error;
 use crate::{
     attestation_verify_host::read_bounded,
     cedar_change_impact_host::read_revisions,
+    process_host,
     producer_execute_host::{self, ExitObservation, ProducerExecuteError},
 };
 
@@ -94,6 +97,8 @@ pub(crate) enum CedarAnalysisError {
         environment: RequestEnvironment,
         diagnostic: String,
     },
+    #[error(transparent)]
+    Environments(SchemaEnvironmentsError),
     #[error("the policy of question {0} matches no request in its environment")]
     MatchesNothing(String),
     #[error("cannot prepare a private directory for a run: {0}")]
@@ -120,6 +125,7 @@ impl CedarAnalysisError {
             Self::ToolPath(_) => "cedar_analysis_tool_path_invalid",
             Self::ToolVersion { .. } => "tool_version_mismatch",
             Self::Environment { .. } => "cedar_environment_invalid",
+            Self::Environments(_) => "cedar_analysis_too_many_environments",
             Self::MatchesNothing(_) => "cedar_question_matches_nothing",
             Self::Staging(_) => "cedar_analysis_staging_failed",
             Self::Execution(_) => "cedar_analysis_request_invalid",
@@ -128,6 +134,10 @@ impl CedarAnalysisError {
 }
 
 type Run = ProducerExecutionResult<ExitObservation>;
+
+/// An environment and the observation that decides its steps, or none when its
+/// primitives may run.
+type Guarded = (RequestEnvironment, Option<Observation>);
 
 /// Reads the regular file `relative` under `root`, following no link below it.
 #[implements("FR-117-AC-8")]
@@ -236,8 +246,9 @@ impl<'a> Runner<'a> {
                 }
                 Err(observation) => {
                     eprintln!(
-                        "cedar-analysis: {} is unavailable: no version established for {path}",
-                        tool.name()
+                        "cedar-analysis: {} is unavailable: no version established for {path}: it {}",
+                        tool.name(),
+                        process_host::evidence_reason(run.process.as_ref())
                     );
                     unestablished.get_or_insert(observation);
                 }
@@ -271,30 +282,106 @@ impl<'a> Runner<'a> {
     ) -> Result<BTreeMap<&'e RequestEnvironment, Option<Observation>>, CedarAnalysisError> {
         let mut decided = BTreeMap::new();
         for environment in environments {
-            if decided.contains_key(environment) {
-                continue;
+            if !decided.contains_key(environment) {
+                decided.insert(environment, self.guard_environment(environment)?);
             }
-            let policy = environment.guard_policy();
-            let run = self.run(
-                &[
-                    (POLICIES, policy.as_bytes()),
-                    (self.schema_path, self.schema),
-                ],
-                |profile| profile.environment_guard(POLICIES, self.schema_path),
-            )?;
-            let undecided = match environment_guard(&run.state, run.process.as_ref()) {
-                Guard::Admitted => None,
-                Guard::Refused => {
-                    return Err(CedarAnalysisError::Environment {
-                        environment: environment.clone(),
-                        diagnostic: diagnostic(run.process.as_ref()),
-                    });
-                }
-                Guard::Undecided(observation) => Some(observation),
-            };
-            decided.insert(environment, undecided);
         }
         Ok(decided)
+    }
+
+    fn guard_environment(
+        &self,
+        environment: &RequestEnvironment,
+    ) -> Result<Option<Observation>, CedarAnalysisError> {
+        let policy = environment.guard_policy();
+        let run = self.run(
+            &[
+                (POLICIES, policy.as_bytes()),
+                (self.schema_path, self.schema),
+            ],
+            |profile| profile.environment_guard(POLICIES, self.schema_path),
+        )?;
+        match environment_guard(&run.state, run.process.as_ref()) {
+            Guard::Admitted => Ok(None),
+            Guard::Refused => Err(CedarAnalysisError::Environment {
+                environment: environment.clone(),
+                diagnostic: diagnostic(run.process.as_ref()),
+            }),
+            Guard::Undecided(observation) => Ok(Some(observation)),
+        }
+    }
+
+    /// The environments that the schema allows, or what stands for every step
+    /// when they cannot be established.
+    fn schema_environments(
+        &self,
+    ) -> Result<Result<BTreeSet<RequestEnvironment>, Observation>, CedarAnalysisError> {
+        let translation;
+        let schema = if Path::new(self.schema_path).extension() == Some("json".as_ref()) {
+            self.schema
+        } else {
+            translation = self.run(&[(self.schema_path, self.schema)], |profile| {
+                profile.schema_translation(self.schema_path)
+            })?;
+            match translated_schema(&translation.state, translation.process.as_ref()) {
+                Ok(schema) => schema,
+                Err(observation) => return Ok(Err(observation)),
+            }
+        };
+        match schema_environments(schema) {
+            Ok(environments) => Ok(Ok(environments)),
+            Err(error @ SchemaEnvironmentsError::Unreadable(_)) => {
+                Ok(Err(not_analysed(&error.to_string())))
+            }
+            Err(error @ SchemaEnvironmentsError::TooMany) => {
+                Err(CedarAnalysisError::Environments(error))
+            }
+        }
+    }
+
+    /// The listed environments and then each other one that the schema allows.
+    /// No comparison runs when these others cannot be established, because the
+    /// result would then read as complete.
+    #[implements("FR-116-AC-13", "FR-116-AC-15")]
+    fn environments_to_compare(
+        &self,
+        listed: &[RequestEnvironment],
+    ) -> Result<Vec<Guarded>, CedarAnalysisError> {
+        let guards = self.admit(listed)?;
+        let mut environments: Vec<Guarded> = guards
+            .into_iter()
+            .map(|(environment, undecided)| (environment.clone(), undecided))
+            .collect();
+        if environments.iter().all(|(_, decided)| decided.is_some()) {
+            return Ok(environments);
+        }
+        let allowed = match self.schema_environments()? {
+            Ok(allowed) => allowed,
+            Err(observation) => {
+                for (_, decided) in &mut environments {
+                    decided.get_or_insert_with(|| observation.clone());
+                }
+                return Ok(environments);
+            }
+        };
+        for environment in allowed {
+            if listed.contains(&environment) {
+                continue;
+            }
+            eprintln!(
+                "cedar-analysis: the question set does not list {environment}; \
+                 the schema allows it, so it is compared too"
+            );
+            let decided = match self.guard_environment(&environment) {
+                // The caller did not write this name and cannot correct it.
+                Err(CedarAnalysisError::Environment { diagnostic, .. }) => {
+                    Some(not_analysed(&diagnostic))
+                }
+                decided => decided?,
+            };
+            environments.push((environment, decided));
+        }
+        Ok(environments)
     }
 
     fn always_denies(
@@ -400,7 +487,8 @@ fn answer_questions(
     Ok(results)
 }
 
-/// Compares the policy of two revisions in every environment of the set.
+/// Compares the policy of two revisions in every environment of the set and in
+/// every other one that the schema allows.
 #[implements(
     "FR-116-AC-1",
     "FR-116-AC-2",
@@ -418,7 +506,7 @@ fn compare_revisions(
     }
     let sources = read_revisions(set, &options.repository, &options.from, &options.to)?;
     let runner = Runner::new(tools, &set.source_schema_path, &sources.schema)?;
-    let guards = runner.admit(&set.environments)?;
+    let environments = runner.environments_to_compare(&set.environments)?;
     let revisions = Revisions {
         from: &options.from,
         to: &options.to,
@@ -427,24 +515,24 @@ fn compare_revisions(
         TO_POLICIES => (path, sources.to.as_slice()),
         _ => (path, sources.from.as_slice()),
     };
-    let check = |environment: &RequestEnvironment, comparison: Comparison| {
-        if let Some(undecided) = guards.get(environment).cloned().flatten() {
-            return Ok(undecided);
+    let check = |(environment, decided): &Guarded, comparison: Comparison| {
+        if let Some(decided) = decided {
+            return Ok(decided.clone());
         }
         let (first, second) = comparison.policies();
         let primitive = comparison.primitive();
         let run = runner.compare(primitive, environment, policy(first), policy(second))?;
         Ok(classify(primitive, &run.state, run.process.as_ref()))
     };
-    set.environments
+    environments
         .iter()
-        .map(|environment| {
+        .map(|guarded| {
             compare(
                 set,
-                environment,
+                &guarded.0,
                 revisions,
                 runner.schema_path,
-                |comparison| check(environment, comparison),
+                |comparison| check(guarded, comparison),
             )
         })
         .collect()

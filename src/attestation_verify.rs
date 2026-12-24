@@ -129,7 +129,7 @@ pub enum VerificationResult {
 }
 
 /// Error returned when a signed release-attestation set is invalid.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AttestationVerificationError {
     /// A signed statement is not valid under the delegated signer policy.
     #[error("statement signature or signer verification failed")]
@@ -143,12 +143,102 @@ pub enum AttestationVerificationError {
     /// The summary predicate does not match its expected release facts.
     #[error("verification summary does not match the release")]
     SummaryInvalid,
+    /// The summary names no approval source. Versions before 0.13.0 wrote such
+    /// summaries; they are not accepted.
+    #[error("verification summary names no approval source, as written before version 0.13.0")]
+    SummaryWithoutApprovalSource,
     /// The configured SHA-256 provider could not digest canonical statement bytes.
     #[error("canonical statement digest provider failed")]
     DigestUnavailable,
     /// The release did not satisfy all conditions required for PASSED.
     #[error("release verification conditions are not all satisfied")]
     NotPassed,
+    /// The signed Test Result is not a clean pass.
+    #[error("the signed test result is not a clean pass: {0}")]
+    TestsNotPassed(TestRefusal),
+}
+
+const MAX_REFUSED_TESTS: usize = 20;
+const MAX_TEST_NAME_CHARS: usize = 200;
+
+/// What a Test Result states that is not a clean pass, as labels and values.
+/// The number of values and their length are bounded. A value is otherwise as
+/// signed, so a caller writes it on one line; [`std::fmt::Display`] does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TestRefusal(Vec<(&'static str, String)>);
+
+impl TestRefusal {
+    /// The stated result, then each failed and each warned test.
+    #[must_use]
+    pub fn lines(&self) -> &[(&'static str, String)] {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for TestRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, (label, value)) in self.0.iter().enumerate() {
+            let separator = if index == 0 { "" } else { ", " };
+            write!(formatter, "{separator}{label} {value:?}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Decide whether a Test Result predicate is a clean pass: it states `PASSED`
+/// and names no failed and no warned test. `member` reads one member of the
+/// predicate. This is the one rule for signing and for verifying a release.
+///
+/// # Errors
+///
+/// Returns what the predicate states when it is anything else, also when it
+/// contradicts itself, has no result, or has a list that is not one.
+#[implements("FR-068-AC-8")]
+pub fn check_test_result<'a>(
+    member: impl Fn(&str) -> Option<&'a serde_json::Value>,
+) -> Result<(), TestRefusal> {
+    let result = member("result");
+    let mut clean = result.and_then(serde_json::Value::as_str) == Some("PASSED");
+    let mut lines = vec![(
+        "test result",
+        result.map_or_else(|| "none stated".to_owned(), bounded),
+    )];
+    for (name, label) in [
+        ("failedTests", "failed test"),
+        ("warnedTests", "warned test"),
+    ] {
+        match member(name) {
+            None => {}
+            Some(serde_json::Value::Array(tests)) => {
+                clean &= tests.is_empty();
+                let shown = tests.iter().take(MAX_REFUSED_TESTS);
+                lines.extend(shown.map(|test| (label, bounded(test))));
+                if let Some(more) = tests.len().checked_sub(MAX_REFUSED_TESTS + 1) {
+                    lines.push((label, format!("{} more not shown", more + 1)));
+                }
+            }
+            Some(other) => {
+                clean = false;
+                lines.push((label, format!("not a list: {}", bounded(other))));
+            }
+        }
+    }
+    if clean {
+        Ok(())
+    } else {
+        Err(TestRefusal(lines))
+    }
+}
+
+/// The text of a signed value, cut to a length a report can hold.
+fn bounded(value: &serde_json::Value) -> String {
+    let text = value
+        .as_str()
+        .map_or_else(|| value.to_string().into(), std::borrow::Cow::Borrowed);
+    match text.char_indices().nth(MAX_TEST_NAME_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.into_owned(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -324,11 +414,7 @@ pub fn build_verification_summary_with(
             None => artifacts = Some(artifact_subjects(&statement)?),
         }
         if predicate_type == TEST_RESULT_PREDICATE {
-            test_passed = statement
-                .predicate
-                .get("result")
-                .and_then(serde_json::Value::as_str)
-                == Some("PASSED");
+            test_passed = check_test_result(|name| statement.predicate.get(name)).is_ok();
         }
         input_attestations.push(serde_json::json!({
             "uri": predicate_type,
@@ -436,7 +522,9 @@ pub const fn result_for(conditions: VerificationConditions) -> VerificationResul
 /// # Errors
 ///
 /// Returns a typed failure for invalid predicates or subjects, an untrusted
-/// source workflow, an invalid summary, or an unmet release condition.
+/// source workflow, a Test Result that is not a clean pass, an invalid summary,
+/// or an unmet release condition.
+#[implements("FR-068-AC-8")]
 pub fn verify_release_attestation_set(
     verifier: &dyn BundleVerifier,
     signer_policy: &WorkflowIdentityPolicy,
@@ -473,6 +561,11 @@ pub fn verify_release_attestation_set(
                     value: &artifact.sha256,
                 },
             )?;
+        }
+        // The summary is not asked: it can state `PASSED` over any result.
+        if predicate_type == TEST_RESULT_PREDICATE {
+            check_test_result(|name| statement.predicate.get(name))
+                .map_err(AttestationVerificationError::TestsNotPassed)?;
         }
     }
 
@@ -608,6 +701,9 @@ fn validate_summary(
     expected: &ExpectedRelease,
 ) -> Result<(), AttestationVerificationError> {
     let expected_resource = resource_uri(&expected.repository, &expected.tag);
+    if predicate.approval_source.is_none() {
+        return Err(AttestationVerificationError::SummaryWithoutApprovalSource);
+    }
     if predicate.verifier.id != expected.verifier_id
         || predicate.time_verified.is_empty()
         || predicate.resource_uri != expected_resource
@@ -865,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-068-AC-7")]
+    #[trace("FR-068-AC-7", "FR-068-AC-10")]
     fn the_summary_records_the_approval_source_and_the_verifier_expects_one() {
         let expected = expected();
         let baseline = ReleaseVerdicts {
@@ -901,7 +997,7 @@ mod tests {
             serde_json::from_value(missing).expect("receipt summaries carry no source");
         assert_eq!(
             validate_summary(&statement.predicate, &tier),
-            Err(AttestationVerificationError::SummaryInvalid)
+            Err(AttestationVerificationError::SummaryWithoutApprovalSource)
         );
     }
 
@@ -1066,6 +1162,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[trace("FR-068-AC-8")]
+    fn only_a_passed_result_without_failed_or_warned_tests_is_clean() {
+        let check = |predicate: serde_json::Value| check_test_result(|name| predicate.get(name));
+        for clean in [
+            json!({"result": "PASSED"}),
+            json!({"result": "PASSED", "failedTests": [], "warnedTests": []}),
+            json!({"result": "PASSED", "passedTests": ["one"], "configuration": {}}),
+        ] {
+            assert_eq!(check(clean), Ok(()));
+        }
+        for refused in [
+            json!({}),
+            json!({"result": null}),
+            json!({"result": ["PASSED"]}),
+            json!({"result": "PASSED "}),
+            json!({"result": "FAILED"}),
+            json!({"result": "FAILED", "failedTests": ["one"]}),
+            json!({"result": "PASSED", "failedTests": ["one"]}),
+            json!({"result": "PASSED", "failedTests": [null]}),
+            json!({"result": "PASSED", "failedTests": {}}),
+            json!({"result": "PASSED", "warnedTests": ["one"]}),
+            json!({"result": "PASSED", "warnedTests": "one"}),
+            json!({"result": "WARNED"}),
+        ] {
+            assert!(check(refused.clone()).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-068-AC-8")]
+    fn a_test_refusal_is_bounded_and_its_text_has_no_control_character() {
+        let names: Vec<String> = (0..25).map(|index| format!("test-{index}")).collect();
+        let predicate = json!({"result": "FAILED", "failedTests": names});
+        let refusal = check_test_result(|name| predicate.get(name)).unwrap_err();
+        let lines = refusal.lines();
+        assert_eq!(lines[0], ("test result", "FAILED".to_owned()));
+        assert_eq!(lines[1], ("failed test", "test-0".to_owned()));
+        assert_eq!(lines[20], ("failed test", "test-19".to_owned()));
+        assert_eq!(lines[21], ("failed test", "5 more not shown".to_owned()));
+        assert_eq!(lines.len(), 22);
+
+        let predicate = json!({
+            "result": "r".repeat(500),
+            "failedTests": ["\u{e9}".repeat(500), "a\nb\u{1b}[2K\u{202e}c"]
+        });
+        let refusal = check_test_result(|name| predicate.get(name)).unwrap_err();
+        assert_eq!(refusal.lines()[0].1, format!("{}...", "r".repeat(200)));
+        assert_eq!(refusal.lines()[1].1, format!("{}...", "\u{e9}".repeat(200)));
+        let text = refusal.to_string();
+        assert!(text.contains(r"a\nb\u{1b}[2K\u{202e}c"), "{text}");
+        assert!(!text.contains(['\n', '\u{1b}', '\u{202e}']));
     }
 
     #[test]

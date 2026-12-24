@@ -5,8 +5,10 @@
 
 #![forbid(unsafe_code)]
 
+mod agent_evals_approval;
 mod agent_evals_host;
 mod agent_evals_provider;
+mod agent_step_report_host;
 mod approval_gate_host;
 #[cfg(feature = "guided-approval")]
 mod approval_guided_host;
@@ -26,10 +28,21 @@ mod feature_risk_rating_host;
 mod github_trust_root_host;
 mod integration_evidence_host;
 mod manifest_host;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_evidence.rs"]
+mod offline_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/offline_fixture.rs"]
+mod offline_fixture;
 mod offline_git;
 mod offline_release_host;
+mod offline_revocation;
 mod offline_signet_host;
 mod offline_ssh;
+#[cfg(test)]
+use offline_ssh::ssh_key_fixture as offline_ssh_key;
 mod offline_verify_host;
 mod onboard_report;
 mod onboarding_host;
@@ -38,12 +51,14 @@ mod package_audit_host;
 mod package_host;
 mod package_install;
 mod package_tree_host;
+mod presentation_host;
 mod process_host;
 mod producer_execute_host;
 mod producer_identity;
 mod proof_checkpoint_host;
 mod quoin_release;
 mod receipt_host;
+mod release_changes_host;
 mod release_command_host;
 mod release_decision_host;
 mod release_evidence_host;
@@ -53,12 +68,15 @@ mod release_input_host;
 #[cfg(test)]
 mod release_outcome_tests;
 mod release_provenance_host;
+mod release_range_host;
+mod release_report_host;
 mod release_roles_host;
 mod release_setup_host;
 mod release_summary_host;
 mod release_tool_host;
 mod request_schemas;
 mod scope_footprint_host;
+mod selftest_host;
 mod signature_verify_host;
 mod signer_policy_host;
 mod tag_receipt_host;
@@ -93,6 +111,7 @@ const APPROVAL_TRAIL_CAPABILITY: &str = "approval-trail";
 const ATTESTATION_VERIFY_CAPABILITY: &str = "attestation-verify";
 const AGENT_EVALS_PROVIDER_CAPABILITY: &str = "agent-evals-provider";
 const AGENT_EVALS_CAPABILITY: &str = "agent-evals";
+const AGENT_STEP_REPORT_CAPABILITY: &str = "agent-step-report";
 const ASSURANCE_PACKAGE_CAPABILITY: &str = "assurance-package";
 const CONTENT_RIGHTS_TREE_CAPABILITY: &str = "content-rights-tree";
 const EVALUATION_AGGREGATE_CAPABILITY: &str = "evaluation-aggregate";
@@ -106,6 +125,7 @@ const PACKAGE_LIFECYCLE_CAPABILITY: &str = "package-lifecycle";
 const PRODUCER_EXECUTE_CAPABILITY: &str = "producer-execute";
 const CEDAR_ANALYSIS_CAPABILITY: &str = "cedar-analysis";
 const PROOF_CHECKPOINT_VERIFY_CAPABILITY: &str = "proof-checkpoint-verify";
+const RELEASE_CHANGES_CAPABILITY: &str = "release-changes";
 const RELEASE_HISTORY_CAPABILITY: &str = "release-history";
 const RELEASE_DECISION_CAPABILITY: &str = "release-decision";
 const FEATURE_RISK_RATING_CAPABILITY: &str = "feature-risk-rating";
@@ -121,7 +141,10 @@ const RELEASE_TOOL_RESOLVE_CAPABILITY: &str = "release-tool-resolve";
 const RELEASE_TOOL_INSTALL_CAPABILITY: &str = "release-tool-install";
 const EXECUTION_OBSERVATION_VERIFY_CAPABILITY: &str = "execution-observation-verify";
 const ARTIFACT_SUBJECTS_CAPABILITY: &str = "artifact-subjects";
+const GITLAB_RELEASE_VERIFY_CAPABILITY: &str = "gitlab-release-verify";
 const BLOB_SIGNATURE_VERIFY_CAPABILITY: &str = "blob-signature-verify";
+const RELEASE_RECORD_SBOM_CAPABILITY: &str = "release-record-sbom";
+const RELEASE_ATTEST_INPUTS_CAPABILITY: &str = "release-attest-inputs";
 const RECEIPT_NOTE_CAPABILITY: &str = "receipt-note";
 const RECEIPT_MISSING_CAPABILITY: &str = "receipt-missing";
 const RECEIPT_VERIFY_CAPABILITY: &str = "receipt-verify";
@@ -151,6 +174,7 @@ fn command() -> Command {
         .subcommand_required(true)
         .subcommand(agent_evals_provider_command())
         .subcommand(agent_evals_command())
+        .subcommand(agent_step_report_command())
         .subcommand(assurance_package_command())
         .subcommand(
             Command::new(CONTENT_RIGHTS_TREE_CAPABILITY)
@@ -204,6 +228,7 @@ fn command() -> Command {
         .subcommand(producer_execute_command())
         .subcommand(cedar_analysis_command())
         .subcommand(scope_footprint_command())
+        .subcommand(selftest_host::command())
         .subcommand(signature_verify_command())
         .subcommand(proof_checkpoint_verify_command())
         .subcommand(attestation_verify_command())
@@ -217,6 +242,7 @@ fn command() -> Command {
         .subcommand(receipt_verify_command())
         .subcommand(receipt_record_command())
         .subcommands(tag_receipt_commands())
+        .subcommand(release_changes_command())
         .subcommand(release_history_command())
         .subcommand(release_decision_command())
         .subcommand(feature_risk_rating_command())
@@ -249,6 +275,43 @@ fn command() -> Command {
         )
 }
 
+fn agent_step_report_command() -> Command {
+    let commit = |name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .value_name("COMMIT")
+            .allow_hyphen_values(true)
+            .help(help)
+            .required(true)
+    };
+    Command::new(AGENT_STEP_REPORT_CAPABILITY)
+        .about("Name what an agent step changed, or refuse a change of signers or workflows")
+        .arg(required_path_arg("repository").help("Repository that holds both commits"))
+        .arg(commit("base", "Commit the agent started from"))
+        .arg(commit("head", "Commit with the agent's change"))
+}
+
+#[implements("FR-104-AC-7")]
+fn run_agent_step_report(arguments: &ArgMatches) -> ExitCode {
+    let required = "the command definition requires this option";
+    let commit = |name| arguments.get_one::<String>(name).expect(required);
+    let repository = arguments.get_one::<PathBuf>("repository").expect(required);
+    match agent_step_report_host::execute(repository, commit("base"), commit("head")) {
+        Ok(report) => match ix_cli_kit::streams::write_primary_stdout(report.as_bytes()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("failed to write the agent step report: {error}");
+                ExitCode::from(2)
+            }
+        },
+        Err(error) => emit_error(
+            AGENT_STEP_REPORT_CAPABILITY,
+            error.code(),
+            &error.to_string(),
+        ),
+    }
+}
+
 fn producer_execute_command() -> Command {
     Command::new(PRODUCER_EXECUTE_CAPABILITY)
         .about("Run one bounded producer-execution request and print the canonical result")
@@ -274,7 +337,11 @@ const CEDAR_ANALYSIS_LIMIT: &str = "\
 A holds verdict covers only requests and entities that conform to the supplied
 schema. It says nothing about a service that does not validate its entities
 against that schema. `cedar validate` is the separate check that finds a policy
-which does not fit its schema, and it is not complete either.";
+which does not fit its schema, and it is not complete either.
+
+Cedar leaves policy templates out of the analysis and rejects a policy that reads
+an optional attribute without a `has` check. Both give analysis_failed: write the
+template links out as ordinary policies, and add the check.";
 
 #[implements("FR-117-AC-12", "FR-117-AC-13")]
 fn cedar_analysis_command() -> Command {
@@ -622,7 +689,7 @@ fn rating_acceptance_command() -> Command {
 }
 
 /// The release commands, the release verification commands and the observation verifier.
-fn release_commands() -> [Command; 11] {
+fn release_commands() -> [Command; 14] {
     [
         release_setup_command(),
         release_cut_command(),
@@ -640,6 +707,18 @@ fn release_commands() -> [Command; 11] {
         request_command(
             BLOB_SIGNATURE_VERIFY_CAPABILITY,
             "Verify a file a GitHub Actions workflow signed",
+        ),
+        request_command(
+            GITLAB_RELEASE_VERIFY_CAPABILITY,
+            "Verify a signed GitLab release set against the release files",
+        ),
+        request_command(
+            RELEASE_RECORD_SBOM_CAPABILITY,
+            "Write the SBOM that a release record binds, from the release commit",
+        ),
+        request_command(
+            RELEASE_ATTEST_INPUTS_CAPABILITY,
+            "Check the files of a signing job and write the SBOM to sign",
         ),
     ]
 }
@@ -876,6 +955,18 @@ fn release_summary_command() -> Command {
         )
 }
 
+fn release_changes_command() -> Command {
+    Command::new(RELEASE_CHANGES_CAPABILITY)
+        .about("List the paths changed and the evidence runs added since the previous release")
+        .arg(
+            Arg::new("request")
+                .long("request")
+                .value_name("JSON")
+                .help("Release-changes request document, or - to read it from stdin")
+                .required(true),
+        )
+}
+
 fn release_history_command() -> Command {
     Command::new(RELEASE_HISTORY_CAPABILITY)
         .about("List the change-assurance records merged since the previous release")
@@ -998,6 +1089,7 @@ fn main() -> ExitCode {
     match matches.subcommand() {
         Some((AGENT_EVALS_CAPABILITY, arguments)) => run_agent_evals(arguments),
         Some((AGENT_EVALS_PROVIDER_CAPABILITY, arguments)) => run_agent_evals_provider(arguments),
+        Some((AGENT_STEP_REPORT_CAPABILITY, arguments)) => run_agent_step_report(arguments),
         Some((ASSURANCE_PACKAGE_CAPABILITY, arguments)) => run_assurance_package(arguments),
         Some((CONTENT_RIGHTS_TREE_CAPABILITY, arguments)) => run_content_rights_tree(arguments),
         Some((RELEASE_TOOL_RESOLVE_CAPABILITY, arguments)) => run_release_tool_resolve(arguments),
@@ -1010,6 +1102,7 @@ fn main() -> ExitCode {
         Some((PRODUCER_EXECUTE_CAPABILITY, arguments)) => run_producer_execute(arguments),
         Some((CEDAR_ANALYSIS_CAPABILITY, arguments)) => run_cedar_analysis(arguments),
         Some((SCOPE_FOOTPRINT_CAPABILITY, arguments)) => run_scope_footprint(arguments),
+        Some((selftest_host::CAPABILITY, arguments)) => selftest_host::run(arguments),
         Some((SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_signature_verify(arguments),
         Some((OFFLINE_VERIFY_CAPABILITY, arguments)) => run_offline_verify(arguments),
         Some((PROOF_CHECKPOINT_VERIFY_CAPABILITY, arguments)) => {
@@ -1032,23 +1125,35 @@ fn main() -> ExitCode {
         Some((EXECUTION_OBSERVATION_VERIFY_CAPABILITY, arguments)) => {
             run_execution_observation_verify(arguments)
         }
-        Some((ARTIFACT_SUBJECTS_CAPABILITY, arguments)) => run_request_line(
+        Some((ARTIFACT_SUBJECTS_CAPABILITY, arguments)) => run_release_input(
             arguments,
             ARTIFACT_SUBJECTS_CAPABILITY,
             "artifact_subjects_request_unreadable",
-            |bytes| {
-                release_input_host::artifact_subjects(bytes)
-                    .map_err(|error| (error.code(), error.to_string()))
-            },
+            release_input_host::artifact_subjects,
         ),
-        Some((BLOB_SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_request_line(
+        Some((BLOB_SIGNATURE_VERIFY_CAPABILITY, arguments)) => run_release_input(
             arguments,
             BLOB_SIGNATURE_VERIFY_CAPABILITY,
             "blob_signature_request_unreadable",
-            |bytes| {
-                release_input_host::blob_signature(bytes)
-                    .map_err(|error| (error.code(), error.to_string()))
-            },
+            release_input_host::blob_signature,
+        ),
+        Some((GITLAB_RELEASE_VERIFY_CAPABILITY, arguments)) => run_release_input(
+            arguments,
+            GITLAB_RELEASE_VERIFY_CAPABILITY,
+            "gitlab_release_verify_request_unreadable",
+            release_input_host::gitlab_release_verify,
+        ),
+        Some((RELEASE_RECORD_SBOM_CAPABILITY, arguments)) => run_release_input(
+            arguments,
+            RELEASE_RECORD_SBOM_CAPABILITY,
+            "release_record_sbom_request_unreadable",
+            release_input_host::record_sbom,
+        ),
+        Some((RELEASE_ATTEST_INPUTS_CAPABILITY, arguments)) => run_release_input(
+            arguments,
+            RELEASE_ATTEST_INPUTS_CAPABILITY,
+            "release_attest_inputs_request_unreadable",
+            release_input_host::attest_inputs,
         ),
         Some((RECEIPT_NOTE_CAPABILITY, arguments)) => run_receipt_note(arguments),
         Some((RECEIPT_MISSING_CAPABILITY, arguments)) => run_receipt_missing(arguments),
@@ -1056,6 +1161,7 @@ fn main() -> ExitCode {
         Some((RECEIPT_RECORD_CAPABILITY, arguments)) => run_receipt_record(arguments),
         Some((TAG_RECEIPT_RECORD_CAPABILITY, arguments)) => run_tag_receipt_record(arguments),
         Some((TAG_RECEIPT_NOTE_CAPABILITY, arguments)) => run_tag_receipt_note(arguments),
+        Some((RELEASE_CHANGES_CAPABILITY, arguments)) => run_release_changes(arguments),
         Some((RELEASE_HISTORY_CAPABILITY, arguments)) => run_release_history(arguments),
         Some((RELEASE_DECISION_CAPABILITY, arguments)) => run_release_decision(arguments),
         Some((FEATURE_RISK_RATING_CAPABILITY, arguments)) => run_feature_risk_rating(arguments),
@@ -2122,10 +2228,16 @@ fn run_release_verify(arguments: &ArgMatches) -> ExitCode {
         RELEASE_VERIFY_CAPABILITY,
         "release_verify_request_unreadable",
         |bytes| {
-            release_host::execute_with_report(bytes)
-                .map_err(|error| (error.code(), error.to_string()))
+            let (line, report) = release_host::execute_with_report(bytes)
+                .map_err(|error| (error.code(), error.to_string()))?;
+            let result = serde_json::from_slice(&line).unwrap_or_default();
+            let refusals = release_host::refusal_lines(&result);
+            Ok((line, (report, refusals)))
         },
-        |report| {
+        |(report, refusals)| {
+            for refusal in refusals {
+                eprintln!("{refusal}");
+            }
             let Some(path) = arguments.get_one::<PathBuf>("report") else {
                 return Ok(ExitCode::SUCCESS);
             };
@@ -2209,9 +2321,9 @@ fn run_gitlab_release_sign(arguments: &ArgMatches) -> ExitCode {
             release_provenance_host::produce_offline_release_attempt(&request, &receiver)
                 .and_then(|result| {
                     serde_json::to_vec(&result)
-                        .map_err(|_| release_provenance_host::OfflineReleaseError)
+                        .map_err(|_| release_provenance_host::OfflineReleaseError.into())
                 })
-                .map_err(|error| ("gitlab_release_sign_refused", error.to_string()))
+                .map_err(|error| (error.code(), error.to_string()))
         },
     )
 }
@@ -2239,6 +2351,17 @@ fn run_release_summary(arguments: &ArgMatches) -> ExitCode {
     )
 }
 
+fn run_release_changes(arguments: &ArgMatches) -> ExitCode {
+    run_request_line(
+        arguments,
+        RELEASE_CHANGES_CAPABILITY,
+        "release_changes_request_unreadable",
+        |bytes| {
+            release_changes_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+        },
+    )
+}
+
 fn run_release_history(arguments: &ArgMatches) -> ExitCode {
     run_request_schema_line(
         arguments,
@@ -2258,7 +2381,8 @@ fn run_release_decision(arguments: &ArgMatches) -> ExitCode {
         RELEASE_DECISION_CAPABILITY,
         "release_decision_request_invalid",
         |bytes| {
-            release_decision_host::execute(bytes).map_err(|error| (error.code(), error.to_string()))
+            release_decision_host::execute(bytes, release_decision_host::ReleaseId::OfTheRequest)
+                .map_err(|error| (error.code(), error.to_string()))
         },
     )
 }
@@ -2301,9 +2425,19 @@ fn run_rating_acceptance(arguments: &ArgMatches) -> ExitCode {
         request.clone().into_bytes()
     };
     match feature_risk_rating_host::execute_acceptance(&bytes) {
-        Ok((line, complete)) => match ix_cli_kit::streams::write_primary_stdout(&line) {
-            Ok(()) if complete => ExitCode::SUCCESS,
-            Ok(()) => ExitCode::from(1),
+        Ok((line, verdict)) => match ix_cli_kit::streams::write_primary_stdout(&line) {
+            Ok(()) => match verdict {
+                feature_risk_rating_host::AcceptanceVerdict::AllAccepted => ExitCode::SUCCESS,
+                feature_risk_rating_host::AcceptanceVerdict::NotAccepted => ExitCode::from(1),
+                feature_risk_rating_host::AcceptanceVerdict::NoRating(folder) => {
+                    eprintln!(
+                        "rating-acceptance found no rating in {}; \
+                         check `repository` in the request",
+                        folder.display()
+                    );
+                    ExitCode::from(1)
+                }
+            },
             Err(error) => {
                 eprintln!("failed to write rating-acceptance output: {error}");
                 ExitCode::from(2)
@@ -2336,6 +2470,17 @@ fn run_approval_trail(arguments: &ArgMatches) -> ExitCode {
 
 /// Reads the `--request` document (inline, or stdin for `-`), runs `execute`
 /// on it and writes the one result line, or the machine error.
+fn run_release_input(
+    arguments: &ArgMatches,
+    capability: &'static str,
+    unreadable_code: &str,
+    execute: fn(&[u8]) -> Result<Vec<u8>, release_input_host::ReleaseInputError>,
+) -> ExitCode {
+    run_request_line(arguments, capability, unreadable_code, |bytes| {
+        execute(bytes).map_err(|error| (error.code(), error.to_string()))
+    })
+}
+
 fn run_request_line(
     arguments: &ArgMatches,
     capability: &'static str,

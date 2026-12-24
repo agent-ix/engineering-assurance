@@ -28,9 +28,9 @@ use serde_json::{Value, json};
 const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 const ID_BASE: &str = "https://schemas.agent-ix.org/agent-ix/engineering-assurance-campaign/";
 const PRIVATE_CONTROL_SCHEMAS: [&str; 4] = [
-    "control-period-request-v1.schema.json",
+    "control-period-request-v2.schema.json",
     "control-period-selection-v1.schema.json",
-    "control-period-report-v1.schema.json",
+    "control-period-report-v2.schema.json",
     "access-review-verification-projection-v1.schema.json",
 ];
 
@@ -641,6 +641,8 @@ fn release_schema_has_no_score_decision_or_approval_member() {
             "baseline_commit",
             "snapshot_path",
             "sbom_artifact",
+            "previous_release_tag",
+            "change_report_path",
             "decision_owner",
             "accepted_anomalies"
         ])
