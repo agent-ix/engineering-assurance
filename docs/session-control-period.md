@@ -92,9 +92,9 @@ the verdict is about the sampled events only.
 This table, the event lines and the missing times below are checked by the test
 `period_session_files_give_the_results_of_the_session_page` in
 `production-controls-service/tests/support/control_period_cli.rs`. It also
-checks the population digest and the deficiency `id` below. The other expected
-values are those of `period_ea297_replays_change_to_sampled_control_journey` in
-the same file.
+checks the population digest, the deficiency `id`, the release tag and commit of
+step 3 and the findings of step 7 below. The other expected values are those of
+`period_ea297_replays_change_to_sampled_control_journey` in the same file.
 
 ## 1. The population
 
@@ -219,9 +219,19 @@ Expected: the source evidence of `change-1` has the reference `fictional tracker
 change REG-2025-014 dated 2025-02-01`. Its assessment evidence has an entry
 `fictional verified release-to-change linkage`. The second command shows release
 `v1` with change `change-1`, written by account `101`, approved by account `102`
-and deployed by account `103`. The report itself gives only the reference and
-digest of each piece of evidence. The release and the three accounts come from
-the request file.
+and deployed by account `103`.
+
+The report gives the release tag `v1` and the commit in the facts of the
+deployment in its population:
+
+```sh
+report 01-complete.json \
+  | jq '.population[] | select(.key.kind == "deployment") | .facts'
+```
+
+Of each piece of evidence it gives only the reference and digest. The three
+accounts and which change belongs to the release are not in this passing report;
+they come from the request file.
 
 - Can you follow the change from the ticket to production without asking anyone?
 

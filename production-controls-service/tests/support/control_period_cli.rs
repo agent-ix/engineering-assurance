@@ -1058,6 +1058,29 @@ fn period_session_files_give_the_results_of_the_session_page() {
         assert!(SESSION_PAGE.contains(value), "the page lacks {value}");
     }
 
+    let deployed = reports[1]["population"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["key"]["kind"] == "deployment")
+        .unwrap();
+    assert_eq!(deployed["facts"]["tag"], "v1");
+    assert_eq!(deployed["facts"]["commit"], "a".repeat(40));
+
+    // The files in which one person holds two roles: 05 and 06.
+    for (report, other_duty) in [(&reports[5], "deployer"), (&reports[6], "approver")] {
+        let findings = deployment_findings(report);
+        for expected in [
+            json!(["overlapping_duties", "author", other_duty]),
+            json!(["unauthorized", other_duty, null]),
+        ] {
+            assert!(
+                findings.contains(&expected),
+                "{findings:?} lacks {expected}"
+            );
+        }
+    }
+
     for (name, status) in [
         ("review-verify.json", "verified"),
         ("review-verify-other-signer.json", "unverified"),
@@ -1082,6 +1105,24 @@ fn period_session_files_give_the_results_of_the_session_page() {
     }
     let refused = std::panic::catch_unwind(|| write_session(folder));
     assert!(refused.is_err(), "a folder with files is refused");
+}
+
+/// Reason, duty and other duty of each finding on the sampled deployment.
+fn deployment_findings(report: &Value) -> Vec<Value> {
+    report["assessments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["event"]["kind"] == "deployment")
+        .unwrap()["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let finding = &item["finding"];
+            json!([finding["reason"], finding["duty"], finding["other_duty"]])
+        })
+        .collect()
 }
 
 /// Puts the selection of a person into a copy of the population file, as step 2
