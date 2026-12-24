@@ -952,4 +952,19 @@ mod tests {
         assert!(resolve_tag_commit(directory.path(), "v1").is_err());
         assert!(crate::process_host::take_reports().contains("stand-in-git-dir"));
     }
+
+    #[test]
+    #[trace("FR-066-AC-5")]
+    fn a_request_cannot_give_the_digest_of_an_artifact() {
+        let artifact = serde_json::json!({ "name": "one.tar.gz", "path": "one.tar.gz" });
+        assert!(serde_json::from_value::<ArtifactRequest>(artifact.clone()).is_ok());
+        for member in ["digest", "sha256"] {
+            let mut with_digest = artifact.clone();
+            with_digest[member] = serde_json::json!("a".repeat(64));
+            assert!(
+                serde_json::from_value::<ArtifactRequest>(with_digest).is_err(),
+                "{member}"
+            );
+        }
+    }
 }

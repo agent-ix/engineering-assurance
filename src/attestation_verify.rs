@@ -143,6 +143,10 @@ pub enum AttestationVerificationError {
     /// The summary predicate does not match its expected release facts.
     #[error("verification summary does not match the release")]
     SummaryInvalid,
+    /// The summary names no approval source. Versions before 0.13.0 wrote such
+    /// summaries; they are not accepted.
+    #[error("verification summary names no approval source, as written before version 0.13.0")]
+    SummaryWithoutApprovalSource,
     /// The configured SHA-256 provider could not digest canonical statement bytes.
     #[error("canonical statement digest provider failed")]
     DigestUnavailable,
@@ -697,6 +701,9 @@ fn validate_summary(
     expected: &ExpectedRelease,
 ) -> Result<(), AttestationVerificationError> {
     let expected_resource = resource_uri(&expected.repository, &expected.tag);
+    if predicate.approval_source.is_none() {
+        return Err(AttestationVerificationError::SummaryWithoutApprovalSource);
+    }
     if predicate.verifier.id != expected.verifier_id
         || predicate.time_verified.is_empty()
         || predicate.resource_uri != expected_resource
@@ -954,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-068-AC-7")]
+    #[trace("FR-068-AC-7", "FR-068-AC-10")]
     fn the_summary_records_the_approval_source_and_the_verifier_expects_one() {
         let expected = expected();
         let baseline = ReleaseVerdicts {
@@ -990,7 +997,7 @@ mod tests {
             serde_json::from_value(missing).expect("receipt summaries carry no source");
         assert_eq!(
             validate_summary(&statement.predicate, &tier),
-            Err(AttestationVerificationError::SummaryInvalid)
+            Err(AttestationVerificationError::SummaryWithoutApprovalSource)
         );
     }
 

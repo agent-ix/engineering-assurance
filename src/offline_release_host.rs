@@ -404,6 +404,9 @@ const fn failure_code(error: &AttestationVerificationError) -> Refusal {
         | AttestationVerificationError::PredicateInvalid
         | AttestationVerificationError::DigestUnavailable => "release_statement_invalid",
         AttestationVerificationError::SummaryInvalid => "release_summary_mismatch",
+        AttestationVerificationError::SummaryWithoutApprovalSource => {
+            "release_summary_approval_source_missing"
+        }
         AttestationVerificationError::NotPassed => "release_not_verified",
         AttestationVerificationError::TestsNotPassed(_) => "release_tests_not_passed",
     }

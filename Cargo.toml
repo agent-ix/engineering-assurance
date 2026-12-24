@@ -68,6 +68,11 @@ path = "tests/agent_evals_provider_cli.rs"
 required-features = ["full"]
 
 [[test]]
+name = "offline_signer_contract"
+path = "tests/offline_signer_contract.rs"
+required-features = ["full"]
+
+[[test]]
 name = "python_port"
 path = "tests/python_port/main.rs"
 required-features = ["full"]
@@ -250,6 +255,11 @@ required-features = ["full"]
 [[test]]
 name = "selftest_cli"
 path = "tests/selftest_cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "signing_job_actions"
+path = "tests/signing_job_actions.rs"
 required-features = ["full"]
 
 [[test]]

@@ -1554,6 +1554,9 @@ fn envelope_bytes(envelope: &OfflineReleaseEnvelope) -> Result<Vec<u8>, OfflineR
 }
 
 #[cfg(test)]
+mod evidence_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -2580,6 +2583,8 @@ mod tests {
         fs::create_dir_all(sbom.parent().unwrap()).unwrap();
         let sbom_bytes = br#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#;
         fs::write(&sbom, sbom_bytes).unwrap();
+        let snapshot_marker = "fixture-release-evidence-snapshot";
+        fs::write(repository.join("docs/snapshot.json"), snapshot_marker).unwrap();
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "release"]);
         git(&["tag", "v1.2.3"]);
@@ -2709,6 +2714,49 @@ mod tests {
             signer: signer.clone(),
         };
         let mut called = 0;
+        // Evidence signed by a key the receiver does not list, or changed after
+        // it was signed, signs nothing (FR-111).
+        let (unlisted, _unlisted_dir) = ssh_signer();
+        for (path, good, unsigned, namespace) in [
+            (
+                &request.role_evidence_path,
+                &role_evidence,
+                &role_unsigned,
+                "provider-role-approval-v1",
+            ),
+            (
+                &request.test_result_path,
+                &test_evidence,
+                &test_unsigned,
+                "provider-test-evidence-v1",
+            ),
+        ] {
+            let signature = json!(sign_fixture_bytes(
+                &unlisted.private_key_path,
+                namespace,
+                &serde_json_canonicalizer::to_vec(unsigned).unwrap(),
+            ));
+            let mut foreign = good.clone();
+            let mut invalid = good.clone();
+            if namespace == "provider-role-approval-v1" {
+                foreign["approvals"][0]["signature"] = signature;
+                invalid["approvals"][0]["change_reference"] = json!("example-project/change-2");
+            } else {
+                foreign["signature"] = signature;
+                invalid["statement"]["predicate"]["passedTests"] = json!(["added"]);
+            }
+            for (case, evidence) in [("unlisted key", foreign), ("invalid signature", invalid)] {
+                fs::write(path, serde_json::to_vec(&evidence).unwrap()).unwrap();
+                assert!(
+                    produce_offline_release_attempt_with_gates(&request, &receiver, |_| Ok(
+                        release_gate_result.clone()
+                    ))
+                    .is_err(),
+                    "{namespace}: {case} was signed"
+                );
+            }
+            fs::write(path, serde_json::to_vec(good).unwrap()).unwrap();
+        }
         let result =
             produce_offline_release_attempt_with_gates(&request, &receiver, |gate_request| {
                 called += 1;
@@ -2773,6 +2821,28 @@ mod tests {
         assert_release_record_schema("OfflineReleaseEnvelope", &result.envelopes[0]);
         assert_eq!(called, 1);
         assert_eq!(result.envelopes.len(), 4);
+        assert_eq!(
+            result
+                .envelopes
+                .iter()
+                .map(|envelope| envelope.statement["predicateType"].clone())
+                .collect::<Vec<_>>(),
+            [
+                attestation_verify::PROVENANCE_PREDICATE,
+                attestation_verify::CYCLONEDX_PREDICATE,
+                attestation_verify::TEST_RESULT_PREDICATE,
+                attestation_verify::VERIFICATION_SUMMARY_PREDICATE,
+            ]
+        );
+        for envelope in &result.envelopes[..3] {
+            assert_eq!(
+                envelope.statement["subject"],
+                json!(expected.artifact_subjects)
+            );
+        }
+        for envelope in &result.envelopes {
+            assert!(!envelope.statement.to_string().contains(snapshot_marker));
+        }
         assert_eq!(
             result.envelopes[1].statement["predicate"]["bomFormat"],
             "CycloneDX"

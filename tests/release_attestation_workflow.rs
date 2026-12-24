@@ -2097,10 +2097,53 @@ fn no_powershell_step_assigns_a_variable_that_powershell_keeps() {
     }
 }
 
+#[trace("FR-111-AC-7")]
+#[test]
+fn the_github_set_has_the_predicate_types_of_the_gitlab_set() {
+    let workflow = reusable_workflow();
+    let steps = workflow["jobs"]["attest"]["steps"]
+        .as_array()
+        .expect("attest steps");
+    let step = |name: &str| {
+        steps
+            .iter()
+            .find(|step| step["name"] == name)
+            .unwrap_or_else(|| panic!("step {name}"))
+    };
+    // The attestation action writes SLSA provenance when no type is named; the
+    // summary is built by the same builder as the GitLab one.
+    let provenance = step("Attest SLSA provenance");
+    assert!(provenance["with"].get("predicate-type").is_none());
+    assert!(provenance["with"].get("sbom-path").is_none());
+    for (name, predicate) in [
+        (
+            "Attest CycloneDX SBOM",
+            engineering_assurance::attestation_verify::CYCLONEDX_PREDICATE,
+        ),
+        (
+            "Attest Quoin test result",
+            engineering_assurance::attestation_verify::TEST_RESULT_PREDICATE,
+        ),
+    ] {
+        assert_eq!(step(name)["with"]["predicate-type"], predicate, "{name}");
+    }
+    for name in [
+        "Attest SLSA provenance",
+        "Attest CycloneDX SBOM",
+        "Attest Quoin test result",
+    ] {
+        assert_eq!(
+            step(name)["with"]["subject-path"],
+            "release-artifacts/**",
+            "{name}"
+        );
+    }
+}
+
 /// Runs the Windows step as written. `EA_TEST_PWSH` names a PowerShell 7; on
 /// Linux it shows that the script ends, not that Windows runs it.
 #[cfg(all(unix, feature = "real-tool-tests"))]
-#[trace("FR-111-AC-13")]
+#[trace("FR-111-AC-13", "FR-066-AC-3")]
 #[test]
 fn powershell_runs_the_windows_sbom_step_to_its_end() {
     let pwsh = std::path::PathBuf::from(
@@ -2231,7 +2274,7 @@ const RECORDED_DIGEST: &str =
     "sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
 
 #[cfg(unix)]
-#[trace("FR-067-AC-23")]
+#[trace("FR-067-AC-23", "FR-066-AC-3")]
 #[test]
 fn the_signing_job_signs_the_recorded_sbom_when_the_record_binds_one() {
     for (digest, expected) in [("", GENERATED_SBOM), (RECORDED_DIGEST, "a")] {

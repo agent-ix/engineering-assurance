@@ -38,6 +38,7 @@ The summary states what the workflow verified: the verifier id is the workflow i
 - The refusal SHALL state the result and name the failed tests: at most 20 names, each of at most 200 characters, control characters escaped, and the number of names left out.
 - The caller SHALL invoke the reusable workflow at the same tag it passes as `ea_tooling_tag`, because the summary is refused for any other signer ref.
 - The reusable workflow SHALL record the approval source in the `approvalSource` member of the verification summary predicate, `signed_tag` for `not_retained` and `per_pr_statements` otherwise.
+- A verifier SHALL refuse a verification summary that names no `approvalSource` and SHALL say that the member is missing; summaries written before version 0.13.0 are not accepted.
 - The reusable workflow SHALL NOT add any other member to the verification summary predicate.
 - The `attestation-verify` result SHALL state in `approval` the approver and the meanings of the release tag, and in `role_approvals` the role, approver and meaning of each retained approval statement, so that `verified` is never read without them. It judges neither.
 
@@ -54,6 +55,7 @@ The summary states what the workflow verified: the verifier id is the workflow i
 | FR-068-AC-7 | A role status `not_retained` yields `PASSED` with `approvalSource` `signed_tag`; a role status `satisfied` yields `PASSED` with `per_pr_statements`; any other role status yields `FAILED`. `attestation-verify` accepts the first for a repository on sink `none` without a role re-check and rejects it for any other sink, and rejects `per_pr_statements` for sink `none`. | Test |
 | FR-068-AC-8 | A validly signed set whose summary says `PASSED` is refused with `release_tests_not_passed`, by `attestation-verify` and by `offline-verify`, when its Test Result is `FAILED` with a failed test, `PASSED` with a failed test, `FAILED` without one, `WARNED`, `PASSED` with a warned test, an unknown result or none, or when its list of failed tests is not a list. The refusal states the result and names the failed tests within its bounds. The same set with a clean `PASSED` verifies. The summary builder states `PASSED` for the clean form only, and a provider-signed set with one of the other forms is refused. | Test |
 | FR-068-AC-9 | For a release whose tag states `rejected`, `attestation-verify` answers `verified` and its result shows that meaning and the approver of the tag, and the role, approver and meaning of each retained approval. | Test |
+| FR-068-AC-10 | A summary that names no `approvalSource`, as versions before 0.13.0 wrote it, is refused; `offline-verify` reports `release_summary_approval_source_missing`. | Test |
 
 ## Dependencies
 

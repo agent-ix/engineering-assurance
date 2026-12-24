@@ -2410,6 +2410,22 @@ mod tests {
         );
     }
 
+    #[trace("FR-111-AC-7")]
+    #[test]
+    fn private_signing_names_no_public_signing_instance() {
+        let source = include_str!("attestation_signing.rs");
+        for signature in [
+            "async fn sign_statement_without_public_log_with<",
+            "async fn sign_private_payload_with<",
+        ] {
+            let start = source.find(signature).expect("private signing function");
+            let body = &source[start..];
+            let body = &body[..body.find("\n}\n").expect("end of the function")];
+            assert!(body.contains("SigstoreInstance::GitHub"), "{signature}");
+            assert!(!body.contains("PublicGood"), "{signature}");
+        }
+    }
+
     #[trace("FR-064-AC-1")]
     #[test]
     fn statements_are_signed_as_statements_and_bytes_as_bytes() {
