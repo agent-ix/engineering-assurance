@@ -13,6 +13,7 @@ relationships:
   - {target: 'ix://agent-ix/engineering-assurance/FR-068', type: references}
   - {target: 'ix://agent-ix/engineering-assurance/FR-078', type: references}
   - {target: 'ix://agent-ix/engineering-assurance/FR-099', type: references}
+  - {target: 'ix://agent-ix/engineering-assurance/FR-103', type: references}
   - {target: 'ix://agent-ix/engineering-assurance/NFR-010', type: references}
   - {target: 'ix://agent-ix/signet/FR-020', type: references}
 ---
