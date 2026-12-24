@@ -239,7 +239,7 @@ fn compare(
     let output = git(
         root,
         &[
-            &git_dir,
+            git_dir.as_str(),
             "diff-tree",
             "-r",
             "-z",

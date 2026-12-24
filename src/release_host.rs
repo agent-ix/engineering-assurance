@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use engineering_assurance::approval_verify::{Approval, SigningTime, TrustedTime};
-use engineering_assurance::change_report::{ChangeReport, ReportOutcome};
+use engineering_assurance::change_report::ChangeReport;
 use engineering_assurance::release::{
     ApprovingMeanings, Changes, Check, Facts, MAX_SBOM_BYTES, Reason, ReleaseMeaningsFile,
     SBOM_MEDIA_TYPE, SbomArtifact, frontmatter, is_change_report_valid, is_repository_path,

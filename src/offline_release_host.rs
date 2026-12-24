@@ -23,8 +23,7 @@ use engineering_assurance::record_sink::config::{
     SinkConfig, SinkKind, Visibility, resolve_sink_for_repository,
 };
 use engineering_assurance::release::{
-    Changes, Check, Facts, MAX_SBOM_BYTES, Reason, SBOM_MEDIA_TYPE, SbomArtifact,
-    is_repository_path, reasons,
+    Changes, Check, Facts, MAX_SBOM_BYTES, Reason, SBOM_MEDIA_TYPE, is_repository_path, reasons,
 };
 use engineering_assurance::signature_grade::ApprovalKind;
 use ix_trace_rs::implements;
