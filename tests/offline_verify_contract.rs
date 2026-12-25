@@ -31,7 +31,8 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 use offline_evidence::{
-    Evidence, OTHER_IDENTITY, OTHER_ISSUER, Member, PackageContent, TAG, damaged, tag_check, unclean_tests,
+    Evidence, Member, OTHER_IDENTITY, OTHER_ISSUER, PackageContent, TAG, damaged, tag_check,
+    unclean_tests,
 };
 use offline_fixture::{Instance, sha256, tag_payload};
 use offline_ssh_key::TestKey;
@@ -294,6 +295,12 @@ fn a_signet_response_is_positive_only_as_signed_by_the_enrolled_key_in_its_windo
     let path = approved["artifact"].as_str().expect("response path");
     let response = fs::read_to_string(path).expect("response");
     let response: Value = serde_json::from_str(&response).expect("response is JSON");
+    // The receiver expects another principal than the one that is enrolled.
+    assert_status(
+        &with(&approved, "/trust/principal", "mallory"),
+        1,
+        "refused: signet_enrollment_invalid",
+    );
     let other_signature = evidence.key.sign("file", b"other bytes");
     for (pointer, value, expected) in [
         (
@@ -1033,7 +1040,11 @@ fn a_signed_package_whose_files_disagree_with_its_evidence_set_is_refused() {
         refused("other-set", &|members, _| {
             let mut value: Value = serde_json::from_slice(&members[0].2).expect("evidence set");
             value["scope"] = json!("another scope");
-            set(members, "evidence/evidence-set.json", value.to_string().into_bytes());
+            set(
+                members,
+                "evidence/evidence-set.json",
+                value.to_string().into_bytes(),
+            );
         }),
         identity
     );
@@ -1050,7 +1061,11 @@ fn a_signed_package_whose_files_disagree_with_its_evidence_set_is_refused() {
             let mut value: Value = serde_json::from_slice(&members[0].2).expect("evidence set");
             value["evidence"][0]["digest"] = json!("0".repeat(64));
             *digest = sha256(&serde_json_canonicalizer::to_vec(&value).expect("canonical"));
-            set(members, "evidence/evidence-set.json", value.to_string().into_bytes());
+            set(
+                members,
+                "evidence/evidence-set.json",
+                value.to_string().into_bytes(),
+            );
         }),
         identity
     );
