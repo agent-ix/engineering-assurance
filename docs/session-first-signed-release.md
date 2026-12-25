@@ -40,9 +40,20 @@ ssh -V
 ```
 
 Expected, after the installation of step 1: the releases of the
-[version table](first-signed-release.md#versions-this-guide-uses). The exact
-wording of each line: to be filled from the slot run. If a release differs from
-the table, stop: you would test something else.
+[version table](first-signed-release.md#versions-this-guide-uses). A run of the
+install commands on 2026-12-25 printed these first five lines:
+
+```text
+engineering-assurance 0.20.0
+0.53.0
+0.46.0
+quire 0.58.0 (engine 0.72.0)
+0.3.5
+```
+
+The last two lines say which Git and OpenSSH your computer has; that run had
+`git version 2.47.3` and `OpenSSH_10.0p2`. If a release differs from the table,
+stop: you would test something else.
 
 ## The steps
 
@@ -50,8 +61,31 @@ The expected results come from the
 [recorded run of 2026-12-21](first-value-rehearsal-result.md), which a script made
 on a fictional library with older releases, and from its test
 `tests/first_value_rehearsal.rs`. That run had one requirement, `FR-001-AC-1`, and
-one test. With your repository, names and numbers differ. The output with the
-releases of the table: to be filled from the slot run.
+one test. With your repository, names and numbers differ.
+
+A script ran the blocks of the guide on 2026-12-25 with the releases of the table,
+on a new Rust library with the guide's own requirement and test
+(`tests/guide_run`). It printed this, shortened to the lines to compare. The
+commits, times and paths are its own.
+
+`quoin evidence record --json`, then the audit after `inspect-mocks`:
+
+```json
+{"bound": ["FR-001-AC-1"], "unmatched": []}
+{"findings": [], "healthy": ["FR-001-AC-1"]}
+```
+
+The `coverage` of the snapshot:
+
+```json
+[{"criteria": [{"evidence_status": "bound", "id": "FR-001-AC-1", "static_status": "tagged"}], "id": "FR-001"}]
+```
+
+`release`:
+
+```json
+{"baseline_commit":"38a19f02b00335b4ba31c6d430d27b95d778f2ad","protocol":"engineering-assurance.release-result/v1","pushed":true,"record_path":"release/v1.0.0.md","release_commit":"3a229bf0ef74f427928eba5ca5e55c35ff94019b","snapshot_path":"release/v1.0.0.snapshot.json","status":"released","tag":"v1.0.0"}
+```
 
 Write down the start time.
 
