@@ -32,8 +32,8 @@ The summary states what the workflow verified: the verifier id is the workflow i
 - The reusable workflow SHALL add the release commit as a subject by git commit digest.
 - The attestation verifier SHALL reject a summary whose signing identity does not match the `release_attester` entry on every member.
 - The attestation verifier SHALL reject a summary signed by the listed workflow from a source ref outside the listed tag prefix.
-- The attestation verifier SHALL reject a release attestation set whose Test Result statement has a result other than `PASSED` or names a failed test, whatever result the summary states.
 - The attestation verifier SHALL reject a summary whose `verificationResult` is not `PASSED`.
+- The attestation verifier SHALL reject a release attestation set whose Test Result statement has a result other than `PASSED` or names a failed test, whatever result the summary states.
 - The attestation verifier SHALL also reject a Test Result statement that has no result, has a result it does not know, or contradicts itself: a `PASSED` that names a warned test, and a list of failed or warned tests that is not a list.
 - One function SHALL decide whether a Test Result is a clean pass, for the workflow that signs a summary and for every command that verifies a set: `attestation-verify`, the `release-attestation` route of `offline-verify`, and the check of a set signed under [FR-111](./FR-111-portable-release-provenance.md).
 - The refusal SHALL state the result and name the failed tests: at most 20 names, each of at most 200 characters, control characters escaped, and the number of names left out.
