@@ -1556,7 +1556,11 @@ impl StatementEncodingError {
 mod tests {
     use super::*;
     use crate::identifiers::GITHUB_ACTIONS_ISSUER;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use std::collections::BTreeSet;
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::net::TcpListener;
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::record_sink::{
@@ -2410,20 +2414,91 @@ mod tests {
         );
     }
 
+    const FIXTURE_STATEMENT: &[u8] = br#"{"_type":"https://in-toto.io/Statement/v1","predicate":{},"predicateType":"fictional-predicate","subject":[{"digest":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"name":"fictional-subject"}]}"#;
+
+    /// The child half of the test below: one private signing path, run with the
+    /// parent's proxy in its environment.
+    fn sign_privately_as_child(path: &str) {
+        let part = |json: &str| URL_SAFE_NO_PAD.encode(json);
+        let token = sigstore_sign::oidc::IdentityToken::from_jwt(&format!(
+            "{}.{}.fixture",
+            part(r#"{"alg":"none"}"#),
+            part(r#"{"iss":"fictional-issuer","sub":"fictional-subject","exp":9999999999}"#),
+        ))
+        .expect("fixture token");
+        let detect = async move { Ok(Some(token)) };
+        let statement_path = path == "statement";
+        let result = run_signing_thread(move || async move {
+            if statement_path {
+                sign_statement_without_public_log_with(FIXTURE_STATEMENT, detect).await
+            } else {
+                sign_private_payload_with(b"fictional payload", detect).await
+            }
+        });
+        assert_eq!(result, Err(SigningFailure::SigningFailed));
+    }
+
+    /// Every outbound request of the child goes to a local proxy, which records
+    /// the host asked for and refuses it.
     #[trace("FR-111-AC-7")]
     #[test]
-    fn private_signing_names_no_public_signing_instance() {
-        let source = include_str!("attestation_signing.rs");
-        for signature in [
-            "async fn sign_statement_without_public_log_with<",
-            "async fn sign_private_payload_with<",
-        ] {
-            let start = source.find(signature).expect("private signing function");
-            let body = &source[start..];
-            let body = &body[..body.find("\n}\n").expect("end of the function")];
-            assert!(body.contains("SigstoreInstance::GitHub"), "{signature}");
-            assert!(!body.contains("PublicGood"), "{signature}");
+    fn private_signing_contacts_only_the_github_instance() {
+        const CHILD: &str = "EA_TEST_PRIVATE_SIGNING_PATH";
+        if let Ok(path) = std::env::var(CHILD) {
+            sign_privately_as_child(&path);
+            return;
         }
+        let listener = TcpListener::bind("127.0.0.1:0").expect("local proxy");
+        let proxy = listener.local_addr().expect("proxy address").to_string();
+        let (contacted, contacts) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for connection in listener.incoming() {
+                let mut connection = connection.expect("proxy connection");
+                let mut reader = BufReader::new(connection.try_clone().expect("proxy reader"));
+                let mut request = String::new();
+                reader.read_line(&mut request).expect("request line");
+                let mut header = String::new();
+                while reader.read_line(&mut header).expect("request header") > 2 {
+                    header.clear();
+                }
+                contacted.send(request).expect("test is listening");
+                connection
+                    .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    .expect("refusal");
+            }
+        });
+        for path in ["payload", "statement"] {
+            let status = Command::new(std::env::current_exe().expect("test binary"))
+                .arg("private_signing_contacts_only_the_github_instance")
+                .env(CHILD, path)
+                .env("HTTPS_PROXY", &proxy)
+                .env("HTTP_PROXY", &proxy)
+                .env("ALL_PROXY", &proxy)
+                .env_remove("NO_PROXY")
+                .env_remove("no_proxy")
+                .env_remove("https_proxy")
+                .env_remove("http_proxy")
+                .env_remove("all_proxy")
+                .status()
+                .expect("child test run");
+            assert!(status.success(), "{path}");
+            let requests = contacts.try_iter().collect::<Vec<_>>();
+            assert_eq!(
+                requests,
+                ["CONNECT fulcio.githubapp.com:443 HTTP/1.1\r\n"],
+                "{path}"
+            );
+        }
+        // Signing stops at the refused certificate, so the services it would
+        // go on to are read from the instance's signing configuration.
+        let services = sigstore_sign::SigningServices::from_embedded(SigstoreInstance::GitHub)
+            .expect("signing configuration");
+        let host = |url: &str| url.split('/').nth(2).map(str::to_owned);
+        assert_eq!(
+            services.tsa_url().and_then(host).as_deref(),
+            Some("timestamp.githubapp.com")
+        );
+        assert_eq!(services.rekor_url(), None);
     }
 
     #[trace("FR-064-AC-1")]
