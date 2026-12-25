@@ -1748,6 +1748,20 @@ mod tests {
         first
     }
 
+    #[test]
+    #[trace("FR-078-AC-14")]
+    fn a_receipt_summary_that_contradicts_its_change_record_is_not_verified() {
+        for (status, contradiction) in [(Status::Failed, "PASSED"), (Status::Passed, "FAILED")] {
+            let group = receipt_at(status, OLDER);
+            let altered = resummarized(&group, "/predicate/verificationResult", contradiction);
+            assert_eq!(
+                verdict_of(&[&altered], &[], &[]).status,
+                ReceiptStatus::PredicateInvalid,
+                "{contradiction}"
+            );
+        }
+    }
+
     #[trace("FR-078-AC-8")]
     #[test]
     fn the_newest_group_is_the_receipt_and_no_older_one_replaces_it() {

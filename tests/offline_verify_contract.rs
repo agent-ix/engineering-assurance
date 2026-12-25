@@ -31,7 +31,7 @@ use ix_trace_rs::trace;
 use serde_json::{Value, json};
 
 use offline_evidence::{
-    Evidence, OTHER_IDENTITY, OTHER_ISSUER, PackageContent, TAG, damaged, tag_check, unclean_tests,
+    Evidence, OTHER_IDENTITY, OTHER_ISSUER, Member, PackageContent, TAG, damaged, tag_check, unclean_tests,
 };
 use offline_fixture::{Instance, sha256, tag_payload};
 use offline_ssh_key::TestKey;
@@ -973,6 +973,89 @@ fn a_signed_package_without_its_required_evidence_or_test_results_is_incomplete(
         let message = check["message"].as_str().expect("message");
         assert!(message.contains("no test result"), "{folder}: {message}");
     }
+}
+
+#[test]
+#[trace("FR-078-AC-14")]
+fn a_receipt_whose_test_result_contradicts_its_failed_tests_is_not_verified() {
+    let evidence = Evidence::new();
+    let check = evidence.receipt();
+    let commit = &evidence.merged;
+    let tests = json!({"result": "PASSED", "configuration": {}, "passedTests": [],
+        "warnedTests": [], "failedTests": ["fictional"]});
+    let lines = evidence.receipt_lines_with(commit, NEWER, true, true, &tests);
+    evidence.note_receipts(commit, &lines.each_ref().map(String::as_str));
+    assert_status(&check, 1, "predicate_invalid");
+}
+
+#[test]
+#[trace("FR-099-AC-5")]
+fn a_signed_package_other_than_the_one_expected_is_refused() {
+    let evidence = Evidence::new();
+    let check = evidence.package();
+    assert_status(&check, 0, "satisfied");
+    let other = "0".repeat(64);
+    for pointer in [
+        "/trust/expected_evidence_set_sha256",
+        "/trust/expected_subjects/0/digest",
+        "/trust/expected_subjects/0/sourceRevision",
+        "/trust/expected_subjects/0/version",
+    ] {
+        assert_status(
+            &with(&check, pointer, other.as_str()),
+            1,
+            "refused: assurance_package_expected_identity_mismatch",
+        );
+    }
+}
+
+/// Each package here is sealed and signed over the files it holds, so only the
+/// named disagreement inside it can refuse it.
+#[test]
+#[trace("FR-099-AC-5")]
+fn a_signed_package_whose_files_disagree_with_its_evidence_set_is_refused() {
+    let evidence = Evidence::new();
+    let refused = |folder: &'static str, alter: &dyn Fn(&mut Vec<Member>, &mut String)| {
+        let check = evidence.package_altered(&PackageContent::complete(folder), alter);
+        let (code, status, slot) = verify(&check);
+        assert_eq!(code, 1, "{folder}: {slot}");
+        assert!(status.starts_with("refused: "), "{folder}: {slot}");
+        status
+    };
+    let identity = "refused: assurance_package_expected_identity_mismatch";
+    let set = |members: &mut Vec<Member>, path: &str, bytes: Vec<u8>| {
+        let member = members.iter_mut().find(|member| member.0 == path);
+        member.expect("fixture member").2 = bytes;
+    };
+
+    // The evidence set is not the one the signed manifest names.
+    assert_eq!(
+        refused("other-set", &|members, _| {
+            let mut value: Value = serde_json::from_slice(&members[0].2).expect("evidence set");
+            value["scope"] = json!("another scope");
+            set(members, "evidence/evidence-set.json", value.to_string().into_bytes());
+        }),
+        identity
+    );
+    // The software archive is not the subject of the evidence set.
+    assert_eq!(
+        refused("other-archive", &|members, _| {
+            set(members, "software/project.tar.gz", b"other".to_vec());
+        }),
+        identity
+    );
+    // An evidence item does not have the digest the evidence set records.
+    assert_eq!(
+        refused("other-item", &|members, digest| {
+            let mut value: Value = serde_json::from_slice(&members[0].2).expect("evidence set");
+            value["evidence"][0]["digest"] = json!("0".repeat(64));
+            *digest = sha256(&serde_json_canonicalizer::to_vec(&value).expect("canonical"));
+            set(members, "evidence/evidence-set.json", value.to_string().into_bytes());
+        }),
+        identity
+    );
+    // The evidence set is listed as another kind of member.
+    refused("other-kind", &|members, _| members[0].1 = "policy");
 }
 
 #[test]

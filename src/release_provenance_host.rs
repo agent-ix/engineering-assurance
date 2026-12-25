@@ -1699,6 +1699,27 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-111-AC-17")]
+    fn a_token_outside_its_time_is_not_admitted() {
+        let fixture = Fixture::new();
+        let now = 1_900_000_000_u64;
+        let admitted = |exp: u64, nbf: u64, iat: u64| {
+            let token = fixture.token(&json!({
+                "iss":concat!("https:", "//gitlab.com"), "aud":"urn:agent-ix:ea-release",
+                "exp":exp, "nbf":nbf, "iat":iat, "jti":"gitlab-jti-fixture",
+                "project_id":"42", "project_path":"agent-ix/demo", "sha":CONFIG_SHA,
+                "ref_path":"refs/tags/v1.2.3", "ref_protected":"true", "pipeline_id":"501",
+                "job_id":"7001", "ci_config_ref_uri":CONFIG_URI, "ci_config_sha":CONFIG_SHA
+            }));
+            verify_gitlab_release_token(&token, &fixture.policy(), CONFIG_SHA, now).is_ok()
+        };
+        assert!(admitted(now + 1, now, now));
+        assert!(!admitted(now, now, now), "expired");
+        assert!(!admitted(now + 1, now + 1, now), "not yet valid");
+        assert!(!admitted(now + 1, now, now + 1), "issued in the future");
+    }
+
+    #[test]
     #[trace("FR-111-AC-4")]
     fn gitlab_token_refuses_wrong_project_checkout_run_and_pipeline_config() {
         let fixture = Fixture::new();
@@ -2253,6 +2274,17 @@ mod tests {
             validate_release_content(&set.envelopes, &set.envelopes[0].run, expected)
         };
         assert!(check(&json!({"result":"PASSED","failedTests":[],"warnedTests":[]})).is_ok());
+        let mut failed_summary = set.clone();
+        failed_summary.envelopes[3].statement["predicate"]["verificationResult"] = json!("FAILED");
+        assert!(
+            validate_release_content(
+                &failed_summary.envelopes,
+                &failed_summary.envelopes[0].run,
+                expected
+            )
+            .is_err(),
+            "a FAILED summary"
+        );
         for (tests, _) in crate::offline_evidence::unclean_tests() {
             assert!(check(&tests).is_err(), "{tests}");
         }

@@ -65,7 +65,7 @@ const MAIN_WORKFLOW: Workflow = Workflow {
 };
 
 /// Path, kind and content of a package member.
-type Member = (&'static str, &'static str, Vec<u8>);
+pub type Member = (&'static str, &'static str, Vec<u8>);
 
 /// The bundle `line` with one character of its signature changed.
 pub fn damaged(line: &str) -> String {
@@ -902,6 +902,23 @@ impl Evidence {
     pub fn package_with(&self, content: &PackageContent) -> Value {
         let root = self.root.join(content.folder);
         let (members, evidence_digest) = self.package_members(content);
+        self.sealed_check(root, members, evidence_digest)
+    }
+
+    /// [`Self::package_with`] with members, and the evidence-set digest the
+    /// manifest names, altered before the manifest is written and signed.
+    pub fn package_altered(
+        &self,
+        content: &PackageContent,
+        alter: &dyn Fn(&mut Vec<Member>, &mut String),
+    ) -> Value {
+        let root = self.root.join(content.folder);
+        let (mut members, mut evidence_digest) = self.package_members(content);
+        alter(&mut members, &mut evidence_digest);
+        self.sealed_check(root, members, evidence_digest)
+    }
+
+    fn sealed_check(&self, root: PathBuf, members: Vec<Member>, evidence_digest: String) -> Value {
         let manifest_sha256 = self.seal_package(&root, &members, &evidence_digest);
         json!({
             "id": "package",

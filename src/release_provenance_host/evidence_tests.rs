@@ -114,6 +114,7 @@ fn role_evidence_is_taken(
     keys: &Keys,
     key: &str,
     namespace: &str,
+    required: &[&str],
     change: impl Fn(&mut Value),
 ) -> bool {
     let mut approval = json!({
@@ -131,7 +132,7 @@ fn role_evidence_is_taken(
     record["approvals"] = json!([approval]);
     let policy = RolePolicy {
         protocol: POLICY_PROTOCOL.to_owned(),
-        required_roles: vec!["release".to_owned()],
+        required_roles: required.iter().map(|role| (*role).to_owned()).collect(),
         individuals: [(
             "alice".to_owned(),
             vec![AccountRef {
@@ -140,7 +141,10 @@ fn role_evidence_is_taken(
             }],
         )]
         .into(),
-        roles: [("release".to_owned(), vec!["alice".to_owned()])].into(),
+        roles: required
+            .iter()
+            .map(|role| ((*role).to_owned(), vec!["alice".to_owned()]))
+            .collect(),
         agents: vec![],
     };
     let approving = [(
@@ -192,7 +196,7 @@ fn test_evidence_is_taken(
 fn role_evidence_counts_only_as_its_principal_signed_it() {
     let keys = Keys::new();
     let taken = |key, namespace, change: fn(&mut Value)| {
-        role_evidence_is_taken(&keys, key, namespace, change)
+        role_evidence_is_taken(&keys, key, namespace, &["release"], change)
     };
     assert!(taken("listed", ROLE_NAMESPACE, |_| {}));
     assert!(!taken("other", ROLE_NAMESPACE, |_| {}), "another key");
@@ -221,4 +225,15 @@ fn test_evidence_counts_only_as_its_principal_signed_it() {
         }),
         "a member changed after signing"
     );
+}
+
+#[test]
+#[trace("FR-111-AC-5")]
+fn every_required_role_needs_its_own_approval() {
+    let keys = Keys::new();
+    let taken = |required: &[&str]| {
+        role_evidence_is_taken(&keys, "listed", ROLE_NAMESPACE, required, |_| {})
+    };
+    assert!(taken(&["release"]));
+    assert!(!taken(&["release", "security"]), "no approval as security");
 }

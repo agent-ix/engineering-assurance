@@ -961,6 +961,30 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-068-AC-11")]
+    fn a_summary_that_states_failed_is_refused() {
+        let expected = ExpectedRelease {
+            approval_source: ApprovalSource::SignedTag,
+            ..expected()
+        };
+        for (stated, verdict) in [
+            ("PASSED", Ok(())),
+            ("FAILED", Err(AttestationVerificationError::SummaryInvalid)),
+        ] {
+            let mut value = summary_json(&expected.input_digests);
+            value["predicate"]["approvalSource"] = json!("signed_tag");
+            value["predicate"]["verificationResult"] = json!(stated);
+            let statement: VerificationSummaryStatement =
+                serde_json::from_value(value).expect("schema remains valid");
+            assert_eq!(
+                validate_summary(&statement.predicate, &expected),
+                verdict,
+                "{stated}"
+            );
+        }
+    }
+
+    #[test]
     #[trace("FR-068-AC-7", "FR-068-AC-10")]
     fn the_summary_records_the_approval_source_and_the_verifier_expects_one() {
         let expected = expected();
