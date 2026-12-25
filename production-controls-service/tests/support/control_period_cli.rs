@@ -1827,10 +1827,8 @@ fn period_without_a_covering_review_or_with_an_unreviewed_holder_does_not_pass()
     let covered = period_run(&request, None);
     assert_eq!(covered["completeness"], "complete");
     assert_eq!(covered["sample"]["verdict"], "pass");
-    assert_eq!(
-        covered["review_coverage"],
-        json!({"period_reviewed":true,"unreviewed_holders":[]})
-    );
+    assert_eq!(covered["review_coverage"]["period_reviewed"], true);
+    assert_eq!(covered["review_coverage"]["unreviewed_holders"], json!([]));
     let row = &covered["reviews"][0];
     assert_eq!(row["event"], Value::Null);
     assert_eq!(row["corroborated"], false);
@@ -1857,12 +1855,13 @@ fn period_without_a_covering_review_or_with_an_unreviewed_holder_does_not_pass()
         assert_eq!(report["completeness"], "incomplete");
         assert_eq!(report["sample"]["verdict"], "insufficient_evidence");
         assert_eq!(report["sample"]["has_insufficient_evidence"], true);
+        assert_eq!(report["review_coverage"]["period_reviewed"], false);
         assert_eq!(
-            report["review_coverage"],
-            json!({"period_reviewed":false,"unreviewed_holders":[{
+            report["review_coverage"]["unreviewed_holders"],
+            json!([{
                 "area":"production","principal":DEPLOYER,"permission":"deploy",
                 "events":[request["events"][2]["key"]]
-            }]})
+            }])
         );
     }
 
@@ -1993,5 +1992,75 @@ fn period_sampled_deployment_states_its_release_from_the_digest_checked_request(
             "insufficient_evidence"
         );
         assert_eq!(report["sample"]["events"][0].get("release"), None);
+    }
+}
+
+#[test]
+#[trace("FR-110-AC-18", "FR-110-AC-19")]
+fn the_report_shows_what_the_access_review_reaches() {
+    let temporary = tempfile::tempdir().unwrap();
+    write_session(temporary.path());
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&fs::read(temporary.path().join(name)).unwrap()).unwrap()
+    };
+    let complete = read("01-complete.json");
+    let report = period_run(&complete, None);
+    assert_eq!(report["completeness"], "complete");
+    assert_eq!(
+        report["review_coverage"]["scopes"],
+        json!([
+            {"stream":"access","source":"fictional-access","scope":"orders-production",
+                "reviewed_areas":["production"]},
+            {"stream":"access-backup","source":"fictional-access","scope":"orders-backup",
+                "reviewed_areas":[]},
+        ])
+    );
+    assert_eq!(
+        report["review_coverage"]["unmatched_entries"],
+        json!([
+            {"area":"code","principal":AUTHOR,"permission":"code-write",
+                "decision":{"decision":"retain"}},
+            {"area":"data","principal":APPROVER,"permission":"data-write",
+                "decision":{"decision":"remove_completed","removed_at":START,
+                    "evidence":"fictional removal event"}},
+        ])
+    );
+
+    // A completed removal of a holder with another removal event is unmatched.
+    let mut moved = complete.clone();
+    moved["events"][2]["evidence"] = artifact("another removal event", b"moved");
+    moved["receipts"][2]["members"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|member| member["id"] == "access-004-parent-removal")
+        .unwrap()["digest"] = moved["events"][2]["evidence"]["digest"].clone();
+    moved["access"][0]["binding"]["evidence_digest"] =
+        moved["events"][2]["evidence"]["digest"].clone();
+    moved["reviews"][0]["binding"] = Value::Null;
+    moved["selection"] = Value::Null;
+    let report = period_run(&moved, None);
+    assert!(
+        report["review_coverage"]["unmatched_entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["area"] == "production"
+                && entry["principal"] == APPROVER
+                && entry["decision"]["decision"] == "remove_completed"),
+        "{}",
+        report["review_coverage"]
+    );
+
+    for line in [
+        "fictional-access orders-production: production",
+        "fictional-access orders-backup: no entry",
+        "code person-author code-write retain -",
+        "data person-approver data-write remove_completed 2025-01-01T00:00:00Z",
+        "(.scopes[] | ",
+        "who: .finding.principal",
+        "not in the population: ",
+    ] {
+        assert!(SESSION_PAGE.contains(line), "the page lacks {line}");
     }
 }

@@ -58,7 +58,7 @@ Write down the start time.
 | Step | In the guide | You should see |
 | --- | --- | --- |
 | 1. Install | [Before you begin](first-signed-release.md#before-you-begin), and the README it links | Each command ends without an error; the versions match the table |
-| 2. Take stock | [Inventory before writing](first-signed-release.md#1-inventory-before-writing) | `targetRepo` is your repository, `installedModuleVersion` is `0.9.0`: the module of release 0.20.0 still calls itself that. From the next release on, it is the release in the table. In the recorded run the skill then answered `no-applicable-work`, which is a good answer |
+| 2. Take stock | [Inventory before writing](first-signed-release.md#1-inventory-before-writing) | With `--json`, `targetRepo` is your repository, `installedModuleVersion` is `0.9.0`: the module of release 0.20.0 still calls itself that. From the next release on, it is the release in the table. In the recorded run the skill then answered `no-applicable-work`, which is a good answer |
 | 3. One requirement for code that exists | [Add requirements for existing behavior](first-signed-release.md#2-add-requirements-for-existing-behavior) | `quire validate` accepts the file; `quire matrix` shows your criterion as `tagged` |
 | 4. Signer, test result, evidence | [Establish CI evidence](first-signed-release.md#3-establish-ci-evidence) | `quoin evidence record --json` names your criterion under `bound` and nothing under `unmatched`. After `inspect-mocks`, the audit has `"findings": []` |
 | 5. History, clause report, snapshot | The rest of the same section | The snapshot file exists. Its `coverage` shows your criterion with `static_status` `tagged` and `evidence_status` `bound` |

@@ -24,14 +24,17 @@ Assurance module by following the current [installation steps in the
 README](../README.md#install). The native CLI installation needs the
 `full` Cargo feature. The module installation command installs the schemas and
 skeletons; install the `assurance-onboarding` skill for the agent you use as
-the README describes. The release steps also need Quoin 0.46.0, which the README
+the README describes (the Claude Code plugin it names is release 0.14.1, see
+below). The release steps also need Quoin 0.46.0, which the README
 installs beside the current release and names `$QUOIN_0_46`. See
 [versions that work together](how-to-release.md#versions-that-work-together).
 
 The install commands do not bring their own prerequisites. Have these first:
 Node.js with npm, and an npm prefix that your user can write; a Rust toolchain
 with `cargo`, and a C compiler and linker; Git, OpenSSH and `jq`.
-Step 3 also uses `cargo-nextest` for a Rust repository.
+Step 3 also uses `cargo-nextest` for a Rust repository. Install it with
+`cargo install cargo-nextest --version 0.9.154 --locked`, the release this guide
+was tried with.
 
 ### Versions this guide uses
 
@@ -45,6 +48,13 @@ The install commands in the README name exactly these releases:
 | Quoin for the release steps | 0.46.0 | `$QUOIN_0_46`: `release snapshot`, and the anomaly report that `release` reads |
 | Quire | 0.58.0 | `quire validate`, `quire matrix` and `quire clauses evaluate` |
 | ix-flow | 0.3.5 | the release decision that `release` runs |
+
+The agent plugin that brings the `assurance-onboarding` skill is not one of
+these rows, because its install command takes no release. The `agent-ix`
+marketplace serves plugin release 0.14.1; `claude plugin list` shows what you
+have. The skill of 0.14.1 does not name the answer `no-applicable-work`, which
+[step 1](#1-inventory-before-writing) can end in: it means that nothing
+justifies an assurance artifact.
 
 Standing of this table: run by an agent on 2026-12-24, see [the run record](first-signed-release-run.md).
 
@@ -78,7 +88,9 @@ engineering-assurance onboard-report \
 The full report has these sections:
 
 - `targetRepo`, `moduleRoot`, and `installedModuleVersion` identify the
-  selected repository and module.
+  selected repository and module. These are the keys that `--json` prints. The
+  full report of release 0.20.0 prints the first two as `Target repository:`
+  and `Module root:` and shows no module version; `--summary` shows it.
 - `relationship` explains that module schemas and skeletons are the source
   while the consuming repository's `spec/assurance/` holds project instances.
 - `specAssurance` gives the instance path and lists existing artifacts.
@@ -486,7 +498,15 @@ evidence inputs, second signatures, and refusal details.
 Check the JSON result. A successful result has `"status":"released"` and
 identifies the tag, release commit, baseline commit, record and snapshot paths,
 and whether the tag was pushed. The baseline is the release commit's single
-parent. The `release-verify` result also names the approver and signature
+parent.
+
+The release commit and the record are reachable only through the tag: the
+command moves no branch and leaves your work tree at the baseline, so
+`release/v1.0.0.md` is not on disk. Read them from the tag with
+`git log -1 v1.0.0` and `git show v1.0.0:release/v1.0.0.md`; the snapshot is
+`git show v1.0.0:release/v1.0.0.snapshot.json`.
+
+ The `release-verify` result also names the approver and signature
 meaning. A successful result has status `released`. If the one-command
 wrapper refuses the release during its in-process verification, it removes
 the local tag and returns a CLI error with a code and message; that error has

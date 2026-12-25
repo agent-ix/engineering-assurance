@@ -418,6 +418,26 @@ model AccessHolder {
 model ReviewCoverage {
   period_reviewed: boolean;
   unreviewed_holders: AccessHolder[];
+
+  /** Each approved access stream, in definition order. */
+  scopes: ReviewedScope[];
+
+  /** Entries of verified reviews that no event of the population matches. */
+  unmatched_entries: UnmatchedReviewEntry[];
+}
+
+model ReviewedScope {
+  stream: NonEmptyText;
+  source: NonEmptyText;
+  scope: NonEmptyText;
+  reviewed_areas: AccessArea[];
+}
+
+model UnmatchedReviewEntry {
+  area: AccessArea;
+  principal: NonEmptyText;
+  permission: NonEmptyText;
+  decision: ReviewedAccessDecision;
 }
 
 model AssessmentFinding {

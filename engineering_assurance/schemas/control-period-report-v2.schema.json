@@ -294,11 +294,27 @@
           "items": {
             "$ref": "#/$defs/AccessHolder"
           }
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewedScope"
+          },
+          "description": "Each approved access stream, in definition order."
+        },
+        "unmatched_entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnmatchedReviewEntry"
+          },
+          "description": "Entries of verified reviews that no event of the population matches."
         }
       },
       "required": [
         "period_reviewed",
-        "unreviewed_holders"
+        "unreviewed_holders",
+        "scopes",
+        "unmatched_entries"
       ],
       "unevaluatedProperties": {
         "not": {}
@@ -917,6 +933,61 @@
         "not": {}
       }
     },
+    "ReviewedScope": {
+      "type": "object",
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "source": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "scope": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "reviewed_areas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AccessArea"
+          }
+        }
+      },
+      "required": [
+        "stream",
+        "source",
+        "scope",
+        "reviewed_areas"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "UnmatchedReviewEntry": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/AccessArea"
+        },
+        "principal": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "permission": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "decision": {
+          "$ref": "#/$defs/ReviewedAccessDecision"
+        }
+      },
+      "required": [
+        "area",
+        "principal",
+        "permission",
+        "decision"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
     "ReviewInvocationOutput": {
       "type": "object",
       "properties": {
@@ -1411,6 +1482,63 @@
         "not": {}
       }
     },
+    "ReviewedAccessDecision": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "retain"
+            }
+          },
+          "required": [
+            "decision"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "remove_open"
+            }
+          },
+          "required": [
+            "decision"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "const": "remove_completed"
+            },
+            "removed_at": {
+              "$ref": "#/$defs/Rfc3339Instant"
+            },
+            "evidence": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "decision",
+            "removed_at",
+            "evidence"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        }
+      ]
+    },
     "ReviewedAccessEntry": {
       "type": "object",
       "properties": {
@@ -1499,63 +1627,6 @@
       "unevaluatedProperties": {
         "not": {}
       }
-    },
-    "ReviewedAccessDecision": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "decision": {
-              "type": "string",
-              "const": "retain"
-            }
-          },
-          "required": [
-            "decision"
-          ],
-          "unevaluatedProperties": {
-            "not": {}
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "decision": {
-              "type": "string",
-              "const": "remove_open"
-            }
-          },
-          "required": [
-            "decision"
-          ],
-          "unevaluatedProperties": {
-            "not": {}
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "decision": {
-              "type": "string",
-              "const": "remove_completed"
-            },
-            "removed_at": {
-              "$ref": "#/$defs/Rfc3339Instant"
-            },
-            "evidence": {
-              "$ref": "#/$defs/NonEmptyText"
-            }
-          },
-          "required": [
-            "decision",
-            "removed_at",
-            "evidence"
-          ],
-          "unevaluatedProperties": {
-            "not": {}
-          }
-        }
-      ]
     },
     "ReleasedChange": {
       "type": "object",

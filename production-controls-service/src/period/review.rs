@@ -7,14 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engineering_assurance::release_history::{is_commit_hash, is_tag_name};
 use engineering_assurance_production_controls::controls::{
-    AccessDecision, AccessInventories, AccessReview, Governance,
+    AccessDecision, AccessEntry, AccessInventories, AccessReview, Governance,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::{
     Artifact, EventBinding, PeriodError, Retained, canonical_digest, instant, is_digest,
-    population::{AccessAction, AccessArea, EventKey, Facts, Population},
+    population::{AccessAction, AccessArea, AccessFacts, Event, EventKey, Facts, Population},
     text,
 };
 
@@ -99,11 +99,32 @@ struct Holder<'a> {
     events: Vec<&'a EventKey>,
 }
 
+/// One approved access stream and the areas in which a verified review lists a
+/// holder of one of its events.
+#[derive(Serialize)]
+struct ReviewedScope<'a> {
+    stream: &'a str,
+    source: &'a str,
+    scope: &'a str,
+    reviewed_areas: BTreeSet<&'a AccessArea>,
+}
+
+/// An entry of a verified review that no event of the population matches.
+#[derive(Serialize)]
+struct UnmatchedEntry<'a> {
+    area: &'a AccessArea,
+    principal: &'a str,
+    permission: &'a str,
+    decision: &'a AccessDecision,
+}
+
 /// Whether the verified reviews cover the period and everyone with access in it.
 #[derive(Serialize)]
 pub(super) struct Coverage<'a> {
     period_reviewed: bool,
     unreviewed_holders: Vec<Holder<'a>>,
+    scopes: Vec<ReviewedScope<'a>>,
+    unmatched_entries: Vec<UnmatchedEntry<'a>>,
 }
 
 impl Coverage<'_> {
@@ -112,14 +133,28 @@ impl Coverage<'_> {
     }
 }
 
-fn entries<'a>(
-    access: &'a AccessInventories,
-    area: &AccessArea,
-) -> &'a [engineering_assurance_production_controls::controls::AccessEntry] {
+fn entries<'a>(access: &'a AccessInventories, area: &AccessArea) -> &'a [AccessEntry] {
     match area {
         AccessArea::Code => &access.code,
         AccessArea::Production => &access.production,
         AccessArea::Data => &access.data,
+    }
+}
+
+/// Whether a completed removal in a review is this removal event.
+fn same_removal(entry: &AccessEntry, facts: &AccessFacts, event: &Event) -> bool {
+    match (&facts.action, &entry.decision) {
+        (
+            AccessAction::Removal,
+            AccessDecision::RemoveCompleted {
+                removed_at,
+                evidence,
+            },
+        ) => {
+            evidence == &event.evidence.reference
+                && instant(removed_at) == instant(&event.occurred_at)
+        }
+        _ => false,
     }
 }
 
@@ -205,17 +240,7 @@ pub(super) fn corroborate<'a>(
                             && entry.permission == facts.permission
                             && match (&facts.action, &entry.decision) {
                                 (AccessAction::Grant, AccessDecision::Retain) => true,
-                                (
-                                    AccessAction::Removal,
-                                    AccessDecision::RemoveCompleted {
-                                        removed_at,
-                                        evidence,
-                                    },
-                                ) => {
-                                    evidence == &event.evidence.reference
-                                        && instant(removed_at) == instant(&event.occurred_at)
-                                }
-                                _ => false,
+                                _ => same_removal(entry, facts, event),
                             }
                     })
             });
@@ -246,7 +271,7 @@ pub(super) fn corroborate<'a>(
 #[implements("FR-110-AC-12")]
 pub(super) fn coverage<'a>(
     population: &Population<'a>,
-    reviews: &[Corroboration<'_>],
+    reviews: &'a [Corroboration<'a>],
 ) -> Coverage<'a> {
     let verified: Vec<_> = reviews
         .iter()
@@ -283,6 +308,8 @@ pub(super) fn coverage<'a>(
         }
     }
     Coverage {
+        scopes: reviewed_scopes(population, &listed),
+        unmatched_entries: unmatched_entries(population, &verified),
         period_reviewed: !verified.is_empty(),
         unreviewed_holders: unreviewed
             .into_iter()
@@ -294,4 +321,78 @@ pub(super) fn coverage<'a>(
             })
             .collect(),
     }
+}
+
+/// A review entry names no system: it reaches an approved access stream only
+/// through an event of that stream with the same holder.
+#[implements("FR-110-AC-18")]
+fn reviewed_scopes<'a>(
+    population: &Population<'a>,
+    listed: &BTreeSet<(&AccessArea, &str, &str)>,
+) -> Vec<ReviewedScope<'a>> {
+    population
+        .definition
+        .access_scopes()
+        .map(|(stream, source, scope)| ReviewedScope {
+            stream,
+            source,
+            scope,
+            reviewed_areas: population
+                .events
+                .values()
+                .filter(|event| event.key.stream == stream)
+                .filter_map(|&event| {
+                    let Facts::Access(facts) = &event.facts else {
+                        return None;
+                    };
+                    let holder = (
+                        &facts.area,
+                        facts.principal.as_str(),
+                        facts.permission.as_str(),
+                    );
+                    listed.contains(&holder).then_some(&facts.area)
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// A completed removal matches its own removal event only; any other entry
+/// matches any event of its holder. One entry of one signed review that two
+/// acquisitions carry is listed once.
+#[implements("FR-110-AC-19")]
+fn unmatched_entries<'a>(
+    population: &Population<'a>,
+    verified: &[&'a Corroboration<'a>],
+) -> Vec<UnmatchedEntry<'a>> {
+    let mut unmatched = BTreeMap::new();
+    for review in verified {
+        for area in &[AccessArea::Code, AccessArea::Production, AccessArea::Data] {
+            for (index, entry) in entries(&review.access, area).iter().enumerate() {
+                let matched = population.events.values().any(|event| {
+                    let Facts::Access(facts) = &event.facts else {
+                        return false;
+                    };
+                    facts.area == *area
+                        && facts.principal == entry.principal
+                        && facts.permission == entry.permission
+                        && (!matches!(entry.decision, AccessDecision::RemoveCompleted { .. })
+                            || same_removal(entry, facts, event))
+                });
+                if !matched {
+                    let key = (review.identity.review_digest.as_str(), area, index);
+                    unmatched.insert(key, (area, entry));
+                }
+            }
+        }
+    }
+    unmatched
+        .into_values()
+        .map(|(area, entry)| UnmatchedEntry {
+            area,
+            principal: &entry.principal,
+            permission: &entry.permission,
+            decision: &entry.decision,
+        })
+        .collect()
 }
