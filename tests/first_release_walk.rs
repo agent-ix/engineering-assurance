@@ -153,11 +153,7 @@ fn the_commands_of_the_guide_reach_a_verified_signed_release_in_an_empty_home() 
          echo item > item.md && git add item.md && git commit -q -m baseline",
     );
 
-    let checkout = concat!(env!("CARGO_MANIFEST_DIR"), "/engineering_assurance");
-    walk.must(&blocks[0].replace(
-        "/path/to/engineering-assurance/engineering_assurance",
-        checkout,
-    ));
+    walk.must(&blocks[0]);
     // The guide makes a key on a security key, which a test does not have.
     walk.must(&blocks[1].replace("release-setup", "release-setup --key-type ed25519"));
     let ssh = fs::metadata(walk.path("home/.ssh")).expect("key directory");

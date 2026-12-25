@@ -66,13 +66,12 @@ Git signature check alone does not satisfy `release-verify`.
 
 ## 1. Inventory before writing
 
-From the repository root, run the onboarding report once. Use the installed
-module directory for `--module-root`; the checkout path below works when
-Engineering Assurance is cloned locally:
+From the repository root, run the onboarding report once. `--module-root` is the
+installed module directory, where the README's `quoin module install` put it:
 
 ```sh
 engineering-assurance onboard-report \
-  --module-root /path/to/engineering-assurance/engineering_assurance \
+  --module-root "$HOME/.ix/filament/modules/engineering-assurance" \
   --repo "$PWD"
 ```
 
@@ -533,9 +532,11 @@ command; it needs Rust with `cargo`, a C compiler and linker, and the network.
 Node.js, Quoin, Quire, ix-flow and a signing key are not needed.
 
 First get the repository with its tags. Clone it from your Git server. If the
-second computer cannot reach the server, run `git bundle create release.bundle
---all` on the releasing computer, carry the file over and clone that file. The
-clone must be complete, not shallow, and owned by the user who verifies.
+second computer cannot reach the server, check out the release branch on the
+releasing computer and run `git bundle create release.bundle HEAD main v1.0.0`,
+with your branch and tag. Carry the file over and clone that file. Do not bundle
+with `--all`: it also takes your other local branches and your stash. The clone
+must be complete, not shallow, and owned by the user who verifies.
 
 ```sh
 REPOSITORY_URL='<URL of the repository, or the path of release.bundle>'
@@ -550,7 +551,8 @@ list their own key.
    yours, not the repository's.
 2. Get the public key file (`release.pub`, never the private key) from each of
    them directly, for example on a removable drive or by a message from an
-   account that you already know is theirs.
+   account that you already know is theirs. For a signer who passed
+   `--reuse --key <path>` in step 3, the file is `<path>.pub`.
 3. Confirm it over a second route, in person or in a call. The signer runs
    `ssh-keygen -lf "$HOME/.ssh/release.pub"` and reads out the fingerprint; you
    compare it with the fingerprint of the file that you got.
@@ -612,3 +614,11 @@ workstation paths to this public repository.
 
 To test this guide with a person who did not build the product, use the
 [session page](session-first-signed-release.md).
+
+To run the commands of this guide by machine, from the root of an Engineering
+Assurance checkout with Docker:
+`docker build --pull --no-cache --progress=plain -f tests/guide_run/Dockerfile .`
+It takes the command blocks from this text, releases a new example repository
+with a throwaway software key and verifies the release in a second container
+that does not hold the key. It does not install or run the agent skill, and its
+result is not the acceptance of a person.
