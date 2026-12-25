@@ -142,6 +142,52 @@ fn period_takes_authorized_site_events_into_a_complete_population_and_sample() {
 }
 
 #[test]
+#[trace("FR-110-AC-15", "FR-110-AC-16")]
+fn period_takes_its_changes_and_deployments_from_site_registers_alone() {
+    let mut request = site_fixture();
+    // The first two rows of each list are the repository streams.
+    for list in ["/definition/streams", "/events", "/receipts"] {
+        let rows = request.pointer_mut(list).unwrap().as_array_mut().unwrap();
+        rows.drain(..2);
+    }
+    request["changes"] = json!([]);
+    request["deployments"] = json!([]);
+    rebind(&mut request);
+    let kinds: Vec<_> = request["definition"]["streams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|stream| stream["source"]["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["access", "access", "site_change", "site_deployment"]
+    );
+
+    select(&mut request, &[1, 2]);
+    let report = period_run(&request, None);
+    assert_eq!(report["completeness"], "complete");
+    assert_eq!(report["sample"]["verdict"], "pass");
+    for row in [1, 2] {
+        let assessment = assessed(&report, &request, row);
+        assert_eq!(assessment["status"], "pass");
+        assert_eq!(
+            assessment["assessment_evidence"],
+            json!([authorized()["evidence"]])
+        );
+    }
+
+    request["sites"][0]["decision"] = violation();
+    let report = period_run(&request, None);
+    assert_eq!(report["sample"]["verdict"], "fail");
+    assert_eq!(report["deficiencies"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        report["deficiencies"][0]["event"],
+        request["events"][1]["key"]
+    );
+}
+
+#[test]
 #[trace("FR-110-AC-16")]
 fn period_site_violation_is_one_deficiency_inside_and_outside_the_sample() {
     for (site, row) in [(0, CHANGE_ROW), (1, ROLLOUT_ROW)] {
