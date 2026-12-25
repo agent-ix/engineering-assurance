@@ -1748,6 +1748,20 @@ mod tests {
         first
     }
 
+    #[test]
+    #[trace("FR-078-AC-14")]
+    fn a_receipt_summary_that_contradicts_its_change_record_is_not_verified() {
+        for (status, contradiction) in [(Status::Failed, "PASSED"), (Status::Passed, "FAILED")] {
+            let group = receipt_at(status, OLDER);
+            let altered = resummarized(&group, "/predicate/verificationResult", contradiction);
+            assert_eq!(
+                verdict_of(&[&altered], &[], &[]).status,
+                ReceiptStatus::PredicateInvalid,
+                "{contradiction}"
+            );
+        }
+    }
+
     #[trace("FR-078-AC-8")]
     #[test]
     fn the_newest_group_is_the_receipt_and_no_older_one_replaces_it() {
@@ -2361,6 +2375,74 @@ mod tests {
             verify_receipt(&duplicated, &context),
             Ok(ReceiptStatus::ApprovalsMismatch),
             "duplicate role and digest rows must fail closed"
+        );
+    }
+
+    /// The receipt status under a given role policy, with every bundle accepted.
+    fn status_under(
+        bundles: &ReceiptBundleSet,
+        reader: &OneApprovalReader,
+        role_policy: &RolePolicy,
+    ) -> Result<ReceiptStatus, ReceiptVerificationError> {
+        let verifier = FixtureVerifier {
+            rejected_bundles: BTreeSet::new(),
+            invalid_bundles: BTreeSet::new(),
+            mismatched_claims: false,
+        };
+        let subject = ExpectedReceiptSubject {
+            repository: FIXTURE_REPOSITORY.to_owned(),
+            commit: "a".repeat(40),
+            tree: "b".repeat(40),
+            commit_sha256: "e".repeat(64),
+            merged_pull_request: format!("{FIXTURE_REPOSITORY}#1"),
+        };
+        let signer = WorkflowIdentityPolicy {
+            repository: FIXTURE_REPOSITORY.to_owned(),
+            workflow_path: ".github/workflows/change-receipt.yml".to_owned(),
+            references: BTreeSet::from(["refs/heads/main".to_owned()]),
+            reference_prefixes: BTreeSet::new(),
+            issuer: FIXTURE_RECEIPT_ISSUER.to_owned(),
+            transparency: TransparencyRequirement::PublicLog,
+        };
+        let source = fixture_source_policy();
+        let context =
+            verification_context(&verifier, reader, &subject, &signer, &source, role_policy);
+        verify_receipt(bundles, &context)
+    }
+
+    #[trace("FR-078-AC-15")]
+    #[test]
+    fn a_passed_receipt_that_lists_a_role_the_policy_does_not_require_is_not_verified() {
+        let (mut bundles, reader, policy) = valid_receipt_fixture(Status::Passed);
+        let digest = canonical_statement_digest(&reader.0.statement_bytes).unwrap();
+        replace_approval_rows(
+            &mut bundles,
+            json!([
+                {"role": "engineer", "verdict": "covered", "statement_digest": digest},
+                {"role": "manager", "verdict": "missing"}
+            ]),
+        );
+        assert_eq!(
+            status_under(&bundles, &reader, &policy),
+            Ok(ReceiptStatus::ApprovalsMismatch)
+        );
+    }
+
+    #[trace("FR-078-AC-15")]
+    #[test]
+    fn a_failed_receipt_that_omits_a_required_role_is_not_verified_failed() {
+        let (bundles, reader, mut policy) = valid_receipt_fixture(Status::Failed);
+        assert_eq!(
+            status_under(&bundles, &reader, &policy),
+            Ok(ReceiptStatus::VerifiedFailed)
+        );
+        policy.required_roles.push("manager".to_owned());
+        policy
+            .roles
+            .insert("manager".to_owned(), vec!["alice".to_owned()]);
+        assert_eq!(
+            status_under(&bundles, &reader, &policy),
+            Ok(ReceiptStatus::ApprovalsMismatch)
         );
     }
 

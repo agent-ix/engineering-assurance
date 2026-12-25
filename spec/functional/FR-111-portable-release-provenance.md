@@ -61,7 +61,9 @@ extraction or execution.
 GitLab admission SHALL verify an RS256 ID token using receiver-pinned JWKs,
 exact issuer and audience, pinned project id/path, protected release tag, and
 exact top-level configuration URI and commit. Pipeline id, job id, token id,
-source commit and attempt identity SHALL come from signed claims. The signer
+source commit and attempt identity SHALL come from signed claims. Admission SHALL
+refuse a token whose `exp` is at or before the signer's clock, or whose `nbf` or
+`iat` is after it. The signer
 SHALL run the existing local signed-tag gate, verify each retained human role
 approval as an OpenSSH-signed canonical evidence record against receiver-pinned
 allowed-signers principals and role policy, and verify the retained test result
@@ -191,6 +193,7 @@ that the signing transaction applies before it returns a set.
 | FR-111-AC-14 | When the key of the approver, of the test job or of the release signer expired three hours ago or becomes valid in three hours, `gitlab-release-sign` refuses with `gitlab_release_sign_key_not_current`, no envelope and a message that names that principal and what to do. In the same setup with a limit in three hours it returns all four envelopes. A signature by another key than the listed one is refused with `gitlab_release_sign_refused`, also when the listed entry has expired. | Test |
 | FR-111-AC-15 | For a tag with the current date by a key that expired yesterday, `gitlab-release-sign` refuses with `gitlab_release_sign_not_released` and names `untrusted_signer`, the list and the validity dates. For a signer list that cannot be read it names `release_verify_allowed_signers_invalid`. | Test |
 | FR-111-AC-16 | `gitlab-release-verify` reads a signed set from `gitlab-release-sign` without a token, private key or replay ledger. It reports `verified` for a set signed by the named principal under the receiver's run policy, for the named source commit and the files under the named directory, and refuses the set with `gitlab_release_set_refused` when a file was changed, added or removed, an envelope was changed, or the policy, principal, allowed signers or commit differ. A genuine set whose SBOM is as large as signing admits (64 MiB) is read. | Test |
+| FR-111-AC-17 | A correctly signed token whose `exp` is at or before the signer's clock, or whose `nbf` or `iat` is one second after it, is not admitted; the same token one second inside each limit is. | Test |
 
 ## Dependencies
 

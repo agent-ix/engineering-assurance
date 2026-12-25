@@ -4253,6 +4253,66 @@ mod tests {
         }
     }
 
+    /// Puts `bytes` in place of a release asset and seals a context that records
+    /// their digest, so only the check of the asset itself can refuse it.
+    fn reseal(directory: &Path, asset: &str, bytes: &[u8]) {
+        let path = directory.join(asset);
+        let old = digest_file(&path, u64::MAX).expect("digest");
+        fs::write(&path, bytes).expect("asset");
+        let context = fs::read_to_string(directory.join(CONTEXT_ASSET)).expect("context");
+        assert!(context.contains(&old), "the context records {asset}");
+        let context = context.replace(&old, &digest_hex(bytes));
+        fs::write(directory.join(CONTEXT_ASSET), &context).expect("context");
+        let signed = context_statement_bytes(&digest_hex(context.as_bytes())).expect("statement");
+        fs::write(directory.join(CONTEXT_SIGNATURE_ASSET), signed).expect("context signature");
+    }
+
+    #[test]
+    #[trace("FR-099-AC-14")]
+    fn a_release_with_a_bad_manifest_signature_or_an_unsatisfied_receipt_is_refused() {
+        let workspace = tempfile::tempdir().expect("temporary release workspace");
+        let output = sealed_release(workspace.path(), "v1.0.0", "commit-one");
+        assert!(check_unchanged(&output).is_ok());
+        reseal(&output, MANIFEST_SIGNATURE_ASSET, b"not the signature");
+        assert_eq!(
+            check_unchanged(&output).err(),
+            Some("assurance_package_trust_policy_invalid")
+        );
+
+        let workspace = tempfile::tempdir().expect("temporary release workspace");
+        let output = sealed_release(workspace.path(), "v1.0.0", "commit-one");
+        let receipt = fs::read(output.join(RECEIPT_ASSET)).expect("receipt");
+        let mut receipt: Value = serde_json::from_slice(&receipt).expect("receipt JSON");
+        assert_eq!(receipt["current"], "satisfied");
+        receipt["current"] =
+            serde_json::to_value(VerificationOutcome::NegativeOrIncomplete).expect("outcome");
+        let required = receipt["requiredCheckIds"][0].clone();
+        for check in receipt["checks"].as_array_mut().expect("checks") {
+            if check["checkId"] == required {
+                check["state"] = json!("incomplete");
+                check["code"] = json!("verification_unavailable");
+            }
+        }
+        let unsatisfied = serde_json::to_vec_pretty(&receipt).expect("receipt bytes");
+        reseal(&output, RECEIPT_ASSET, &unsatisfied);
+        assert_eq!(
+            check_unchanged(&output).err(),
+            Some("assurance_package_expected_identity_mismatch")
+        );
+    }
+
+    #[test]
+    #[trace("FR-099-AC-5")]
+    fn a_statement_without_the_run_claims_asked_for_is_not_satisfied() {
+        let flags = ProducerVerificationFlags {
+            unavailable: true,
+            ..ProducerVerificationFlags::default()
+        };
+        let (state, code, _) = classify_producer_statements(&flags, true, 1);
+        assert_eq!(state, CheckState::Unavailable);
+        assert_eq!(code, VerificationCheckCode::VerificationUnavailable);
+    }
+
     #[test]
     #[trace("FR-099-AC-2")]
     fn producer_statement_checks_cover_the_declared_population_and_subject() {
