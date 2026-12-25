@@ -62,6 +62,8 @@ write the note can also remove a whole group, and no check of the note alone can
 - The receipt verifier SHALL return `wrong_subject` when the subject commit or tree differs from the requested commit.
 - The receipt verifier SHALL reject a receipt statement whose subject lacks the SHA-256 of the raw commit object or carries another.
 - The receipt verifier SHALL return `predicate_invalid` when the predicate breaks its closed schema.
+- The receipt verifier SHALL return `predicate_invalid` when the summary `verificationResult` is not `PASSED` for a `passed` change record and `FAILED` for a `failed` one.
+- The receipt verifier SHALL return `predicate_invalid` when the `result` of the Test Result contradicts its failed and warned tests.
 - The receipt verifier SHALL return `approvals_mismatch` when an approvals entry claims a role that the verified statements do not cover.
 - The receipt verifier SHALL return `verified_failed` for a valid receipt whose status is `failed`.
 - The receipt verifier SHALL return `unverifiable` with one reason of the closed set when the note or the trust inputs cannot be read.
@@ -84,6 +86,7 @@ write the note can also remove a whole group, and no check of the note alone can
 | FR-078-AC-11 | A refused result over more than one group names each group it rests on by summary digest, claimed time and status, and a result over one group, a good result and `unverifiable` have no `refused_groups`. | Test |
 | FR-078-AC-12 | For a note whose newest group is refused, among them one of two groups with the latest time and a group of which the note holds a damaged copy of a statement, or that has an unverified group, `receipt-verify` and `offline-verify` give the same status and the same refused groups. `receipt-verify` has no approval statements to read, so for a sound newest group it returns `approvals_mismatch` when the group claims a covered role and otherwise `unverifiable` with `statements_not_retained`, never `verified`. `receipt-missing` lists the commit of a note with an unverified group, or whose newest group is refused, as `invalid_receipt`, and `receipt-note` does not count such a note as a stored receipt. | Test |
 | FR-078-AC-13 | A receipt whose signed test result is `WARNED` stays `verified`, and its result holds that test result with the warned tests as `test_results`, as does a `verified_failed` one with its failed tests. A receipt with a clean `PASSED`, a refused one and an `unverifiable` one have no `test_results`. `receipt-verify` and `offline-verify` build the result with the same function. | Test |
+| FR-078-AC-14 | A validly signed receipt whose summary says `PASSED` over a `failed` change record, or `FAILED` over a `passed` one, or whose Test Result says `PASSED` and names a failed test, yields `predicate_invalid`. | Test |
 
 ## Dependencies
 
