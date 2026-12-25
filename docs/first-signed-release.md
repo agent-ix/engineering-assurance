@@ -38,7 +38,9 @@ was tried with.
 
 ### Versions this guide uses
 
-The install commands in the README name exactly these releases:
+The install commands in the README name exactly these releases, except that of the
+agent plugin, which takes no release. Its row gives the release that the
+`agent-ix` marketplace serves, which the recorded run of this table does not cover:
 
 | Component | Release | Used for |
 | --- | --- | --- |
@@ -48,11 +50,9 @@ The install commands in the README name exactly these releases:
 | Quoin for the release steps | 0.46.0 | `$QUOIN_0_46`: `release snapshot`, and the anomaly report that `release` reads |
 | Quire | 0.58.0 | `quire validate`, `quire matrix` and `quire clauses evaluate` |
 | ix-flow | 0.3.5 | the release decision that `release` runs |
+| Engineering Assurance agent plugin | 0.14.1 | the `assurance-onboarding` skill |
 
-The agent plugin that brings the `assurance-onboarding` skill is not one of
-these rows, because its install command takes no release. The `agent-ix`
-marketplace serves plugin release 0.14.1; `claude plugin list` shows what you
-have. The skill of 0.14.1 does not name the answer `no-applicable-work`, which
+`claude plugin list` shows the plugin release you have. The skill of 0.14.1 does not name the answer `no-applicable-work`, which
 [step 1](#1-inventory-before-writing) can end in: it means that nothing
 justifies an assurance artifact.
 
@@ -506,7 +506,7 @@ command moves no branch and leaves your work tree at the baseline, so
 `git log -1 v1.0.0` and `git show v1.0.0:release/v1.0.0.md`; the snapshot is
 `git show v1.0.0:release/v1.0.0.snapshot.json`.
 
- The `release-verify` result also names the approver and signature
+The `release-verify` result also names the approver and signature
 meaning. A successful result has status `released`. If the one-command
 wrapper refuses the release during its in-process verification, it removes
 the local tag and returns a CLI error with a code and message; that error has

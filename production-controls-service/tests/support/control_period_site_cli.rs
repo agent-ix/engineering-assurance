@@ -411,7 +411,7 @@ fn period_request_without_site_members_keeps_its_report_bytes() {
     let bytes = canonical(&request);
     let output = period_command(&bytes, &sha(&canonical(&request["definition"])));
     assert!(output.status.success());
-    // The report digest was taken from the program without the site members.
+    // Pins the request and report bytes of a request without site members.
     assert_eq!(
         [sha(&bytes), sha(&output.stdout)],
         [

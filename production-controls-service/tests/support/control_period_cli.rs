@@ -1118,19 +1118,7 @@ fn period_session_files_give_the_results_of_the_session_page() {
     assert_eq!(deployed["facts"]["tag"], "v1");
     assert_eq!(deployed["facts"]["commit"], "a".repeat(40));
 
-    // The files in which one person holds two roles: 05 and 06.
-    for (report, other_duty) in [(&reports[5], "deployer"), (&reports[6], "approver")] {
-        let findings = deployment_findings(report);
-        for expected in [
-            json!(["overlapping_duties", "author", other_duty]),
-            json!(["unauthorized", other_duty, null]),
-        ] {
-            assert!(
-                findings.contains(&expected),
-                "{findings:?} lacks {expected}"
-            );
-        }
-    }
+    assert_two_role_findings(&reports);
 
     for (name, status) in [
         ("review-verify.json", "verified"),
@@ -1240,7 +1228,36 @@ fn session_page_states_access_and_closing(folder: &Path, reports: &[Value]) {
     assert_eq!(holders, [APPROVER, DEPLOYER]);
 }
 
-/// Reason, duty and other duty of each finding on the sampled deployment.
+/// The findings of the files in which one person holds two roles, 05 and 06.
+fn assert_two_role_findings(reports: &[Value]) {
+    for (report, other_duty, acted_at) in [
+        (&reports[5], "deployer", DEPLOYED_AT),
+        (&reports[6], "approver", APPROVED_AT),
+    ] {
+        let findings = deployment_findings(report);
+        for at in [AUTHOR_AT, acted_at] {
+            assert!(SESSION_PAGE.contains(at), "the page lacks {at}");
+        }
+        for expected in [
+            json!([
+                "overlapping_duties",
+                "author",
+                other_duty,
+                AUTHOR,
+                AUTHOR_AT
+            ]),
+            json!(["unauthorized", other_duty, null, AUTHOR, acted_at]),
+        ] {
+            assert!(
+                findings.contains(&expected),
+                "{findings:?} lacks {expected}"
+            );
+        }
+    }
+}
+
+/// Reason, duty, other duty, principal and time of each finding on the sampled
+/// deployment.
 fn deployment_findings(report: &Value) -> Vec<Value> {
     report["assessments"]
         .as_array()
@@ -1253,7 +1270,13 @@ fn deployment_findings(report: &Value) -> Vec<Value> {
         .iter()
         .map(|item| {
             let finding = &item["finding"];
-            json!([finding["reason"], finding["duty"], finding["other_duty"]])
+            json!([
+                finding["reason"],
+                finding["duty"],
+                finding["other_duty"],
+                finding["principal"],
+                item["source_event"]["at"],
+            ])
         })
         .collect()
 }
@@ -2051,6 +2074,50 @@ fn the_report_shows_what_the_access_review_reaches() {
         "{}",
         report["review_coverage"]
     );
+
+    // The signed review with one decision replaced.
+    let decided = |area: &str, decision: Value| -> Value {
+        let mut changed = complete.clone();
+        let mut result: Value =
+            serde_json::from_str(changed["reviews"][0]["result"]["bytes"].as_str().unwrap())
+                .unwrap();
+        result["review"]["access"][area][0]["decision"] = decision;
+        let digest = json!(sha(&canonical(&result["review"])));
+        result["review_digest"] = digest.clone();
+        result["approval"]["record_digest"] = digest.clone();
+        changed["reviews"][0]["identity"]["review_digest"] = digest;
+        changed["reviews"][0]["result"] = retained("fictional edited review result", &result);
+        period_run(&changed, None)
+    };
+    let listed = |report: &Value, area: &str| {
+        report["review_coverage"]["unmatched_entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["area"] == area && entry["principal"] == APPROVER)
+    };
+
+    // The removal is compared by instant, not by its text.
+    let evidence = complete["events"][2]["evidence"]["reference"].clone();
+    for (removed_at, matches) in [
+        ("2025-02-20T11:00:00+01:00", true),
+        ("2025-02-20T09:59:59Z", false),
+    ] {
+        let report = decided(
+            "production",
+            json!({"decision":"remove_completed","removed_at":removed_at,"evidence":evidence}),
+        );
+        assert_eq!(listed(&report, "production"), !matches, "{removed_at}");
+        assert_eq!(
+            report["reviews"][0]["corroborated"], matches,
+            "{removed_at}"
+        );
+    }
+
+    // An open removal matches an event of its own holder, and no other event.
+    let open = json!({"decision":"remove_open"});
+    assert!(!listed(&decided("production", open.clone()), "production"));
+    assert!(listed(&decided("data", open), "data"));
 
     for line in [
         "fictional-access orders-production: production",

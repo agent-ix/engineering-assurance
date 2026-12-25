@@ -37,6 +37,7 @@ quire --version
 ix-flow --version
 git --version
 ssh -V
+claude plugin list
 ```
 
 Expected, after the installation of step 1: the releases of the
@@ -51,8 +52,9 @@ quire 0.58.0 (engine 0.72.0)
 0.3.5
 ```
 
-The last two lines say which Git and OpenSSH your computer has; that run had
-`git version 2.47.3` and `OpenSSH_10.0p2`. If a release differs from the table,
+The `git` and `ssh` lines say which Git and OpenSSH your computer has; that run
+had `git version 2.47.3` and `OpenSSH_10.0p2`. `claude plugin list` shows the
+release of the agent plugin, if you use Claude Code. If a release differs from the table,
 stop: you would test something else.
 
 ## The steps

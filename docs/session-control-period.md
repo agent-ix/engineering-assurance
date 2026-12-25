@@ -386,8 +386,11 @@ done
 Expected: verdict `fail` twice. Both have a finding with the reason
 `overlapping_duties` and the duty `author`; its `other_duty` is `deployer` in the
 first file and `approver` in the second. Each also has a finding with the reason
-`unauthorized` for that other duty. Every one of them names
-`person-author` under `who` and gives the time of that act under `at`.
+`unauthorized` for that other duty. Every one of them names `person-author` under
+`who`. In an `overlapping_duties` finding, `at` is the time of authoring,
+`2025-02-01T01:00:00Z`, in both files. In an `unauthorized` finding, `at` is the
+time of the act in that duty: `2025-02-03T03:00:00Z` for the deployment in the
+first file and `2025-02-02T02:00:00Z` for the approval in the second.
 
 - Would these findings be enough for you to write up an exception?
 
