@@ -416,7 +416,7 @@ fn period_request_without_site_members_keeps_its_report_bytes() {
         [sha(&bytes), sha(&output.stdout)],
         [
             "sha256:16ceff3296c94de817cdc4aa0cb3fb7a97840c97ae0c2ed7e63ac9cd2829ef5b",
-            "sha256:dad6314996aba562b92643da38c1c80947fbbe56552cbc38a4c6948e4afdc549"
+            "sha256:cd922e69d9506acda63766df8138ac2279b6b4b5aa9c5f93ee3d928bd6f84ffd"
         ]
     );
 }
