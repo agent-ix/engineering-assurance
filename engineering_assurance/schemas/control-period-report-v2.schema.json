@@ -102,6 +102,9 @@
         "access_policy": {
           "$ref": "#/$defs/ArtifactReference"
         },
+        "site_policy": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
         "period": {
           "$ref": "#/$defs/NonEmptyText"
         },
@@ -668,6 +671,70 @@
           "unevaluatedProperties": {
             "not": {}
           }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site_change"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NonEmptyText"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope",
+            "items"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site_deployment"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NonEmptyText"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope",
+            "items"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
         }
       ]
     },
@@ -1036,6 +1103,52 @@
             "kind": {
               "type": "string",
               "const": "access"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site_change"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site_deployment"
             },
             "source": {
               "$ref": "#/$defs/NonEmptyText"

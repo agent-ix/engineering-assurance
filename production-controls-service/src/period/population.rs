@@ -24,6 +24,9 @@ pub(super) struct Definition {
     pub(super) corrective_action_route: String,
     pub(super) governance: Artifact,
     pub(super) access_policy: Artifact,
+    /// Named exactly when a stream has a site register as its source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) site_policy: Option<Artifact>,
     pub(super) period: String,
     pub(super) window: Window,
     streams: Vec<Stream>,
@@ -71,15 +74,27 @@ enum Scope {
         source: String,
         scope: String,
     },
+    SiteChange {
+        source: String,
+        scope: String,
+    },
+    SiteDeployment {
+        source: String,
+        scope: String,
+    },
 }
 
 impl Scope {
     fn kind(&self) -> Kind {
         match self {
-            Self::Change { .. } => Kind::Change,
-            Self::Deployment { .. } => Kind::Deployment,
+            Self::Change { .. } | Self::SiteChange { .. } => Kind::Change,
+            Self::Deployment { .. } | Self::SiteDeployment { .. } => Kind::Deployment,
             Self::Access { .. } => Kind::Access,
         }
+    }
+
+    fn is_site(&self) -> bool {
+        matches!(self, Self::SiteChange { .. } | Self::SiteDeployment { .. })
     }
 
     fn valid(&self) -> bool {
@@ -89,10 +104,13 @@ impl Scope {
                 repository,
                 environment,
             } => text(repository) && text(environment),
-            Self::Access { source, scope } => text(source) && text(scope),
+            Self::Access { source, scope }
+            | Self::SiteChange { source, scope }
+            | Self::SiteDeployment { source, scope } => text(source) && text(scope),
         }
     }
 
+    #[implements("FR-110-AC-1", "FR-110-AC-15")]
     fn matches(&self, facts: &Facts) -> bool {
         match (self, facts) {
             (
@@ -131,6 +149,10 @@ impl Scope {
                         .all(|value| text(value))
                     && got.ends_grant.is_some() == (got.action == AccessAction::Removal)
                     && got.ends_grant.as_deref().is_none_or(text)
+            }
+            (Self::SiteChange { source, scope }, Facts::SiteChange(got))
+            | (Self::SiteDeployment { source, scope }, Facts::SiteDeployment(got)) => {
+                &got.source == source && &got.scope == scope && got.valid_items()
             }
             _ => false,
         }
@@ -178,6 +200,27 @@ pub(super) enum Facts {
         commit: String,
     },
     Access(AccessFacts),
+    SiteChange(SiteFacts),
+    SiteDeployment(SiteFacts),
+}
+
+/// What a site register says about one change or deployment. The event ID is
+/// the native record ID.
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SiteFacts {
+    source: String,
+    scope: String,
+    items: Vec<String>,
+}
+
+impl SiteFacts {
+    fn valid_items(&self) -> bool {
+        let distinct: BTreeSet<_> = self.items.iter().collect();
+        !self.items.is_empty()
+            && distinct.len() == self.items.len()
+            && self.items.iter().all(|item| text(item))
+    }
 }
 
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
@@ -332,6 +375,7 @@ pub(super) struct Population<'a> {
 type TimedEvents<'a> = BTreeMap<(OffsetDateTime, &'a str), &'a str>;
 
 impl Definition {
+    #[implements("FR-110-AC-1", "FR-110-AC-15")]
     fn roster(&self) -> Result<BTreeMap<&str, &Stream>, PeriodError> {
         if [
             &self.control,
@@ -345,12 +389,17 @@ impl Definition {
         .any(|field| !text(field))
             || !self.governance.valid()
             || !self.access_policy.valid()
+            || self
+                .site_policy
+                .as_ref()
+                .is_some_and(|policy| !policy.valid())
         {
             return Err(PeriodError::Invalid);
         }
         let mut roster = BTreeMap::new();
         let mut sources = BTreeSet::new();
         let mut kinds = BTreeSet::new();
+        let mut has_site = false;
         for stream in &self.streams {
             if [&stream.id, &stream.provider, &stream.query]
                 .into_iter()
@@ -362,8 +411,11 @@ impl Definition {
                 return Err(PeriodError::Invalid);
             }
             kinds.insert(stream.source.kind());
+            has_site |= stream.source.is_site();
         }
-        if kinds != BTreeSet::from([Kind::Change, Kind::Deployment, Kind::Access]) {
+        if kinds != BTreeSet::from([Kind::Change, Kind::Deployment, Kind::Access])
+            || has_site != self.site_policy.is_some()
+        {
             return Err(PeriodError::Invalid);
         }
         Ok(roster)

@@ -9,6 +9,8 @@ use super::*;
 
 #[path = "control_period_release_cli.rs"]
 mod release_changes;
+#[path = "control_period_site_cli.rs"]
+mod site_events;
 
 const END: &str = "2025-04-01T00:00:00Z";
 const MID: &str = "2025-01-15T00:00:00Z";

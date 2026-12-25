@@ -19,7 +19,9 @@ use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use self::{
-    assessment::{AccessAssessment, ChangeAssessment, DeploymentAssessment, Outcome},
+    assessment::{
+        AccessAssessment, ChangeAssessment, DeploymentAssessment, Outcome, SiteAssessment,
+    },
     population::{Definition, Event, EventKey, Population, Receipt},
     review::ReviewAcquisition,
 };
@@ -118,6 +120,8 @@ struct Request {
     deployments: Vec<DeploymentAssessment>,
     changes: Vec<ChangeAssessment>,
     access: Vec<AccessAssessment>,
+    #[serde(default)]
+    sites: Vec<SiteAssessment>,
     reviews: Vec<ReviewAcquisition>,
     selection: Option<Retained>,
 }
@@ -308,6 +312,7 @@ pub(super) fn report(input: &[u8], approved: &str) -> Result<Vec<u8>, PeriodErro
         &request.deployments,
         &request.changes,
         &request.access,
+        &request.sites,
     )?;
     let reviews = review::corroborate(&request.reviews, &population)?;
     let coverage = review::coverage(&population, &reviews);
