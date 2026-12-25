@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Artifact, EventBinding, PeriodError, canonical_digest, instant,
-    population::{AccessFacts, Event, EventKey, Facts, Population},
+    population::{AccessFacts, Event, EventKey, Facts, Population, SiteFacts},
     text, utc,
 };
 
@@ -44,15 +44,19 @@ pub(super) struct ChangeAssessment {
     deployments: Vec<EventBinding>,
 }
 
+/// A typed authorization observation of one event against an approved policy.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AccessAssessment {
+pub(super) struct AuthorizationAssessment<F> {
     binding: EventBinding,
     occurred_at: String,
-    facts: AccessFacts,
+    facts: F,
     policy: Artifact,
     decision: Authorization,
 }
+
+pub(super) type AccessAssessment = AuthorizationAssessment<AccessFacts>;
+pub(super) type SiteAssessment = AuthorizationAssessment<SiteFacts>;
 
 #[derive(Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
@@ -366,9 +370,59 @@ fn access_check<'a>(
     evidence: &mut Vec<&'a Artifact>,
     findings: &mut Vec<Observation<'a>>,
 ) -> Result<(), PeriodError> {
-    if !matches!(&event.facts, Facts::Access(facts) if facts == &acquisition.facts)
+    let facts = match &event.facts {
+        Facts::Access(facts) => Some(facts),
+        _ => None,
+    };
+    let policy = Some(&population.definition.access_policy);
+    let unknown = "access_decision_unknown";
+    authorization_check(
+        acquisition,
+        event,
+        facts,
+        policy,
+        unknown,
+        evidence,
+        findings,
+    )
+}
+
+#[implements("FR-110-AC-16")]
+fn site_check<'a>(
+    acquisition: &'a SiteAssessment,
+    event: &Event,
+    population: &Population<'_>,
+    evidence: &mut Vec<&'a Artifact>,
+    findings: &mut Vec<Observation<'a>>,
+) -> Result<(), PeriodError> {
+    let facts = site_facts(&event.facts);
+    let policy = population.definition.site_policy.as_ref();
+    let unknown = "site_decision_unknown";
+    authorization_check(
+        acquisition,
+        event,
+        facts,
+        policy,
+        unknown,
+        evidence,
+        findings,
+    )
+}
+
+/// Check an observation against the event's `facts` and the approved `policy`.
+#[implements("FR-110-AC-3", "FR-110-AC-16")]
+fn authorization_check<'a, F: PartialEq>(
+    acquisition: &'a AuthorizationAssessment<F>,
+    event: &Event,
+    facts: Option<&F>,
+    policy: Option<&Artifact>,
+    unknown: &'static str,
+    evidence: &mut Vec<&'a Artifact>,
+    findings: &mut Vec<Observation<'a>>,
+) -> Result<(), PeriodError> {
+    if facts != Some(&acquisition.facts)
         || utc(&acquisition.occurred_at)? != utc(&event.occurred_at)?
-        || acquisition.policy != population.definition.access_policy
+        || policy != Some(&acquisition.policy)
     {
         return Err(PeriodError::Association);
     }
@@ -391,11 +445,18 @@ fn access_check<'a>(
             });
         }
         Authorization::Unknown => {
-            findings.push(Observation::insufficient("access_decision_unknown", None));
+            findings.push(Observation::insufficient(unknown, None));
         }
         _ => return Err(PeriodError::Association),
     }
     Ok(())
+}
+
+fn site_facts(facts: &Facts) -> Option<&SiteFacts> {
+    match facts {
+        Facts::SiteChange(facts) | Facts::SiteDeployment(facts) => Some(facts),
+        _ => None,
+    }
 }
 
 fn index<'a, T>(
@@ -414,12 +475,13 @@ fn index<'a, T>(
     Ok(indexed)
 }
 
-#[implements("FR-110-AC-2", "FR-110-AC-3", "FR-110-AC-6")]
+#[implements("FR-110-AC-2", "FR-110-AC-3", "FR-110-AC-6", "FR-110-AC-16")]
 pub(super) fn evaluate<'a>(
     population: &mut Population<'a>,
     deployments: &'a [DeploymentAssessment],
     changes: &'a [ChangeAssessment],
     access: &'a [AccessAssessment],
+    sites: &'a [SiteAssessment],
 ) -> Result<Vec<Outcome<'a>>, PeriodError> {
     let mut checked = BTreeMap::new();
     for item in deployments {
@@ -459,6 +521,12 @@ pub(super) fn evaluate<'a>(
         |item| &item.binding,
         |facts| matches!(facts, Facts::Access(_)),
     )?;
+    let sites = index(
+        population,
+        sites,
+        |item| &item.binding,
+        |facts| site_facts(facts).is_some(),
+    )?;
     let mut outcomes = Vec::new();
     for (&key, &event) in &population.events {
         let mut evidence = Vec::new();
@@ -475,6 +543,8 @@ pub(super) fn evaluate<'a>(
             )?;
         } else if let Some(acquisition) = access.get(key) {
             access_check(acquisition, event, population, &mut evidence, &mut findings)?;
+        } else if let Some(acquisition) = sites.get(key) {
+            site_check(acquisition, event, population, &mut evidence, &mut findings)?;
         } else if let Some(result) = checked.get(key) {
             evidence.push(result.artifact);
             release.clone_from(&result.release);

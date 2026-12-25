@@ -145,6 +145,16 @@ union EventSource {
     source: NonEmptyText,
     scope: NonEmptyText,
   },
+  {
+    kind: "site_change",
+    source: NonEmptyText,
+    scope: NonEmptyText,
+  },
+  {
+    kind: "site_deployment",
+    source: NonEmptyText,
+    scope: NonEmptyText,
+  },
 }
 
 model CollectionStream {
@@ -166,6 +176,10 @@ model ControlPeriodDefinition {
   corrective_action_route: NonEmptyText;
   governance: ArtifactReference;
   access_policy: ArtifactReference;
+
+  // Required with a site stream and refused without one; the reporter enforces it.
+  site_policy?: ArtifactReference;
+
   period: NonEmptyText;
   window: TimeWindow;
 
@@ -192,6 +206,16 @@ model AccessEventFacts {
   ends_grant?: NonEmptyText;
 }
 
+/** A change or deployment that a site register records for installed equipment. */
+model SiteEventFacts {
+  source: NonEmptyText;
+  scope: NonEmptyText;
+
+  @minItems(1)
+  @uniqueItems
+  items: NonEmptyText[];
+}
+
 @oneOf
 union EventFacts {
   {
@@ -211,6 +235,14 @@ union EventFacts {
   {
     kind: "access",
     ...AccessEventFacts,
+  },
+  {
+    kind: "site_change",
+    ...SiteEventFacts,
+  },
+  {
+    kind: "site_deployment",
+    ...SiteEventFacts,
   },
 }
 
@@ -316,13 +348,16 @@ union AuthorizationDecision {
   },
 }
 
-model AccessAssessment {
+model AuthorizationAssessment<Facts> {
   binding: EventBinding;
   occurred_at: UtcInstant;
-  facts: AccessEventFacts;
+  facts: Facts;
   policy: ArtifactReference;
   decision: AuthorizationDecision;
 }
+
+model AccessAssessment is AuthorizationAssessment<AccessEventFacts>;
+model SiteAssessment is AuthorizationAssessment<SiteEventFacts>;
 
 model ReviewIdentityFields {
   repository: NonEmptyText;
@@ -449,6 +484,7 @@ model ControlPeriodRequest {
   deployments: DeploymentAssessment[];
   changes: ChangeAssessment[];
   access: AccessAssessment[];
+  sites?: SiteAssessment[];
   reviews: ReviewAcquisition[];
   selection?: RetainedJson | null;
 }

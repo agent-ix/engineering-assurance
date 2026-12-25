@@ -40,6 +40,12 @@
         "$ref": "#/$defs/AccessAssessment"
       }
     },
+    "sites": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SiteAssessment"
+      }
+    },
     "reviews": {
       "type": "array",
       "items": {
@@ -93,6 +99,9 @@
           "$ref": "#/$defs/ArtifactReference"
         },
         "access_policy": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "site_policy": {
           "$ref": "#/$defs/ArtifactReference"
         },
         "period": {
@@ -261,6 +270,36 @@
         },
         "facts": {
           "$ref": "#/$defs/AccessEventFacts"
+        },
+        "policy": {
+          "$ref": "#/$defs/ArtifactReference"
+        },
+        "decision": {
+          "$ref": "#/$defs/AuthorizationDecision"
+        }
+      },
+      "required": [
+        "binding",
+        "occurred_at",
+        "facts",
+        "policy",
+        "decision"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      }
+    },
+    "SiteAssessment": {
+      "type": "object",
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/EventBinding"
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/UtcInstant"
+        },
+        "facts": {
+          "$ref": "#/$defs/SiteEventFacts"
         },
         "policy": {
           "$ref": "#/$defs/ArtifactReference"
@@ -536,6 +575,70 @@
           "unevaluatedProperties": {
             "not": {}
           }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site_change"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NonEmptyText"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope",
+            "items"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site_deployment"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NonEmptyText"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope",
+            "items"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
         }
       ]
     },
@@ -589,6 +692,52 @@
             "kind": {
               "type": "string",
               "const": "access"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site_change"
+            },
+            "source": {
+              "$ref": "#/$defs/NonEmptyText"
+            },
+            "scope": {
+              "$ref": "#/$defs/NonEmptyText"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "scope"
+          ],
+          "unevaluatedProperties": {
+            "not": {}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site_deployment"
             },
             "source": {
               "$ref": "#/$defs/NonEmptyText"
@@ -890,6 +1039,34 @@
           }
         }
       ]
+    },
+    "SiteEventFacts": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "scope": {
+          "$ref": "#/$defs/NonEmptyText"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NonEmptyText"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "source",
+        "scope",
+        "items"
+      ],
+      "unevaluatedProperties": {
+        "not": {}
+      },
+      "description": "A change or deployment that a site register records for installed equipment."
     },
     "ReviewInvocationInput": {
       "type": "object",
