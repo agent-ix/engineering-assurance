@@ -744,6 +744,50 @@ fn project_metadata_agent_ix_exemption_refuses_look_alike_orgs() {
 
 #[test]
 #[trace("FR-017-AC-5", "FR-017-CON-3")]
+fn the_2026_12_us_health_clause_files_admit_their_sources() {
+    let tokens: Vec<String> = Vec::new();
+    for (file, url) in [
+        (
+            "us-fda-21-cfr-11-2026-12-21.json",
+            concat!(
+                "https:",
+                "//www.ecfr.gov/current/title-21/chapter-I/subchapter-A/part-11"
+            ),
+        ),
+        (
+            "us-fda-21-cfr-820-2026-12-22.json",
+            concat!(
+                "https:",
+                "//www.ecfr.gov/current/title-21/chapter-I/subchapter-H/part-820"
+            ),
+        ),
+        (
+            "us-hhs-45-cfr-164-subpart-c-2026-12-21.json",
+            concat!(
+                "https:",
+                "//www.ecfr.gov/on/2026-12-21/title-45/subtitle-A/subchapter-C/part-164/subpart-C"
+            ),
+        ),
+        (
+            "us-hhs-45-cfr-164-subpart-c-2026-12-21.json",
+            concat!(
+                "https:",
+                "//csrc.nist.gov/csrc/media/Projects/olir/documents/submissions/SP800-53_SecurityRule_Crosswalk_2024.xlsx"
+            ),
+        ),
+    ] {
+        for root in ["spec_clauses_us_health", "package"] {
+            let path = format!("{root}/clauses/{file}");
+            assert!(
+                findings(&path, url.as_bytes(), &tokens).is_empty(),
+                "{path}"
+            );
+        }
+    }
+}
+
+#[test]
+#[trace("FR-017-AC-5", "FR-017-CON-3")]
 fn official_clause_source_urls_match_spec_at_archive_paths() {
     let tokens: Vec<String> = Vec::new();
     for row in clause_source_rows_from_spec() {
