@@ -386,7 +386,8 @@ done
 Expected: verdict `fail` twice. Both have a finding with the reason
 `overlapping_duties` and the duty `author`; its `other_duty` is `deployer` in the
 first file and `approver` in the second. Each also has a finding with the reason
-`unauthorized` for that other duty.
+`unauthorized` for that other duty. Every one of them names
+`person-author` under `who` and gives the time of that act under `at`.
 
 - Would these findings be enough for you to write up an exception?
 
