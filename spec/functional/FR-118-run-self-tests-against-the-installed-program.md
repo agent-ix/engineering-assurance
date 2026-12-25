@@ -212,6 +212,7 @@ retain no record:
 | FR-118-AC-20 | With no cache variable set, `--run` is refused as `selftest_cache_unknown`; with a temporary folder that does not exist or cannot be written, as `selftest_temporary_folder_unwritable`. Neither starts a test or retains a record. | Test |
 | FR-118-AC-21 | The packaging check refuses a runner that needs a newer system library version, or a shared library, that the program does not need, and names both. It accepts one with equal or older needs. | Test |
 | FR-118-AC-22 | A listed test fails when the program under test states another release than the one the runner was built for. | Test |
+| FR-118-AC-23 | Given a build of this source, `make verify-selftest-container` runs `selftest --run` in a container with no network that holds the program, its runner files, `git` and `ssh-keygen`, and requires every listed test to pass; it then repeats the run with one fault seeded in the program and requires the run to fail with the test of the faulted behaviour recorded `fail`, its detail or standard error holding the seeded text; a test recorded any other way has not noticed the fault. It verifies a source build, not a release. | Demonstration |
 
 ## Dependencies
 

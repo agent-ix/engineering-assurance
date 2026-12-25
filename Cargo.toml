@@ -44,6 +44,12 @@ name = "package_selftest_runner"
 path = "examples/package_selftest_runner/main.rs"
 required-features = ["full"]
 
+# Runs `selftest` in a container (`make verify-selftest-container`).
+[[example]]
+name = "verify_selftest_container"
+path = "examples/verify_selftest_container/main.rs"
+required-features = ["full"]
+
 # Names the built programs of a release and writes their checksums (FR-106).
 [[example]]
 name = "package_release_assets"

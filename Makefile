@@ -64,6 +64,12 @@ selftest-runner:
 	$(CARGO) run --locked --quiet --features full -j 4 --example package_selftest_runner -- \
 		--program "$(SELFTEST_PROGRAM)" --output "$(SELFTEST_OUTPUT)"
 
+# Rehearse `selftest` of this source in a container with no network, then with a
+# seeded fault that it must report (FR-118-AC-23). Needs Docker and `readelf`.
+.PHONY: verify-selftest-container
+verify-selftest-container:
+	$(CARGO) run --locked --quiet --features full -j 4 --example verify_selftest_container
+
 # FR-111-AC-13 needs EA_TEST_PWSH, the absolute path of a PowerShell 7.
 windows-sbom-step-integration:
 	$(call real_tool_cargo_test,$(CURDIR)/target) --test release_attestation_workflow \
