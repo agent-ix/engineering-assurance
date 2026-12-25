@@ -80,7 +80,7 @@ fn any_warning_mentions(checklist: &Value, needle: &str) -> bool {
 /// A throwaway module with one probe schema.
 fn probe_module(tmp: &Path, probe_schema: &Value) -> PathBuf {
     let module = tmp.join("engineering_assurance");
-    fs::create_dir_all(module.join("skeletons")).expect("mkdir skeletons");
+    fs::create_dir_all(module.join("templates")).expect("mkdir templates");
     fs::create_dir(module.join("schemas")).expect("mkdir schemas");
     fs::write(
         module.join("manifest.yaml"),
@@ -482,9 +482,9 @@ fn onboard_report_lists_the_profile_measurement_policy() {
     assert_eq!(profile["warnings"], json!([]));
 
     let module = package_root();
-    let skeleton = read(&module.join("skeletons/AssuranceProfile.md"));
-    assert!(skeleton.contains("measurement_policy:\n  mode: require\n  stages: [gate]\n"));
-    assert!(skeleton.contains("## Measurement Policy"));
+    let template = read(&module.join("templates/AssuranceProfile.md"));
+    assert!(template.contains("measurement_policy:\n  mode: require\n  stages: [gate]\n"));
+    assert!(template.contains("## Measurement Policy"));
     let skill = read(&module.join("skills/assurance-onboarding/SKILL.md"));
     for phrase in [
         "measurement_policy",

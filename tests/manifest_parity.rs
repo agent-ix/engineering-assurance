@@ -18,7 +18,7 @@
 //! The fixtures below are a minimal, locally authored module-manifest schema
 //! and edge registry that exist only to exercise `qualify_manifest`'s own
 //! typed-finding behavior (malformed YAML, schema mismatch, resource
-//! matching, skeleton frontmatter/heading rules, resource ceilings, and
+//! matching, template frontmatter/heading rules, resource ceilings, and
 //! result-order invariance). They are not authoritative, do not resemble the
 //! FR-035 schema, and are not a copy of any other repository's schema or
 //! registry.
@@ -35,7 +35,7 @@
 //! default because no root is discovered or defaulted (FR-017 Behavior) and
 //! the schema root is a private-repo checkout this public repository's
 //! default CI cannot assume.
-//! `tests/python_port/module.rs::quire_accepts_every_skeleton_without_diagnostics`
+//! `tests/python_port/module.rs::quire_accepts_every_template_without_diagnostics`
 //! runs the real `quire validate --module` engine, whose module load rejects
 //! a mistyped manifest field but is not a full FR-035 schema check (it
 //! accepts an unknown top-level key the schema forbids) and reports every
@@ -79,7 +79,7 @@ struct OwnedResource {
     artifact_name: String,
     schema_reference: String,
     schema_json: Vec<u8>,
-    skeleton_markdown: Vec<u8>,
+    template_markdown: Vec<u8>,
 }
 
 struct OwnedBundle {
@@ -97,7 +97,7 @@ impl OwnedBundle {
                 artifact_name: &resource.artifact_name,
                 schema_reference: &resource.schema_reference,
                 schema_json: &resource.schema_json,
-                skeleton_markdown: &resource.skeleton_markdown,
+                template_markdown: &resource.template_markdown,
             })
             .collect()
     }
@@ -141,10 +141,10 @@ fn retained_bundle() -> OwnedBundle {
                 schema_reference: reference.to_owned(),
                 schema_json: std::fs::read(package.join(reference))
                     .expect("artifact schema must be readable"),
-                skeleton_markdown: std::fs::read(
-                    package.join("skeletons").join(format!("{name}.md")),
+                template_markdown: std::fs::read(
+                    package.join("templates").join(format!("{name}.md")),
                 )
-                .expect("artifact skeleton must be readable"),
+                .expect("artifact template must be readable"),
             })
             .collect(),
     }
@@ -403,7 +403,7 @@ fn artifact_schema_frontmatter_and_heading_failures_are_typed() {
     let views = invalid_known_format.resource_views();
     assert!(
         categories(&invalid_known_format, &views)
-            .contains(&ManifestFindingCategory::SkeletonSchemaMismatch)
+            .contains(&ManifestFindingCategory::TemplateSchemaMismatch)
     );
 }
 
@@ -411,47 +411,47 @@ fn artifact_schema_frontmatter_and_heading_failures_are_typed() {
 #[trace("FR-017-AC-7", "FR-017-CON-3")]
 fn artifact_frontmatter_and_heading_failures_are_typed() {
     let mut no_frontmatter = retained_bundle();
-    no_frontmatter.resources[0].skeleton_markdown = b"# No frontmatter\n".to_vec();
+    no_frontmatter.resources[0].template_markdown = b"# No frontmatter\n".to_vec();
     let views = no_frontmatter.resource_views();
     assert!(
         categories(&no_frontmatter, &views)
-            .contains(&ManifestFindingCategory::SkeletonFrontmatterMissing)
+            .contains(&ManifestFindingCategory::TemplateFrontmatterMissing)
     );
 
     let mut duplicate_frontmatter = retained_bundle();
-    duplicate_frontmatter.resources[0].skeleton_markdown = replace(
-        &duplicate_frontmatter.resources[0].skeleton_markdown,
+    duplicate_frontmatter.resources[0].template_markdown = replace(
+        &duplicate_frontmatter.resources[0].template_markdown,
         "type: AssuranceProfile",
         "type: AssuranceProfile\ntype: MeasurementPlan",
     );
     let views = duplicate_frontmatter.resource_views();
     assert!(
         categories(&duplicate_frontmatter, &views)
-            .contains(&ManifestFindingCategory::SkeletonFrontmatterInvalid)
+            .contains(&ManifestFindingCategory::TemplateFrontmatterInvalid)
     );
 
     let mut merged_frontmatter = retained_bundle();
-    merged_frontmatter.resources[0].skeleton_markdown = replace(
-        &merged_frontmatter.resources[0].skeleton_markdown,
+    merged_frontmatter.resources[0].template_markdown = replace(
+        &merged_frontmatter.resources[0].template_markdown,
         "type: AssuranceProfile",
         "defaults: &defaults\n  type: AssuranceProfile\n<<: *defaults",
     );
     let views = merged_frontmatter.resource_views();
     assert!(
         categories(&merged_frontmatter, &views)
-            .contains(&ManifestFindingCategory::SkeletonFrontmatterInvalid)
+            .contains(&ManifestFindingCategory::TemplateFrontmatterInvalid)
     );
 
     let mut schema_mismatch = retained_bundle();
-    schema_mismatch.resources[0].skeleton_markdown = replace(
-        &schema_mismatch.resources[0].skeleton_markdown,
+    schema_mismatch.resources[0].template_markdown = replace(
+        &schema_mismatch.resources[0].template_markdown,
         "type: AssuranceProfile",
         "type: MeasurementPlan",
     );
     let views = schema_mismatch.resource_views();
     assert!(
         categories(&schema_mismatch, &views)
-            .contains(&ManifestFindingCategory::SkeletonSchemaMismatch)
+            .contains(&ManifestFindingCategory::TemplateSchemaMismatch)
     );
 
     let mut optional_locator = retained_bundle();
@@ -467,8 +467,8 @@ fn artifact_frontmatter_and_heading_failures_are_typed() {
     );
 
     let mut missing_heading = retained_bundle();
-    missing_heading.resources[0].skeleton_markdown = replace(
-        &missing_heading.resources[0].skeleton_markdown,
+    missing_heading.resources[0].template_markdown = replace(
+        &missing_heading.resources[0].template_markdown,
         "## Decision Boundary",
         "## Different Boundary",
     );
@@ -479,8 +479,8 @@ fn artifact_frontmatter_and_heading_failures_are_typed() {
     );
 
     let mut inexact_heading = retained_bundle();
-    inexact_heading.resources[0].skeleton_markdown = replace(
-        &inexact_heading.resources[0].skeleton_markdown,
+    inexact_heading.resources[0].template_markdown = replace(
+        &inexact_heading.resources[0].template_markdown,
         "## Decision Boundary",
         "## Decision Boundary appendix",
     );
@@ -510,7 +510,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
     );
 
     let tiny = b"{}";
-    let skeleton = b"---\n{}\n---\n";
+    let template = b"---\n{}\n---\n";
     let artifact_names: Vec<_> = (0..MAX_MANIFEST_ARTIFACTS)
         .map(|index| format!("Artifact{index}"))
         .collect();
@@ -520,7 +520,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
             artifact_name,
             schema_reference: "schemas/a.json",
             schema_json: tiny,
-            skeleton_markdown: skeleton,
+            template_markdown: template,
         })
         .collect();
     let exact_input = ManifestQualificationInput {
@@ -534,7 +534,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
         artifact_name: "Overflow",
         schema_reference: "schemas/a.json",
         schema_json: tiny,
-        skeleton_markdown: skeleton,
+        template_markdown: template,
     });
     let over_input = ManifestQualificationInput {
         resources: &too_many,
@@ -551,7 +551,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
             artifact_name: "extra",
             schema_reference: "schemas/a.json",
             schema_json: &shared,
-            skeleton_markdown: &[],
+            template_markdown: &[],
         })
         .collect();
     let exact_input = ManifestQualificationInput {
@@ -561,7 +561,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
     assert!(qualify_manifest(&exact_input).is_ok());
     let one_byte = *b" ";
     let mut over_combined = exact_combined;
-    over_combined[0].skeleton_markdown = &one_byte;
+    over_combined[0].template_markdown = &one_byte;
     let over_input = ManifestQualificationInput {
         resources: &over_combined,
         ..input(&baseline, &[])

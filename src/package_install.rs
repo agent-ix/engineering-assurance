@@ -43,7 +43,7 @@ const REQUIRED_MODULE_ROOTS: [&str; 5] = [
     "fixtures",
     "manifest.yaml",
     "schemas",
-    "skeletons",
+    "templates",
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -415,7 +415,7 @@ mod tests {
     fn complete_bundle() -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        for required in ["contracts", "fixtures", "schemas", "skeletons"] {
+        for required in ["contracts", "fixtures", "schemas", "templates"] {
             fs::create_dir_all(root.join("engineering_assurance").join(required)).unwrap();
         }
         write(

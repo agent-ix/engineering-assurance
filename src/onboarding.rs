@@ -221,7 +221,7 @@ impl OnboardingResult {
 pub struct PublicationPlan {
     /// Complete pre-publication inventory.
     pub inventory: Inventory,
-    /// Installed skeleton type to render.
+    /// Installed template type to render.
     pub artifact_type: ArtifactType,
     /// Confined repository-relative target supplied by the caller.
     pub target: String,
@@ -253,9 +253,9 @@ pub enum OnboardingError {
         /// Protocol received from the caller.
         observed: String,
     },
-    /// An installed skeleton has no exact frontmatter envelope.
-    #[error("installed {artifact_type} skeleton has malformed frontmatter")]
-    MalformedSkeleton {
+    /// An installed template has no exact frontmatter envelope.
+    #[error("installed {artifact_type} template has malformed frontmatter")]
+    MalformedTemplate {
         /// Requested artifact type.
         artifact_type: ArtifactType,
     },
@@ -280,7 +280,7 @@ impl OnboardingError {
         match self {
             Self::InvalidRequest { .. } | Self::Frontmatter { .. } => "onboarding_request_invalid",
             Self::UnsupportedProtocol { .. } => "unsupported_onboarding_protocol",
-            Self::MalformedSkeleton { .. } => "onboarding_publication_failed",
+            Self::MalformedTemplate { .. } => "onboarding_publication_failed",
             Self::ResultSerialization { .. } => "onboarding_result_serialization_failed",
         }
     }
@@ -423,19 +423,19 @@ pub fn frontmatter_type(text: &str) -> Result<Option<String>, OnboardingError> {
         .map(str::to_owned))
 }
 
-/// Render one installed skeleton with caller-supplied frontmatter replacements.
+/// Render one installed template with caller-supplied frontmatter replacements.
 ///
 /// # Errors
 ///
-/// Returns a typed failure when the skeleton envelope or YAML is malformed or
+/// Returns a typed failure when the template envelope or YAML is malformed or
 /// carries ambiguous merge-key identity.
-pub fn render_from_skeleton(
+pub fn render_from_template(
     artifact_type: ArtifactType,
-    skeleton: &str,
+    template: &str,
     replacements: &JsonMap<String, JsonValue>,
 ) -> Result<String, OnboardingError> {
-    let Some((frontmatter, body)) = split_frontmatter(skeleton) else {
-        return Err(OnboardingError::MalformedSkeleton { artifact_type });
+    let Some((frontmatter, body)) = split_frontmatter(template) else {
+        return Err(OnboardingError::MalformedTemplate { artifact_type });
     };
     let mut mapping = parse_frontmatter_mapping(frontmatter)?;
     for (key, value) in replacements {

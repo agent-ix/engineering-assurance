@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-//! Pure module-manifest, schema, and skeleton qualification.
+//! Pure module-manifest, schema, and template qualification.
 //!
 //! The caller supplies the authoritative schemas and all resource bytes. This
 //! module does not discover schemas, traverse files, invoke Quire, fetch schema
@@ -15,19 +15,19 @@ use thiserror::Error;
 
 use crate::structured_yaml::parse_unambiguous_yaml_json;
 
-/// Maximum bytes accepted for any one manifest, schema, or skeleton document.
+/// Maximum bytes accepted for any one manifest, schema, or template document.
 pub const MAX_MANIFEST_DOCUMENT_BYTES: usize = 1_048_576;
 
 /// Maximum artifact resource records accepted by one request.
 pub const MAX_MANIFEST_ARTIFACTS: usize = 256;
 
-/// Maximum combined schema and skeleton bytes across artifact resources.
+/// Maximum combined schema and template bytes across artifact resources.
 pub const MAX_MANIFEST_RESOURCE_BYTES: usize = 33_554_432;
 
 const MAX_SCHEMA_REFERENCE_BYTES: usize = 4_096;
 const MAX_SAFE_LABEL_BYTES: usize = 256;
 
-/// One caller-supplied artifact schema and skeleton pair.
+/// One caller-supplied artifact schema and template pair.
 #[derive(Clone, Copy, Debug)]
 pub struct ManifestArtifactResource<'a> {
     /// Artifact type name this pair is intended to serve.
@@ -36,8 +36,8 @@ pub struct ManifestArtifactResource<'a> {
     pub schema_reference: &'a str,
     /// JSON Schema bytes for the artifact frontmatter.
     pub schema_json: &'a [u8],
-    /// Markdown skeleton bytes carrying YAML frontmatter.
-    pub skeleton_markdown: &'a [u8],
+    /// Markdown template bytes carrying YAML frontmatter.
+    pub template_markdown: &'a [u8],
 }
 
 /// Complete caller-supplied input for pure module-manifest qualification.
@@ -51,7 +51,7 @@ pub struct ManifestQualificationInput<'a> {
     pub manifest_schema_json: &'a [u8],
     /// YAML manifest whose edge registry owns admitted link verbs.
     pub edge_registry_yaml: &'a [u8],
-    /// Caller-enumerated artifact schema and skeleton pairs.
+    /// Caller-enumerated artifact schema and template pairs.
     pub resources: &'a [ManifestArtifactResource<'a>],
 }
 
@@ -101,15 +101,15 @@ pub enum ManifestFindingCategory {
     ArtifactSchemaJsonInvalid,
     /// One artifact schema, meta-schema, or offline reference is invalid.
     ArtifactSchemaInvalid,
-    /// A skeleton lacks an exact Markdown YAML frontmatter envelope.
-    SkeletonFrontmatterMissing,
-    /// A skeleton frontmatter document is ambiguous or malformed YAML.
-    SkeletonFrontmatterInvalid,
-    /// A skeleton frontmatter document does not satisfy its artifact schema.
-    SkeletonSchemaMismatch,
+    /// A template lacks an exact Markdown YAML frontmatter envelope.
+    TemplateFrontmatterMissing,
+    /// A template frontmatter document is ambiguous or malformed YAML.
+    TemplateFrontmatterInvalid,
+    /// A template frontmatter document does not satisfy its artifact schema.
+    TemplateSchemaMismatch,
     /// A declared body locator is not required.
     LocatorNotRequired,
-    /// A skeleton lacks one exact required level-two heading.
+    /// A template lacks one exact required level-two heading.
     RequiredHeadingMissing,
 }
 
@@ -216,13 +216,13 @@ pub enum ManifestQualificationError {
     /// The edge-registry manifest exceeds the per-document byte ceiling.
     #[error("edge-registry manifest exceeds the document byte limit")]
     EdgeRegistryTooLarge,
-    /// At least one artifact schema or skeleton exceeds the byte ceiling.
-    #[error("artifact schema or skeleton exceeds the document byte limit")]
+    /// At least one artifact schema or template exceeds the byte ceiling.
+    #[error("artifact schema or template exceeds the document byte limit")]
     ArtifactDocumentTooLarge,
     /// The artifact resource population exceeds the fixed ceiling.
     #[error("artifact resource population exceeds the resource limit")]
     ArtifactPopulationTooLarge,
-    /// Combined artifact schema and skeleton bytes exceed the fixed ceiling.
+    /// Combined artifact schema and template bytes exceed the fixed ceiling.
     #[error("combined artifact resource bytes exceed the resource limit")]
     ArtifactBytesTooLarge,
 }
@@ -348,13 +348,13 @@ fn validate_resource_limits(
     let mut combined = 0_usize;
     for resource in input.resources {
         if resource.schema_json.len() > MAX_MANIFEST_DOCUMENT_BYTES
-            || resource.skeleton_markdown.len() > MAX_MANIFEST_DOCUMENT_BYTES
+            || resource.template_markdown.len() > MAX_MANIFEST_DOCUMENT_BYTES
         {
             return Err(ManifestQualificationError::ArtifactDocumentTooLarge);
         }
         combined = combined
             .checked_add(resource.schema_json.len())
-            .and_then(|size| size.checked_add(resource.skeleton_markdown.len()))
+            .and_then(|size| size.checked_add(resource.template_markdown.len()))
             .ok_or(ManifestQualificationError::ArtifactBytesTooLarge)?;
         if combined > MAX_MANIFEST_RESOURCE_BYTES {
             return Err(ManifestQualificationError::ArtifactBytesTooLarge);
@@ -510,9 +510,9 @@ fn validate_artifact_resource(
     ) else {
         return;
     };
-    let Some(frontmatter) = split_frontmatter(resource.skeleton_markdown) else {
+    let Some(frontmatter) = split_frontmatter(resource.template_markdown) else {
         findings.push(ManifestFinding::for_reference(
-            ManifestFindingCategory::SkeletonFrontmatterMissing,
+            ManifestFindingCategory::TemplateFrontmatterMissing,
             &artifact.name,
             &artifact.frontmatter_schema_ref,
         ));
@@ -520,7 +520,7 @@ fn validate_artifact_resource(
     };
     let Some(frontmatter_json) = parse_unambiguous_yaml_json(frontmatter) else {
         findings.push(ManifestFinding::for_reference(
-            ManifestFindingCategory::SkeletonFrontmatterInvalid,
+            ManifestFindingCategory::TemplateFrontmatterInvalid,
             &artifact.name,
             &artifact.frontmatter_schema_ref,
         ));
@@ -528,20 +528,20 @@ fn validate_artifact_resource(
     };
     if validator.validate(&frontmatter_json).is_err() {
         findings.push(ManifestFinding::for_reference(
-            ManifestFindingCategory::SkeletonSchemaMismatch,
+            ManifestFindingCategory::TemplateSchemaMismatch,
             &artifact.name,
             &artifact.frontmatter_schema_ref,
         ));
     }
-    validate_headings(artifact, resource.skeleton_markdown, findings);
+    validate_headings(artifact, resource.template_markdown, findings);
 }
 
 fn validate_headings(
     artifact: &ArtifactProjection,
-    skeleton: &[u8],
+    template: &[u8],
     findings: &mut Vec<ManifestFinding>,
 ) {
-    let Ok(text) = std::str::from_utf8(skeleton) else {
+    let Ok(text) = std::str::from_utf8(template) else {
         return;
     };
     for locator in artifact.body_extraction.yield_pattern.locators.values() {

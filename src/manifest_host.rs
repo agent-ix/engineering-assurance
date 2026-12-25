@@ -98,7 +98,7 @@ struct LoadedResource {
     artifact_name: String,
     schema_reference: String,
     schema_json: Vec<u8>,
-    skeleton_markdown: Vec<u8>,
+    template_markdown: Vec<u8>,
 }
 
 /// Read the fixed module bundle through explicit roots and delegate its meaning to the pure library.
@@ -139,7 +139,7 @@ pub(crate) fn execute(
             artifact_name: &resource.artifact_name,
             schema_reference: &resource.schema_reference,
             schema_json: &resource.schema_json,
-            skeleton_markdown: &resource.skeleton_markdown,
+            template_markdown: &resource.template_markdown,
         })
         .collect::<Vec<_>>();
     let qualification = qualify_manifest(&ManifestQualificationInput {
@@ -188,12 +188,12 @@ fn load_resources(
     let mut resources = Vec::with_capacity(projection.artifact_types.len());
     for artifact in projection.artifact_types {
         let schema_path = resource_path(&artifact.frontmatter_schema_ref)?;
-        let skeleton_path = skeleton_path(&artifact.name)?;
+        let template_path = template_path(&artifact.name)?;
         let schema_json = read_file(repository, &schema_path, MAX_MANIFEST_DOCUMENT_BYTES)?;
-        let skeleton_markdown = read_file(repository, &skeleton_path, MAX_MANIFEST_DOCUMENT_BYTES)?;
+        let template_markdown = read_file(repository, &template_path, MAX_MANIFEST_DOCUMENT_BYTES)?;
         total_resource_bytes = total_resource_bytes
             .checked_add(schema_json.len())
-            .and_then(|value| value.checked_add(skeleton_markdown.len()))
+            .and_then(|value| value.checked_add(template_markdown.len()))
             .ok_or(ManifestHostError::ResourceTooLarge)?;
         if total_resource_bytes > MAX_MANIFEST_RESOURCE_BYTES {
             return Err(ManifestHostError::ResourceTooLarge);
@@ -202,7 +202,7 @@ fn load_resources(
             artifact_name: artifact.name,
             schema_reference: artifact.frontmatter_schema_ref,
             schema_json,
-            skeleton_markdown,
+            template_markdown,
         });
     }
     Ok(resources)
@@ -223,7 +223,7 @@ fn resource_path(reference: &str) -> Result<PathBuf, ManifestHostError> {
     Ok(Path::new(PACKAGE_DIRECTORY).join(relative))
 }
 
-fn skeleton_path(name: &str) -> Result<PathBuf, ManifestHostError> {
+fn template_path(name: &str) -> Result<PathBuf, ManifestHostError> {
     if name.is_empty()
         || name.len() > MAX_ARTIFACT_NAME_BYTES
         || name.contains(['/', '\\'])
@@ -232,7 +232,7 @@ fn skeleton_path(name: &str) -> Result<PathBuf, ManifestHostError> {
         return Err(ManifestHostError::ResourceInvalid);
     }
     let path = Path::new(PACKAGE_DIRECTORY)
-        .join("skeletons")
+        .join("templates")
         .join(format!("{name}.md"));
     normal_components(&path).ok_or(ManifestHostError::ResourceInvalid)?;
     Ok(path)
@@ -330,8 +330,8 @@ mod tests {
         let package = repository.path().join(PACKAGE_DIRECTORY);
         fs::create_dir_all(package.join("schemas"))
             .expect("schema fixture directory must be creatable");
-        fs::create_dir_all(package.join("skeletons"))
-            .expect("skeleton fixture directory must be creatable");
+        fs::create_dir_all(package.join("templates"))
+            .expect("template fixture directory must be creatable");
         fs::write(
             package.join("manifest.yaml"),
             "name: engineering-assurance\nversion: 0.0.0\nartifact_types:\n  - name: sample\n    frontmatter_schema_ref: schemas/sample.schema.json\n    allowed_links: [supports]\n    body_extraction:\n      yield_pattern:\n        match:\n          body:\n            after_heading: Required\n            required: true\n",
@@ -343,10 +343,10 @@ mod tests {
         )
         .expect("artifact schema fixture must be writable");
         fs::write(
-            package.join("skeletons/sample.md"),
+            package.join("templates/sample.md"),
             "---\nkind: sample\n---\n## Required\n",
         )
-        .expect("skeleton fixture must be writable");
+        .expect("template fixture must be writable");
         fs::write(
             schema_root.path().join(MODULE_SCHEMA_PATH),
             b"{\"type\":\"object\"}",

@@ -81,7 +81,7 @@ MeasurementPlan, or governed workflow.
 |----|----------|--------------|
 | FR-001-AC-1 | Direct invocation in a repository with an applicable valid profile inventories and reuses that profile before proposing other work. | Test |
 | FR-001-AC-2 | Direct invocation in a repository with no justified profile reports that result and creates no AssuranceProfile. | Test |
-| FR-001-AC-3 | A justified new artifact is rendered from the installed module skeleton and accepted by Quire before it is reported as valid. | Test |
+| FR-001-AC-3 | A justified new artifact is rendered from the installed module template and accepted by Quire before it is reported as valid. | Test |
 | FR-001-AC-4 | An incomplete decision boundary produces a request for the missing human input and no generated assurance artifact. | Test |
 | FR-001-AC-5 | The inventory lists discovered decisions, measurements, artifacts, producer configurations, and unresolved inputs as separate collections. | Test |
 | FR-001-AC-6 | Malformed or conflicting applicable artifacts remain byte-unchanged, every path and validation result is reported, and no replacement is selected without human input. | Test |

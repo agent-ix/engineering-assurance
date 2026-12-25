@@ -5,7 +5,7 @@
 
 use engineering_assurance::onboarding::{
     ArtifactType, Inventory, OnboardingPlan, REQUEST_PROTOCOL, authored_result,
-    parse_request_bytes, plan, render_from_skeleton,
+    parse_request_bytes, plan, render_from_template,
 };
 use ix_trace_rs::trace;
 use serde_json::{Map, Value, json};
@@ -165,7 +165,7 @@ fn tc_105_recommendation_states_are_explicit_native_contracts() {
 
 #[trace("FR-016-AC-1", "FR-016-CON-4")]
 #[test]
-fn tc_105_rendered_skeletons_preserve_frontmatter_and_body_semantics() {
+fn tc_105_rendered_templates_preserve_frontmatter_and_body_semantics() {
     for replacements in [
         json!({
             "id": "EX-042",
@@ -183,27 +183,27 @@ fn tc_105_rendered_skeletons_preserve_frontmatter_and_body_semantics() {
             .expect("replacements must be an object")
             .clone();
         for artifact_type in ArtifactType::ALL {
-            let skeleton = std::fs::read_to_string(format!(
-                "{}/engineering_assurance/skeletons/{artifact_type}.md",
+            let template = std::fs::read_to_string(format!(
+                "{}/engineering_assurance/templates/{artifact_type}.md",
                 env!("CARGO_MANIFEST_DIR")
             ))
-            .expect("installed skeleton fixture must be readable");
-            let rust = render_from_skeleton(artifact_type, &skeleton, &replacements)
-                .expect("Rust renderer must accept installed skeleton");
+            .expect("installed template fixture must be readable");
+            let rust = render_from_template(artifact_type, &template, &replacements)
+                .expect("Rust renderer must accept installed template");
             let (rust_frontmatter, rust_body) = rendered_parts(&rust);
-            let (skeleton_frontmatter, skeleton_body) = rendered_parts(&skeleton);
+            let (template_frontmatter, template_body) = rendered_parts(&template);
             let rust_frontmatter = rust_frontmatter
                 .as_mapping()
                 .expect("rendered frontmatter must remain a mapping");
-            let skeleton_frontmatter = skeleton_frontmatter
+            let template_frontmatter = template_frontmatter
                 .as_mapping()
-                .expect("skeleton frontmatter must be a mapping");
+                .expect("template frontmatter must be a mapping");
             for key in ["id", "owner"] {
                 let expected = replacements
                     .get(key)
                     .map(|value| yaml_serde::to_value(value).expect("value must convert"))
                     .or_else(|| {
-                        skeleton_frontmatter
+                        template_frontmatter
                             .get(yaml_serde::Value::String(key.to_owned()))
                             .cloned()
                     });
@@ -223,9 +223,9 @@ fn tc_105_rendered_skeletons_preserve_frontmatter_and_body_semantics() {
                 .filter(|title| !title.trim().is_empty());
             if let Some(title) = expected_title {
                 assert!(rust_body.starts_with(&format!("\n# {title}\n")));
-                assert_eq!(body_after_title(rust_body), body_after_title(skeleton_body));
+                assert_eq!(body_after_title(rust_body), body_after_title(template_body));
             } else {
-                assert_eq!(rust_body, skeleton_body);
+                assert_eq!(rust_body, template_body);
             }
         }
     }
@@ -233,9 +233,9 @@ fn tc_105_rendered_skeletons_preserve_frontmatter_and_body_semantics() {
 
 fn body_after_title(body: &str) -> &str {
     body.strip_prefix("\n# ")
-        .expect("installed skeleton body must begin with one title")
+        .expect("installed template body must begin with one title")
         .split_once('\n')
-        .expect("installed skeleton title must end with a newline")
+        .expect("installed template title must end with a newline")
         .1
 }
 
@@ -301,8 +301,8 @@ fn tc_105_request_and_frontmatter_failures_are_typed() {
     assert!(parse_request_bytes(&serde_json::to_vec(&extended).unwrap()).is_err());
 
     let empty = Map::new();
-    let error = render_from_skeleton(ArtifactType::AssuranceProfile, "# no frontmatter\n", &empty)
-        .expect_err("malformed skeleton must refuse");
+    let error = render_from_template(ArtifactType::AssuranceProfile, "# no frontmatter\n", &empty)
+        .expect_err("malformed template must refuse");
     assert_eq!(error.code(), "onboarding_publication_failed");
 }
 

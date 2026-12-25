@@ -86,12 +86,12 @@ fn answer_families_are_refused_with_any_other_baseline_or_a_threshold_rule() {
 
 #[test]
 #[trace("FR-021-AC-18")]
-fn skeleton_and_onboarding_state_the_answer_families_rule() {
-    let skeleton = read(&package_root().join("skeletons/MeasurementPlan.md"));
-    assert!(skeleton.contains("answer_families: [weakness_kind, coverage]"));
-    assert!(skeleton.contains("do not take it from the Population prose"));
+fn template_and_onboarding_state_the_answer_families_rule() {
+    let template = read(&package_root().join("templates/MeasurementPlan.md"));
+    assert!(template.contains("answer_families: [weakness_kind, coverage]"));
+    assert!(template.contains("do not take it from the Population prose"));
     assert!(
-        skeleton.contains("must not"),
+        template.contains("must not"),
         "refused with another reference"
     );
 
@@ -144,11 +144,11 @@ fn skeleton_and_onboarding_state_the_answer_families_rule() {
 
 #[test]
 #[trace("FR-021-AC-20")]
-fn skeleton_and_onboarding_warn_to_preserve_prose_in_interpretation() {
-    let skeleton = read(&package_root().join("skeletons/MeasurementPlan.md"));
-    let (_, interpretation) = skeleton
+fn template_and_onboarding_warn_to_preserve_prose_in_interpretation() {
+    let template = read(&package_root().join("templates/MeasurementPlan.md"));
+    let (_, interpretation) = template
         .split_once("## Interpretation")
-        .expect("skeleton has an Interpretation section");
+        .expect("template has an Interpretation section");
     let interpretation = interpretation.split("\n## ").next().unwrap();
     assert!(interpretation.contains("Carry the explanatory detail"));
 
