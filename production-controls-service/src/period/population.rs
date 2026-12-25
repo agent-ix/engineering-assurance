@@ -50,6 +50,20 @@ impl Window {
     }
 }
 
+impl Definition {
+    /// The stream ID, source and scope of each approved access stream.
+    pub(super) fn access_scopes(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.streams
+            .iter()
+            .filter_map(|stream| match &stream.source {
+                Scope::Access { source, scope } => {
+                    Some((stream.id.as_str(), source.as_str(), scope.as_str()))
+                }
+                _ => None,
+            })
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Stream {
@@ -171,7 +185,7 @@ pub(super) enum Kind {
 #[serde(deny_unknown_fields)]
 pub(super) struct EventKey {
     pub(super) kind: Kind,
-    stream: String,
+    pub(super) stream: String,
     pub(super) id: String,
 }
 

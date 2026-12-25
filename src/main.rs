@@ -761,12 +761,10 @@ fn release_cut_command() -> Command {
     Command::new(RELEASE_CAPABILITY)
         .about("Cut a signed, verified release tag from the committed HEAD and push it")
         .arg(Arg::new("tag").value_name("TAG").required(true))
-        .arg(
-            Arg::new("name")
-                .long("name")
-                .value_name("NAME")
-                .help("The release name; defaults to the last segment of the origin URL"),
-        )
+        .arg(Arg::new("name").long("name").value_name("NAME").help(
+            "The release name; defaults to the last segment of the origin URL, \
+                     or to the working tree folder name where that segment is `origin`",
+        ))
         .arg(
             Arg::new("decision-owner")
                 .long("decision-owner")

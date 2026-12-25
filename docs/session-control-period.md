@@ -21,9 +21,11 @@ repository on Linux, Rust, Git, OpenSSH and `jq`. From the root of the
 clone:
 
 ```sh
-cargo build --locked --features full --bin engineering-assurance
+cargo build --locked --features full --bin engineering-assurance \
+  --target-dir target
 cargo build --locked --manifest-path production-controls-service/Cargo.toml \
-  --bin engineering-assurance-production-controls
+  --bin engineering-assurance-production-controls \
+  --target-dir production-controls-service/target
 export EA="$PWD/target/debug/engineering-assurance"
 export CONTROLS="$PWD/production-controls-service/target/debug/engineering-assurance-production-controls"
 git rev-parse HEAD
@@ -148,7 +150,9 @@ SAMPLER="session participant"
 INDEPENDENT=null
 report 00-population.json | jq -cj --arg sampler "$SAMPLER" \
   --argjson pick "$PICK" --argjson independent "$INDEPENDENT" \
-  '{protocol: "engineering-assurance.control-period-selection/v1",
+  '(($pick - [.population[].key.id]) | if . == [] then empty
+      else error("not in the population: " + join(", ")) end),
+   {protocol: "engineering-assurance.control-period-selection/v1",
     definition_digest, population_digest, sampler: $sampler,
     independence_reported: $independent,
     events: [.population[].key | select(.id | IN($pick[]))]}' \
@@ -167,8 +171,10 @@ Expected, whichever events you chose: `completeness` is `complete`, `verdict` is
 `a_person_can_take_an_own_sample_from_the_session_population` checks this for each
 event and for the two above.
 
-- Is one of your events missing in the answer? Then its id was not written as in
-  step 1.
+If an id is not written as in step 1, the second command stops with
+`not in the population:` and the id, and the report after it is refused. Correct
+`PICK` and run the block again.
+
 - Would you have liked to choose in another way, for example at random or all
   events of one kind?
 
@@ -370,15 +376,21 @@ the record agrees with the reports.
 ```sh
 for file in 05-self-deploy.json 06-self-approve.json; do
   report "$file" | jq '{verdict: .sample.verdict, findings: [.assessments[]
-    | select(.event.kind == "deployment") | .findings[].finding
-    | {reason, duty, other_duty}]}'
+    | select(.event.kind == "deployment") | .findings[]
+    | {reason: .finding.reason, duty: .finding.duty,
+       other_duty: .finding.other_duty, who: .finding.principal,
+       at: .source_event.at}]}'
 done
 ```
 
 Expected: verdict `fail` twice. Both have a finding with the reason
 `overlapping_duties` and the duty `author`; its `other_duty` is `deployer` in the
 first file and `approver` in the second. Each also has a finding with the reason
-`unauthorized` for that other duty.
+`unauthorized` for that other duty. Every one of them names `person-author` under
+`who`. In an `overlapping_duties` finding, `at` is the time of authoring,
+`2025-02-01T01:00:00Z`, in both files. In an `unauthorized` finding, `at` is the
+time of the act in that duty: `2025-02-03T03:00:00Z` for the deployment in the
+first file and `2025-02-02T02:00:00Z` for the approval in the second.
 
 - Would these findings be enough for you to write up an exception?
 
@@ -410,6 +422,34 @@ For the two files:
 The approver of the first is `ix://example-org/governance/person-owner`, the owner
 of the system. In the second file another person signed the same review. The tag
 id is different in every session, because the key is.
+
+The report also says how far the review reaches. The signed review names no
+system: an entry reaches a system of the definition only through an access event
+of that system with the same person and right.
+
+```sh
+report 01-complete.json | jq -r '.review_coverage
+  | (.scopes[] | "\(.source) \(.scope): \(
+      if .reviewed_areas == [] then "no entry" else .reviewed_areas | join(" ") end)"),
+    (.unmatched_entries[] | "\(.area) \(.principal | split("/") | last) \(
+      .permission) \(.decision.decision) \(.decision.removed_at // "-")")'
+```
+
+Expected:
+
+```text
+fictional-access orders-production: production
+fictional-access orders-backup: no entry
+code person-author code-write retain -
+data person-approver data-write remove_completed 2025-01-01T00:00:00Z
+```
+
+The first two lines are the systems of the definition and the areas that the
+review reaches in each. `orders-backup` had no access event, so no entry reaches
+it, although its history was collected: compare the signed review with that
+system yourself. The other lines are entries that match no event of the period:
+a right that no access history shows, and a removal that the review states and
+the population does not hold. Neither changes `completeness` or the verdict.
 
 - Does this show you that the owner confirmed the access list of this period?
 

@@ -1349,7 +1349,13 @@ fn release_names_the_release_from_the_option_or_the_last_segment_of_the_origin_u
         ),
         "release_name_unknown",
     );
+    let folder = repo
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("name");
+    assert_ne!(folder, "origin");
     let forms = [
+        ("/srv/mirrors/origin.git", folder),
         ("https://example.invalid/org/alpha.git", "alpha"),
         ("git@example.invalid:org/beta.git", "beta"),
         ("example.invalid:gamma.git", "gamma"),

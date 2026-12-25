@@ -17,6 +17,8 @@ pub const QUOIN: &str = "Quoin";
 pub const QUOIN_RELEASE: &str = "Quoin for the release steps";
 pub const QUIRE: &str = "Quire";
 pub const IX_FLOW: &str = "ix-flow";
+/// Its install command takes no release, so it is not a component to compare.
+pub const AGENT_PLUGIN: &str = "Engineering Assurance agent plugin";
 pub const COMPONENTS: [&str; 6] = [
     ENGINEERING_ASSURANCE,
     MODULE,
@@ -49,6 +51,7 @@ fn rows(guide: &str) -> impl Iterator<Item = (String, String)> {
             let mut cells = line.trim_matches('|').split('|').map(str::trim);
             Some(named(cells.next()?, cells.next()?))
         })
+        .filter(|(component, _)| component != AGENT_PLUGIN)
 }
 
 /// Why a rehearsal cannot use `record` as the record of its run. Only a run of

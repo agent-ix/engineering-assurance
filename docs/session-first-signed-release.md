@@ -37,12 +37,25 @@ quire --version
 ix-flow --version
 git --version
 ssh -V
+claude plugin list
 ```
 
 Expected, after the installation of step 1: the releases of the
-[version table](first-signed-release.md#versions-this-guide-uses). The exact
-wording of each line: to be filled from the slot run. If a release differs from
-the table, stop: you would test something else.
+[version table](first-signed-release.md#versions-this-guide-uses). A run of the
+install commands on 2026-12-25 printed these first five lines:
+
+```text
+engineering-assurance 0.20.0
+0.53.0
+0.46.0
+quire 0.58.0 (engine 0.72.0)
+0.3.5
+```
+
+The `git` and `ssh` lines say which Git and OpenSSH your computer has; that run
+had `git version 2.47.3` and `OpenSSH_10.0p2`. `claude plugin list` shows the
+release of the agent plugin, if you use Claude Code. If a release differs from the table,
+stop: you would test something else.
 
 ## The steps
 
@@ -50,15 +63,38 @@ The expected results come from the
 [recorded run of 2026-12-21](first-value-rehearsal-result.md), which a script made
 on a fictional library with older releases, and from its test
 `tests/first_value_rehearsal.rs`. That run had one requirement, `FR-001-AC-1`, and
-one test. With your repository, names and numbers differ. The output with the
-releases of the table: to be filled from the slot run.
+one test. With your repository, names and numbers differ.
+
+A script ran the blocks of the guide on 2026-12-25 with the releases of the table,
+on a new Rust library with the guide's own requirement and test
+(`tests/guide_run`). It printed this, shortened to the lines to compare. The
+commits, times and paths are its own.
+
+`quoin evidence record --json`, then the audit after `inspect-mocks`:
+
+```json
+{"bound": ["FR-001-AC-1"], "unmatched": []}
+{"findings": [], "healthy": ["FR-001-AC-1"]}
+```
+
+The `coverage` of the snapshot:
+
+```json
+[{"criteria": [{"evidence_status": "bound", "id": "FR-001-AC-1", "static_status": "tagged"}], "id": "FR-001"}]
+```
+
+`release`:
+
+```json
+{"baseline_commit":"38a19f02b00335b4ba31c6d430d27b95d778f2ad","protocol":"engineering-assurance.release-result/v1","pushed":true,"record_path":"release/v1.0.0.md","release_commit":"3a229bf0ef74f427928eba5ca5e55c35ff94019b","snapshot_path":"release/v1.0.0.snapshot.json","status":"released","tag":"v1.0.0"}
+```
 
 Write down the start time.
 
 | Step | In the guide | You should see |
 | --- | --- | --- |
 | 1. Install | [Before you begin](first-signed-release.md#before-you-begin), and the README it links | Each command ends without an error; the versions match the table |
-| 2. Take stock | [Inventory before writing](first-signed-release.md#1-inventory-before-writing) | `targetRepo` is your repository, `installedModuleVersion` is `0.9.0`: the module of release 0.20.0 still calls itself that. From the next release on, it is the release in the table. In the recorded run the skill then answered `no-applicable-work`, which is a good answer |
+| 2. Take stock | [Inventory before writing](first-signed-release.md#1-inventory-before-writing) | With `--json`, `targetRepo` is your repository, `installedModuleVersion` is `0.9.0`: the module of release 0.20.0 still calls itself that. From the next release on, it is the release in the table. In the recorded run the skill then answered `no-applicable-work`, which is a good answer |
 | 3. One requirement for code that exists | [Add requirements for existing behavior](first-signed-release.md#2-add-requirements-for-existing-behavior) | `quire validate` accepts the file; `quire matrix` shows your criterion as `tagged` |
 | 4. Signer, test result, evidence | [Establish CI evidence](first-signed-release.md#3-establish-ci-evidence) | `quoin evidence record --json` names your criterion under `bound` and nothing under `unmatched`. After `inspect-mocks`, the audit has `"findings": []` |
 | 5. History, clause report, snapshot | The rest of the same section | The snapshot file exists. Its `coverage` shows your criterion with `static_status` `tagged` and `evidence_status` `bound` |

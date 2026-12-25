@@ -195,7 +195,7 @@ pub(crate) fn execute(options: &Options) -> Result<Vec<u8>, ReleaseError> {
 
     let tag = options.tag.as_str();
     let owner = preflight(options, &git, &top)?;
-    let name = release_name(options, &git)?;
+    let name = release_name(options, &git, &top)?;
     let second = second_signer(options, &top)?;
 
     let baseline_commit = git
@@ -381,9 +381,10 @@ fn preflight(options: &Options, git: &Git<'_>, top: &Path) -> Result<String, Rel
     Ok(owner)
 }
 
-/// The release name: `--name`, else the last segment of the origin URL.
+/// The release name: `--name`, else the last segment of the origin URL, else,
+/// where that segment is only `origin`, the folder name of the working tree.
 #[implements("FR-094-AC-7")]
-fn release_name(options: &Options, git: &Git<'_>) -> Result<String, ReleaseError> {
+fn release_name(options: &Options, git: &Git<'_>, top: &Path) -> Result<String, ReleaseError> {
     if let Some(name) = &options.name {
         return if name.trim().is_empty() {
             Err(ReleaseError::NameUnknown)
@@ -395,6 +396,13 @@ fn release_name(options: &Options, git: &Git<'_>) -> Result<String, ReleaseError
         .ok()
         .as_deref()
         .and_then(name_of_url)
+        .and_then(|segment| {
+            if segment == "origin" {
+                Some(top.file_name()?.to_str()?.to_owned())
+            } else {
+                Some(segment)
+            }
+        })
         .ok_or(ReleaseError::NameUnknown)
 }
 

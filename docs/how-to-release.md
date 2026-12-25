@@ -93,8 +93,10 @@ engineering-assurance release v1.0.0 --quoin "$QUOIN_0_46" \
 ```
 
 The release name is the last segment of the `origin` URL (`git remote get-url
-origin`, without a trailing `/` or `.git`). Pass `--name` when there is no
-origin or you want another name. `--quoin` names the Quoin executable; without
+origin`, without a trailing `/` or `.git`). Where that segment is only
+`origin`, as with a local mirror `origin.git`, the name is the folder name of
+the working tree. Pass `--name` when there is no origin or you want another
+name. `--quoin` names the Quoin executable; without
 it the command runs the `quoin` on `PATH`.
 `--evidence-status` and `--soup-report` take the matching Quoin files; without
 them the decision shows "not provided".
