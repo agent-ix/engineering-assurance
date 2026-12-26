@@ -449,3 +449,89 @@ pub fn reasons(facts: &Facts) -> Vec<Reason> {
     );
     found
 }
+
+#[cfg(kani)]
+mod proofs {
+    use ix_trace_rs::trace;
+
+    use super::{ApprovalStatus, Changes, Facts, SignerAuthority, reasons};
+    use crate::signature_grade::SignatureGrade;
+
+    fn approval() -> ApprovalStatus {
+        match kani::any::<u8>() {
+            0 => ApprovalStatus::Approved,
+            1 => ApprovalStatus::WrongRecord,
+            2 => ApprovalStatus::UntrustedSigner,
+            3 => ApprovalStatus::MeaningMissing,
+            4 => ApprovalStatus::SignedBad,
+            5 => ApprovalStatus::Unsigned,
+            6 => ApprovalStatus::Unverifiable,
+            grade => ApprovalStatus::Graded(
+                SignatureGrade::ALL[usize::from(grade) % SignatureGrade::ALL.len()],
+            ),
+        }
+    }
+
+    /// Every approval status and combination of release facts with no change
+    /// report, with at most ten reasons for an approved tag.
+    #[trace("FR-047-AC-12")]
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn release_has_no_reasons_exactly_when_the_required_facts_hold() {
+        let facts = Facts {
+            approval: approval(),
+            approver_is_decision_owner: kani::any(),
+            child_of_baseline: kani::any(),
+            changes: Changes {
+                only_record_and_snapshot: kani::any(),
+                record_added: kani::any(),
+                snapshot_added: kani::any(),
+            },
+            snapshot_present_at_baseline: kani::any(),
+            tag_object_matches: kani::any(),
+            sbom_valid: kani::any(),
+            change_report: None,
+            signer_authority: match kani::any::<u8>() % 6 {
+                0 => None,
+                1 => Some(SignerAuthority::Current),
+                2 => Some(SignerAuthority::NotCurrent),
+                3 => Some(SignerAuthority::ExpiresSoon),
+                4 => Some(SignerAuthority::WithoutEntry),
+                _ => Some(SignerAuthority::Unchecked),
+            },
+            meaning_approves: kani::any(),
+        };
+        let expected = facts.approval == ApprovalStatus::Approved
+            && facts.approver_is_decision_owner
+            && facts.tag_object_matches
+            && facts.child_of_baseline == Some(true)
+            && facts.changes.only_record_and_snapshot
+            && facts.changes.record_added
+            && facts.changes.snapshot_added
+            && facts.snapshot_present_at_baseline != Some(true)
+            && facts.sbom_valid != Some(false)
+            && matches!(
+                facts.signer_authority,
+                None | Some(SignerAuthority::Current)
+            )
+            && facts.meaning_approves != Some(false);
+        let reasons = reasons(&facts);
+        assert_eq!(reasons.is_empty(), expected);
+        kani::cover!(
+            reasons.is_empty() && facts.sbom_valid.is_none(),
+            "release without declared SBOM"
+        );
+        kani::cover!(
+            reasons.is_empty() && facts.sbom_valid == Some(true),
+            "release with valid SBOM"
+        );
+        kani::cover!(
+            reasons.len() == 1 && facts.sbom_valid == Some(false),
+            "invalid SBOM alone"
+        );
+        kani::cover!(
+            reasons.len() == 10 && facts.approval == ApprovalStatus::Approved,
+            "all reasons for an approved tag"
+        );
+    }
+}
