@@ -340,7 +340,7 @@ mod proofs {
     /// One adopted history entry with a fixed 40-character object id, over
     /// all receipt states, run flags, optional `u64` push times, `u64` clock
     /// readings and `u16` grace periods.
-    #[trace("FR-077-AC-2", "FR-077-AC-5")]
+    #[trace("FR-077-AC-5")]
     #[kani::proof]
     #[kani::unwind(42)]
     fn missing_receipt_becomes_reportable_at_the_grace_boundary() {

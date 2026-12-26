@@ -310,7 +310,7 @@ fn options_permit(options: &str, namespace: &str, unix_seconds: i64) -> Option<b
 }
 
 /// Whether `at` is inside the window of an entry, including both endpoints.
-#[implements("FR-114-AC-2", "FR-114-AC-3")]
+#[implements("FR-114-AC-2")]
 fn window_holds(after: Option<i64>, before: Option<i64>, at: i64) -> bool {
     after.is_none_or(|after| at >= after) && before.is_none_or(|before| at <= before)
 }

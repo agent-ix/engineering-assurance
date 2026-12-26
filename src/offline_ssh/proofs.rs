@@ -10,7 +10,6 @@ use super::{ssh_string, window_holds};
 /// For every byte buffer of up to 16 bytes, the reader returns the payload of
 /// the first length-prefixed field and the exact remainder, or rejects the
 /// buffer if the header or payload is incomplete.
-#[trace("FR-114-AC-3")]
 #[kani::proof]
 #[kani::unwind(18)]
 fn ssh_string_splits_at_the_declared_length() {
@@ -59,7 +58,7 @@ fn ssh_string_splits_at_the_declared_length() {
 
 /// For every `i64` instant and every pair of optional `i64` endpoints, the
 /// comparison accepts an instant exactly when it is outside neither bound.
-#[trace("FR-114-AC-2", "FR-114-AC-3")]
+#[trace("FR-114-AC-2")]
 #[kani::proof]
 fn validity_window_includes_its_endpoints() {
     let after: Option<i64> = kani::any();
