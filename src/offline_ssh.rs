@@ -306,11 +306,13 @@ fn options_permit(options: &str, namespace: &str, unix_seconds: i64) -> Option<b
     {
         return None;
     }
-    Some(
-        in_namespace
-            && after.is_none_or(|after| unix_seconds >= after)
-            && before.is_none_or(|before| unix_seconds <= before),
-    )
+    Some(in_namespace && window_holds(after, before, unix_seconds))
+}
+
+/// Whether `at` is inside the window of an entry, including both endpoints.
+#[implements("FR-114-AC-2", "FR-114-AC-3")]
+fn window_holds(after: Option<i64>, before: Option<i64>, at: i64) -> bool {
+    after.is_none_or(|after| at >= after) && before.is_none_or(|before| at <= before)
 }
 
 /// Splits an option list at the commas outside quotes.
@@ -347,6 +349,10 @@ fn signer_time(value: &str) -> Option<i64> {
 #[cfg(test)]
 #[path = "offline_ssh/properties.rs"]
 mod properties;
+
+#[cfg(kani)]
+#[path = "offline_ssh/proofs.rs"]
+mod proofs;
 
 #[cfg(test)]
 #[path = "../tests/support/offline_ssh_key.rs"]

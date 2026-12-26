@@ -329,6 +329,70 @@ fn is_object_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+#[cfg(kani)]
+mod proofs {
+    use ix_trace_rs::trace;
+
+    use super::{
+        MissingReceiptError, ReceiptCheckState, ReceiptHistoryEntry, find_missing_receipts,
+    };
+
+    /// One adopted history entry with a fixed 40-character object id, over
+    /// all receipt states, run flags, optional `u64` push times, `u64` clock
+    /// readings and `u16` grace periods.
+    #[trace("FR-077-AC-2", "FR-077-AC-5")]
+    #[kani::proof]
+    #[kani::unwind(42)]
+    fn missing_receipt_becomes_reportable_at_the_grace_boundary() {
+        const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+        let state = match kani::any::<u8>() % 5 {
+            0 => ReceiptCheckState::Verified,
+            1 => ReceiptCheckState::VerifiedFailed,
+            2 => ReceiptCheckState::NoNote,
+            3 => ReceiptCheckState::InvalidReceipt,
+            _ => ReceiptCheckState::StatusUnknown,
+        };
+        let pushed_at: Option<u64> = kani::any();
+        let now: u64 = kani::any();
+        let minutes: u16 = kani::any();
+        let history = [ReceiptHistoryEntry {
+            commit: COMMIT.to_owned(),
+            pushed_at_unix: pushed_at,
+            receipt_run_in_progress: kani::any(),
+            state,
+        }];
+        let result = find_missing_receipts(&history, COMMIT, minutes, now);
+        if minutes > 24 * 60 {
+            assert_eq!(result, Err(MissingReceiptError::GraceInvalid));
+            kani::cover!(minutes == 24 * 60 + 1, "first out-of-range grace period");
+            return;
+        }
+
+        // Use an absolute deadline wider than the input clock to avoid overflow.
+        let deadline = pushed_at.map(|pushed| u128::from(pushed) + u128::from(minutes) * 60);
+        let known_push = pushed_at.is_some_and(|pushed| pushed <= now);
+        let window_over = deadline.is_some_and(|deadline| u128::from(now) >= deadline);
+        let expected = state == ReceiptCheckState::VerifiedFailed
+            || !known_push
+            || (window_over && state != ReceiptCheckState::Verified);
+        let listed = !result.expect("valid grace period and history").is_empty();
+        assert_eq!(listed, expected);
+        kani::cover!(
+            listed && state == ReceiptCheckState::NoNote && deadline == Some(u128::from(now)),
+            "missing at the deadline"
+        );
+        kani::cover!(
+            !listed && state == ReceiptCheckState::NoNote && deadline == Some(u128::from(now) + 1),
+            "quiet one second before the deadline"
+        );
+        kani::cover!(
+            listed && state == ReceiptCheckState::VerifiedFailed && known_push && !window_over,
+            "failed within grace"
+        );
+    }
+}
+
 /// Typed errors for receipt note encoding and parsing.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum ReceiptNoteError {
