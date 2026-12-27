@@ -317,9 +317,9 @@ owner's approval choice as part of the release.
 When the owner needs a separate presentation followed by a decision, follow the
 v0.20.0 manual release instructions linked under [Install](../README.md#1-install-the-toolchain).
 Use the anomaly report from step 4 as the manual request's `anomalies`
-input. Use the file at `$SNAPSHOT` wherever the manual uses
-`build/release-snapshot.json`, both as the request's `snapshot_file` and as
-the file to copy into the release commit. The presentation from v0.20.0 has
+input. Skip the manual's command that creates an example snapshot. Set
+`snapshot_file` to `$SNAPSHOT` and use that same file as the source when
+copying the snapshot into the release commit. The presentation from v0.20.0 has
 `kind: "presentation"` and `snapshot.phase: "decision_ready"`. The
 `presentation_sha256` field in the current manual belongs to v0.21.0 and later.
 
