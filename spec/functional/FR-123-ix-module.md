@@ -1,0 +1,51 @@
+---
+id: FR-123
+title: "Ship the program as the ix assurance module"
+type: FR
+relationships:
+  - target: "ix://agent-ix/quire-cli/FR-054"
+    type: depends_on
+  - target: "ix://agent-ix/ix-module/FR-001"
+    type: depends_on
+---
+# FR-123: Ship the program as the ix assurance module
+
+## Description
+
+When the native release workflow builds the release programs, it SHALL package
+`engineering-assurance` as the `ix` module `agent-ix/assurance`, one package for each
+platform, so that `ix assurance <arguments>` runs that binary.
+
+## Behavior
+
+- `module/ix-module.toml` SHALL claim the `assurance` root with one passthrough route,
+  so that `ix` passes every argument, stream and the exit status through.
+  `ix assurance --help` shows the module's help, which is the rule of the host.
+- The platforms are the Unix systems that the release builds: `linux/x86_64` and
+  `macos/aarch64`. The Windows program is not in the module.
+- `make module-package VERSION=<X.Y.Z>` SHALL write each package and
+  `ix-index.json` with the `ix-module-release` tool of quire-cli at a full commit,
+  so that one package format and one digest exist. It SHALL stop when no version is
+  given.
+- The workflow SHALL package the same built programs as the release assets, and add
+  the packages and `ix-index.json` to those assets and to `SHA256SUMS`, so that the
+  release attestation covers them.
+- The module holds `engineering-assurance` alone. The production controls service
+  stays a separate release program.
+- `engineering-assurance` has no command that replaces its own program. `ix` updates the module
+  copy, and the standalone copy is updated as before.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-123-AC-1 | The checked-in manifest parses as a module manifest, claims `assurance` with one passthrough route to `bin/engineering-assurance` at the root, and names the two platforms. | Test |
+| FR-123-AC-2 | `make module-package` installs `ix-module-release` at a full commit and runs `package` with one binary for each platform of the manifest, and no other. It stops when no version is given. | Test |
+| FR-123-AC-3 | The native release workflow packages the module from the built programs after the release assets are named, and adds every package and the index to the assets and to `SHA256SUMS` before they are uploaded. | Test |
+| FR-123-AC-4 | `ix assurance <arguments>` and `engineering-assurance <arguments>` give the same streams and exit status, except for a help flag before any subcommand. | Demonstration |
+
+## Dependencies
+
+- quire-cli FR-054 is the release tool, its package and its index.
+- ix-module FR-001 is the manifest contract.
+- [FR-106](./FR-106-production-controls-evidence.md) names the release assets.
