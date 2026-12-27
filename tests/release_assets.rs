@@ -167,6 +167,26 @@ fn the_native_release_workflow_builds_and_hands_over_both_programs() {
         &packaging,
         "--example package_release_assets -- --artifacts downloaded --output release-assets"
     ));
+    assert!(packaging.iter().any(|step| {
+        step["with"]["name"] == "release-assets" && step["with"]["path"] == "release-assets"
+    }));
+    let provenance = &workflow["jobs"]["release-provenance"];
+    assert_eq!(provenance["needs"], "release-assets");
+    let signing = steps("release-provenance");
+    assert_eq!(signing.len(), 2);
+    assert!(
+        signing[0]["uses"]
+            .as_str()
+            .is_some_and(|action| action.starts_with("actions/download-artifact@"))
+    );
+    assert_eq!(signing[0]["with"]["name"], "release-assets");
+    assert_eq!(signing[0]["with"]["path"], "release-assets");
+    assert!(
+        signing[1]["uses"]
+            .as_str()
+            .is_some_and(|action| action.starts_with("actions/attest@"))
+    );
+    assert_eq!(signing[1]["with"]["subject-path"], "release-assets/*");
 }
 
 #[trace("FR-122-AC-6")]

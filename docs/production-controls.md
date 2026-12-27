@@ -19,7 +19,16 @@ sha256sum --check --ignore-missing SHA256SUMS
 chmod +x engineering-assurance engineering-assurance-production-controls
 ```
 
-Its provenance is that of the main program: the release workflow of this repository builds both in the same job from the tagged commit. Neither program is signed, and no build attestation is published for them. `--version` prints the service's own version, not the release tag, so keep the release tag and the `SHA256SUMS` line with your evidence.
+The release workflow builds both programs from the tagged commit and publishes build provenance for each packaged file. Verify the provenance for the file you downloaded:
+
+```sh
+gh attestation verify engineering-assurance-production-controls \
+  --repo agent-ix/engineering-assurance \
+  --signer-workflow agent-ix/engineering-assurance/.github/workflows/native-release-check.yml \
+  --source-ref "refs/tags/$tag"
+```
+
+`--version` prints the service's own version. Keep the release tag and the `SHA256SUMS` line with your evidence.
 
 Release v0.20.0 and earlier do not contain this program. A copy that you build from a source checkout has no published checksum, so nobody can compare the program that made your evidence with a released one. Build it with the nested manifest `production-controls-service/Cargo.toml` and its lockfile, and record the commit with the evidence.
 
