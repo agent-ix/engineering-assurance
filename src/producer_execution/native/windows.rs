@@ -188,6 +188,11 @@ pub(super) fn capture(
         .env_clear()
         .envs(&request.environment)
         .stdin(Stdio::null());
+    // Windows compares environment names without regard to case. Detect a
+    // collision using the same mapping that will produce the child's block.
+    if command.get_envs().count() != request.environment.len() {
+        return Err("Windows cannot preserve colliding explicit environment names");
+    }
     windows_host::run_producer(command, request.budget, diagnostic)
 }
 
