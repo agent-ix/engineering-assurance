@@ -976,7 +976,7 @@ fn preflight_failure_result<T>(
     all(any(target_os = "macos", windows), feature = "full")
 ))]
 fn acquisition_failure_result<T>(
-    started: Instant,
+    started: std::time::Instant,
     producer: ProducerDescriptor,
     failure: AcquireFailure,
 ) -> ProducerExecutionResult<T> {
@@ -1375,7 +1375,7 @@ fn valid_windows_name(name: Option<&str>) -> bool {
         .is_some_and(|suffix| {
             matches!(
                 suffix,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
             )
         })
 }

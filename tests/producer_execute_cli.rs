@@ -244,6 +244,39 @@ fn macos_export_profile_denies_child_creation() {
     assert!(!root.path().join("out/finished").exists());
 }
 
+#[cfg(target_os = "macos")]
+#[trace("FR-019-AC-16")]
+#[test]
+fn macos_export_refuses_linked_output_parents_before_launch() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let outside = tempfile::tempdir().expect("isolated link destination");
+    let request = native_export_request(root.path(), &["touch", "out/document"]);
+    fs::remove_dir(root.path().join("out")).expect("remove empty output parent");
+    std::os::unix::fs::symlink(outside.path(), root.path().join("out")).expect("install test link");
+    let output = run_request(&request);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "containment_failure");
+    assert!(result["process"].is_null());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("output parent"));
+    assert!(!outside.path().join("document").exists());
+}
+
+#[cfg(windows)]
+#[trace("FR-019-AC-16")]
+#[test]
+fn windows_export_refuses_aliased_device_names_before_launch() {
+    let root = tempfile::tempdir().expect("native capability root");
+    for name in ["out/COM0", "out/lpt0.txt"] {
+        let mut request = native_export_request(root.path(), &["touch", "out/document"]);
+        request["outputs"][0]["path"] = json!(name);
+        assert_eq!(
+            error_code(&run_request(&request)),
+            "producer_execute_request_structure_invalid"
+        );
+        assert!(!root.path().join("out/document").exists());
+    }
+}
+
 #[trace("FR-029-AC-2")]
 #[test]
 fn tc_215_bad_requests_yield_typed_errors_without_launching() {
