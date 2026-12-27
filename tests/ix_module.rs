@@ -24,7 +24,7 @@ fn the_manifest_claims_assurance_and_passes_everything_through() {
         panic!("one route");
     };
     assert_eq!(command.root, "assurance");
-    assert!(route.path.is_empty());
+    assert_eq!(route.path, [] as [String; 0]);
     assert_eq!(route.executable.entrypoint, "bin/engineering-assurance");
     assert_eq!(route.executable.mode, DispatchMode::Passthrough);
     let platforms: Vec<_> = manifest
