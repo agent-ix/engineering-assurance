@@ -75,8 +75,11 @@ the same bounded executor through a process boundary.
   `src/producer_execute_schemas/producer-execution-result-v1.schema.json`,
   embedded in the binary so the installed command alone publishes them. A change to the closed request or result
   fields SHALL change the protocol version.
-- On a host other than Linux the executor reports `containment_failure`, as
-  FR-019 defines; the command reports that state unchanged.
+- The command SHALL use the Windows and macOS native export profile defined by
+  FR-019 when supported. When the executor cannot establish a required native
+  guarantee, the command SHALL emit the unchanged closed result on stdout and
+  a diagnostic naming the missing guarantee on stderr. On other unsupported
+  platforms, the command SHALL report `containment_failure`.
 
 ## Acceptance Criteria
 
@@ -87,6 +90,7 @@ the same bounded executor through a process boundary.
 | FR-029-AC-3 | A request naming a response binding other than the built-in adapter yields a result with state `refused` and reason `adapter_binding`, and an unavailable or timed-out producer yields its own closed state, each with exit 0. | Test |
 | FR-029-AC-4 | `--schema request` and `--schema result` write the published schemas; the published request schema accepts the real request and refuses a mutant for each required field, and the result schema accepts the real result line. | Test |
 | FR-029-AC-5 | A consumer runs the installed binary from an unrelated directory with an empty environment, with no Cargo project or library linkage. | Test |
+| FR-029-AC-6 | On Windows and macOS, the installed command emits a canonical completed result for a supported native export request. A request for a guarantee unavailable on that host emits a canonical closed refusal on stdout and names the missing guarantee on stderr. | Test |
 
 ## Dependencies
 
