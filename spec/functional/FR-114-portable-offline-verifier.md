@@ -25,8 +25,8 @@ relationships:
 The `offline-verify` command SHALL let a person who received release or assurance
 evidence check it on their own machine and file a plain report of the result. It
 checks approval tags, Signet responses, receipts, release attestations and sealed
-assurance packages. It is one executable on macOS arm64, Windows x86-64 and Linux
-x86-64, starts no other program and makes no network request.
+assurance packages. It is one executable on macOS arm64, Windows x86-64, Linux
+x86-64 and Linux arm64, starts no other program and makes no network request.
 
 The command reuses the domain decisions of the online commands. It replaces only the
 parts that need Git, OpenSSH, gitsign, the GitHub CLI or a network with in-process
@@ -229,7 +229,7 @@ sections. A certificate section revokes no plain key.
 | FR-114-AC-8 | A sealed package is `satisfied` with the expected identity, digests and trusted root. An altered member, another signer identity and another trusted root are not. | Test |
 | FR-114-AC-9 | A mixed request keeps every slot in request order in the result and in the report, with exact statuses and refusal codes. An existing report file is not replaced. | Test |
 | FR-114-AC-10 | The exit status is 0, 1 or 2 as the outputs define. | Test |
-| FR-114-AC-11 | On macOS arm64, Windows x86-64 and Linux x86-64 the release binary gives these results with an empty `PATH`. | Test |
+| FR-114-AC-11 | On macOS arm64, Windows x86-64, Linux x86-64 and Linux arm64 the release binary gives these results with an empty `PATH`. | Test |
 | FR-114-AC-12 | A repository that is shallow and one that has a replace ref are refused, with the evidence that is accepted without them. | Test |
 | FR-114-AC-13 | The modules of the command name no process or network interface and do not use this repository's process runners, and neither do the functions of other modules that they call. | Inspection |
 | FR-114-AC-14 | Trailers are read from every tag message this repository's approval command writes. Whenever trailers are read they equal what `git interpret-trailers --parse --no-divider` prints, and a message that can be read in two ways has none. | Test |

@@ -21,10 +21,8 @@ platform, so that `ix assurance <arguments>` runs that binary.
 - `module/ix-module.toml` SHALL claim the `assurance` root with one passthrough route,
   so that `ix` passes every argument, stream and the exit status through.
   `ix assurance --help` shows the module's help, which is the rule of the host.
-- The platforms are the Unix systems that the release builds: `linux/x86_64` and
-  `macos/aarch64`. The Windows program is not in the module. The release has no Linux
-  arm64 build, so `ix assurance` cannot be installed on such a machine. This is an
-  open gap.
+- The platforms are the Unix systems that the release builds: `linux/x86_64`,
+  `linux/aarch64` and `macos/aarch64`. The Windows program is not in the module.
 - `make module-package VERSION=<X.Y.Z>` SHALL write each package and
   `ix-index.json` with the `ix-module-release` tool of quire-cli at a full commit,
   so that one package format and one digest exist. It SHALL stop when no version is
@@ -44,7 +42,7 @@ platform, so that `ix assurance <arguments>` runs that binary.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-123-AC-1 | The checked-in manifest parses as a module manifest, claims `assurance` with one passthrough route to `bin/engineering-assurance` at the root, and names the two platforms. | Test |
+| FR-123-AC-1 | The checked-in manifest parses as a module manifest, claims `assurance` with one passthrough route to `bin/engineering-assurance` at the root, and names the three platforms. | Test |
 | FR-123-AC-2 | `make module-package` installs `ix-module-release` at a full commit and runs `package` with one binary for each platform of the manifest, and no other. It stops when no version is given. | Test |
 | FR-123-AC-3 | The native release workflow packages the module from the built programs after the release assets are named, and adds every package and the index to the assets and to `SHA256SUMS` before they are uploaded. | Test |
 | FR-123-AC-4 | `ix assurance <arguments>` and `engineering-assurance <arguments>` give the same streams and exit status, except for a help flag before any subcommand. | Demonstration |
