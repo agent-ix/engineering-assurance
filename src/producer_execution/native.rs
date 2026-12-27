@@ -259,7 +259,7 @@ fn observe_outputs(
 /// Unlinks the empty checked scratch inode before copying producer bytes.
 #[cfg(target_os = "macos")]
 fn snapshot(source: impl io::Read, maximum: u64) -> io::Result<(File, u64)> {
-    use std::{io::Read as _, os::unix::fs::MetadataExt as _};
+    use std::os::unix::fs::MetadataExt as _;
 
     use rustix::fs::{Mode, OFlags, open};
 
