@@ -185,6 +185,11 @@ quire validate --scope . 'spec/**/*.md'
 quire matrix
 ```
 
+If Quire reports `semantic.duplicate-package`, check for multiple copies of a
+module in its discovery paths. For an isolated run, pass the same explicit
+`--module <directory>` options to both commands, listing each required module
+and its dependencies once.
+
 Confirm that `FR-001-AC-1` is `tagged`. The binder that the matrix lists is the
 test's `#[trace]` line. `#[implements]` records which code the criterion covers;
 it is not evidence and is not listed as a binder.
@@ -290,9 +295,11 @@ snapshot. If any commit or merge changes the repository after you generate
 the snapshot, set `BASELINE` to the new `HEAD`, regenerate the history, and
 write the snapshot to a fresh `SNAPSHOT` path before releasing.
 
-For each evidence run, keep the commit or release tag, workflow run, and
-produced report together. A successful workflow run is not itself a human
-acceptance decision. The one-command release command captures the
+For each evidence run, keep the tested commit SHA, workflow run URL or ID, and
+original test result alongside the Quoin record. The entries record captures
+outcomes, suite, tool, and timestamp. Retain the source run and tested revision
+in your project's evidence record. A successful workflow run is not itself a
+human acceptance decision. The one-command release command captures the
 `anomaly report --json` output of Quoin 0.46.0. Read every listed anomaly,
 including items that are open, unassessed, or closed as `wont-fix`, and inspect every
 unreadable document path. The owner must explicitly account for each anomaly
@@ -307,9 +314,12 @@ does not present those files for review. The owner must generate and read the
 anomaly report before invoking `release`, and also read an evidence-status or
 SOUP report that the owner wants considered; invoking that command records the
 owner's approval choice as part of the release.
-When the owner needs a separate presentation followed by a decision, use the
-[manual release-decision workflow](how-to-release.md#by-hand), which returns a
-presentation before the owner submits a separate `decide` request.
+When the owner needs a separate presentation followed by a decision, follow the
+v0.20.0 manual release instructions linked under [Install](../README.md#1-install-the-toolchain).
+Use the anomaly report and snapshot from this guide as the manual request's
+`anomalies` and `snapshot_file` inputs. The presentation from v0.20.0 has
+`kind: "presentation"` and `snapshot.phase: "decision_ready"`. The
+`presentation_sha256` field in the current manual belongs to v0.21.0 and later.
 
 To retain test evidence from CI, declare a suite in `spec/evidence/suites.md`:
 
@@ -337,6 +347,15 @@ cargo-nextest writes a JUnit file. Add this to
 [profile.ci.junit]
 path = "junit.xml"
 ```
+
+If your repository has no CI job yet, create one in your CI system that checks
+out the candidate commit, installs the Rust toolchain and nextest, and runs
+`cargo nextest run --profile ci` from the repository root. In GitHub Actions,
+add an `actions/upload-artifact@v4` step with `if: ${{ !cancelled() }}`,
+artifact name `nextest-junit`, and path `target/nextest/ci/junit.xml` so the
+result is available even when tests fail. Download it from that run before
+transcribing the entries. For a local rehearsal, the same test command produces
+the file. Record the tested SHA and identify the run as local.
 
 Quoin binds a result to a criterion only through a trace id in the result. It
 reads one from a JUnit test case that has
@@ -427,6 +446,14 @@ owned by the project. The guide `docs/how-to-capture-release-evidence.md` at tag
 `v0.46.0` of the Quoin repository describes the suite registry and snapshot
 inputs.
 
+Quoin 0.46.0 requires a binding report to build this snapshot. If the owner has
+no applicable clause set, retain the run, audit, and history separately. The
+example illustrates the command. Select a clause set only when it applies to
+your project. If the owner requires a Quoin snapshot, resolve the binding input
+before proceeding. If the owner approves a release without that report, omit
+`--snapshot` in step 4 to use Engineering Assurance's default snapshot
+containing the tag and baseline, and keep the separately retained evidence.
+
 Generate the snapshot for the same baseline commit. The timestamp makes this
 new output path; Quoin requires that `--out` name a file that does not exist.
 If the generated name already exists, change its timestamp suffix. Keep these
@@ -454,8 +481,10 @@ release needs the Quoin evidence report.
 ## 4. Decide, sign, and verify
 
 Finish and commit the release content first. The release command requires a
-clean working tree and a full clone. `v1.0.0` is an example tag; choose a new
-tag for the repository. The named decision owner must read the reports and
+clean working tree and a full clone. Check `git status --short` after the
+evidence commit. Keep generated files outside the checkout or ignore the build
+output directory, such as `/target/` for Rust. Choose a new tag for the
+repository, such as `v1.0.0`. The named decision owner must read the reports and
 decide that they are acceptable before running this command. Pass the snapshot
 created for the selected baseline.
 
@@ -481,9 +510,8 @@ that the owner wants considered, add `--evidence-status <file>` or
 records the approval choice, creates a release commit and signs its tag. It
 does not pause to display supplied report files for a separate review. It
 runs `release-verify` before pushing the tag. Use `--no-push` to make and
-verify the local tag without pushing it. Follow [Release](how-to-release.md)
-for the manual command sequence, separate presentation and decision, optional
-evidence inputs, second signatures, and refusal details.
+verify the local tag without pushing it. See [Release](how-to-release.md)
+for optional evidence inputs, second signatures, and refusal details.
 
 Check the JSON result. A successful result has `"status":"released"` and
 identifies the tag, release commit, baseline commit, record and snapshot paths,
