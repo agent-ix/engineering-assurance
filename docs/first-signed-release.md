@@ -316,8 +316,10 @@ SOUP report that the owner wants considered; invoking that command records the
 owner's approval choice as part of the release.
 When the owner needs a separate presentation followed by a decision, follow the
 v0.20.0 manual release instructions linked under [Install](../README.md#1-install-the-toolchain).
-Use the anomaly report and snapshot from this guide as the manual request's
-`anomalies` and `snapshot_file` inputs. The presentation from v0.20.0 has
+Use the anomaly report from step 4 as the manual request's `anomalies`
+input. Use the file at `$SNAPSHOT` wherever the manual uses
+`build/release-snapshot.json`, both as the request's `snapshot_file` and as
+the file to copy into the release commit. The presentation from v0.20.0 has
 `kind: "presentation"` and `snapshot.phase: "decision_ready"`. The
 `presentation_sha256` field in the current manual belongs to v0.21.0 and later.
 
@@ -415,6 +417,15 @@ engineering-assurance release-history --request - \
   > "$HOME/release-state/release-history.json"
 ```
 
+### Bind clauses and generate the release snapshot
+
+Quoin 0.46.0 requires a binding report to build this snapshot. If the owner has
+no applicable clause set, retain the run, audit, and history separately. If
+the owner requires a Quoin snapshot, resolve the binding input before
+proceeding. If the owner approves a release with the default snapshot, skip
+the rest of this section and proceed to step 4. The default snapshot contains
+the tag and baseline.
+
 Generate the clause-binding report with Quire's clause-set evaluator. The owner
 chooses the clause set: its authority, set id, exact version, and any context
 dimensions. Quire needs `--module` for the module that holds the set and for
@@ -445,14 +456,6 @@ For selecting applicable clause sets and facts, use the policy and context
 owned by the project. The guide `docs/how-to-capture-release-evidence.md` at tag
 `v0.46.0` of the Quoin repository describes the suite registry and snapshot
 inputs.
-
-Quoin 0.46.0 requires a binding report to build this snapshot. If the owner has
-no applicable clause set, retain the run, audit, and history separately. The
-example illustrates the command. Select a clause set only when it applies to
-your project. If the owner requires a Quoin snapshot, resolve the binding input
-before proceeding. If the owner approves a release without that report, omit
-`--snapshot` in step 4 to use Engineering Assurance's default snapshot
-containing the tag and baseline, and keep the separately retained evidence.
 
 Generate the snapshot for the same baseline commit. The timestamp makes this
 new output path; Quoin requires that `--out` name a file that does not exist.
@@ -485,8 +488,10 @@ clean working tree and a full clone. Check `git status --short` after the
 evidence commit. Keep generated files outside the checkout or ignore the build
 output directory, such as `/target/` for Rust. Choose a new tag for the
 repository, such as `v1.0.0`. The named decision owner must read the reports and
-decide that they are acceptable before running this command. Pass the snapshot
-created for the selected baseline.
+decide that they are acceptable before running this command. Pass the Quoin
+snapshot created for the selected baseline. If the owner approved using the
+default snapshot, omit the `--snapshot "$SNAPSHOT"` line and the preceding
+line's continuation backslash.
 
 First print the anomaly report that the command will read, and read it:
 
