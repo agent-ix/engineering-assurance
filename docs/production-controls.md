@@ -11,10 +11,12 @@ The commands are provided by the separate `engineering-assurance-production-cont
 | `engineering-assurance-production-controls-macos-x86_64` | macOS on Intel |
 | `engineering-assurance-production-controls-windows-x86_64.exe` | Windows x86-64 |
 
+The files for Linux arm64 and macOS on Intel start with v0.22.0.
+
 Download it and `SHA256SUMS` from one release, compare the checksum and make it executable:
 
 ```sh
-tag=v0.21.0
+tag=v0.22.0
 gh release download "$tag" --repo agent-ix/engineering-assurance \
   --pattern engineering-assurance --pattern engineering-assurance-production-controls --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
