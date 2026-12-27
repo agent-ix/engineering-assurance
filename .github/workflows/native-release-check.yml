@@ -141,6 +141,17 @@ jobs:
           path: downloaded
       - name: Name the built programs and write their checksums
         run: cargo run --locked --features full -j 4 --example package_release_assets -- --artifacts downloaded --output release-assets
+      # FR-123: the `ix assurance` module, from the same built programs.
+      - name: Package the ix module and add it to the release assets
+        run: |
+          set -euo pipefail
+          for build in ubuntu-24.04=x86_64-unknown-linux-gnu macos-15=aarch64-apple-darwin; do
+            install -D "downloaded/offline-verifier-${build%%=*}/engineering-assurance" "dist/bin/${build#*=}/engineering-assurance"
+          done
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "engineering-assurance") | .version')"
+          make module-package VERSION="$version"
+          (cd dist/ix-module && sha256sum -- *.tar ix-index.json) >> release-assets/SHA256SUMS
+          cp dist/ix-module/*.tar dist/ix-module/ix-index.json release-assets/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets

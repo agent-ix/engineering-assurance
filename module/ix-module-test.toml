@@ -1,0 +1,5 @@
+[[cases]]
+name = "engineering-assurance reports its version"
+command = ["assurance"]
+arguments = ["--version"]
+expect = { exit = 0 }
