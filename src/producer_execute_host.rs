@@ -179,7 +179,9 @@ fn run_with_diagnostic(
 
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_export_child() -> std::process::ExitCode {
+    use engineering_assurance::producer_execution::__private::MACOS_EXPORT_CHILD_ENV;
     use std::{
+        collections::BTreeMap,
         fs::File,
         io,
         os::unix::process::CommandExt as _,
@@ -196,6 +198,10 @@ pub(crate) fn macos_export_child() -> std::process::ExitCode {
         if !Path::new(&executable).is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let encoded = std::env::var(MACOS_EXPORT_CHILD_ENV)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let environment: BTreeMap<String, String> =
+            serde_json::from_str(&encoded).map_err(|_| io::ErrorKind::InvalidData)?;
         let directory = File::open("/dev/fd/0")?;
         if !directory.metadata()?.is_dir() {
             return Err(io::ErrorKind::NotADirectory.into());
@@ -203,7 +209,11 @@ pub(crate) fn macos_export_child() -> std::process::ExitCode {
         rustix::process::fchdir(&directory)?;
         nix::unistd::dup2_stdin(File::open("/dev/null")?)?;
         drop(directory);
-        Err(Command::new(executable).args(arguments).exec())
+        Err(Command::new(executable)
+            .args(arguments)
+            .env_clear()
+            .envs(environment)
+            .exec())
     };
     if let Err(error) = start() {
         eprintln!("engineering-assurance native producer bootstrap: {error}");

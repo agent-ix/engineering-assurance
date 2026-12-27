@@ -52,6 +52,19 @@ fn admit(request: &ProducerExecutionRequest) -> Result<(), &'static str> {
     {
         return Err("native producer execution requires literal export arguments");
     }
+    #[cfg(windows)]
+    {
+        let mut keys = std::collections::BTreeSet::new();
+        if request
+            .environment
+            .keys()
+            .any(|key| !key.is_ascii() || !keys.insert(key.to_ascii_uppercase()))
+        {
+            return Err(
+                "Windows cannot preserve ambiguous or non-ASCII producer environment names",
+            );
+        }
+    }
     Ok(())
 }
 

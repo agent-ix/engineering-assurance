@@ -296,6 +296,36 @@ fn native_export_retains_an_immutable_output() {
     assert_eq!(bytes, b"unaccepted output");
 }
 
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16")]
+#[test]
+fn native_export_delivers_the_exact_explicit_environment() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let mut request = native_export_request(root.path(), &["environment"]);
+    let explicit = r#"a literal value with "quotes" and \slashes"#;
+    request["environment"] = json!({"ONLY":explicit});
+    request["outputs"][0]["required"] = json!(false);
+    let output = run_request(&request);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "completed", "{output:?}");
+    let captured: Vec<u8> = serde_json::from_value(result["process"]["stdout"]["bytes"].clone())
+        .expect("environment fixture stdout");
+    assert_eq!(
+        String::from_utf8(captured).expect("UTF-8"),
+        format!("ONLY={explicit}\n")
+    );
+
+    #[cfg(windows)]
+    {
+        request["environment"]["only"] = json!("different value");
+        let ambiguous = run_request(&request);
+        let result = result_line(&ambiguous);
+        assert_eq!(result["state"]["kind"], "containment_failure");
+        assert!(result["process"].is_null());
+        assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("environment names"));
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[trace("FR-019-AC-17")]
 #[test]

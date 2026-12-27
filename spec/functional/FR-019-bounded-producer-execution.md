@@ -188,7 +188,11 @@ working-directory ancestry through launch and output observation.
 macOS SHALL use kernel-enforced denial of child creation and bounded capture
 and reaping of the producer. The native CLI's bootstrap SHALL enter the
 retained working directory under that kernel profile before starting the
-producer with null stdin. The launcher SHALL refuse when the kernel profile
+producer with null stdin and the exact request environment. The macOS
+launcher and bootstrap SHALL carry producer environment entries as data
+until they start the confined producer. Windows SHALL refuse an environment
+whose names cannot be represented distinctly under native name comparison.
+The launcher SHALL refuse when the kernel profile
 or the bound CLI bootstrap is unavailable. These mechanisms preserve the
 descendant and cleanup limits for every admitted native execution.
 

@@ -2645,6 +2645,10 @@ pub mod __private {
     #[cfg(all(target_os = "macos", feature = "full"))]
     pub const MACOS_EXPORT_CHILD_ARG: &str = "--ea-contained-export-child";
 
+    /// Carries the exact producer environment as inert data through the macOS bootstrap.
+    #[cfg(all(target_os = "macos", feature = "full"))]
+    pub const MACOS_EXPORT_CHILD_ENV: &str = "EA_MACOS_PRODUCER_ENV";
+
     #[cfg(feature = "guided-approval")]
     pub use super::git_ref_transaction::GitRefTransaction;
 

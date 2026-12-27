@@ -21,9 +21,9 @@ use rustix::{
 };
 
 use crate::producer_execution::{
-    __private::MACOS_EXPORT_CHILD_ARG, ArgumentBinding, CapturedProcessOutcome, CapturedStream,
-    ExecutionBudget, ExecutionFailure, ProcessConclusion, ProcessEvidence,
-    ProducerExecutionRequest, TerminalStatus,
+    __private::{MACOS_EXPORT_CHILD_ARG, MACOS_EXPORT_CHILD_ENV},
+    ArgumentBinding, CapturedProcessOutcome, CapturedStream, ExecutionBudget, ExecutionFailure,
+    ProcessConclusion, ProcessEvidence, ProducerExecutionRequest, TerminalStatus,
 };
 
 const SANDBOX: &str = "/usr/bin/sandbox-exec";
@@ -166,9 +166,11 @@ pub(super) fn capture(
         };
         command.arg(value);
     }
+    let environment = serde_json::to_string(&request.environment)
+        .map_err(|_| "macOS could not encode the exact producer environment")?;
     command
         .env_clear()
-        .envs(&request.environment)
+        .env(MACOS_EXPORT_CHILD_ENV, environment)
         .stdin(Stdio::from(working_directory))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
