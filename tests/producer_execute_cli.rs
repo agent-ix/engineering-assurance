@@ -6,7 +6,7 @@
 use std::{
     fs,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
@@ -23,10 +23,13 @@ const RESULT_SCHEMA: &str =
     include_str!("../src/producer_execute_schemas/producer-execution-result-v1.schema.json");
 
 fn fixture() -> String {
-    fs::canonicalize(env!("CARGO_BIN_EXE_producer-execution-fixture"))
-        .expect("Rust fixture executable must be available")
-        .display()
-        .to_string()
+    fs::canonicalize(test_tool(
+        "EA_PRODUCER_TEST_FIXTURE",
+        env!("CARGO_BIN_EXE_producer-execution-fixture"),
+    ))
+    .expect("Rust fixture executable must be available")
+    .display()
+    .to_string()
 }
 
 fn request(root: &Path, arguments: &[&str]) -> Value {
@@ -71,11 +74,19 @@ fn request(root: &Path, arguments: &[&str]) -> Value {
 }
 
 fn run(arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .arg("producer-execute")
-        .args(arguments)
-        .output()
-        .expect("the Cargo-built CLI must start")
+    Command::new(test_tool(
+        "EA_PRODUCER_TEST_CLI",
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+    ))
+    .arg("producer-execute")
+    .args(arguments)
+    .output()
+    .expect("the Cargo-built CLI must start")
+}
+
+// Native verification can run an intact test binary on a separate host.
+fn test_tool(override_name: &str, cargo_path: &str) -> PathBuf {
+    std::env::var_os(override_name).map_or_else(|| PathBuf::from(cargo_path), PathBuf::from)
 }
 
 fn run_request(request: &Value) -> Output {
