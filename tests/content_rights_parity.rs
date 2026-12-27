@@ -27,8 +27,17 @@ struct ClauseSourceRow {
     host: String,
     url_path: String,
     query: Option<String>,
-    wheel_member: String,
+    wheel_member: Option<String>,
     npm_member: String,
+}
+
+impl ClauseSourceRow {
+    fn member_paths(&self) -> impl Iterator<Item = &str> {
+        self.wheel_member
+            .as_deref()
+            .into_iter()
+            .chain(std::iter::once(self.npm_member.as_str()))
+    }
 }
 
 fn clause_source_rows_from_spec() -> Vec<ClauseSourceRow> {
@@ -56,7 +65,7 @@ fn clause_source_rows_from_spec() -> Vec<ClauseSourceRow> {
             host: cells[1].to_owned(),
             url_path: cells[2].to_owned(),
             query: (cells[3] != "none").then(|| cells[3].to_owned()),
-            wheel_member: cells[4].to_owned(),
+            wheel_member: (cells[4] != "none").then(|| cells[4].to_owned()),
             npm_member: cells[5].to_owned(),
         });
     }
@@ -748,7 +757,7 @@ fn official_clause_source_urls_match_spec_at_archive_paths() {
     let tokens: Vec<String> = Vec::new();
     for row in clause_source_rows_from_spec() {
         let source_url = clause_source_url(&row);
-        for path in [&row.wheel_member, &row.npm_member] {
+        for path in row.member_paths() {
             assert!(
                 findings(path, source_url.as_bytes(), &tokens).is_empty(),
                 "{path}"
@@ -758,6 +767,19 @@ fn official_clause_source_urls_match_spec_at_archive_paths() {
             !findings("candidate.json", source_url.as_bytes(), &tokens).is_empty(),
             "an unrelated path must refuse {source_url}"
         );
+        if row.wheel_member.is_none() {
+            let unpacked = row
+                .npm_member
+                .strip_prefix("package/")
+                .expect("an npm-only citation names an archive member");
+            let wheel = format!("spec_clauses_eu_law/{unpacked}");
+            for path in ["none", unpacked, &wheel] {
+                assert!(
+                    !findings(path, source_url.as_bytes(), &tokens).is_empty(),
+                    "an npm-only URL must be refused at {path}"
+                );
+            }
+        }
     }
 }
 
@@ -768,7 +790,7 @@ fn clause_source_paths_refuse_unrelated_lookalike_and_standards_urls() {
     let rows = clause_source_rows_from_spec();
     let paths = rows
         .iter()
-        .flat_map(|row| [&row.wheel_member, &row.npm_member])
+        .flat_map(ClauseSourceRow::member_paths)
         .collect::<std::collections::BTreeSet<_>>();
     let unrelated = ["https://example.invalid/unrelated"].concat();
     let standards = ["https://standards.example.invalid/catalog/1234"].concat();
@@ -776,13 +798,17 @@ fn clause_source_paths_refuse_unrelated_lookalike_and_standards_urls() {
     for path in paths {
         let source = rows
             .iter()
-            .find(|row| row.wheel_member == *path || row.npm_member == *path)
+            .find(|row| row.member_paths().any(|member| member == path))
             .expect("each table path must have a source row");
         let lookalike = format!(
             "{}://{}.example.invalid{}",
             source.scheme, source.host, source.url_path
         );
-        for rejected in [&unrelated, &lookalike, &standards] {
+        let same_host_wrong_path = format!(
+            "{}://{}{}-unlisted",
+            source.scheme, source.host, source.url_path
+        );
+        for rejected in [&unrelated, &lookalike, &standards, &same_host_wrong_path] {
             assert!(
                 !findings(path, rejected.as_bytes(), &tokens).is_empty(),
                 "{path}"
@@ -793,7 +819,7 @@ fn clause_source_paths_refuse_unrelated_lookalike_and_standards_urls() {
 
 #[test]
 #[trace("FR-017-AC-5", "FR-017-CON-3")]
-fn eur_lex_legal_notice_is_limited_to_gdpr_and_ai_act_paths() {
+fn eur_lex_legal_notice_is_limited_to_its_declared_member_paths() {
     let tokens: Vec<String> = Vec::new();
     let rows = clause_source_rows_from_spec();
     let legal_notice_row = rows
@@ -804,12 +830,12 @@ fn eur_lex_legal_notice_is_limited_to_gdpr_and_ai_act_paths() {
 
     for path in rows
         .iter()
-        .flat_map(|row| [&row.wheel_member, &row.npm_member])
+        .flat_map(ClauseSourceRow::member_paths)
         .collect::<std::collections::BTreeSet<_>>()
     {
         let explicitly_attributed = rows.iter().any(|row| {
             row.url_path == "/content/legal-notice/legal-notice.html"
-                && (row.wheel_member == *path || row.npm_member == *path)
+                && row.member_paths().any(|member| member == path)
         });
         let observed = findings(path, legal_notice.as_bytes(), &tokens).is_empty();
         assert_eq!(observed, explicitly_attributed, "{path}");
@@ -831,7 +857,7 @@ fn query_bearing_clause_sources_refuse_missing_or_altered_queries() {
         let url_without_query = format!("{}://{}{}", row.scheme, row.host, row.url_path);
         let url_with_altered_query = format!("{url_without_query}?{query}-changed");
 
-        for path in [&row.wheel_member, &row.npm_member] {
+        for path in row.member_paths() {
             for rejected in [&url_without_query, &url_with_altered_query] {
                 assert!(
                     !findings(path, rejected.as_bytes(), &tokens).is_empty(),

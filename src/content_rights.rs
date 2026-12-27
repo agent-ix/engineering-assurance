@@ -128,7 +128,7 @@ static TEST_TOOL_DOWNLOAD_REGISTRY: LazyLock<Result<TestToolDownloadRegistry, Co
 
 #[derive(Debug)]
 struct OfficialClauseSourceRule {
-    wheel_member: String,
+    wheel_member: Option<String>,
     npm_member: String,
     url: String,
 }
@@ -970,7 +970,7 @@ fn parse_official_clause_source_rules(
             format!("?{}", columns[3])
         };
         rules.push(OfficialClauseSourceRule {
-            wheel_member: columns[4].to_owned(),
+            wheel_member: (columns[4] != "none").then(|| columns[4].to_owned()),
             npm_member: columns[5].to_owned(),
             url: format!("{scheme}://{host}{url_path}{query}"),
         });
@@ -1179,7 +1179,8 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
         || pinned_openssh_release
         || OFFICIAL_CLAUSE_SOURCE_RULES.as_ref().is_some_and(|rules| {
             rules.iter().any(|rule| {
-                (path == rule.wheel_member || path == rule.npm_member) && url == rule.url
+                (rule.wheel_member.as_deref() == Some(path) || path == rule.npm_member)
+                    && url == rule.url
             })
         })
         || plugin_help_doc
