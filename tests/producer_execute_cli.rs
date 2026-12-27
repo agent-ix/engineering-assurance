@@ -175,8 +175,9 @@ fn native_export_executes_one_producer_and_refuses_unavailable_guarantees() {
 
     let occupied = run_request(&request);
     let result = result_line(&occupied);
-    assert_eq!(result["state"]["kind"], "containment_failure");
+    assert_eq!(result["state"], json!({"kind":"refused","reason":"output"}));
     assert!(result["process"].is_null());
+    assert!(result["timing"]["executionNanos"].is_null());
     assert!(String::from_utf8_lossy(&occupied.stderr).contains("output"));
     assert_eq!(
         fs::read(root.path().join("out/document")).expect("retained file"),
@@ -190,6 +191,35 @@ fn native_export_executes_one_producer_and_refuses_unavailable_guarantees() {
     assert_eq!(result["state"]["kind"], "containment_failure");
     assert!(result["process"].is_null());
     assert!(String::from_utf8_lossy(&unsupported.stderr).contains("cancellation"));
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16", "FR-029-AC-6")]
+#[test]
+fn native_export_differentiates_unavailable_producer_and_refused_paths() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let request = native_export_request(root.path(), &["touch", "out/document"]);
+    let root_path = PathBuf::from(request["capabilityRoot"].as_str().expect("absolute root"));
+
+    let mut missing_executable = request.clone();
+    missing_executable["producer"]["executable"] = json!(root_path.join("missing-producer.exe"));
+    let output = run_request(&missing_executable);
+    let result = result_line(&output);
+    assert_eq!(result["state"], json!({"kind":"unavailable"}));
+    assert!(result["process"].is_null());
+    assert!(result["timing"]["executionNanos"].is_null());
+
+    let mut missing_root = request;
+    missing_root["capabilityRoot"] = json!(root_path.join("missing-root"));
+    let output = run_request(&missing_root);
+    let result = result_line(&output);
+    assert_eq!(
+        result["state"],
+        json!({"kind":"refused","reason":"capability_root"})
+    );
+    assert!(result["process"].is_null());
+    assert!(result["timing"]["executionNanos"].is_null());
+    assert!(!root.path().join("out/document").exists());
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -263,6 +293,25 @@ fn native_export_retains_an_immutable_output() {
     .expect("native request");
     let executor = ProducerExecutor::new(1).expect("one concurrent producer");
     #[cfg(target_os = "macos")]
+    {
+        let mut diagnostic = None;
+        let declined = executor
+            .execute_with_platform_diagnostic(
+                &request,
+                &CancellationToken::new(request.cancellation.clone()),
+                &Adapter(request.response.clone()),
+                &mut diagnostic,
+            )
+            .expect("native request is valid");
+        assert!(matches!(
+            declined.state,
+            ProducerExecutionState::ContainmentFailure
+        ));
+        assert!(declined.process.is_none());
+        assert!(declined.timing.execution_nanos.is_none());
+        assert!(diagnostic.is_some_and(|detail| detail.contains("native CLI directory bootstrap")));
+    }
+    #[cfg(target_os = "macos")]
     let executor = executor.with_macos_export_launcher(Some(
         fs::canonicalize(test_tool(
             "EA_PRODUCER_TEST_CLI",
@@ -289,11 +338,30 @@ fn native_export_retains_an_immutable_output() {
     #[cfg(target_os = "macos")]
     replacement.expect("replacing macOS source does not affect detached output");
 
-    let mut snapshot = artifact.try_reader().expect("retained output reader");
-    assert!(snapshot.write_all(b"changed").is_err());
-    let mut bytes = Vec::new();
-    snapshot.read_to_end(&mut bytes).expect("retained output");
-    assert_eq!(bytes, b"unaccepted output");
+    let expected = b"unaccepted output";
+    let mut first = artifact.try_reader().expect("first retained output reader");
+    assert!(first.write_all(b"changed").is_err());
+    let mut prefix = [0; 3];
+    first.read_exact(&mut prefix).expect("first output prefix");
+    assert_eq!(prefix, expected[..3]);
+
+    let mut second = artifact
+        .try_reader()
+        .expect("second retained output reader");
+    drop(result);
+    #[cfg(windows)]
+    assert!(fs::write(root.path().join("out/document"), b"changed").is_err());
+    let mut all = Vec::new();
+    second
+        .read_to_end(&mut all)
+        .expect("independent retained output");
+    assert_eq!(all, expected);
+
+    let mut suffix = Vec::new();
+    first
+        .read_to_end(&mut suffix)
+        .expect("remaining retained output");
+    assert_eq!(suffix, expected[3..]);
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -344,18 +412,30 @@ fn macos_export_profile_denies_child_creation() {
     assert!(!root.path().join("out/finished").exists());
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[trace("FR-019-AC-16")]
 #[test]
-fn macos_export_refuses_linked_output_parents_before_launch() {
+fn native_export_refuses_linked_output_parents_before_launch() {
     let root = tempfile::tempdir().expect("native capability root");
     let outside = tempfile::tempdir().expect("isolated link destination");
     let request = native_export_request(root.path(), &["touch", "out/document"]);
     fs::remove_dir(root.path().join("out")).expect("remove empty output parent");
-    std::os::unix::fs::symlink(outside.path(), root.path().join("out")).expect("install test link");
+    #[cfg(target_os = "macos")]
+    let link = std::os::unix::fs::symlink(outside.path(), root.path().join("out"));
+    #[cfg(windows)]
+    let link = std::os::windows::fs::symlink_dir(outside.path(), root.path().join("out"));
+    #[cfg(windows)]
+    if link
+        .as_ref()
+        .is_err_and(|error| error.raw_os_error() == Some(1314))
+    {
+        eprintln!("directory symlinks require Windows developer mode or symlink privilege");
+        return;
+    }
+    link.expect("install test link");
     let output = run_request(&request);
     let result = result_line(&output);
-    assert_eq!(result["state"]["kind"], "containment_failure");
+    assert_eq!(result["state"], json!({"kind":"refused","reason":"output"}));
     assert!(result["process"].is_null());
     assert!(String::from_utf8_lossy(&output.stderr).contains("output parent"));
     assert!(!outside.path().join("document").exists());

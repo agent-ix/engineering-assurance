@@ -20,10 +20,12 @@ use rustix::{
     io::Errno,
 };
 
+use super::PrelaunchFailure;
+
 use crate::producer_execution::{
     __private::{MACOS_EXPORT_CHILD_ARG, MACOS_EXPORT_CHILD_ENV},
     ArgumentBinding, CapturedProcessOutcome, CapturedStream, ExecutionBudget, ExecutionFailure,
-    ProcessConclusion, ProcessEvidence, ProducerExecutionRequest, TerminalStatus,
+    ExecutionRefusal, ProcessConclusion, ProcessEvidence, ProducerExecutionRequest, TerminalStatus,
 };
 
 const SANDBOX: &str = "/usr/bin/sandbox-exec";
@@ -47,47 +49,67 @@ struct Output {
 pub(super) fn prepare(
     request: &ProducerExecutionRequest,
     launcher: Option<&Path>,
-) -> Result<Paths, &'static str> {
-    let launcher = launcher
-        .ok_or("macOS requires the Engineering Assurance native CLI directory bootstrap")?;
-    let launcher_file = open_absolute(launcher, false).map_err(
-        |_| "macOS could not open the native CLI directory bootstrap without following links",
-    )?;
+) -> Result<Paths, PrelaunchFailure> {
+    let containment = PrelaunchFailure::containment;
+    let launcher = launcher.ok_or_else(|| {
+        containment("macOS requires the Engineering Assurance native CLI directory bootstrap")
+    })?;
+    let launcher_file = open_absolute(launcher, false).map_err(|_| {
+        containment(
+            "macOS could not open the native CLI directory bootstrap without following links",
+        )
+    })?;
     if !launcher_file
         .metadata()
         .is_ok_and(|metadata| metadata.is_file())
     {
-        return Err("macOS native CLI directory bootstrap is not a regular file");
+        return Err(containment(
+            "macOS native CLI directory bootstrap is not a regular file",
+        ));
     }
     if !open_absolute(Path::new(SANDBOX), false)
         .and_then(|file| file.metadata())
         .is_ok_and(|metadata| metadata.is_file())
     {
-        return Err("macOS kernel no-child launcher is unavailable");
+        return Err(containment("macOS kernel no-child launcher is unavailable"));
     }
-    let root = open_absolute(Path::new(&request.capability_root), true).map_err(
-        |_| "macOS producer capability root could not be opened without following links",
-    )?;
-    let executable = open_absolute(Path::new(&request.producer.executable), false)
-        .map_err(|_| "macOS producer executable could not be opened without following links")?;
-    if !executable
-        .metadata()
-        .is_ok_and(|metadata| metadata.is_file())
-    {
-        return Err("macOS producer executable is not a regular file");
+    let root = open_absolute(Path::new(&request.capability_root), true).map_err(|_| {
+        PrelaunchFailure::refused(
+            ExecutionRefusal::CapabilityRoot,
+            "macOS producer capability root could not be opened without following links",
+        )
+    })?;
+    let unavailable = || {
+        PrelaunchFailure::unavailable(
+            "macOS producer executable could not be opened without following links",
+        )
+    };
+    let executable =
+        open_absolute(Path::new(&request.producer.executable), false).map_err(|_| unavailable())?;
+    if !executable.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(PrelaunchFailure::refused(
+            ExecutionRefusal::Executable,
+            "macOS producer executable is not a regular file",
+        ));
     }
     let outputs = request
         .outputs
         .iter()
         .map(|output| {
-            let (parent, name) = split_at_parent(&root, Path::new(&output.path)).map_err(
-                |_| "macOS producer output parent could not be opened without following links",
-            )?;
+            let (parent, name) = split_at_parent(&root, Path::new(&output.path)).map_err(|_| {
+                PrelaunchFailure::refused(
+                    ExecutionRefusal::Output,
+                    "macOS producer output parent could not be opened without following links",
+                )
+            })?;
             if !matches!(
                 fs::statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW),
                 Err(Errno::NOENT)
             ) {
-                return Err("macOS producer requires an absent fixed output at launch");
+                return Err(PrelaunchFailure::refused(
+                    ExecutionRefusal::Output,
+                    "macOS producer requires an absent fixed output at launch",
+                ));
             }
             Ok(Output { parent, name })
         })
@@ -149,11 +171,12 @@ pub(super) fn capture(
     request: &ProducerExecutionRequest,
     paths: &Paths,
     diagnostic: &mut Option<&'static str>,
-) -> Result<CapturedProcessOutcome, &'static str> {
+) -> Result<CapturedProcessOutcome, PrelaunchFailure> {
+    let containment = PrelaunchFailure::containment;
     let working_directory = paths
         .root
         .try_clone()
-        .map_err(|_| "macOS cannot retain the producer working directory")?;
+        .map_err(|_| containment("macOS cannot retain the producer working directory"))?;
     let mut command = Command::new(SANDBOX);
     command
         .args(["-p", NO_CHILDREN])
@@ -162,12 +185,14 @@ pub(super) fn capture(
         .arg(&request.producer.executable);
     for argument in &request.arguments {
         let ArgumentBinding::Literal { value } = argument else {
-            return Err("macOS producer execution requires literal arguments");
+            return Err(containment(
+                "macOS producer execution requires literal arguments",
+            ));
         };
         command.arg(value);
     }
     let environment = serde_json::to_string(&request.environment)
-        .map_err(|_| "macOS could not encode the exact producer environment")?;
+        .map_err(|_| containment("macOS could not encode the exact producer environment"))?;
     command
         .env_clear()
         .env(MACOS_EXPORT_CHILD_ENV, environment)
@@ -177,20 +202,15 @@ pub(super) fn capture(
     let started = Instant::now();
     let mut child = command
         .spawn()
-        .map_err(|_| "macOS could not launch the kernel no-child profile")?;
-    let pipes = match Pipes::take(&mut child, request.budget) {
-        Ok(pipes) => pipes,
-        Err(_) => {
-            let _ = child.kill();
-            let reaped = reap_child(&mut child, Instant::now());
-            return Err(if reaped {
-                "macOS could not establish bounded nonblocking producer capture"
-            } else {
-                "macOS could not confirm producer cleanup after capture setup failed"
-            });
-        }
-    };
-    let mut captured = observe(&mut child, pipes, started, request.budget.timeout_millis);
+        .map_err(|_| containment("macOS could not launch the kernel no-child profile"))?;
+    let pipes = Pipes::take(&mut child, request.budget);
+    let mut captured = capture_spawned(
+        &mut child,
+        pipes,
+        started,
+        request.budget.timeout_millis,
+        diagnostic,
+    );
     if captured.evidence.as_ref().is_some_and(|evidence| {
         matches!(captured.conclusion, ProcessConclusion::Terminal(TerminalStatus::ExitCode(code)) if code != 0)
             && (evidence.stderr.bytes.starts_with(b"sandbox-exec:")
@@ -200,6 +220,41 @@ pub(super) fn capture(
         captured.conclusion = ProcessConclusion::ContainmentFailure;
     }
     Ok(captured)
+}
+
+#[implements("FR-019-AC-17")]
+fn capture_spawned(
+    child: &mut Child,
+    pipes: io::Result<Pipes>,
+    started: Instant,
+    timeout_millis: u64,
+    diagnostic: &mut Option<&'static str>,
+) -> CapturedProcessOutcome {
+    let pipes = match pipes {
+        Ok(pipes) => pipes,
+        Err(_) => {
+            let _ = child.kill();
+            let terminal_status = reap_child(child, Instant::now()).map(terminal);
+            *diagnostic = Some(if terminal_status.is_some() {
+                "macOS could not establish bounded nonblocking producer capture"
+            } else {
+                "macOS could not confirm producer cleanup after capture setup failed"
+            });
+            let empty = CapturedStream {
+                bytes: Vec::new(),
+                truncated: false,
+            };
+            return CapturedProcessOutcome {
+                conclusion: ProcessConclusion::ContainmentFailure,
+                evidence: Some(ProcessEvidence {
+                    terminal_status,
+                    stdout: empty.clone(),
+                    stderr: empty,
+                }),
+            };
+        }
+    };
+    observe(child, pipes, started, timeout_millis)
 }
 
 struct Pipe<R> {
@@ -363,12 +418,50 @@ fn terminal(status: ExitStatus) -> TerminalStatus {
     )
 }
 
-fn reap_child(child: &mut Child, started: Instant) -> bool {
+fn reap_child(child: &mut Child, started: Instant) -> Option<ExitStatus> {
     while started.elapsed() < CLEANUP_LIMIT {
-        if child.try_wait().is_ok_and(|status| status.is_some()) {
-            return true;
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
         }
         thread::sleep(POLL_INTERVAL);
     }
-    false
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-019-AC-17")]
+    #[test]
+    fn native_export_reaps_and_retains_status_when_capture_setup_fails() {
+        let start = Instant::now();
+        let mut child = Command::new(SANDBOX)
+            .args(["-p", NO_CHILDREN, "/bin/sleep", "10"])
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start a bounded native fixture");
+        let mut diagnostic = None;
+        let outcome = capture_spawned(
+            &mut child,
+            Err(io::ErrorKind::BrokenPipe.into()),
+            start,
+            5_000,
+            &mut diagnostic,
+        );
+        assert!(matches!(
+            outcome.conclusion,
+            ProcessConclusion::ContainmentFailure
+        ));
+        assert!(
+            outcome
+                .evidence
+                .is_some_and(|evidence| evidence.terminal_status.is_some())
+        );
+        assert!(diagnostic.is_some_and(|detail| detail.contains("bounded nonblocking")));
+    }
 }

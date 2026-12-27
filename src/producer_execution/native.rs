@@ -8,11 +8,11 @@ use std::{fs::File, io, sync::Arc, time::Instant};
 use ix_trace_rs::implements;
 
 use super::{
-    ArgumentBinding, CancellationBinding, ContainmentBinding, ExecutionFailure, ExecutionTiming,
-    OutputArtifact, PRODUCER_EXECUTION_RESULT_PROTOCOL, ProcessConclusion, ProcessOutcome,
-    ProducerDescriptor, ProducerExecutionRequest, ProducerExecutionResult, ProducerExecutionState,
-    ProducerExecutor, ProducerResponseAdapter, StdinBinding, TerminalStatus,
-    acquisition_failure_result, elapsed_nanos, exit_code_accepted, finish_outcome,
+    ArgumentBinding, CancellationBinding, ContainmentBinding, ExecutionFailure, ExecutionRefusal,
+    ExecutionTiming, OutputArtifact, PRODUCER_EXECUTION_RESULT_PROTOCOL, ProcessConclusion,
+    ProcessOutcome, ProducerDescriptor, ProducerExecutionRequest, ProducerExecutionResult,
+    ProducerExecutionState, ProducerExecutor, ProducerResponseAdapter, StdinBinding,
+    TerminalStatus, acquisition_failure_result, elapsed_nanos, exit_code_accepted, finish_outcome,
     prelaunch_result,
 };
 
@@ -26,31 +26,134 @@ use macos as platform;
 #[cfg(windows)]
 use windows as platform;
 
-fn admit(request: &ProducerExecutionRequest) -> Result<(), &'static str> {
+#[cfg(windows)]
+#[implements("FR-019-AC-16")]
+pub(super) fn reopen_snapshot(file: &File, _byte_length: u64) -> io::Result<File> {
+    windows::reopen_snapshot(file)
+}
+
+#[cfg(target_os = "macos")]
+#[implements("FR-019-AC-16")]
+pub(super) fn reopen_snapshot(file: &File, byte_length: u64) -> io::Result<File> {
+    use std::os::unix::fs::FileExt as _;
+
+    struct PositionalReader<'a> {
+        file: &'a File,
+        offset: u64,
+    }
+
+    impl io::Read for PositionalReader<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let count = self.file.read_at(buffer, self.offset)?;
+            self.offset += count as u64;
+            Ok(count)
+        }
+    }
+
+    let (reader, bytes) = snapshot(PositionalReader { file, offset: 0 }, byte_length)?;
+    if bytes != byte_length {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(reader)
+}
+
+pub(super) struct PrelaunchFailure {
+    cause: PrelaunchCause,
+    diagnostic: &'static str,
+}
+
+enum PrelaunchCause {
+    Unavailable,
+    Refused(ExecutionRefusal),
+    Containment,
+    #[cfg(windows)]
+    TimedOut,
+}
+
+impl PrelaunchFailure {
+    pub(super) const fn unavailable(diagnostic: &'static str) -> Self {
+        Self {
+            cause: PrelaunchCause::Unavailable,
+            diagnostic,
+        }
+    }
+
+    const fn refused(reason: ExecutionRefusal, diagnostic: &'static str) -> Self {
+        Self {
+            cause: PrelaunchCause::Refused(reason),
+            diagnostic,
+        }
+    }
+
+    pub(super) const fn containment(diagnostic: &'static str) -> Self {
+        Self {
+            cause: PrelaunchCause::Containment,
+            diagnostic,
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) const fn timed_out(diagnostic: &'static str) -> Self {
+        Self {
+            cause: PrelaunchCause::TimedOut,
+            diagnostic,
+        }
+    }
+
+    fn into_result<T>(
+        self,
+        started: Instant,
+        producer: ProducerDescriptor,
+        diagnostic: &mut Option<&'static str>,
+    ) -> ProducerExecutionResult<T> {
+        *diagnostic = Some(self.diagnostic);
+        let state = match self.cause {
+            PrelaunchCause::Unavailable => ProducerExecutionState::Unavailable,
+            PrelaunchCause::Refused(reason) => ProducerExecutionState::Refused { reason },
+            PrelaunchCause::Containment => ProducerExecutionState::ContainmentFailure,
+            #[cfg(windows)]
+            PrelaunchCause::TimedOut => ProducerExecutionState::TimedOut,
+        };
+        prelaunch_result(started, producer, state)
+    }
+}
+
+fn admit(request: &ProducerExecutionRequest) -> Result<(), PrelaunchFailure> {
+    let unsupported = PrelaunchFailure::containment;
     let ContainmentBinding::ProcessGroupV1 { contract } = &request.containment;
     if contract.kind != "quire.export-containment" || contract.version != "1" {
-        return Err("no native backend for the requested containment contract");
+        return Err(unsupported(
+            "no native backend for the requested containment contract",
+        ));
     }
     if !request.inputs.is_empty() || !matches!(request.stdin, StdinBinding::Null) {
-        return Err(
+        return Err(unsupported(
             "native producer execution cannot retain descriptor-bound input or stdin snapshots",
-        );
+        ));
     }
     if !matches!(request.cancellation, CancellationBinding::Disabled) {
-        return Err("native producer execution does not support caller-event cancellation");
+        return Err(unsupported(
+            "native producer execution does not support caller-event cancellation",
+        ));
     }
     if !request.output_trees.is_empty() {
-        return Err("native producer execution cannot guarantee anchored output-tree custody");
+        return Err(unsupported(
+            "native producer execution cannot guarantee anchored output-tree custody",
+        ));
     }
     if request.outputs.len() != 1 {
-        return Err("native export confinement requires one fixed output");
+        return Err(unsupported(
+            "native export confinement requires one fixed output",
+        ));
     }
     if request
         .arguments
         .iter()
         .any(|argument| !matches!(argument, ArgumentBinding::Literal { .. }))
     {
-        return Err("native producer execution requires literal export arguments");
+        return Err(unsupported(
+            "native producer execution requires literal export arguments",
+        ));
     }
     Ok(())
 }
@@ -72,14 +175,7 @@ pub(super) fn execute<A: ProducerResponseAdapter>(
         paths
     }) {
         Ok(paths) => paths,
-        Err(reason) => {
-            *diagnostic = Some(reason);
-            return prelaunch_result(
-                call_started,
-                producer,
-                ProducerExecutionState::ContainmentFailure,
-            );
-        }
+        Err(failure) => return failure.into_result(call_started, producer, diagnostic),
     };
     let _slot = match executor.try_acquire() {
         Ok(slot) => slot,
@@ -89,14 +185,7 @@ pub(super) fn execute<A: ProducerResponseAdapter>(
     let launched = Instant::now();
     let captured = match platform::capture(request, &paths, diagnostic) {
         Ok(captured) => captured,
-        Err(reason) => {
-            *diagnostic = Some(reason);
-            return prelaunch_result(
-                call_started,
-                producer,
-                ProducerExecutionState::ContainmentFailure,
-            );
-        }
+        Err(failure) => return failure.into_result(call_started, producer, diagnostic),
     };
     let mut conclusion = captured.conclusion;
     if matches!(conclusion, ProcessConclusion::ContainmentFailure) {
@@ -169,7 +258,7 @@ fn observe_outputs(
 
 /// Unlinks the empty checked scratch inode before copying producer bytes.
 #[cfg(target_os = "macos")]
-fn snapshot(source: File, maximum: u64) -> io::Result<(File, u64)> {
+fn snapshot(source: impl io::Read, maximum: u64) -> io::Result<(File, u64)> {
     use std::{io::Read as _, os::unix::fs::MetadataExt as _};
 
     use rustix::fs::{Mode, OFlags, open};

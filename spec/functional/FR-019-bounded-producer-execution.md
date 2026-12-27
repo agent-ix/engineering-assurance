@@ -202,12 +202,14 @@ root and parents across execution. Every declared output path SHALL be absent
 before launch. The executor SHALL read only checked regular output files from
 the retained parents, enforce the output count and byte budgets, and retain
 immutable snapshots of the admitted bytes. The Windows read-only handle SHALL
-exclude writes and deletion while retained. The macOS executor SHALL copy
-bytes to an unlinked scratch file and retain only its read-only handle.
-A native failure to establish a
-required guarantee SHALL refuse execution and identify the missing guarantee
-through the CLI diagnostic. The Linux execution profile remains applicable to
-its existing request forms.
+exclude writes and deletion while retained, including through independently
+opened snapshot readers. The macOS executor SHALL copy bytes to an unlinked
+scratch file and return independently positioned read-only snapshots to readers.
+Native refusal for an unavailable executable, inadmissible capability root
+or inadmissible output SHALL use the corresponding closed state below. A
+failure to establish native confinement SHALL use `containment_failure` and
+identify the missing guarantee through the CLI diagnostic. The Linux execution
+profile remains applicable to its existing request forms.
 
 ## Closed state boundaries
 
@@ -249,7 +251,7 @@ its existing request forms.
 | FR-019-AC-13 | A producer executed through the executor sees its own executable path, `argv[0]` and a script's `$0` as the executable path exactly as named in the request, so a producer that locates a sibling executable next to itself and one that re-executes itself both complete. | Test |
 | FR-019-AC-14 | The native Windows binary host returns the direct exit and both exact bounded streams from a successful invocation. On normal leader exit, timeout and output overflow, it finishes cleanup within 1,000 milliseconds with no active job member or open capture stream. Fixtures cover descendants with and without inherited capture handles. | Test |
 | FR-019-AC-15 | A failed assignment or resume returns a process error, records unconfirmed cleanup separately, and leaves no live child when cleanup is confirmed. Abrupt owner termination after successful adoption exits the job's descendants. | Test |
-| FR-019-AC-16 | On each native export host, a supported direct request returns a bounded result and a retained regular output. An unsupported request, unsafe output path or failed confinement setup is refused without producer launch. | Test |
+| FR-019-AC-16 | On each native export host, a supported direct request returns a bounded result and a retained regular output with independently positioned readers. An unavailable executable, inadmissible path, unsupported request or failed confinement setup uses its closed refusal state before producer launch. | Test |
 | FR-019-AC-17 | The native export runner enforces per-stream limits and the wall deadline, and completes bounded capture and child cleanup on refusal or failure. A Windows job has no surviving member after cleanup. The macOS kernel denies attempts to create a child. | Test |
 
 ## Windows binary host

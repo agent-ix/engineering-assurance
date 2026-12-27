@@ -20,6 +20,7 @@ use super::{
     __private::{CompletedProcess, ProcessError, ProcessLimits},
     CapturedProcessOutcome, CapturedStream, ExecutionBudget, ExecutionFailure, ProcessConclusion,
     ProcessEvidence, TerminalStatus,
+    native::PrelaunchFailure,
 };
 
 const CLEANUP_LIMIT: Duration = Duration::from_secs(1);
@@ -95,11 +96,16 @@ struct CaptureResult {
 struct CaptureFailure {
     error: ProcessError,
     diagnostic: &'static str,
+    spawn_failed: bool,
 }
 
 impl CaptureFailure {
     fn new(error: ProcessError, diagnostic: &'static str) -> Self {
-        Self { error, diagnostic }
+        Self {
+            error,
+            diagnostic,
+            spawn_failed: false,
+        }
     }
 }
 
@@ -122,13 +128,17 @@ pub(super) fn run_producer(
     command: Command,
     budget: ExecutionBudget,
     diagnostic: &mut Option<&'static str>,
-) -> Result<CapturedProcessOutcome, &'static str> {
+) -> Result<CapturedProcessOutcome, PrelaunchFailure> {
     // The job counts its leader as well as its descendants. Count terminated
     // members too, so a short-lived child cannot disappear from the budget.
     let total_processes = u32::try_from(budget.max_descendants)
         .ok()
         .and_then(|bound| bound.checked_add(1))
-        .ok_or("Windows Job Object cannot represent the descendant budget")?;
+        .ok_or_else(|| {
+            PrelaunchFailure::containment(
+                "Windows Job Object cannot represent the descendant budget",
+            )
+        })?;
     let limits = CaptureLimits {
         timeout: Duration::from_millis(budget.timeout_millis),
         stdout: budget.max_stdout_bytes,
@@ -139,22 +149,25 @@ pub(super) fn run_producer(
         Ok(captured) => captured,
         Err(CaptureFailure {
             error: ProcessError::TimedOut { .. },
+            diagnostic,
             ..
         }) => {
-            return Ok(CapturedProcessOutcome {
-                conclusion: ProcessConclusion::TimedOut,
-                evidence: None,
-            });
+            return Err(PrelaunchFailure::timed_out(diagnostic));
         }
-        Err(failure) => return Err(failure.diagnostic),
+        Err(failure) if failure.spawn_failed => {
+            return Err(PrelaunchFailure::unavailable(failure.diagnostic));
+        }
+        Err(failure) => return Err(PrelaunchFailure::containment(failure.diagnostic)),
     };
     let (conclusion, terminal_status) = match captured.end {
         End::Exited(status) => {
-            let Some(code) = status.code() else {
-                return Err("Windows Job Object did not report a native process exit code");
-            };
-            let terminal = TerminalStatus::ExitCode(code);
-            (ProcessConclusion::Terminal(terminal), Some(terminal))
+            if let Some(code) = status.code() {
+                let terminal = TerminalStatus::ExitCode(code);
+                (ProcessConclusion::Terminal(terminal), Some(terminal))
+            } else {
+                *diagnostic = Some("Windows Job Object did not report a native process exit code");
+                (ProcessConclusion::ContainmentFailure, None)
+            }
         }
         End::Containment(reason) => {
             *diagnostic = Some(reason);
@@ -275,32 +288,37 @@ async fn run_captured<J: JobControl>(
         .creation_flags(SPAWN_FLAGS)
         .stdout(stdout_writer)
         .stderr(stderr_writer);
-    let mut child = spawn(&mut command).map_err(|error| {
-        CaptureFailure::new(
-            unavailable(error),
-            "Windows could not create the pinned producer suspended",
-        )
+    let mut child = spawn(&mut command).map_err(|error| CaptureFailure {
+        error: unavailable(error),
+        diagnostic: "Windows could not create the pinned producer suspended",
+        spawn_failed: true,
     })?;
     drop(command);
-    if started.elapsed() >= limits.timeout {
-        cleanup(&job, &mut child, Instant::now())
-            .await
-            .map_err(|error| CaptureFailure::new(error, CLEANUP))?;
-        return Err(CaptureFailure::new(
+    let suspended_failure = if started.elapsed() >= limits.timeout {
+        Some((
             ProcessError::TimedOut {
                 timeout: limits.timeout,
             },
             DEADLINE,
-        ));
-    }
-    if let Err(error) = job.adopt_child(&child) {
-        cleanup(&job, &mut child, Instant::now())
-            .await
-            .map_err(|error| CaptureFailure::new(error, CLEANUP))?;
-        return Err(CaptureFailure::new(
-            unavailable(error),
-            "Windows could not adopt the suspended producer into its Job Object before execution",
-        ));
+        ))
+    } else {
+        job.adopt_child(&child).err().map(|error| (unavailable(error),
+            "Windows could not adopt the suspended producer into its Job Object before execution"))
+    };
+    if let Some((failure, diagnostic)) = suspended_failure {
+        let cleaned = cleanup(&job, &mut child, Instant::now()).await;
+        if limits.total_processes.is_none() {
+            cleaned.map_err(|error| CaptureFailure::new(error, CLEANUP))?;
+            return Err(CaptureFailure::new(failure, diagnostic));
+        }
+        let end = if cleaned.is_err() {
+            End::Containment(CLEANUP)
+        } else if matches!(failure, ProcessError::TimedOut { .. }) {
+            End::Failed(failure)
+        } else {
+            End::Containment(diagnostic)
+        };
+        return Ok(capture_result(end, stdout, stderr));
     }
 
     let mut end = supervise(&job, &mut child, &mut stdout, &mut stderr, started, limits).await;

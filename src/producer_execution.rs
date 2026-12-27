@@ -470,16 +470,21 @@ pub struct OutputArtifact {
 }
 
 impl OutputArtifact {
-    /// Returns a reader for the immutable retained bytes represented by this artifact.
+    /// Returns an independently positioned read-only reader for the retained bytes.
     ///
     /// # Errors
     ///
-    /// Returns an I/O error when the retained descriptor cannot be duplicated or
-    /// rewound. The producer pathname is never reopened.
+    /// Returns an I/O error when an independent reader cannot be obtained from
+    /// the retained snapshot. The producer pathname is never reopened.
     pub fn try_reader(&self) -> io::Result<File> {
         #[cfg(target_os = "linux")]
         let mut reader = File::open(descriptor_path(&self.snapshot))?;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(all(any(target_os = "macos", windows), feature = "full"))]
+        let mut reader = native::reopen_snapshot(&self.snapshot, self.byte_length)?;
+        #[cfg(not(any(
+            target_os = "linux",
+            all(any(target_os = "macos", windows), feature = "full")
+        )))]
         let mut reader = self.snapshot.try_clone()?;
         reader.seek(SeekFrom::Start(0))?;
         Ok(reader)

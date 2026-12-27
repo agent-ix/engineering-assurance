@@ -7,7 +7,10 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
     io,
-    os::windows::fs::{MetadataExt as _, OpenOptionsExt as _},
+    os::windows::{
+        fs::{MetadataExt as _, OpenOptionsExt as _},
+        io::AsHandle as _,
+    },
     path::{Component, Path, PathBuf, Prefix},
     process::{Command, Stdio},
 };
@@ -15,14 +18,29 @@ use std::{
 use cap_std::fs::{Dir, OpenOptions, OpenOptionsExt as _};
 use ix_trace_rs::implements;
 
-use super::super::{
-    ArgumentBinding, CapturedProcessOutcome, ProducerExecutionRequest, windows_host,
+use super::{
+    super::{
+        ArgumentBinding, CapturedProcessOutcome, ExecutionRefusal, ProducerExecutionRequest,
+        windows_host,
+    },
+    PrelaunchFailure,
 };
 
 const FILE_SHARE_READ: u32 = 0x1;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+pub(super) fn reopen_snapshot(snapshot: &File) -> io::Result<File> {
+    use winx::file::{AccessMode, Flags, ShareMode, reopen_file};
+
+    reopen_file(
+        snapshot.as_handle(),
+        AccessMode::GENERIC_READ,
+        ShareMode::FILE_SHARE_READ,
+        Flags::empty(),
+    )
+}
 
 pub(super) struct Paths {
     _root: GuardedDirectory,
@@ -42,46 +60,74 @@ struct GuardedOutput {
 }
 
 #[implements("FR-019-AC-16")]
-pub(super) fn prepare(request: &ProducerExecutionRequest) -> Result<Paths, &'static str> {
+pub(super) fn prepare(request: &ProducerExecutionRequest) -> Result<Paths, PrelaunchFailure> {
+    let containment = PrelaunchFailure::containment;
+    let refuse_output =
+        |diagnostic| PrelaunchFailure::refused(ExecutionRefusal::Output, diagnostic);
     // Windows starts the child with a named working directory. The guarded
     // child directory keeps that root nonempty, so the filesystem cannot
     // change the root into a reparse point while we hold the directory chain.
     let [output] = request.outputs.as_slice() else {
-        return Err("Windows requires exactly one fixed output to establish directory custody");
+        return Err(containment(
+            "Windows requires exactly one fixed output to establish directory custody",
+        ));
     };
     let relative_output = Path::new(&output.path);
     let relative_parent = relative_output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
-        .ok_or("Windows cannot pin the working directory without a nested output parent")?;
+        .ok_or_else(|| {
+            containment("Windows cannot pin the working directory without a nested output parent")
+        })?;
     let output_name = relative_output
         .file_name()
-        .ok_or("Windows cannot establish the fixed output name")?;
+        .ok_or_else(|| refuse_output("Windows cannot establish the fixed output name"))?;
 
-    let root = open_absolute_directory(Path::new(&request.capability_root))
-        .map_err(|_| "Windows capability root could not be pinned without reparse traversal")?;
-    let output_parent = open_directories(clone_directory(&root.directory)?, relative_parent)
-        .map_err(|_| "Windows output parent could not be pinned without reparse traversal")?;
+    let refuse_root =
+        |diagnostic| PrelaunchFailure::refused(ExecutionRefusal::CapabilityRoot, diagnostic);
+    let root = open_absolute_directory(Path::new(&request.capability_root)).map_err(|_| {
+        refuse_root("Windows capability root could not be pinned without reparse traversal")
+    })?;
+    let root_handle = root
+        .directory
+        .try_clone()
+        .map_err(|_| refuse_root("Windows capability root handle could not be retained"))?;
+    let output_parent = open_directories(root_handle, relative_parent).map_err(|_| {
+        refuse_output("Windows output parent could not be pinned without reparse traversal")
+    })?;
     match open_child(&output_parent.directory, output_name, false) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        _ => return Err("Windows requires an absent fixed output at its guarded parent"),
+        _ => {
+            return Err(refuse_output(
+                "Windows requires an absent fixed output at its guarded parent",
+            ));
+        }
     }
 
     let executable_path = Path::new(&request.producer.executable);
     let executable_name = executable_path
         .file_name()
         .filter(|name| Path::new(name).extension().is_some_and(is_exe))
-        .ok_or("Windows requires a direct .exe producer executable")?;
-    let executable_parent = open_absolute_directory(
-        executable_path
-            .parent()
-            .ok_or("Windows producer has no parent directory")?,
-    )
-    .map_err(
-        |_| "Windows producer executable parent could not be pinned without reparse traversal",
-    )?;
-    let executable = open_child(&executable_parent.directory, executable_name, false)
-        .map_err(|_| "Windows producer could not be pinned as a regular executable")?;
+        .ok_or_else(|| containment("Windows requires a direct .exe producer executable"))?;
+    let executable_parent = open_absolute_directory(executable_path.parent().ok_or_else(|| {
+        PrelaunchFailure::unavailable("Windows producer has no parent directory")
+    })?)
+    .map_err(|_| {
+        PrelaunchFailure::unavailable(
+            "Windows producer executable parent could not be pinned without reparse traversal",
+        )
+    })?;
+    let executable =
+        open_child(&executable_parent.directory, executable_name, false).map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                PrelaunchFailure::refused(
+                    ExecutionRefusal::Executable,
+                    "Windows producer is not a regular executable",
+                )
+            } else {
+                PrelaunchFailure::unavailable("Windows producer executable could not be opened")
+            }
+        })?;
 
     Ok(Paths {
         _root: root,
@@ -96,12 +142,6 @@ pub(super) fn prepare(request: &ProducerExecutionRequest) -> Result<Paths, &'sta
 
 fn is_exe(extension: &OsStr) -> bool {
     extension.eq_ignore_ascii_case("exe")
-}
-
-fn clone_directory(directory: &Dir) -> Result<Dir, &'static str> {
-    directory
-        .try_clone()
-        .map_err(|_| "Windows capability root handle could not be retained")
 }
 
 fn open_absolute_directory(path: &Path) -> io::Result<GuardedDirectory> {
@@ -175,11 +215,13 @@ pub(super) fn capture(
     request: &ProducerExecutionRequest,
     _paths: &Paths,
     diagnostic: &mut Option<&'static str>,
-) -> Result<CapturedProcessOutcome, &'static str> {
+) -> Result<CapturedProcessOutcome, PrelaunchFailure> {
     let mut command = Command::new(&request.producer.executable);
     for argument in &request.arguments {
         let ArgumentBinding::Literal { value } = argument else {
-            return Err("Windows cannot resolve a descriptor-bound producer argument");
+            return Err(PrelaunchFailure::containment(
+                "Windows cannot resolve a descriptor-bound producer argument",
+            ));
         };
         command.arg(value);
     }
@@ -191,7 +233,9 @@ pub(super) fn capture(
     // Windows compares environment names without regard to case. Detect a
     // collision using the same mapping that will produce the child's block.
     if command.get_envs().count() != request.environment.len() {
-        return Err("Windows cannot preserve colliding explicit environment names");
+        return Err(PrelaunchFailure::containment(
+            "Windows cannot preserve colliding explicit environment names",
+        ));
     }
     windows_host::run_producer(command, request.budget, diagnostic)
 }

@@ -1041,6 +1041,7 @@ dependencies = [
  "tokio",
  "unicode-casefold",
  "uuid",
+ "winx",
  "yaml_serde",
  "zip",
 ]

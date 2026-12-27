@@ -894,6 +894,7 @@ full = [
   "dep:cms",
   "dep:clap",
   "dep:child-tree-windows",
+  "dep:winx",
   "dep:der",
   "dep:ix-cli-kit",
   "ix-cli-kit/evidence-kit",
@@ -953,6 +954,7 @@ jsonwebtoken = { version = "11.1.0", default-features = false, features = ["aws_
 
 [target.'cfg(windows)'.dependencies]
 child-tree-windows = { version = "0.2.4", optional = true }
+winx = { version = "0.36.4", optional = true }
 
 [build-dependencies]
 # Reads the criterion statements the tool evidence kit prints (FR-122).
