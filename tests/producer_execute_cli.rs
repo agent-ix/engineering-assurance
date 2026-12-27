@@ -6,7 +6,7 @@
 use std::{
     fs,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
@@ -23,10 +23,13 @@ const RESULT_SCHEMA: &str =
     include_str!("../src/producer_execute_schemas/producer-execution-result-v1.schema.json");
 
 fn fixture() -> String {
-    fs::canonicalize(env!("CARGO_BIN_EXE_producer-execution-fixture"))
-        .expect("Rust fixture executable must be available")
-        .display()
-        .to_string()
+    fs::canonicalize(test_tool(
+        "EA_PRODUCER_TEST_FIXTURE",
+        env!("CARGO_BIN_EXE_producer-execution-fixture"),
+    ))
+    .expect("Rust fixture executable must be available")
+    .display()
+    .to_string()
 }
 
 fn request(root: &Path, arguments: &[&str]) -> Value {
@@ -71,11 +74,19 @@ fn request(root: &Path, arguments: &[&str]) -> Value {
 }
 
 fn run(arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .arg("producer-execute")
-        .args(arguments)
-        .output()
-        .expect("the Cargo-built CLI must start")
+    Command::new(test_tool(
+        "EA_PRODUCER_TEST_CLI",
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+    ))
+    .arg("producer-execute")
+    .args(arguments)
+    .output()
+    .expect("the Cargo-built CLI must start")
+}
+
+// Native verification can run an intact test binary on a separate host.
+fn test_tool(override_name: &str, cargo_path: &str) -> PathBuf {
+    std::env::var_os(override_name).map_or_else(|| PathBuf::from(cargo_path), PathBuf::from)
 }
 
 fn run_request(request: &Value) -> Output {
@@ -132,6 +143,317 @@ fn tc_214_valid_request_prints_one_canonical_result_line() {
         );
     } else {
         assert_eq!(value["state"]["kind"], "containment_failure");
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn native_export_request(root: &Path, arguments: &[&str]) -> Value {
+    let mut value = request(root, arguments);
+    value["caller"]["kind"] = json!("quire.export");
+    value["containment"]["contract"]["kind"] = json!("quire.export-containment");
+    value["budget"]["maxOutputArtifacts"] = json!(1);
+    value["budget"]["maxOutputBytes"] = json!(64);
+    value["outputs"] = json!([{"role":"document","path":"out/document","required":true}]);
+    fs::create_dir_all(root.join("out")).expect("native output parent");
+    value
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16", "FR-029-AC-6")]
+#[test]
+fn native_export_executes_one_producer_and_refuses_unavailable_guarantees() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let request = native_export_request(root.path(), &["write-exit", "out/document", "0"]);
+    let output = run_request(&request);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "completed", "{output:?}");
+    assert_eq!(result["artifacts"][0]["path"], "out/document");
+    assert_eq!(
+        result["artifacts"][0]["byteLength"],
+        b"unaccepted output".len()
+    );
+
+    let occupied = run_request(&request);
+    let result = result_line(&occupied);
+    assert_eq!(result["state"], json!({"kind":"refused","reason":"output"}));
+    assert!(result["process"].is_null());
+    assert!(result["timing"]["executionNanos"].is_null());
+    assert!(String::from_utf8_lossy(&occupied.stderr).contains("output"));
+    assert_eq!(
+        fs::read(root.path().join("out/document")).expect("retained file"),
+        b"unaccepted output"
+    );
+
+    let mut event = request;
+    event["cancellation"] = json!({"kind":"event","authority":"fixture","event_id":"never"});
+    let unsupported = run_request(&event);
+    let result = result_line(&unsupported);
+    assert_eq!(result["state"]["kind"], "containment_failure");
+    assert!(result["process"].is_null());
+    assert!(String::from_utf8_lossy(&unsupported.stderr).contains("cancellation"));
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16", "FR-029-AC-6")]
+#[test]
+fn native_export_differentiates_unavailable_producer_and_refused_paths() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let request = native_export_request(root.path(), &["touch", "out/document"]);
+    let root_path = PathBuf::from(request["capabilityRoot"].as_str().expect("absolute root"));
+
+    let mut missing_executable = request.clone();
+    missing_executable["producer"]["executable"] = json!(root_path.join("missing-producer.exe"));
+    let output = run_request(&missing_executable);
+    let result = result_line(&output);
+    assert_eq!(result["state"], json!({"kind":"unavailable"}));
+    assert!(result["process"].is_null());
+    assert!(result["timing"]["executionNanos"].is_null());
+
+    let mut missing_root = request;
+    missing_root["capabilityRoot"] = json!(root_path.join("missing-root"));
+    let output = run_request(&missing_root);
+    let result = result_line(&output);
+    assert_eq!(
+        result["state"],
+        json!({"kind":"refused","reason":"capability_root"})
+    );
+    assert!(result["process"].is_null());
+    assert!(result["timing"]["executionNanos"].is_null());
+    assert!(!root.path().join("out/document").exists());
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-17")]
+#[test]
+fn native_export_retains_only_per_stream_budget_and_enforces_deadline() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let mut overflow = native_export_request(root.path(), &["emit", "oversize"]);
+    overflow["budget"]["maxStdoutBytes"] = json!(4);
+    overflow["budget"]["maxStderrBytes"] = json!(12);
+    let output = run_request(&overflow);
+    let result = result_line(&output);
+    assert_eq!(
+        result["state"],
+        json!({"kind":"failed","reason":{"kind":"stdout_too_large"}}),
+        "{output:?}"
+    );
+    assert_eq!(
+        result["process"]["stdout"],
+        json!({"bytes":b"over","truncated":true})
+    );
+    assert_eq!(result["artifacts"], json!([]));
+
+    let mut timeout = native_export_request(root.path(), &["wait", "10000"]);
+    timeout["budget"]["timeoutMillis"] = json!(500);
+    let output = run_request(&timeout);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "timed_out", "{output:?}");
+    assert!(
+        result["timing"]["executionNanos"]
+            .as_u64()
+            .expect("execution duration")
+            < 1_500_000_000
+    );
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16")]
+#[test]
+fn native_export_retains_an_immutable_output() {
+    use std::io::Read as _;
+
+    use engineering_assurance::producer_execution::{
+        CancellationToken, MalformedResponse, OutputArtifact, ProducerExecutionRequest,
+        ProducerExecutor, ProducerResponseAdapter, ResponseBinding,
+    };
+
+    struct Adapter(ResponseBinding);
+
+    impl ProducerResponseAdapter for Adapter {
+        type Observation = ();
+
+        fn binding(&self) -> &ResponseBinding {
+            &self.0
+        }
+
+        fn decode(
+            &self,
+            _process: &ProcessEvidence,
+            _artifacts: &[OutputArtifact],
+        ) -> Result<(), MalformedResponse> {
+            Ok(())
+        }
+    }
+
+    let root = tempfile::tempdir().expect("native capability root");
+    let request = ProducerExecutionRequest::from_retained_value(&native_export_request(
+        root.path(),
+        &["write-exit", "out/document", "0"],
+    ))
+    .expect("native request");
+    let executor = ProducerExecutor::new(1).expect("one concurrent producer");
+    #[cfg(target_os = "macos")]
+    {
+        let mut diagnostic = None;
+        let declined = executor
+            .execute_with_platform_diagnostic(
+                &request,
+                &CancellationToken::new(request.cancellation.clone()),
+                &Adapter(request.response.clone()),
+                &mut diagnostic,
+            )
+            .expect("native request is valid");
+        assert!(matches!(
+            declined.state,
+            ProducerExecutionState::ContainmentFailure
+        ));
+        assert!(declined.process.is_none());
+        assert!(declined.timing.execution_nanos.is_none());
+        assert!(diagnostic.is_some_and(|detail| detail.contains("native CLI directory bootstrap")));
+    }
+    #[cfg(target_os = "macos")]
+    let executor = executor.with_macos_export_launcher(Some(
+        fs::canonicalize(test_tool(
+            "EA_PRODUCER_TEST_CLI",
+            env!("CARGO_BIN_EXE_engineering-assurance"),
+        ))
+        .expect("trusted export bootstrap"),
+    ));
+    let result = executor
+        .execute(
+            &request,
+            &CancellationToken::new(request.cancellation.clone()),
+            &Adapter(request.response.clone()),
+        )
+        .expect("native request executes");
+    let [artifact] = result.artifacts.as_slice() else {
+        panic!("expected a retained output: {:?}", result.state);
+    };
+    let replacement = fs::write(root.path().join("out/document"), b"changed");
+    #[cfg(windows)]
+    assert!(
+        replacement.is_err(),
+        "Windows must block writes while the retained handle exists"
+    );
+    #[cfg(target_os = "macos")]
+    replacement.expect("replacing macOS source does not affect detached output");
+
+    let expected = b"unaccepted output";
+    let mut first = artifact.try_reader().expect("first retained output reader");
+    assert!(first.write_all(b"changed").is_err());
+    let mut prefix = [0; 3];
+    first.read_exact(&mut prefix).expect("first output prefix");
+    assert_eq!(prefix, expected[..3]);
+
+    let mut second = artifact
+        .try_reader()
+        .expect("second retained output reader");
+    drop(result);
+    #[cfg(windows)]
+    assert!(fs::write(root.path().join("out/document"), b"changed").is_err());
+    let mut all = Vec::new();
+    second
+        .read_to_end(&mut all)
+        .expect("independent retained output");
+    assert_eq!(all, expected);
+
+    let mut suffix = Vec::new();
+    first
+        .read_to_end(&mut suffix)
+        .expect("remaining retained output");
+    assert_eq!(suffix, expected[3..]);
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16")]
+#[test]
+fn native_export_delivers_the_exact_explicit_environment() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let mut request = native_export_request(root.path(), &["environment"]);
+    let explicit = r#"a literal value with "quotes" and \slashes"#;
+    request["environment"] = json!({"ONLY":explicit});
+    request["outputs"][0]["required"] = json!(false);
+    let output = run_request(&request);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "completed", "{output:?}");
+    let captured: Vec<u8> = serde_json::from_value(result["process"]["stdout"]["bytes"].clone())
+        .expect("environment fixture stdout");
+    assert_eq!(
+        String::from_utf8(captured).expect("UTF-8"),
+        format!("ONLY={explicit}\n")
+    );
+
+    #[cfg(windows)]
+    {
+        request["environment"]["only"] = json!("different value");
+        let ambiguous = run_request(&request);
+        let result = result_line(&ambiguous);
+        assert_eq!(result["state"]["kind"], "containment_failure");
+        assert!(result["process"].is_null());
+        assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("environment names"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[trace("FR-019-AC-17")]
+#[test]
+fn macos_export_profile_denies_child_creation() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let mut request =
+        native_export_request(root.path(), &["spawn-child", "out/started", "out/finished"]);
+    request["environment"] = json!({"EA_FIXTURE_EXECUTABLE": fixture()});
+    let output = run_request(&request);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "failed", "{output:?}");
+    let error: Vec<u8> = serde_json::from_value(result["process"]["stderr"]["bytes"].clone())
+        .expect("fixture stderr");
+    assert!(String::from_utf8_lossy(&error).contains("cannot spawn fixture child"));
+    assert!(!root.path().join("out/started").exists());
+    assert!(!root.path().join("out/finished").exists());
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16")]
+#[test]
+fn native_export_refuses_linked_output_parents_before_launch() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let outside = tempfile::tempdir().expect("isolated link destination");
+    let request = native_export_request(root.path(), &["touch", "out/document"]);
+    fs::remove_dir(root.path().join("out")).expect("remove empty output parent");
+    #[cfg(target_os = "macos")]
+    let link = std::os::unix::fs::symlink(outside.path(), root.path().join("out"));
+    #[cfg(windows)]
+    let link = std::os::windows::fs::symlink_dir(outside.path(), root.path().join("out"));
+    #[cfg(windows)]
+    if link
+        .as_ref()
+        .is_err_and(|error| error.raw_os_error() == Some(1314))
+    {
+        eprintln!("directory symlinks require Windows developer mode or symlink privilege");
+        return;
+    }
+    link.expect("install test link");
+    let output = run_request(&request);
+    let result = result_line(&output);
+    assert_eq!(result["state"], json!({"kind":"refused","reason":"output"}));
+    assert!(result["process"].is_null());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("output parent"));
+    assert!(!outside.path().join("document").exists());
+}
+
+#[cfg(windows)]
+#[trace("FR-019-AC-16")]
+#[test]
+fn windows_export_refuses_aliased_device_names_before_launch() {
+    let root = tempfile::tempdir().expect("native capability root");
+    for name in ["out/COM0", "out/lpt0.txt"] {
+        let mut request = native_export_request(root.path(), &["touch", "out/document"]);
+        request["outputs"][0]["path"] = json!(name);
+        assert_eq!(
+            error_code(&run_request(&request)),
+            "producer_execute_request_structure_invalid"
+        );
+        assert!(!root.path().join("out/document").exists());
     }
 }
 
@@ -261,15 +583,18 @@ fn tc_218_binary_runs_from_an_unrelated_directory_with_empty_environment() {
     let root = tempfile::tempdir().expect("temporary root");
     let elsewhere = tempfile::tempdir().expect("unrelated directory");
     let body = request(root.path(), &["emit", "ok"]).to_string();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args(["producer-execute", "--request", "-"])
-        .current_dir(elsewhere.path())
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("CLI must start");
+    let mut child = Command::new(test_tool(
+        "EA_PRODUCER_TEST_CLI",
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+    ))
+    .args(["producer-execute", "--request", "-"])
+    .current_dir(elsewhere.path())
+    .env_clear()
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("CLI must start");
     child
         .stdin
         .take()
@@ -334,13 +659,16 @@ fn tc_217_result_schema_accepts_completed_and_failed_serializer_output() {
 #[trace("FR-029-AC-2")]
 #[test]
 fn tc_215_oversized_stdin_request_is_unreadable() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args(["producer-execute", "--request", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("CLI must start");
+    let mut child = Command::new(test_tool(
+        "EA_PRODUCER_TEST_CLI",
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+    ))
+    .args(["producer-execute", "--request", "-"])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("CLI must start");
     let mut stdin = child.stdin.take().expect("stdin");
     // The CLI stops reading at its limit, so a write error after that is expected.
     let _ = stdin.write_all(&vec![b' '; 8 * 1024 * 1024 + 1024]);

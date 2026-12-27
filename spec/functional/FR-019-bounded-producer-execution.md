@@ -18,8 +18,9 @@ executes a caller-declared producer directly under explicit identity, input,
 environment, confinement, concurrency, time, and output bounds and returns a
 typed result to the caller-owned response adapter.
 
-The release-attestation workflow's Windows x86-64 Syft job is a narrowly
-scoped runner-native adapter because the process-group-v1 kernel is Linux-only.
+The release-attestation workflow's Windows x86-64 Syft job uses a scoped
+runner-native adapter. That job is outside the native export confinement
+contract below.
 That adapter SHALL launch the pinned Syft executable directly with
 `Start-Process`, capture stdout and stderr, apply a 120-second deadline, kill
 the process tree on timeout, and publish no SBOM unless Syft exits normally and
@@ -167,6 +168,49 @@ unique within their respective request collections.
   public protocol, but the tests SHALL NOT execute Python, JavaScript, or shell
   fixture programs as first-party evidence for this implementation.
 
+## Native export confinement
+
+For the `quire.export-containment` version `1` contract on Windows and macOS,
+the full distribution SHALL support direct execution with null stdin, no
+declared input artifacts, one fixed output and disabled cancellation. The request
+and result protocol versions stay the same. The executor SHALL refuse other
+requests on these hosts before producer launch when it cannot establish their
+required containment or artifact semantics.
+
+The executor SHALL establish the native confinement before producer code can
+run. Windows SHALL use a private Job Object with kill-on-close and no
+breakaway, with bounded capture, deadline and confirmed cleanup. A successful
+Windows invocation SHALL have no more total job members than the configured
+descendant bound plus the job's leader. Windows SHALL require a directly
+executable image and a fixed output in a nested directory so it can guard the
+working-directory ancestry through launch and output observation.
+
+macOS SHALL use kernel-enforced denial of child creation and bounded capture
+and reaping of the producer. The native CLI's bootstrap SHALL enter the
+retained working directory under that kernel profile before starting the
+producer with null stdin and the exact request environment. The macOS
+launcher and bootstrap SHALL carry producer environment entries as data
+until they start the confined producer. Windows SHALL refuse an environment
+whose names cannot be represented distinctly under native name comparison.
+The launcher SHALL refuse when the kernel profile
+or the bound CLI bootstrap is unavailable. These mechanisms preserve the
+descendant and cleanup limits for every admitted native execution.
+
+Native execution SHALL open the root, executable and declared output parents
+without following symbolic links or reparse points and retain custody of the
+root and parents across execution. Every declared output path SHALL be absent
+before launch. The executor SHALL read only checked regular output files from
+the retained parents, enforce the output count and byte budgets, and retain
+immutable snapshots of the admitted bytes. The Windows read-only handle SHALL
+exclude writes and deletion while retained, including through independently
+opened snapshot readers. The macOS executor SHALL copy bytes to an unlinked
+scratch file and return independently positioned read-only snapshots to readers.
+Native refusal for an unavailable executable, inadmissible capability root
+or inadmissible output SHALL use the corresponding closed state below. A
+failure to establish native confinement SHALL use `containment_failure` and
+identify the missing guarantee through the CLI diagnostic. The Linux execution
+profile remains applicable to its existing request forms.
+
 ## Closed state boundaries
 
 | State | Exact boundary |
@@ -207,6 +251,8 @@ unique within their respective request collections.
 | FR-019-AC-13 | A producer executed through the executor sees its own executable path, `argv[0]` and a script's `$0` as the executable path exactly as named in the request, so a producer that locates a sibling executable next to itself and one that re-executes itself both complete. | Test |
 | FR-019-AC-14 | The native Windows binary host returns the direct exit and both exact bounded streams from a successful invocation. On normal leader exit, timeout and output overflow, it finishes cleanup within 1,000 milliseconds with no active job member or open capture stream. Fixtures cover descendants with and without inherited capture handles. | Test |
 | FR-019-AC-15 | A failed assignment or resume returns a process error, records unconfirmed cleanup separately, and leaves no live child when cleanup is confirmed. Abrupt owner termination after successful adoption exits the job's descendants. | Test |
+| FR-019-AC-16 | On each native export host, a supported direct request returns a bounded result and a retained regular output with independently positioned readers. An unavailable executable, inadmissible path, unsupported request or failed confinement setup uses its closed refusal state before producer launch. | Test |
+| FR-019-AC-17 | The native export runner enforces per-stream limits and the wall deadline, and completes bounded capture and child cleanup on refusal or failure. A Windows job has no surviving member after cleanup. The macOS kernel denies attempts to create a child. | Test |
 
 ## Windows binary host
 
@@ -221,7 +267,8 @@ host SHALL report unconfirmed cleanup as an observation failure. The host
 SHALL attempt to terminate both the job and the direct child on any normal
 assignment or resume failure and SHALL confirm their cleanup within the same
 bound. Abrupt owner death before successful assignment is outside this
-profile. The public producer executor retains its existing platform profile.
+profile. The public producer executor also uses the Windows containment
+mechanism for the native export confinement contract above.
 
 ## Dependencies
 

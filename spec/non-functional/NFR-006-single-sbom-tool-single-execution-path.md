@@ -29,8 +29,8 @@ In production code and workflow files, Syft SHALL be started only by the
 [FR-019](../functional/FR-019-bounded-producer-execution.md) executor or by the runner-native adapter
 that FR-019 defines.
 
-FR-019 limits that adapter to "the release-attestation workflow's Windows x86-64 Syft job", which it
-calls "a narrowly scoped runner-native adapter because the process-group-v1 kernel is Linux-only". The
+FR-019 limits that adapter to the release-attestation workflow's Windows x86-64 Syft job.
+The fixed-output native export profile has its own confinement contract in FR-019. The Syft
 adapter "SHALL launch the pinned Syft executable directly with `Start-Process`, capture stdout and
 stderr, apply a 120-second deadline, kill the process tree on timeout, and publish no SBOM unless Syft
 exits normally and the resulting CycloneDX document validates. No other producer may use this

@@ -24,6 +24,9 @@ mod inherited_group;
 #[cfg(all(windows, feature = "full"))]
 mod windows_host;
 
+#[cfg(all(any(target_os = "macos", windows), feature = "full"))]
+mod native;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -50,8 +53,13 @@ use std::{
         fd::AsRawFd,
         unix::process::{CommandExt, ExitStatusExt},
     },
-    sync::Mutex,
 };
+
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -462,16 +470,21 @@ pub struct OutputArtifact {
 }
 
 impl OutputArtifact {
-    /// Returns a reader for the immutable retained bytes represented by this artifact.
+    /// Returns an independently positioned read-only reader for the retained bytes.
     ///
     /// # Errors
     ///
-    /// Returns an I/O error when the retained descriptor cannot be duplicated or
-    /// rewound. The producer pathname is never reopened.
+    /// Returns an I/O error when an independent reader cannot be obtained from
+    /// the retained snapshot. The producer pathname is never reopened.
     pub fn try_reader(&self) -> io::Result<File> {
         #[cfg(target_os = "linux")]
         let mut reader = File::open(descriptor_path(&self.snapshot))?;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(all(any(target_os = "macos", windows), feature = "full"))]
+        let mut reader = native::reopen_snapshot(&self.snapshot, self.byte_length)?;
+        #[cfg(not(any(
+            target_os = "linux",
+            all(any(target_os = "macos", windows), feature = "full")
+        )))]
         let mut reader = self.snapshot.try_clone()?;
         reader.seek(SeekFrom::Start(0))?;
         Ok(reader)
@@ -680,8 +693,13 @@ pub enum ExecutorConfigurationError {
 /// Shared bounded executor whose clones share one concurrency ceiling.
 pub struct ProducerExecutor {
     maximum_concurrency: usize,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(
+        target_os = "linux",
+        all(any(target_os = "macos", windows), feature = "full")
+    ))]
     active: Mutex<usize>,
+    #[cfg(all(target_os = "macos", feature = "full"))]
+    macos_launcher: Option<PathBuf>,
 }
 
 impl ProducerExecutor {
@@ -697,9 +715,23 @@ impl ProducerExecutor {
         }
         Ok(Self {
             maximum_concurrency,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(
+                target_os = "linux",
+                all(any(target_os = "macos", windows), feature = "full")
+            ))]
             active: Mutex::new(0),
+            #[cfg(all(target_os = "macos", feature = "full"))]
+            macos_launcher: None,
         })
+    }
+
+    /// Binds the native CLI's own executable as the macOS directory bootstrap.
+    #[cfg(all(target_os = "macos", feature = "full"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_macos_export_launcher(mut self, executable: Option<PathBuf>) -> Self {
+        self.macos_launcher = executable;
+        self
     }
 
     /// Executes one exact request and returns a closed typed state.
@@ -714,6 +746,23 @@ impl ProducerExecutor {
         cancellation: &CancellationToken,
         adapter: &A,
     ) -> Result<ProducerExecutionResult<A::Observation>, InvalidExecutionRequest> {
+        self.execute_with_platform_diagnostic(request, cancellation, adapter, &mut None)
+    }
+
+    /// Executes with a separate platform diagnostic for the CLI.
+    ///
+    /// The diagnostic is static host information and is outside the result wire format.
+    /// # Errors
+    /// Returns the same structural errors as [`Self::execute`].
+    #[doc(hidden)]
+    pub fn execute_with_platform_diagnostic<A: ProducerResponseAdapter>(
+        &self,
+        request: &ProducerExecutionRequest,
+        cancellation: &CancellationToken,
+        adapter: &A,
+        diagnostic: &mut Option<&'static str>,
+    ) -> Result<ProducerExecutionResult<A::Observation>, InvalidExecutionRequest> {
+        *diagnostic = None;
         let call_started = monotonic_now();
         request.validate()?;
         let producer = request.producer.clone();
@@ -753,9 +802,12 @@ impl ProducerExecutor {
             ));
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(all(
+            not(target_os = "linux"),
+            not(all(any(target_os = "macos", windows), feature = "full"))
+        ))]
         {
-            let _ = (adapter, cancellation);
+            *diagnostic = Some("bounded producer containment is unavailable on this host or build");
             Ok(prelaunch_result(
                 call_started,
                 producer,
@@ -766,6 +818,18 @@ impl ProducerExecutor {
         #[cfg(target_os = "linux")]
         {
             Ok(self.execute_linux(request, cancellation, adapter, call_started, producer))
+        }
+
+        #[cfg(all(any(target_os = "macos", windows), feature = "full"))]
+        {
+            Ok(native::execute(
+                self,
+                request,
+                adapter,
+                call_started,
+                producer,
+                diagnostic,
+            ))
         }
     }
 
@@ -826,7 +890,10 @@ impl ProducerExecutor {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(
+        target_os = "linux",
+        all(any(target_os = "macos", windows), feature = "full")
+    ))]
     fn try_acquire(&self) -> Result<ExecutionSlot<'_>, AcquireFailure> {
         let mut active = self.active.lock().map_err(|_| AcquireFailure::Poisoned)?;
         if *active >= self.maximum_concurrency {
@@ -837,12 +904,18 @@ impl ProducerExecutor {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 struct ExecutionSlot<'a> {
     executor: &'a ProducerExecutor,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 impl Drop for ExecutionSlot<'_> {
     fn drop(&mut self) {
         if let Ok(mut active) = self.executor.active.lock() {
@@ -851,7 +924,10 @@ impl Drop for ExecutionSlot<'_> {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 #[derive(Clone, Copy)]
 enum AcquireFailure {
     Full,
@@ -900,9 +976,12 @@ fn preflight_failure_result<T>(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 fn acquisition_failure_result<T>(
-    started: Instant,
+    started: std::time::Instant,
     producer: ProducerDescriptor,
     failure: AcquireFailure,
 ) -> ProducerExecutionResult<T> {
@@ -915,26 +994,37 @@ fn acquisition_failure_result<T>(
     prelaunch_result(started, producer, state)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 struct ProcessOutcome {
     conclusion: ProcessConclusion,
     evidence: Option<ProcessEvidence>,
     artifacts: Vec<OutputArtifact>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 struct CapturedProcessOutcome {
     conclusion: ProcessConclusion,
     evidence: Option<ProcessEvidence>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 #[derive(Clone, Copy)]
 enum ProcessConclusion {
+    #[cfg(target_os = "linux")]
     Unavailable,
     Failed(ExecutionFailure),
     TimedOut,
     ContainmentFailure,
+    #[cfg(target_os = "linux")]
     Cancelled,
     Terminal(TerminalStatus),
 }
@@ -999,7 +1089,10 @@ impl KernelCapture {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 fn finish_outcome<A: ProducerResponseAdapter>(
     request: &ProducerExecutionRequest,
     adapter: &A,
@@ -1015,13 +1108,18 @@ fn finish_outcome<A: ProducerResponseAdapter>(
         evidence,
         artifacts,
     } = outcome;
+    #[cfg(target_os = "linux")]
     let cancellation_event =
         matches!(&conclusion, ProcessConclusion::Cancelled).then(|| request.cancellation.clone());
+    #[cfg(not(target_os = "linux"))]
+    let cancellation_event = None;
     let state = match conclusion {
+        #[cfg(target_os = "linux")]
         ProcessConclusion::Unavailable => ProducerExecutionState::Unavailable,
         ProcessConclusion::Failed(reason) => ProducerExecutionState::Failed { reason },
         ProcessConclusion::TimedOut => ProducerExecutionState::TimedOut,
         ProcessConclusion::ContainmentFailure => ProducerExecutionState::ContainmentFailure,
+        #[cfg(target_os = "linux")]
         ProcessConclusion::Cancelled => ProducerExecutionState::Cancelled,
         ProcessConclusion::Terminal(TerminalStatus::ExitCode(code))
             if exit_code_accepted(&request.response.exit_codes, code) =>
@@ -1216,17 +1314,75 @@ fn validate_text(value: &str) -> Result<(), ()> {
 
 fn validate_absolute_normal_path(value: &str) -> Result<(), InvalidExecutionRequest> {
     let path = Path::new(value);
-    if !path.is_absolute()
-        || path.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir | Component::CurDir | Component::Prefix(_)
-            )
+    #[cfg(windows)]
+    {
+        validate_windows_absolute_path(path)
+    }
+    #[cfg(not(windows))]
+    {
+        if !path.is_absolute()
+            || path.components().any(|component| {
+                matches!(
+                    component,
+                    Component::ParentDir | Component::CurDir | Component::Prefix(_)
+                )
+            })
+        {
+            return Err(InvalidExecutionRequest::Path);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn validate_windows_absolute_path(path: &Path) -> Result<(), InvalidExecutionRequest> {
+    use std::path::Prefix;
+
+    let mut components = path.components();
+    let disk_prefix = matches!(
+        components.next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    );
+    if !disk_prefix
+        || components.next() != Some(Component::RootDir)
+        || !components.all(|component| {
+            matches!(component, Component::Normal(name) if valid_windows_name(name.to_str()))
         })
     {
         return Err(InvalidExecutionRequest::Path);
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn valid_windows_name(name: Option<&str>) -> bool {
+    let Some(name) = name else { return false };
+    if name.is_empty()
+        || name.contains(['<', '>', ':', '"', '|', '?', '*'])
+        || name.ends_with([' ', '.'])
+        || name.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end()
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
 }
 
 fn validate_relative_normal_path(value: &str) -> Result<(), InvalidExecutionRequest> {
@@ -1237,6 +1393,10 @@ fn validate_relative_normal_path(value: &str) -> Result<(), InvalidExecutionRequ
             .components()
             .any(|component| !matches!(component, Component::Normal(_)))
     {
+        return Err(InvalidExecutionRequest::Path);
+    }
+    #[cfg(windows)]
+    if value.contains('\\') || !value.split('/').all(|name| valid_windows_name(Some(name))) {
         return Err(InvalidExecutionRequest::Path);
     }
     Ok(())
@@ -2486,6 +2646,14 @@ fn captured_stream(captured: CapturedBytes) -> CapturedStream {
 /// promised for anything beneath this namespace.
 #[doc(hidden)]
 pub mod __private {
+    /// Internal argument selecting the macOS confined child bootstrap.
+    #[cfg(all(target_os = "macos", feature = "full"))]
+    pub const MACOS_EXPORT_CHILD_ARG: &str = "--ea-contained-export-child";
+
+    /// Carries the exact producer environment as inert data through the macOS bootstrap.
+    #[cfg(all(target_os = "macos", feature = "full"))]
+    pub const MACOS_EXPORT_CHILD_ENV: &str = "EA_MACOS_PRODUCER_ENV";
+
     #[cfg(feature = "guided-approval")]
     pub use super::git_ref_transaction::GitRefTransaction;
 
@@ -2883,7 +3051,10 @@ pub mod __private {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "full")
+))]
 fn exit_code_accepted(binding: &ExitCodeBinding, code: i32) -> bool {
     match binding {
         ExitCodeBinding::Any => true,

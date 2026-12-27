@@ -13,6 +13,7 @@ use engineering_assurance::producer_execution::{
     ProcessEvidence, ProducerExecutionRequest, ProducerExecutionResult, ProducerExecutor,
     ProducerResponseAdapter, ResponseBinding, RetainedRequestError, TerminalStatus,
 };
+use ix_trace_rs::implements;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -127,6 +128,7 @@ impl ProducerResponseAdapter for ProcessEvidenceAdapter {
 }
 
 /// Runs one request document and returns the canonical result line.
+#[implements("FR-029-AC-6")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProducerExecuteError> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| ProducerExecuteError::Unreadable)?;
@@ -139,9 +141,13 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProducerExecuteError> {
                 ProducerExecuteError::StructureInvalid(structure)
             }
         })?;
-    let mut line = run(&request)?
+    let mut diagnostic = None;
+    let mut line = run_with_diagnostic(&request, &mut diagnostic)?
         .canonical_bytes()
         .map_err(|_| ProducerExecuteError::ResultEncoding)?;
+    if let Some(detail) = diagnostic {
+        eprintln!("producer-execute: {detail}");
+    }
     line.push(b'\n');
     Ok(line)
 }
@@ -150,13 +156,67 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProducerExecuteError> {
 pub(crate) fn run(
     request: &ProducerExecutionRequest,
 ) -> Result<ProducerExecutionResult<ExitObservation>, ProducerExecuteError> {
+    run_with_diagnostic(request, &mut None)
+}
+
+fn run_with_diagnostic(
+    request: &ProducerExecutionRequest,
+    diagnostic: &mut Option<&'static str>,
+) -> Result<ProducerExecutionResult<ExitObservation>, ProducerExecuteError> {
     // The request carries the exit policy; the rest of the binding is fixed, so
     // a request naming any other protocol or adapter is refused by the executor.
     let adapter = ProcessEvidenceAdapter::new(request.response.exit_codes.clone());
     let executor = ProducerExecutor::new(request.budget.max_concurrency)
         .map_err(|_| ProducerExecuteError::Invalid)?;
+    #[cfg(target_os = "macos")]
+    let executor = executor
+        .with_macos_export_launcher(std::env::current_exe().and_then(std::fs::canonicalize).ok());
     let cancellation = CancellationToken::new(request.cancellation.clone());
     executor
-        .execute(request, &cancellation, &adapter)
+        .execute_with_platform_diagnostic(request, &cancellation, &adapter, diagnostic)
         .map_err(ProducerExecuteError::StructureInvalid)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_export_child() -> std::process::ExitCode {
+    use engineering_assurance::producer_execution::__private::MACOS_EXPORT_CHILD_ENV;
+    use std::{
+        collections::BTreeMap,
+        fs::File,
+        io,
+        os::unix::process::CommandExt as _,
+        path::Path,
+        process::{Command, ExitCode},
+    };
+
+    // The parent enters the fixed kernel profile before running this bootstrap
+    // and passes its retained working-directory descriptor as standard input.
+    // Only the bootstrap observes that descriptor. The producer gets null input.
+    let start = || -> io::Result<()> {
+        let mut arguments = std::env::args_os().skip(2);
+        let executable = arguments.next().ok_or(io::ErrorKind::InvalidInput)?;
+        if !Path::new(&executable).is_absolute() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let encoded = std::env::var(MACOS_EXPORT_CHILD_ENV)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let environment: BTreeMap<String, String> =
+            serde_json::from_str(&encoded).map_err(|_| io::ErrorKind::InvalidData)?;
+        let directory = File::open("/dev/fd/0")?;
+        if !directory.metadata()?.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        rustix::process::fchdir(&directory)?;
+        nix::unistd::dup2_stdin(File::open("/dev/null")?)?;
+        drop(directory);
+        Err(Command::new(executable)
+            .args(arguments)
+            .env_clear()
+            .envs(environment)
+            .exec())
+    };
+    if let Err(error) = start() {
+        eprintln!("engineering-assurance native producer bootstrap: {error}");
+    }
+    ExitCode::from(125)
 }
