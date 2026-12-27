@@ -29,6 +29,9 @@ platform, so that `ix assurance <arguments>` runs that binary.
   `SIGSTORE_ID_TOKEN`. Under `ix assurance`, signing that needs a CI job identity
   refuses, and `gh` uses its stored login. A CI workflow that needs one of these
   variables starts `engineering-assurance` by name.
+- `ix` is a process between the caller and `engineering-assurance`. A caller that kills
+  only the `ix` process with `SIGKILL` does not stop `engineering-assurance`: no process
+  can forward that signal.
 - The platforms are the Unix systems that the release builds: `linux/x86_64`,
   `linux/aarch64`, `macos/x86_64` and `macos/aarch64`. The Windows program is not in the module.
 - `make module-package VERSION=<X.Y.Z>` SHALL write each package and
@@ -53,7 +56,7 @@ platform, so that `ix assurance <arguments>` runs that binary.
 | FR-123-AC-1 | The checked-in manifest parses as a module manifest, claims `assurance` with one passthrough route to `bin/engineering-assurance` at the root, and names the four platforms. | Test |
 | FR-123-AC-2 | `make module-package` installs `ix-module-release` at a full commit and runs `package` with one binary for each platform of the manifest, and no other. It stops when no version is given. | Test |
 | FR-123-AC-3 | The native release workflow packages the module from the built programs after the release assets are named, and adds every package and the index to the assets and to `SHA256SUMS` before they are uploaded. | Test |
-| FR-123-AC-4 | `ix assurance <arguments>` and `engineering-assurance <arguments>` give the same streams and exit status, except for a help flag before any subcommand and the CI job identity and token variables that `ix` withholds. | Demonstration |
+| FR-123-AC-4 | `ix assurance <arguments>` and `engineering-assurance <arguments>` give the same streams and exit status, except for a help flag before any subcommand, the CI job identity and token variables that `ix` withholds, and a `SIGKILL` sent only to `ix`. | Demonstration |
 | FR-123-AC-5 | The `ix-module` repository URL, alone or with a revision suffix, passes the content-rights check in the Cargo metadata files that FR-028 names, and the `quire-cli` repository URL passes in the root `Makefile`. Each URL is refused in the other's files, in prose and in a nested file, and so is a look-alike URL. | Test |
 
 ## Dependencies
