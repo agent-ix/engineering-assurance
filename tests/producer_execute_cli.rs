@@ -583,15 +583,18 @@ fn tc_218_binary_runs_from_an_unrelated_directory_with_empty_environment() {
     let root = tempfile::tempdir().expect("temporary root");
     let elsewhere = tempfile::tempdir().expect("unrelated directory");
     let body = request(root.path(), &["emit", "ok"]).to_string();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args(["producer-execute", "--request", "-"])
-        .current_dir(elsewhere.path())
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("CLI must start");
+    let mut child = Command::new(test_tool(
+        "EA_PRODUCER_TEST_CLI",
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+    ))
+    .args(["producer-execute", "--request", "-"])
+    .current_dir(elsewhere.path())
+    .env_clear()
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("CLI must start");
     child
         .stdin
         .take()
@@ -656,13 +659,16 @@ fn tc_217_result_schema_accepts_completed_and_failed_serializer_output() {
 #[trace("FR-029-AC-2")]
 #[test]
 fn tc_215_oversized_stdin_request_is_unreadable() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
-        .args(["producer-execute", "--request", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("CLI must start");
+    let mut child = Command::new(test_tool(
+        "EA_PRODUCER_TEST_CLI",
+        env!("CARGO_BIN_EXE_engineering-assurance"),
+    ))
+    .args(["producer-execute", "--request", "-"])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("CLI must start");
     let mut stdin = child.stdin.take().expect("stdin");
     // The CLI stops reading at its limit, so a write error after that is expected.
     let _ = stdin.write_all(&vec![b' '; 8 * 1024 * 1024 + 1024]);
