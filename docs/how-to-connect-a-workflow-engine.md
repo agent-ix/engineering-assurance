@@ -132,5 +132,12 @@ what runs: a path under `.github/` or `.engineering-assurance/`, or a file named
 apply gives `agent_step_change_missing` or `agent_step_change_not_applicable`; start the step again. The transcript
 stays with the run.
 
-GitHub does not start the checks of a pull request that a workflow opened with its own token. A person with write access
-selects **Approve workflows to run** in the pull request.
+### Run checks on the draft
+
+The agent step opens its draft with the repository's `GITHUB_TOKEN`. GitHub queues Actions workflows configured for the
+`pull_request` `opened` event and holds them for approval. To start them, someone with repository write access opens the
+draft and selects **Approve workflows to run** in the merge box.
+
+If your validator only uses `workflow_dispatch`, open **Actions**, select the validator, and use **Run workflow** with the
+draft's head branch selected. Verify that the run checked the draft's current head commit. Find the result in **Actions**,
+since a manually dispatched run can be absent from the pull request's checks.
