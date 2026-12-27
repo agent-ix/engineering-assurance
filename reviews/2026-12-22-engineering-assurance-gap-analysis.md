@@ -93,8 +93,8 @@ The semantic assessment covered 595 criteria, including searches for missing
 tests. Five checks stopped at text inspection (FR-106-CON-1, FR-110-CON-1,
 FR-111-AC-8, FR-116-AC-6 and FR-117-AC-7). The remaining 46 were not judged:
 all of FR-014, FR-017 and FR-019, the first two constraints of FR-095, and
-FR-108-AC-4. Of 484 critical criteria examined separately, 458 had supporting
-assertions, 24 had gaps and two were skipped. Only 63 of those 484 have a
+FR-108-AC-4. Of 484 critical criteria examined separately, 394 named tests, 64 relied on
+inspection alone, 24 had gaps and two were skipped. Only 63 of those 484 have a
 counterexample or a description of a missing check. Reading an assertion
 alone gives no execution result.
 
