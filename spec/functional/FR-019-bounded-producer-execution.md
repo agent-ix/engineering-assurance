@@ -171,7 +171,7 @@ unique within their respective request collections.
 
 For the `quire.export-containment` version `1` contract on Windows and macOS,
 the full distribution SHALL support direct execution with null stdin, no
-declared input artifacts, fixed outputs and disabled cancellation. The request
+declared input artifacts, one fixed output and disabled cancellation. The request
 and result protocol versions stay the same. The executor SHALL refuse other
 requests on these hosts before producer launch when it cannot establish their
 required containment or artifact semantics.

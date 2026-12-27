@@ -13,6 +13,7 @@ use engineering_assurance::producer_execution::{
     ProcessEvidence, ProducerExecutionRequest, ProducerExecutionResult, ProducerExecutor,
     ProducerResponseAdapter, ResponseBinding, RetainedRequestError, TerminalStatus,
 };
+use ix_trace_rs::implements;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -127,6 +128,7 @@ impl ProducerResponseAdapter for ProcessEvidenceAdapter {
 }
 
 /// Runs one request document and returns the canonical result line.
+#[implements("FR-029-AC-6")]
 pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProducerExecuteError> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| ProducerExecuteError::Unreadable)?;
@@ -139,9 +141,13 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProducerExecuteError> {
                 ProducerExecuteError::StructureInvalid(structure)
             }
         })?;
-    let mut line = run(&request)?
+    let mut diagnostic = None;
+    let mut line = run_with_diagnostic(&request, &mut diagnostic)?
         .canonical_bytes()
         .map_err(|_| ProducerExecuteError::ResultEncoding)?;
+    if let Some(detail) = diagnostic {
+        eprintln!("producer-execute: {detail}");
+    }
     line.push(b'\n');
     Ok(line)
 }
@@ -150,6 +156,13 @@ pub(crate) fn execute(bytes: &[u8]) -> Result<Vec<u8>, ProducerExecuteError> {
 pub(crate) fn run(
     request: &ProducerExecutionRequest,
 ) -> Result<ProducerExecutionResult<ExitObservation>, ProducerExecuteError> {
+    run_with_diagnostic(request, &mut None)
+}
+
+fn run_with_diagnostic(
+    request: &ProducerExecutionRequest,
+    diagnostic: &mut Option<&'static str>,
+) -> Result<ProducerExecutionResult<ExitObservation>, ProducerExecuteError> {
     // The request carries the exit policy; the rest of the binding is fixed, so
     // a request naming any other protocol or adapter is refused by the executor.
     let adapter = ProcessEvidenceAdapter::new(request.response.exit_codes.clone());
@@ -157,6 +170,6 @@ pub(crate) fn run(
         .map_err(|_| ProducerExecuteError::Invalid)?;
     let cancellation = CancellationToken::new(request.cancellation.clone());
     executor
-        .execute(request, &cancellation, &adapter)
+        .execute_with_platform_diagnostic(request, &cancellation, &adapter, diagnostic)
         .map_err(ProducerExecuteError::StructureInvalid)
 }

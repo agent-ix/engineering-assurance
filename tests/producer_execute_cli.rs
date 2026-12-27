@@ -135,6 +135,104 @@ fn tc_214_valid_request_prints_one_canonical_result_line() {
     }
 }
 
+#[cfg(any(target_os = "macos", windows))]
+fn native_export_request(root: &Path, arguments: &[&str]) -> Value {
+    let mut value = request(root, arguments);
+    value["caller"]["kind"] = json!("quire.export");
+    value["containment"]["contract"]["kind"] = json!("quire.export-containment");
+    value["budget"]["maxOutputArtifacts"] = json!(1);
+    value["budget"]["maxOutputBytes"] = json!(64);
+    value["outputs"] = json!([{"role":"document","path":"out/document","required":true}]);
+    fs::create_dir_all(root.join("out")).expect("native output parent");
+    value
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16", "FR-029-AC-6")]
+#[test]
+fn native_export_executes_one_producer_and_refuses_unavailable_guarantees() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let request = native_export_request(root.path(), &["write-exit", "out/document", "0"]);
+    let output = run_request(&request);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "completed", "{output:?}");
+    assert_eq!(result["artifacts"][0]["path"], "out/document");
+    assert_eq!(
+        result["artifacts"][0]["byteLength"],
+        b"unaccepted output".len()
+    );
+
+    let occupied = run_request(&request);
+    let result = result_line(&occupied);
+    assert_eq!(result["state"]["kind"], "containment_failure");
+    assert!(result["process"].is_null());
+    assert!(String::from_utf8_lossy(&occupied.stderr).contains("output"));
+    assert_eq!(
+        fs::read(root.path().join("out/document")).expect("retained file"),
+        b"unaccepted output"
+    );
+
+    let mut event = request;
+    event["cancellation"] = json!({"kind":"event","authority":"fixture","event_id":"never"});
+    let unsupported = run_request(&event);
+    let result = result_line(&unsupported);
+    assert_eq!(result["state"]["kind"], "containment_failure");
+    assert!(result["process"].is_null());
+    assert!(String::from_utf8_lossy(&unsupported.stderr).contains("cancellation"));
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-17")]
+#[test]
+fn native_export_retains_only_per_stream_budget_and_enforces_deadline() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let mut overflow = native_export_request(root.path(), &["emit", "oversize"]);
+    overflow["budget"]["maxStdoutBytes"] = json!(4);
+    overflow["budget"]["maxStderrBytes"] = json!(12);
+    let output = run_request(&overflow);
+    let result = result_line(&output);
+    assert_eq!(
+        result["state"],
+        json!({"kind":"failed","reason":{"kind":"stdout_too_large"}}),
+        "{output:?}"
+    );
+    assert_eq!(
+        result["process"]["stdout"],
+        json!({"bytes":b"over","truncated":true})
+    );
+    assert_eq!(result["artifacts"], json!([]));
+
+    let mut timeout = native_export_request(root.path(), &["wait", "10000"]);
+    timeout["budget"]["timeoutMillis"] = json!(500);
+    let output = run_request(&timeout);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "timed_out", "{output:?}");
+    assert!(
+        result["timing"]["executionNanos"]
+            .as_u64()
+            .expect("execution duration")
+            < 1_500_000_000
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[trace("FR-019-AC-17")]
+#[test]
+fn macos_export_profile_denies_child_creation() {
+    let root = tempfile::tempdir().expect("native capability root");
+    let mut request =
+        native_export_request(root.path(), &["spawn-child", "out/started", "out/finished"]);
+    request["environment"] = json!({"EA_FIXTURE_EXECUTABLE": fixture()});
+    let output = run_request(&request);
+    let result = result_line(&output);
+    assert_eq!(result["state"]["kind"], "failed", "{output:?}");
+    let error: Vec<u8> = serde_json::from_value(result["process"]["stderr"]["bytes"].clone())
+        .expect("fixture stderr");
+    assert!(String::from_utf8_lossy(&error).contains("cannot spawn fixture child"));
+    assert!(!root.path().join("out/started").exists());
+    assert!(!root.path().join("out/finished").exists());
+}
+
 #[trace("FR-029-AC-2")]
 #[test]
 fn tc_215_bad_requests_yield_typed_errors_without_launching() {
