@@ -109,6 +109,9 @@ cargo install \
 `--features full` is required: `cargo install --path .` without it exits 0 but
 installs nothing, because the binary requires `full`.
 
+For a separate presentation and decision with this CLI, follow the
+[v0.20.0 manual release instructions](https://github.com/agent-ix/engineering-assurance/blob/v0.20.0/docs/how-to-release.md#by-hand).
+
 ### 2. Install the Quire module
 
 Install the default modules, which hold the requirement types that `quire
