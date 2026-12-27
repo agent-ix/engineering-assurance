@@ -226,6 +226,76 @@ fn native_export_retains_only_per_stream_budget_and_enforces_deadline() {
     );
 }
 
+#[cfg(any(target_os = "macos", windows))]
+#[trace("FR-019-AC-16")]
+#[test]
+fn native_export_retains_an_immutable_output() {
+    use std::io::Read as _;
+
+    use engineering_assurance::producer_execution::{
+        CancellationToken, MalformedResponse, OutputArtifact, ProducerExecutionRequest,
+        ProducerExecutor, ProducerResponseAdapter, ResponseBinding,
+    };
+
+    struct Adapter(ResponseBinding);
+
+    impl ProducerResponseAdapter for Adapter {
+        type Observation = ();
+
+        fn binding(&self) -> &ResponseBinding {
+            &self.0
+        }
+
+        fn decode(
+            &self,
+            _process: &ProcessEvidence,
+            _artifacts: &[OutputArtifact],
+        ) -> Result<(), MalformedResponse> {
+            Ok(())
+        }
+    }
+
+    let root = tempfile::tempdir().expect("native capability root");
+    let request = ProducerExecutionRequest::from_retained_value(&native_export_request(
+        root.path(),
+        &["write-exit", "out/document", "0"],
+    ))
+    .expect("native request");
+    let executor = ProducerExecutor::new(1).expect("one concurrent producer");
+    #[cfg(target_os = "macos")]
+    let executor = executor.with_macos_export_launcher(Some(
+        fs::canonicalize(test_tool(
+            "EA_PRODUCER_TEST_CLI",
+            env!("CARGO_BIN_EXE_engineering-assurance"),
+        ))
+        .expect("trusted export bootstrap"),
+    ));
+    let result = executor
+        .execute(
+            &request,
+            &CancellationToken::new(request.cancellation.clone()),
+            &Adapter(request.response.clone()),
+        )
+        .expect("native request executes");
+    let [artifact] = result.artifacts.as_slice() else {
+        panic!("expected a retained output: {:?}", result.state);
+    };
+    let replacement = fs::write(root.path().join("out/document"), b"changed");
+    #[cfg(windows)]
+    assert!(
+        replacement.is_err(),
+        "Windows must block writes while the retained handle exists"
+    );
+    #[cfg(target_os = "macos")]
+    replacement.expect("replacing macOS source does not affect detached output");
+
+    let mut snapshot = artifact.try_reader().expect("retained output reader");
+    assert!(snapshot.write_all(b"changed").is_err());
+    let mut bytes = Vec::new();
+    snapshot.read_to_end(&mut bytes).expect("retained output");
+    assert_eq!(bytes, b"unaccepted output");
+}
+
 #[cfg(target_os = "macos")]
 #[trace("FR-019-AC-17")]
 #[test]

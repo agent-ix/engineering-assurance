@@ -3,12 +3,7 @@
 
 //! Native backends for the fixed-output export contract.
 
-use std::{
-    fs::File,
-    io::{self, Read},
-    sync::Arc,
-    time::Instant,
-};
+use std::{fs::File, io, sync::Arc, time::Instant};
 
 use ix_trace_rs::implements;
 
@@ -144,44 +139,57 @@ fn observe_outputs(
     request: &ProducerExecutionRequest,
     paths: &platform::Paths,
 ) -> io::Result<Vec<OutputArtifact>> {
-    let mut remaining = request.budget.max_output_bytes;
-    let mut artifacts = Vec::with_capacity(request.outputs.len());
-    for (index, output) in request.outputs.iter().enumerate() {
-        let file = match platform::open_output(paths, index) {
-            Err(error) if !output.required && error.kind() == io::ErrorKind::NotFound => continue,
-            result => result?,
-        };
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.len() > remaining {
-            return Err(io::ErrorKind::InvalidData.into());
+    let [output] = request.outputs.as_slice() else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let file = match platform::open_output(paths, 0) {
+        Err(error) if !output.required && error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
         }
-        let (snapshot, byte_length) = snapshot(file, remaining)?;
-        remaining = remaining
-            .checked_sub(byte_length)
-            .ok_or(io::ErrorKind::InvalidData)?;
-        artifacts.push(OutputArtifact {
-            role: output.role.clone(),
-            path: output.path.clone(),
-            byte_length,
-            snapshot: Arc::new(snapshot),
-        });
+        result => result?,
+    };
+    let metadata = file.metadata()?;
+    let maximum = request.budget.max_output_bytes;
+    if !metadata.is_file() || metadata.len() > maximum {
+        return Err(io::ErrorKind::InvalidData.into());
     }
-    artifacts.sort_by(|left, right| left.role.cmp(&right.role));
-    Ok(artifacts)
+    // Windows provides a read-only handle that denies sharing with writers or
+    // deletions. Holding it also pins the exact bytes for subsequent readers.
+    #[cfg(windows)]
+    let (snapshot, byte_length) = (file, metadata.len());
+    #[cfg(target_os = "macos")]
+    let (snapshot, byte_length) = snapshot(file, maximum)?;
+    Ok(vec![OutputArtifact {
+        role: output.role.clone(),
+        path: output.path.clone(),
+        byte_length,
+        snapshot: Arc::new(snapshot),
+    }])
 }
 
-/// Leaves a read-only descriptor to an unlinked snapshot, distinct from
-/// the file the producer wrote.
+/// Unlinks the empty checked scratch inode before copying producer bytes.
+#[cfg(target_os = "macos")]
 fn snapshot(source: File, maximum: u64) -> io::Result<(File, u64)> {
-    let mut scratch = tempfile::NamedTempFile::new()?;
-    let bytes = io::copy(
-        &mut source.take(maximum.saturating_add(1)),
-        scratch.as_file_mut(),
-    )?;
+    use std::{io::Read as _, os::unix::fs::MetadataExt as _};
+
+    use rustix::fs::{Mode, OFlags, open};
+
+    let scratch = tempfile::NamedTempFile::new()?;
+    let snapshot = File::from(open(
+        scratch.path(),
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?);
+    let original = scratch.as_file().metadata()?;
+    let observed = snapshot.metadata()?;
+    if !observed.is_file() || original.dev() != observed.dev() || original.ino() != observed.ino() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let (mut writer, path) = scratch.into_parts();
+    path.close()?;
+    let bytes = io::copy(&mut source.take(maximum.saturating_add(1)), &mut writer)?;
     if bytes > maximum {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let snapshot = File::open(scratch.path())?;
-    scratch.close()?;
     Ok((snapshot, bytes))
 }

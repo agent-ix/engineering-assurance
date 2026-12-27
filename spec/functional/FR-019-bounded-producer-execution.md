@@ -197,7 +197,10 @@ without following symbolic links or reparse points and retain custody of the
 root and parents across execution. Every declared output path SHALL be absent
 before launch. The executor SHALL read only checked regular output files from
 the retained parents, enforce the output count and byte budgets, and retain
-immutable snapshots of the admitted bytes. A native failure to establish a
+immutable snapshots of the admitted bytes. The Windows read-only handle SHALL
+exclude writes and deletion while retained. The macOS executor SHALL copy
+bytes to an unlinked scratch file and retain only its read-only handle.
+A native failure to establish a
 required guarantee SHALL refuse execution and identify the missing guarantee
 through the CLI diagnostic. The Linux execution profile remains applicable to
 its existing request forms.
