@@ -99,7 +99,7 @@ fn a_set_without_one_program_is_refused_by_its_name() {
     }
 }
 
-#[trace("FR-106-AC-9")]
+#[trace("FR-106-AC-9", "NFR-011-AC-2")]
 #[test]
 fn the_native_release_workflow_builds_and_hands_over_both_programs() {
     let workflow: Value = yaml_serde::from_str(include_str!(
@@ -170,8 +170,17 @@ fn the_native_release_workflow_builds_and_hands_over_both_programs() {
     assert!(packaging.iter().any(|step| {
         step["with"]["name"] == "release-assets" && step["with"]["path"] == "release-assets"
     }));
+    assert_eq!(
+        workflow["permissions"],
+        serde_json::json!({"contents": "read"})
+    );
+    assert!(workflow["jobs"]["release-assets"]["permissions"].is_null());
     let provenance = &workflow["jobs"]["release-provenance"];
     assert_eq!(provenance["needs"], "release-assets");
+    assert_eq!(
+        provenance["permissions"],
+        serde_json::json!({"contents": "read", "id-token": "write", "attestations": "write"})
+    );
     let signing = steps("release-provenance");
     assert_eq!(signing.len(), 2);
     assert!(
