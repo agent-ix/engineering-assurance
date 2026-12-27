@@ -338,6 +338,7 @@ same canonical bundle and do not redefine these responsibilities.
   that need a real tool.
 - [FR-122](./functional/FR-122-tool-evidence-kit.md) — write a tool evidence kit from a
   self-test run.
+- [FR-123](./functional/FR-123-ix-module.md) — ship the program as the `ix assurance` module.
 
 ### Non-Functional Requirements
 

@@ -987,7 +987,7 @@ fn parse_official_clause_source_rules(
 #[implements("FR-079-AC-6", "FR-079-AC-7")]
 #[implements("FR-028-AC-4", "FR-028-AC-5", "FR-091-AC-2", "FR-095-AC-8")]
 #[implements("FR-091-AC-4")]
-#[implements("FR-017-AC-5")]
+#[implements("FR-017-AC-5", "FR-123-AC-5")]
 #[allow(
     clippy::too_many_lines,
     reason = "the URL admission rule stays in one auditable pure predicate"
@@ -1027,8 +1027,11 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
     let approved_dependencies = [
         "https://github.com/agent-ix/ix-trace-rs",
         "https://github.com/agent-ix/ix-cli-kit",
+        "https://github.com/agent-ix/ix-module",
         "https://github.com/agent-ix/signet",
     ];
+    // `make module-package` installs the module release tool from here.
+    let module_release_tool_url = "https://github.com/agent-ix/quire-cli";
     let project_metadata = path.ends_with("README.md")
         || path.ends_with(".claude-plugin/plugin.json")
         || path.ends_with(".codex-plugin/plugin.json")
@@ -1173,6 +1176,10 @@ fn url_is_allowed(path: &str, line: &str, url: &str, registry: &TestToolDownload
                 "src/content_rights.rs" | "tests/content_rights_parity.rs"
             ))
             && is_approved_dependency_url
+        || matches!(
+            path,
+            "Makefile" | "src/content_rights.rs" | "tests/content_rights_parity.rs"
+        ) && url == module_release_tool_url
         || project_metadata && (url == discord_badge || url == discord_invite)
         || project_metadata && (url == agent_ix_bare || url.starts_with(agent_ix_org_prefix))
         || registered_test_tool_download

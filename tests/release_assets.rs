@@ -13,16 +13,26 @@ use sha2::{Digest, Sha256};
 mod assets;
 
 /// Artifact, file in it, release name.
-const PROGRAMS: [(&str, &str, &str); 6] = [
+const PROGRAMS: [(&str, &str, &str); 10] = [
     (
         "offline-verifier-ubuntu-24.04",
         "engineering-assurance",
         "engineering-assurance",
     ),
     (
+        "offline-verifier-ubuntu-24.04-arm",
+        "engineering-assurance",
+        "engineering-assurance-linux-arm64",
+    ),
+    (
         "offline-verifier-macos-15",
         "engineering-assurance",
         "engineering-assurance-macos-arm64",
+    ),
+    (
+        "offline-verifier-macos-15-intel",
+        "engineering-assurance",
+        "engineering-assurance-macos-x86_64",
     ),
     (
         "offline-verifier-windows-2025",
@@ -35,9 +45,19 @@ const PROGRAMS: [(&str, &str, &str); 6] = [
         "engineering-assurance-production-controls",
     ),
     (
+        "production-controls-ubuntu-24.04-arm",
+        "engineering-assurance-production-controls",
+        "engineering-assurance-production-controls-linux-arm64",
+    ),
+    (
         "production-controls-macos-15",
         "engineering-assurance-production-controls",
         "engineering-assurance-production-controls-macos-arm64",
+    ),
+    (
+        "production-controls-macos-15-intel",
+        "engineering-assurance-production-controls",
+        "engineering-assurance-production-controls-macos-x86_64",
     ),
     (
         "production-controls-windows-2025",
@@ -114,7 +134,13 @@ fn the_native_release_workflow_builds_and_hands_over_both_programs() {
     };
     assert_eq!(
         workflow["jobs"]["offline"]["strategy"]["matrix"]["platform"],
-        serde_json::json!(["macos-15", "ubuntu-24.04", "windows-2025"])
+        serde_json::json!([
+            "macos-15",
+            "macos-15-intel",
+            "ubuntu-24.04",
+            "ubuntu-24.04-arm",
+            "windows-2025"
+        ])
     );
     let offline = steps("offline");
     let runs = |job: &[Value], text: &str| {

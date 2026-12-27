@@ -6,7 +6,9 @@ The commands are provided by the separate `engineering-assurance-production-cont
 | File | System |
 | --- | --- |
 | `engineering-assurance-production-controls` | Linux x86-64 |
+| `engineering-assurance-production-controls-linux-arm64` | Linux arm64 |
 | `engineering-assurance-production-controls-macos-arm64` | macOS on Apple silicon |
+| `engineering-assurance-production-controls-macos-x86_64` | macOS on Intel |
 | `engineering-assurance-production-controls-windows-x86_64.exe` | Windows x86-64 |
 
 Download it and `SHA256SUMS` from one release, compare the checksum and make it executable:

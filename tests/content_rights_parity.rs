@@ -1289,6 +1289,46 @@ fn signet_dependency_allowance_is_exact_and_metadata_only() {
 }
 
 #[test]
+#[trace("FR-123-AC-5")]
+fn module_dependency_and_release_tool_urls_pass_only_in_their_own_files() {
+    let dependency = "https://github.com/agent-ix/ix-module";
+    let tool = "https://github.com/agent-ix/quire-cli";
+    let refused = |path: &str, url: &str| !findings(path, url.as_bytes(), &[]).is_empty();
+    let cargo_metadata = [
+        "Cargo.toml",
+        "Cargo.lock",
+        "deny.toml",
+        "client-evidence-service/Cargo.toml",
+        "client-evidence-service/Cargo.lock",
+        "production-controls-service/Cargo.toml",
+        "production-controls-service/Cargo.lock",
+        "fuzz/Cargo.toml",
+        "fuzz/Cargo.lock",
+    ];
+    for path in cargo_metadata {
+        for suffix in ["", "?rev=fictional#fictional"] {
+            assert!(!refused(path, &format!("{dependency}{suffix}")), "{path}");
+        }
+        for suffix in ["-evil", "/unrelated", ".git"] {
+            assert!(refused(path, &format!("{dependency}{suffix}")), "{path}");
+        }
+        assert!(refused(path, tool), "{path}");
+    }
+
+    let install = format!("\tcargo install --locked --git {tool} --rev fictional tool");
+    assert!(!refused("Makefile", &install));
+    for suffix in ["-evil", "/unrelated", ".git", "?rev=fictional"] {
+        assert!(refused("Makefile", &format!("{tool}{suffix}")), "{suffix}");
+    }
+    assert!(refused("Makefile", dependency));
+
+    for path in ["spec/candidate.md", "nested/Cargo.toml", "nested/Makefile"] {
+        assert!(refused(path, dependency), "{path}");
+        assert!(refused(path, tool), "{path}");
+    }
+}
+
+#[test]
 #[trace("FR-028-AC-5")]
 fn service_cargo_metadata_allowance_names_only_the_listed_files() {
     let registry = concat!("https:", "//github.com/rust-lang/crates.io-index");

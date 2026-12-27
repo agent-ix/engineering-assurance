@@ -312,3 +312,26 @@ integration-gate: lint content-rights-tree package-audit validate-docs rust-foun
 # CI entry point that runs it standalone.
 
 release-gate: integration-gate integration-traceability
+
+# =============================================================================
+# ix module
+# =============================================================================
+# `ix assurance` runs the released engineering-assurance. The package format, digest and index
+# come from ix-module-release of quire-cli. Put one built binary for each platform
+# in $(MODULE_BINARIES)/<target>/ first.
+
+IX_MODULE_RELEASE_REV ?= d1fdda77cbed3b449ace09c0db282d60848cf353
+MODULE_BINARIES ?= dist/bin
+MODULE_OUT ?= dist/ix-module
+MODULE_TOOLS ?= $(CURDIR)/target/module-tools
+
+# make module-package VERSION=X.Y.Z
+.PHONY: module-package
+module-package:
+	@test -n "$(VERSION)" || { echo "name the version: make module-package VERSION=<X.Y.Z>"; exit 2; }
+	$(CARGO) install --locked --git https://github.com/agent-ix/quire-cli --rev $(IX_MODULE_RELEASE_REV) --root $(MODULE_TOOLS) ix-module-release
+	$(MODULE_TOOLS)/bin/ix-module-release package --version "$(VERSION)" --module module --out $(MODULE_OUT) \
+		linux/x86_64=$(MODULE_BINARIES)/x86_64-unknown-linux-gnu/engineering-assurance \
+		linux/aarch64=$(MODULE_BINARIES)/aarch64-unknown-linux-gnu/engineering-assurance \
+		macos/x86_64=$(MODULE_BINARIES)/x86_64-apple-darwin/engineering-assurance \
+		macos/aarch64=$(MODULE_BINARIES)/aarch64-apple-darwin/engineering-assurance

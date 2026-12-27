@@ -91,7 +91,7 @@ is not an acceptance by any person.
 - Each release SHALL provide the asset
   `engineering-assurance-selftest-runner-v<version>-<target>.tar.gz`, which holds one
   executable for each listed test target. The supported target is
-  `x86_64-unknown-linux-gnu`, the one Linux target that the release provides.
+  `x86_64-unknown-linux-gnu`. The Linux arm64 program has no runner.
 - A runner SHALL need no shared library, and no newer version of a system library, that
   the program of the same release does not need. The packaging step SHALL compare them and
   SHALL fail with a message that names the difference.
