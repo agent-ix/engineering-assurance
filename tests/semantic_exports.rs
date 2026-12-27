@@ -226,12 +226,12 @@ fn validator(schema: &Value) -> jsonschema::Validator {
 }
 
 fn frontmatter(name: &str) -> Value {
-    let text = fs::read_to_string(module_root().join("skeletons").join(format!("{name}.md")))
-        .expect("skeleton reads");
+    let text = fs::read_to_string(module_root().join("templates").join(format!("{name}.md")))
+        .expect("template reads");
     let block = text
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---\n"))
-        .expect("skeleton has frontmatter")
+        .expect("template has frontmatter")
         .0;
     yaml_serde::from_str(block).expect("frontmatter is YAML")
 }
@@ -518,7 +518,7 @@ fn archetype_validator(name: &str) -> jsonschema::Validator {
     ))
 }
 
-fn skeleton_with(name: &str, over: &Value) -> Value {
+fn template_with(name: &str, over: &Value) -> Value {
     let mut document = frontmatter(name);
     document
         .as_object_mut()
@@ -533,21 +533,21 @@ fn refused(v: &jsonschema::Validator, document: &Value) -> bool {
 
 #[test]
 #[trace("FR-003-AC-7")]
-fn there_is_no_baseline_archetype_schema_skeleton_or_manifest_entry() {
+fn there_is_no_baseline_archetype_schema_template_or_manifest_entry() {
     let root = module_root();
     assert!(
         !root
             .join("schemas/baseline-frontmatter.schema.json")
             .exists()
     );
-    assert!(!root.join("skeletons/Baseline.md").exists());
+    assert!(!root.join("templates/Baseline.md").exists());
     let manifest = std::fs::read_to_string(root.join("manifest.yaml")).expect("manifest");
     assert!(!manifest.contains("Baseline"), "manifest names Baseline");
     assert!(!manifest.contains("baseline-frontmatter"));
 }
 #[test]
 #[trace("FR-047-AC-7", "FR-047-AC-22", "FR-051-AC-4")]
-fn release_skeleton_validates_and_optional_anomalies_may_be_absent() {
+fn release_template_validates_and_optional_anomalies_may_be_absent() {
     let v = archetype_validator("release");
     assert!(v.is_valid(&frontmatter("Release")));
     let mut document = frontmatter("Release");
@@ -561,11 +561,11 @@ fn release_skeleton_validates_and_optional_anomalies_may_be_absent() {
         .expect("object")
         .remove("snapshot_path");
     assert!(refused(&v, &document), "snapshot_path is required");
-    assert!(v.is_valid(&skeleton_with(
+    assert!(v.is_valid(&template_with(
         "Release",
         &json!({"accepted_anomalies": []})
     )));
-    assert!(v.is_valid(&skeleton_with(
+    assert!(v.is_valid(&template_with(
         "Release",
         &json!({"sbom_artifact": {
             "artifact_ref": "release/sbom.json",
@@ -605,11 +605,11 @@ fn release_refuses_unknown_members_and_malformed_members() {
         json!({"baseline": {"path": "b.md", "commit": commit}}),
     ] {
         assert!(
-            refused(&v, &skeleton_with("Release", &over)),
+            refused(&v, &template_with("Release", &over)),
             "{over} must be refused"
         );
     }
-    assert!(v.is_valid(&skeleton_with(
+    assert!(v.is_valid(&template_with(
         "Release",
         &json!({"baseline_commit": "a".repeat(64)})
     )));

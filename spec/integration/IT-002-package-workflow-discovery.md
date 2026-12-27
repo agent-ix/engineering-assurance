@@ -33,7 +33,7 @@ ix-flow are installed.
 ## Inputs
 
 - One wheel and one npm archive built from the same source.
-- A fictional valid module skeleton document.
+- A fictional valid module template document.
 - Each canonical and pilot workflow name.
 
 ## Test Procedure

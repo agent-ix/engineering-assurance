@@ -55,7 +55,7 @@ it does not approve a release.
 
 ## Status and Location
 
-This skeleton starts at `status: proposed`. Quoin records measurements only
+This template starts at `status: proposed`. Quoin records measurements only
 against an `active` plan, so `quoin measurement record` refuses an observation
 for this plan until its `owner` sets `status: active`. Setting a plan to
 `retired` stops new records against it.

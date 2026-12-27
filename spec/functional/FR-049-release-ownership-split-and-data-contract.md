@@ -25,7 +25,7 @@ split is:
 
 | Concern | Engineering Assurance | Quoin | Dossier |
 | --- | --- | --- | --- |
-| Release archetype, schema, skeleton | owns | none | none |
+| Release archetype, schema, template | owns | none | none |
 | Reading a commit, signature and tag verification, `release-verify` | owns, runs git | runs no git | consumes the result |
 | The `release-verify` result | produces | retains it as data, never re-verifies | consumes it as data |
 | Exact release SBOM evidence | verifies the binding to the release commit and reports its identity (FR-047) | none | consumes evidence supplied by the acquisition adapter |

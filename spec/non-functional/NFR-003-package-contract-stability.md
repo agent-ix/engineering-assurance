@@ -21,7 +21,7 @@ manifest, and installation members.
 ## Scope
 
 - Applies to both the private Python wheel and private npm archive.
-- Applies to existing module manifest, schema, skeleton, license, and rights
+- Applies to existing module manifest, schema, template, license, and rights
   members plus newly canonical onboarding files.
 
 ## Rationale

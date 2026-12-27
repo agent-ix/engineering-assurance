@@ -16,8 +16,8 @@ fn fixture() -> (TempDir, TempDir, TempDir) {
     let package = repository.path().join("engineering_assurance");
     fs::create_dir_all(package.join("schemas"))
         .expect("schema fixture directory must be creatable");
-    fs::create_dir_all(package.join("skeletons"))
-        .expect("skeleton fixture directory must be creatable");
+    fs::create_dir_all(package.join("templates"))
+        .expect("template fixture directory must be creatable");
     fs::write(
         package.join("manifest.yaml"),
         "name: engineering-assurance\nversion: 0.0.0\nartifact_types:\n  - name: sample\n    frontmatter_schema_ref: schemas/sample.schema.json\n    allowed_links: [supports]\n    body_extraction:\n      yield_pattern:\n        match:\n          body:\n            after_heading: Required\n            required: true\n",
@@ -29,10 +29,10 @@ fn fixture() -> (TempDir, TempDir, TempDir) {
     )
     .expect("artifact schema fixture must be writable");
     fs::write(
-        package.join("skeletons/sample.md"),
+        package.join("templates/sample.md"),
         "---\nkind: sample\n---\n## Required\n",
     )
-    .expect("skeleton fixture must be writable");
+    .expect("template fixture must be writable");
     fs::write(
         schema_root.path().join("module-manifest.schema.json"),
         b"{\"type\":\"object\"}",

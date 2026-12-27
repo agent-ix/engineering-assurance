@@ -39,14 +39,14 @@ fn root() -> TempDir {
         .join("engineering_assurance/skills/assurance-onboarding");
     fs::create_dir_all(&skill).expect("skill fixture must be creatable");
     fs::write(skill.join("SKILL.md"), "# fixture\n").expect("skill fixture must be writable");
-    fs::create_dir_all(root.path().join("engineering_assurance/skeletons"))
-        .expect("skeleton directory must be creatable");
+    fs::create_dir_all(root.path().join("engineering_assurance/templates"))
+        .expect("template directory must be creatable");
     fs::write(
         root.path()
-            .join("engineering_assurance/skeletons/AssuranceProfile.md"),
+            .join("engineering_assurance/templates/AssuranceProfile.md"),
         "# fixture\n",
     )
-    .expect("skeleton must be writable");
+    .expect("template must be writable");
     fs::create_dir_all(root.path().join(".agent-evals"))
         .expect("snapshot directory must be creatable");
     let governing = json!({

@@ -18,7 +18,7 @@
 //! The fixtures below are a minimal, locally authored module-manifest schema
 //! and edge registry that exist only to exercise `qualify_manifest`'s own
 //! typed-finding behavior (malformed YAML, schema mismatch, resource
-//! matching, skeleton frontmatter/heading rules, resource ceilings, and
+//! matching, template frontmatter/heading rules, resource ceilings, and
 //! result-order invariance). They are not authoritative, do not resemble the
 //! FR-035 schema, and are not a copy of any other repository's schema or
 //! registry.
@@ -35,7 +35,7 @@
 //! default because no root is discovered or defaulted (FR-017 Behavior) and
 //! the schema root is a private-repo checkout this public repository's
 //! default CI cannot assume.
-//! `tests/python_port/module.rs::quire_accepts_every_skeleton_without_diagnostics`
+//! `tests/python_port/module.rs::quire_accepts_every_template_without_diagnostics`
 //! runs the real `quire validate --module` engine, whose module load rejects
 //! a mistyped manifest field but is not a full FR-035 schema check (it
 //! accepts an unknown top-level key the schema forbids) and reports every
@@ -142,9 +142,9 @@ fn retained_bundle() -> OwnedBundle {
                 schema_json: std::fs::read(package.join(reference))
                     .expect("artifact schema must be readable"),
                 skeleton_markdown: std::fs::read(
-                    package.join("skeletons").join(format!("{name}.md")),
+                    package.join("templates").join(format!("{name}.md")),
                 )
-                .expect("artifact skeleton must be readable"),
+                .expect("artifact template must be readable"),
             })
             .collect(),
     }
@@ -510,7 +510,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
     );
 
     let tiny = b"{}";
-    let skeleton = b"---\n{}\n---\n";
+    let template = b"---\n{}\n---\n";
     let artifact_names: Vec<_> = (0..MAX_MANIFEST_ARTIFACTS)
         .map(|index| format!("Artifact{index}"))
         .collect();
@@ -520,7 +520,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
             artifact_name,
             schema_reference: "schemas/a.json",
             schema_json: tiny,
-            skeleton_markdown: skeleton,
+            skeleton_markdown: template,
         })
         .collect();
     let exact_input = ManifestQualificationInput {
@@ -534,7 +534,7 @@ fn resource_limits_accept_exact_boundaries_and_refuse_over_limit() {
         artifact_name: "Overflow",
         schema_reference: "schemas/a.json",
         schema_json: tiny,
-        skeleton_markdown: skeleton,
+        skeleton_markdown: template,
     });
     let over_input = ManifestQualificationInput {
         resources: &too_many,

@@ -74,7 +74,7 @@ quire validate --scope . 'spec/**/*.md'
 
 The full field list, including `objective`, `protected_apparatus`, and
 `negative_controls`, is in
-[`engineering_assurance/skeletons/MeasurementPlan.md`](../engineering_assurance/skeletons/MeasurementPlan.md).
+[`engineering_assurance/templates/MeasurementPlan.md`](../engineering_assurance/templates/MeasurementPlan.md).
 
 Keep one plan per `metric`. Quoin keys plans by metric, and when two plans
 share one, the plan with the higher `id` is used, whatever its `status`.
