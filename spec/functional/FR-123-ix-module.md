@@ -26,9 +26,10 @@ platform, so that `ix assurance <arguments>` runs that binary.
   variables, such as `ACTIONS_ID_TOKEN_REQUEST_TOKEN`,
   `ACTIONS_ID_TOKEN_REQUEST_URL` and the identity variables of GitLab, CircleCI and
   Buildkite, and the token variables, such as `GH_TOKEN`, `GITHUB_TOKEN` and
-  `SIGSTORE_ID_TOKEN`. Under `ix assurance`, signing that needs a CI job identity
-  refuses, and `gh` uses its stored login. A CI workflow that needs one of these
-  variables starts `engineering-assurance` by name.
+  `SIGSTORE_ID_TOKEN`, and API keys, such as `ANTHROPIC_API_KEY`: an agent that
+  `agent-evals` starts uses its stored login. Under `ix assurance`, signing that needs
+  a CI job identity refuses, and `gh` uses its stored login. A CI workflow that needs
+  one of these variables starts `engineering-assurance` by name.
 - `ix` is a process between the caller and `engineering-assurance`. A caller that kills
   only the `ix` process with `SIGKILL` does not stop `engineering-assurance`: no process
   can forward that signal.
@@ -56,7 +57,7 @@ platform, so that `ix assurance <arguments>` runs that binary.
 | FR-123-AC-1 | The checked-in manifest parses as a module manifest, claims `assurance` with one passthrough route to `bin/engineering-assurance` at the root, and names the four platforms. | Test |
 | FR-123-AC-2 | `make module-package` installs `ix-module-release` at a full commit and runs `package` with one binary for each platform of the manifest, and no other. It stops when no version is given. | Test |
 | FR-123-AC-3 | The native release workflow packages the module from the built programs after the release assets are named, and adds every package and the index to the assets and to `SHA256SUMS` before they are uploaded. | Test |
-| FR-123-AC-4 | `ix assurance <arguments>` and `engineering-assurance <arguments>` give the same streams and exit status, except for a help flag before any subcommand, the CI job identity and token variables that `ix` withholds, and a `SIGKILL` sent only to `ix`. | Demonstration |
+| FR-123-AC-4 | `ix assurance <arguments>` and `engineering-assurance <arguments>` give the same streams and exit status, except for a help flag before any subcommand, a variable that `ix` does not pass on, and a `SIGKILL` sent only to `ix`. | Demonstration |
 | FR-123-AC-5 | The `ix-module` repository URL, alone or with a revision suffix, passes the content-rights check in the Cargo metadata files that FR-028 names, and the `quire-cli` repository URL passes in the root `Makefile`. Each URL is refused in the other's files, in prose and in a nested file, and so is a look-alike URL. | Test |
 
 ## Dependencies
