@@ -22,7 +22,9 @@ platform, so that `ix assurance <arguments>` runs that binary.
   so that `ix` passes every argument, stream and the exit status through.
   `ix assurance --help` shows the module's help, which is the rule of the host.
 - The platforms are the Unix systems that the release builds: `linux/x86_64` and
-  `macos/aarch64`. The Windows program is not in the module.
+  `macos/aarch64`. The Windows program is not in the module. The release has no Linux
+  arm64 build, so `ix assurance` cannot be installed on such a machine. This is an
+  open gap.
 - `make module-package VERSION=<X.Y.Z>` SHALL write each package and
   `ix-index.json` with the `ix-module-release` tool of quire-cli at a full commit,
   so that one package format and one digest exist. It SHALL stop when no version is
@@ -30,6 +32,9 @@ platform, so that `ix assurance <arguments>` runs that binary.
 - The workflow SHALL package the same built programs as the release assets, and add
   the packages and `ix-index.json` to those assets and to `SHA256SUMS`, so that the
   release attestation covers them.
+- The content-rights check SHALL admit the exact `ix-module` repository URL where it
+  admits the other first-party Cargo dependencies, and the exact `quire-cli`
+  repository URL in the root `Makefile` and the source policy only.
 - The module holds `engineering-assurance` alone. The production controls service
   stays a separate release program.
 - `engineering-assurance` has no command that replaces its own program. `ix` updates the module
@@ -43,9 +48,12 @@ platform, so that `ix assurance <arguments>` runs that binary.
 | FR-123-AC-2 | `make module-package` installs `ix-module-release` at a full commit and runs `package` with one binary for each platform of the manifest, and no other. It stops when no version is given. | Test |
 | FR-123-AC-3 | The native release workflow packages the module from the built programs after the release assets are named, and adds every package and the index to the assets and to `SHA256SUMS` before they are uploaded. | Test |
 | FR-123-AC-4 | `ix assurance <arguments>` and `engineering-assurance <arguments>` give the same streams and exit status, except for a help flag before any subcommand. | Demonstration |
+| FR-123-AC-5 | The `ix-module` repository URL, alone or with a revision suffix, passes the content-rights check in the Cargo metadata files that FR-028 names, and the `quire-cli` repository URL passes in the root `Makefile`. Each URL is refused in the other's files, in prose and in a nested file, and so is a look-alike URL. | Test |
 
 ## Dependencies
 
 - quire-cli FR-054 is the release tool, its package and its index.
 - ix-module FR-001 is the manifest contract.
+- [FR-028](./FR-028-shared-cli-output.md) names the Cargo metadata files of the
+  content-rights check.
 - [FR-106](./FR-106-production-controls-evidence.md) names the release assets.
