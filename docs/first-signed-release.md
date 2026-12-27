@@ -23,9 +23,8 @@ Install Quire, Quoin, ix-flow, Engineering Assurance, and the Engineering
 Assurance module by following the current [installation steps in the
 README](../README.md#install). The native CLI installation needs the
 `full` Cargo feature. The module installation command installs the schemas and
-skeletons; install the `assurance-onboarding` skill for the agent you use as
-the README describes (the Claude Code plugin it names is release 0.14.1, see
-below). The release steps also need Quoin 0.46.0, which the README
+skeletons. Install the `assurance-onboarding` skill for your agent as the
+README describes. The release steps also need Quoin 0.46.0, which the README
 installs beside the current release and names `$QUOIN_0_46`. See
 [versions that work together](how-to-release.md#versions-that-work-together).
 
@@ -38,9 +37,7 @@ was tried with.
 
 ### Versions this guide uses
 
-The install commands in the README name exactly these releases, except that of the
-agent plugin, which takes no release. Its row gives the release that the
-`agent-ix` marketplace serves, which the recorded run of this table does not cover:
+The README names the CLI and module releases below. The plugin install command uses the version pinned by the `agent-ix` marketplace.
 
 | Component | Release | Used for |
 | --- | --- | --- |
@@ -50,18 +47,11 @@ agent plugin, which takes no release. Its row gives the release that the
 | Quoin for the release steps | 0.46.0 | `$QUOIN_0_46`: `release snapshot`, and the anomaly report that `release` reads |
 | Quire | 0.58.0 | `quire validate`, `quire matrix` and `quire clauses evaluate` |
 | ix-flow | 0.3.5 | the release decision that `release` runs |
-| Engineering Assurance agent plugin | 0.14.1 | the `assurance-onboarding` skill |
+| Engineering Assurance agent plugin | 0.20.0 | the `assurance-onboarding` skill |
 
-`claude plugin list` shows the plugin release you have. The skill of 0.14.1 does not name the answer `no-applicable-work`, which
-[step 1](#1-inventory-before-writing) can end in: it means that nothing
-justifies an assurance artifact.
+The 0.20.0 plugin names `no-applicable-work` as a possible result of [step 1](#1-inventory-before-writing). It means the inventory found no work that justifies an assurance artifact. `claude plugin list` shows the installed plugin version.
 
-Standing of this table: run by an agent on 2026-12-24, see [the run record](first-signed-release-run.md).
-
-These are the newest releases on 2026-12-22, and Quoin 0.46.0 for the commands
-that later Quoin releases do not have.
-A run on the current main of the components is not a run of these releases; its
-record is kept outside this repository.
+Standing of this table: the [2026-12-24 run record](first-signed-release-run.md) covers the CLI and module rows. The rehearsal used plugin 0.14.1. Use Quoin 0.46.0 for the release commands in this guide.
 
 Use Git and OpenSSH with SSH signature support on the release and independent
 verification hosts. Check `git --version` and `ssh -V`. The
