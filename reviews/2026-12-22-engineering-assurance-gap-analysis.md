@@ -121,7 +121,7 @@ candidate still needs passing results for its own revision and environment.
 | FND-002 | [Signer policy](../tests/signer_policy_cli.rs#L576) expects refusal for a key outside its current window despite a plausible tag date. The test returns early on Git versions without the relevant date behavior. |
 | FND-003 | [Private store](../client-evidence-service/src/private_store.rs#L2162) changes an approval's contents while retaining a publication result and checks that lookup cannot combine the two. |
 | FND-016 | [Approval trail](../tests/approval_trail_cli.rs#L1695) damages a revocation. The assertion requires both refs to count and the result to be incomplete. |
-| FND-017 | [Receipt policy](../tests/tag_receipt.rs#L313) distinguishes an absent optional member from a malformed document. |
+| FND-017 | [Receipt policy](../tests/approval_trail_cli.rs#L1770) distinguishes an absent optional member from a malformed document. |
 | FND-018 | [Release decision](../tests/release_decision_cli.rs#L1643) adds an anomaly between presentations. The release must be refused until that anomaly is explicitly accepted. |
 | FND-019 | [Offline verification](../tests/offline_verify_contract.rs#L927) removes required evidence and checks the failing exit status and the names of the missing entries. |
 | FND-020 | [Rating acceptance](../tests/feature_risk_rating_cli.rs#L834) distinguishes an unrelated image from an unreadable candidate rating and checks that the latter remains visible. |
