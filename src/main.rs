@@ -1077,6 +1077,12 @@ fn npm_hook_arg() -> Arg {
 }
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).is_some_and(|argument| {
+        argument == engineering_assurance::producer_execution::__private::MACOS_EXPORT_CHILD_ARG
+    }) {
+        return producer_execute_host::macos_export_child();
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|argument| argument == ONBOARD_REPORT_CAPABILITY)

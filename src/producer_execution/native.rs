@@ -69,7 +69,13 @@ pub(super) fn execute<A: ProducerResponseAdapter>(
     producer: ProducerDescriptor,
     diagnostic: &mut Option<&'static str>,
 ) -> ProducerExecutionResult<A::Observation> {
-    let paths = match admit(request).and_then(|()| platform::prepare(request)) {
+    let paths = match admit(request).and_then(|()| {
+        #[cfg(target_os = "macos")]
+        let paths = platform::prepare(request, executor.macos_launcher.as_deref());
+        #[cfg(windows)]
+        let paths = platform::prepare(request);
+        paths
+    }) {
         Ok(paths) => paths,
         Err(reason) => {
             *diagnostic = Some(reason);
@@ -86,7 +92,7 @@ pub(super) fn execute<A: ProducerResponseAdapter>(
     };
     let preflight_nanos = elapsed_nanos(call_started);
     let launched = Instant::now();
-    let captured = match platform::capture(request, &paths) {
+    let captured = match platform::capture(request, &paths, diagnostic) {
         Ok(captured) => captured,
         Err(reason) => {
             *diagnostic = Some(reason);
@@ -99,7 +105,8 @@ pub(super) fn execute<A: ProducerResponseAdapter>(
     };
     let mut conclusion = captured.conclusion;
     if matches!(conclusion, ProcessConclusion::ContainmentFailure) {
-        *diagnostic = Some("native producer confinement or bounded cleanup could not be confirmed");
+        diagnostic
+            .get_or_insert("native producer confinement or bounded cleanup could not be confirmed");
     }
     let mut artifacts = Vec::new();
     if matches!(conclusion, ProcessConclusion::Terminal(TerminalStatus::ExitCode(code))

@@ -168,8 +168,45 @@ fn run_with_diagnostic(
     let adapter = ProcessEvidenceAdapter::new(request.response.exit_codes.clone());
     let executor = ProducerExecutor::new(request.budget.max_concurrency)
         .map_err(|_| ProducerExecuteError::Invalid)?;
+    #[cfg(target_os = "macos")]
+    let executor = executor
+        .with_macos_export_launcher(std::env::current_exe().and_then(std::fs::canonicalize).ok());
     let cancellation = CancellationToken::new(request.cancellation.clone());
     executor
         .execute_with_platform_diagnostic(request, &cancellation, &adapter, diagnostic)
         .map_err(ProducerExecuteError::StructureInvalid)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_export_child() -> std::process::ExitCode {
+    use std::{
+        fs::File,
+        io,
+        os::unix::process::CommandExt as _,
+        path::Path,
+        process::{Command, ExitCode},
+    };
+
+    // The parent enters the fixed kernel profile before running this bootstrap
+    // and passes its retained working-directory descriptor as standard input.
+    // Only the bootstrap observes that descriptor. The producer gets null input.
+    let start = || -> io::Result<()> {
+        let mut arguments = std::env::args_os().skip(2);
+        let executable = arguments.next().ok_or(io::ErrorKind::InvalidInput)?;
+        if !Path::new(&executable).is_absolute() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let directory = File::open("/dev/fd/0")?;
+        if !directory.metadata()?.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        rustix::process::fchdir(&directory)?;
+        nix::unistd::dup2_stdin(File::open("/dev/null")?)?;
+        drop(directory);
+        Err(Command::new(executable).args(arguments).exec())
+    };
+    if let Err(error) = start() {
+        eprintln!("engineering-assurance native producer bootstrap: {error}");
+    }
+    ExitCode::from(125)
 }

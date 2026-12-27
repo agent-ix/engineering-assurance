@@ -693,6 +693,8 @@ pub struct ProducerExecutor {
         all(any(target_os = "macos", windows), feature = "full")
     ))]
     active: Mutex<usize>,
+    #[cfg(all(target_os = "macos", feature = "full"))]
+    macos_launcher: Option<PathBuf>,
 }
 
 impl ProducerExecutor {
@@ -713,7 +715,18 @@ impl ProducerExecutor {
                 all(any(target_os = "macos", windows), feature = "full")
             ))]
             active: Mutex::new(0),
+            #[cfg(all(target_os = "macos", feature = "full"))]
+            macos_launcher: None,
         })
+    }
+
+    /// Binds the native CLI's own executable as the macOS directory bootstrap.
+    #[cfg(all(target_os = "macos", feature = "full"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_macos_export_launcher(mut self, executable: Option<PathBuf>) -> Self {
+        self.macos_launcher = executable;
+        self
     }
 
     /// Executes one exact request and returns a closed typed state.
@@ -1001,10 +1014,12 @@ struct CapturedProcessOutcome {
 ))]
 #[derive(Clone, Copy)]
 enum ProcessConclusion {
+    #[cfg(target_os = "linux")]
     Unavailable,
     Failed(ExecutionFailure),
     TimedOut,
     ContainmentFailure,
+    #[cfg(target_os = "linux")]
     Cancelled,
     Terminal(TerminalStatus),
 }
@@ -1088,13 +1103,18 @@ fn finish_outcome<A: ProducerResponseAdapter>(
         evidence,
         artifacts,
     } = outcome;
+    #[cfg(target_os = "linux")]
     let cancellation_event =
         matches!(&conclusion, ProcessConclusion::Cancelled).then(|| request.cancellation.clone());
+    #[cfg(not(target_os = "linux"))]
+    let cancellation_event = None;
     let state = match conclusion {
+        #[cfg(target_os = "linux")]
         ProcessConclusion::Unavailable => ProducerExecutionState::Unavailable,
         ProcessConclusion::Failed(reason) => ProducerExecutionState::Failed { reason },
         ProcessConclusion::TimedOut => ProducerExecutionState::TimedOut,
         ProcessConclusion::ContainmentFailure => ProducerExecutionState::ContainmentFailure,
+        #[cfg(target_os = "linux")]
         ProcessConclusion::Cancelled => ProducerExecutionState::Cancelled,
         ProcessConclusion::Terminal(TerminalStatus::ExitCode(code))
             if exit_code_accepted(&request.response.exit_codes, code) =>
@@ -2621,6 +2641,10 @@ fn captured_stream(captured: CapturedBytes) -> CapturedStream {
 /// promised for anything beneath this namespace.
 #[doc(hidden)]
 pub mod __private {
+    /// Internal argument selecting the macOS confined child bootstrap.
+    #[cfg(all(target_os = "macos", feature = "full"))]
+    pub const MACOS_EXPORT_CHILD_ARG: &str = "--ea-contained-export-child";
+
     #[cfg(feature = "guided-approval")]
     pub use super::git_ref_transaction::GitRefTransaction;
 

@@ -7,11 +7,8 @@ use std::{
     ffi::OsString,
     fs::File,
     io::{self, Read},
-    os::{
-        fd::AsFd,
-        unix::process::{CommandExt, ExitStatusExt},
-    },
-    path::{Component, Path},
+    os::{fd::AsFd, unix::process::ExitStatusExt},
+    path::{Component, Path, PathBuf},
     process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
@@ -24,8 +21,9 @@ use rustix::{
 };
 
 use crate::producer_execution::{
-    ArgumentBinding, CapturedProcessOutcome, CapturedStream, ExecutionBudget, ExecutionFailure,
-    ProcessConclusion, ProcessEvidence, ProducerExecutionRequest, TerminalStatus,
+    __private::MACOS_EXPORT_CHILD_ARG, ArgumentBinding, CapturedProcessOutcome, CapturedStream,
+    ExecutionBudget, ExecutionFailure, ProcessConclusion, ProcessEvidence,
+    ProducerExecutionRequest, TerminalStatus,
 };
 
 const SANDBOX: &str = "/usr/bin/sandbox-exec";
@@ -36,6 +34,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(1);
 pub(super) struct Paths {
     root: File,
     outputs: Vec<Output>,
+    launcher: PathBuf,
+    _launcher: File,
     _executable: File,
 }
 
@@ -44,7 +44,21 @@ struct Output {
     name: OsString,
 }
 
-pub(super) fn prepare(request: &ProducerExecutionRequest) -> Result<Paths, &'static str> {
+pub(super) fn prepare(
+    request: &ProducerExecutionRequest,
+    launcher: Option<&Path>,
+) -> Result<Paths, &'static str> {
+    let launcher = launcher
+        .ok_or("macOS requires the Engineering Assurance native CLI directory bootstrap")?;
+    let launcher_file = open_absolute(launcher, false).map_err(
+        |_| "macOS could not open the native CLI directory bootstrap without following links",
+    )?;
+    if !launcher_file
+        .metadata()
+        .is_ok_and(|metadata| metadata.is_file())
+    {
+        return Err("macOS native CLI directory bootstrap is not a regular file");
+    }
     if !open_absolute(Path::new(SANDBOX), false)
         .and_then(|file| file.metadata())
         .is_ok_and(|metadata| metadata.is_file())
@@ -81,6 +95,8 @@ pub(super) fn prepare(request: &ProducerExecutionRequest) -> Result<Paths, &'sta
     Ok(Paths {
         root,
         outputs,
+        launcher: launcher.to_path_buf(),
+        _launcher: launcher_file,
         _executable: executable,
     })
 }
@@ -132,13 +148,18 @@ fn open_file(parent: &File, name: &std::ffi::OsStr, directory: bool) -> io::Resu
 pub(super) fn capture(
     request: &ProducerExecutionRequest,
     paths: &Paths,
+    diagnostic: &mut Option<&'static str>,
 ) -> Result<CapturedProcessOutcome, &'static str> {
     let working_directory = paths
         .root
         .try_clone()
         .map_err(|_| "macOS cannot retain the producer working directory")?;
     let mut command = Command::new(SANDBOX);
-    command.args(["-p", NO_CHILDREN, request.producer.executable.as_str()]);
+    command
+        .args(["-p", NO_CHILDREN])
+        .arg(&paths.launcher)
+        .arg(MACOS_EXPORT_CHILD_ARG)
+        .arg(&request.producer.executable);
     for argument in &request.arguments {
         let ArgumentBinding::Literal { value } = argument else {
             return Err("macOS producer execution requires literal arguments");
@@ -148,14 +169,9 @@ pub(super) fn capture(
     command
         .env_clear()
         .envs(&request.environment)
-        .stdin(Stdio::null())
+        .stdin(Stdio::from(working_directory))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // SAFETY: the child changes directory via a retained directory descriptor
-    // using fchdir, an async-signal-safe syscall. No path is resolved after fork.
-    unsafe {
-        command.pre_exec(move || rustix::process::fchdir(&working_directory).map_err(Into::into));
-    }
     let started = Instant::now();
     let mut child = command
         .spawn()
@@ -172,12 +188,14 @@ pub(super) fn capture(
             });
         }
     };
-    let captured = observe(&mut child, pipes, started, request.budget.timeout_millis);
+    let mut captured = observe(&mut child, pipes, started, request.budget.timeout_millis);
     if captured.evidence.as_ref().is_some_and(|evidence| {
         matches!(captured.conclusion, ProcessConclusion::Terminal(TerminalStatus::ExitCode(code)) if code != 0)
-            && evidence.stderr.bytes.starts_with(b"sandbox-exec:")
+            && (evidence.stderr.bytes.starts_with(b"sandbox-exec:")
+                || evidence.stderr.bytes.starts_with(b"engineering-assurance native producer bootstrap:"))
     }) {
-        return Err("macOS kernel launcher could not apply the no-child profile or execute the producer");
+        *diagnostic = Some("macOS kernel launcher could not apply the no-child profile or execute the producer");
+        captured.conclusion = ProcessConclusion::ContainmentFailure;
     }
     Ok(captured)
 }

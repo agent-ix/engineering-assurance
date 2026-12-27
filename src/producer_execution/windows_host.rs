@@ -16,7 +16,11 @@ use child_tree_windows::{AdoptError, Job, SPAWN_FLAGS};
 use ix_trace_rs::implements;
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 
-use super::__private::{CompletedProcess, ProcessError, ProcessLimits};
+use super::{
+    __private::{CompletedProcess, ProcessError, ProcessLimits},
+    CapturedProcessOutcome, CapturedStream, ExecutionBudget, ExecutionFailure, ProcessConclusion,
+    ProcessEvidence, TerminalStatus,
+};
 
 const CLEANUP_LIMIT: Duration = Duration::from_secs(1);
 const POLL_INTERVAL: Duration = Duration::from_millis(2);
@@ -26,6 +30,7 @@ trait JobControl {
     fn adopt_child(&self, child: &Child) -> Result<(), AdoptError>;
     fn terminate_all(&self) -> io::Result<()>;
     fn is_empty(&self) -> io::Result<bool>;
+    fn total_processes(&self) -> io::Result<u32>;
 }
 
 impl JobControl for Job {
@@ -40,12 +45,151 @@ impl JobControl for Job {
     fn is_empty(&self) -> io::Result<bool> {
         self.counts().map(|counts| counts.active == 0)
     }
+
+    fn total_processes(&self) -> io::Result<u32> {
+        self.counts().map(|counts| counts.total)
+    }
 }
 
 pub(super) fn run(
     command: Command,
     limits: ProcessLimits,
 ) -> Result<CompletedProcess, ProcessError> {
+    legacy_result(
+        run_with_capture(command, CaptureLimits::legacy(limits))
+            .map_err(|failure| failure.error)?,
+    )
+}
+
+#[derive(Clone, Copy)]
+struct CaptureLimits {
+    timeout: Duration,
+    stdout: usize,
+    stderr: usize,
+    total_processes: Option<u32>,
+}
+
+impl CaptureLimits {
+    fn legacy(limits: ProcessLimits) -> Self {
+        Self {
+            timeout: limits.timeout,
+            stdout: limits.max_output_bytes,
+            stderr: limits.max_output_bytes,
+            total_processes: None,
+        }
+    }
+}
+
+enum End {
+    Exited(ExitStatus),
+    Failed(ProcessError),
+    Containment(&'static str),
+}
+
+struct CaptureResult {
+    end: End,
+    stdout: CapturedStream,
+    stderr: CapturedStream,
+}
+
+struct CaptureFailure {
+    error: ProcessError,
+    diagnostic: &'static str,
+}
+
+impl CaptureFailure {
+    fn new(error: ProcessError, diagnostic: &'static str) -> Self {
+        Self { error, diagnostic }
+    }
+}
+
+fn legacy_result(capture: CaptureResult) -> Result<CompletedProcess, ProcessError> {
+    match capture.end {
+        End::Exited(status) => Ok(CompletedProcess {
+            status,
+            stdout: capture.stdout.bytes,
+            stderr: capture.stderr.bytes,
+        }),
+        End::Failed(error) => Err(error),
+        End::Containment(detail) => Err(ProcessError::Observation {
+            detail: detail.into(),
+        }),
+    }
+}
+
+#[implements("FR-019-AC-17")]
+pub(super) fn run_producer(
+    command: Command,
+    budget: ExecutionBudget,
+    diagnostic: &mut Option<&'static str>,
+) -> Result<CapturedProcessOutcome, &'static str> {
+    // The job counts its leader as well as its descendants. Count terminated
+    // members too, so a short-lived child cannot disappear from the budget.
+    let total_processes = u32::try_from(budget.max_descendants)
+        .ok()
+        .and_then(|bound| bound.checked_add(1))
+        .ok_or("Windows Job Object cannot represent the descendant budget")?;
+    let limits = CaptureLimits {
+        timeout: Duration::from_millis(budget.timeout_millis),
+        stdout: budget.max_stdout_bytes,
+        stderr: budget.max_stderr_bytes,
+        total_processes: Some(total_processes),
+    };
+    let captured = match run_with_capture(command, limits) {
+        Ok(captured) => captured,
+        Err(CaptureFailure {
+            error: ProcessError::TimedOut { .. },
+            ..
+        }) => {
+            return Ok(CapturedProcessOutcome {
+                conclusion: ProcessConclusion::TimedOut,
+                evidence: None,
+            });
+        }
+        Err(failure) => return Err(failure.diagnostic),
+    };
+    let (conclusion, terminal_status) = match captured.end {
+        End::Exited(status) => {
+            let Some(code) = status.code() else {
+                return Err("Windows Job Object did not report a native process exit code");
+            };
+            let terminal = TerminalStatus::ExitCode(code);
+            (ProcessConclusion::Terminal(terminal), Some(terminal))
+        }
+        End::Containment(reason) => {
+            *diagnostic = Some(reason);
+            (ProcessConclusion::ContainmentFailure, None)
+        }
+        End::Failed(error) => (producer_failure(error), None),
+    };
+    Ok(CapturedProcessOutcome {
+        conclusion,
+        evidence: Some(ProcessEvidence {
+            terminal_status,
+            stdout: captured.stdout,
+            stderr: captured.stderr,
+        }),
+    })
+}
+
+fn producer_failure(error: ProcessError) -> ProcessConclusion {
+    match error {
+        ProcessError::TimedOut { .. } => ProcessConclusion::TimedOut,
+        ProcessError::OutputTooLarge {
+            stream: "stdout", ..
+        } => ProcessConclusion::Failed(ExecutionFailure::StdoutTooLarge),
+        ProcessError::OutputTooLarge {
+            stream: "stderr", ..
+        } => ProcessConclusion::Failed(ExecutionFailure::StderrTooLarge),
+        _ => ProcessConclusion::Failed(ExecutionFailure::Observation),
+    }
+}
+
+fn run_with_capture(
+    command: Command,
+    limits: CaptureLimits,
+) -> Result<CaptureResult, CaptureFailure> {
+    const REACTOR_UNAVAILABLE: &str = "Windows bounded capture reactor could not be established";
     // The binary may call the synchronous process host from a Tokio task.
     // A separate reactor thread lets synchronous callers drive Windows I/O.
     thread::scope(|scope| {
@@ -55,98 +199,192 @@ pub(super) fn run(
                     .enable_io()
                     .enable_time()
                     .build()
-                    .map_err(unavailable)?;
-                reactor.block_on(run_owned(
+                    .map_err(|error| {
+                        CaptureFailure::new(unavailable(error), REACTOR_UNAVAILABLE)
+                    })?;
+                reactor.block_on(run_captured(
                     command,
                     limits,
                     Job::new_kill_on_close,
                     Command::spawn,
                 ))
             })
-            .map_err(unavailable)?
+            .map_err(|error| CaptureFailure::new(unavailable(error), REACTOR_UNAVAILABLE))?
             .join()
-            .map_err(|_| ProcessError::Observation {
-                detail: "Windows capture reactor panicked".to_owned(),
+            .map_err(|_| {
+                CaptureFailure::new(
+                    ProcessError::Observation {
+                        detail: "Windows capture reactor panicked".to_owned(),
+                    },
+                    "Windows bounded capture reactor stopped before completion",
+                )
             })?
     })
 }
 
-#[implements("FR-019-AC-14", "FR-019-AC-15")]
+#[cfg(test)]
 async fn run_owned<J: JobControl>(
-    mut command: Command,
+    command: Command,
     limits: ProcessLimits,
     create_job: impl FnOnce() -> io::Result<J>,
     spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
 ) -> Result<CompletedProcess, ProcessError> {
+    legacy_result(
+        run_captured(command, CaptureLimits::legacy(limits), create_job, spawn)
+            .await
+            .map_err(|failure| failure.error)?,
+    )
+}
+
+#[implements("FR-019-AC-14", "FR-019-AC-15")]
+async fn run_captured<J: JobControl>(
+    mut command: Command,
+    limits: CaptureLimits,
+    create_job: impl FnOnce() -> io::Result<J>,
+    spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
+) -> Result<CaptureResult, CaptureFailure> {
+    const DEADLINE: &str = "Windows producer deadline expired before launch";
+    const CLEANUP: &str =
+        "Windows could not confirm child exit and an empty job in the cleanup bound";
     let started = Instant::now();
-    let job = create_job().map_err(unavailable)?;
-    let (mut stdout, stdout_writer) = capture_pipe("stdout", started, limits.timeout).await?;
-    let (mut stderr, stderr_writer) = capture_pipe("stderr", started, limits.timeout).await?;
+    let job = create_job().map_err(|error| {
+        CaptureFailure::new(
+            unavailable(error),
+            "Windows could not establish a private kill-on-close Job Object",
+        )
+    })?;
+    let (mut stdout, stdout_writer) = capture_pipe("stdout", started, limits.timeout)
+        .await
+        .map_err(|error| {
+            CaptureFailure::new(error, "Windows could not establish bounded stdout capture")
+        })?;
+    let (mut stderr, stderr_writer) = capture_pipe("stderr", started, limits.timeout)
+        .await
+        .map_err(|error| {
+            CaptureFailure::new(error, "Windows could not establish bounded stderr capture")
+        })?;
     if started.elapsed() >= limits.timeout {
-        return Err(ProcessError::TimedOut {
-            timeout: limits.timeout,
-        });
+        return Err(CaptureFailure::new(
+            ProcessError::TimedOut {
+                timeout: limits.timeout,
+            },
+            DEADLINE,
+        ));
     }
     command
         .creation_flags(SPAWN_FLAGS)
         .stdout(stdout_writer)
         .stderr(stderr_writer);
-    let mut child = spawn(&mut command).map_err(unavailable)?;
+    let mut child = spawn(&mut command).map_err(|error| {
+        CaptureFailure::new(
+            unavailable(error),
+            "Windows could not create the pinned producer suspended",
+        )
+    })?;
     drop(command);
     if started.elapsed() >= limits.timeout {
-        cleanup(&job, &mut child, Instant::now()).await?;
-        return Err(ProcessError::TimedOut {
-            timeout: limits.timeout,
-        });
+        cleanup(&job, &mut child, Instant::now())
+            .await
+            .map_err(|error| CaptureFailure::new(error, CLEANUP))?;
+        return Err(CaptureFailure::new(
+            ProcessError::TimedOut {
+                timeout: limits.timeout,
+            },
+            DEADLINE,
+        ));
     }
     if let Err(error) = job.adopt_child(&child) {
-        cleanup(&job, &mut child, Instant::now()).await?;
-        return Err(unavailable(error));
+        cleanup(&job, &mut child, Instant::now())
+            .await
+            .map_err(|error| CaptureFailure::new(error, CLEANUP))?;
+        return Err(CaptureFailure::new(
+            unavailable(error),
+            "Windows could not adopt the suspended producer into its Job Object before execution",
+        ));
     }
 
-    let terminal = supervise(&mut child, &mut stdout, &mut stderr, started, limits).await;
+    let mut end = supervise(&job, &mut child, &mut stdout, &mut stderr, started, limits).await;
     let cleaning = Instant::now();
-    cleanup(&job, &mut child, cleaning).await?;
-    let status = terminal?;
-    while !(stdout.finished && stderr.finished) {
-        if cleaning.elapsed() >= CLEANUP_LIMIT {
-            return Err(ProcessError::Observation {
-                detail: "Windows job exited before capture streams closed".to_owned(),
-            });
+    if let Err(error) = cleanup(&job, &mut child, cleaning).await {
+        if limits.total_processes.is_none() {
+            return Err(CaptureFailure::new(error, CLEANUP));
         }
-        stdout.read(limits.max_output_bytes)?;
-        stderr.read(limits.max_output_bytes)?;
+        end = End::Containment(CLEANUP);
+        return Ok(capture_result(end, stdout, stderr));
+    }
+    // Once the job is empty, its total is final. Count again to include any
+    // descendants created between the last poll and termination.
+    if let Err(detail) = check_population(&job, limits.total_processes) {
+        end = End::Containment(detail);
+    }
+    while matches!(end, End::Exited(_)) && !(stdout.finished && stderr.finished) {
+        if cleaning.elapsed() >= CLEANUP_LIMIT {
+            end = End::Containment("Windows job exited before capture streams closed");
+            break;
+        }
+        if let Err(error) = stdout
+            .read(limits.stdout)
+            .and_then(|()| stderr.read(limits.stderr))
+        {
+            end = End::Failed(error);
+            break;
+        }
         if !(stdout.finished && stderr.finished) {
             pause(cleaning, CLEANUP_LIMIT).await;
         }
     }
-    Ok(CompletedProcess {
-        status,
-        stdout: stdout.bytes,
-        stderr: stderr.bytes,
-    })
+    Ok(capture_result(end, stdout, stderr))
+}
+
+fn capture_result(end: End, stdout: Capture, stderr: Capture) -> CaptureResult {
+    CaptureResult {
+        end,
+        stdout: stdout.into_stream(),
+        stderr: stderr.into_stream(),
+    }
 }
 
 async fn supervise(
+    job: &impl JobControl,
     child: &mut Child,
     stdout: &mut Capture,
     stderr: &mut Capture,
     started: Instant,
-    limits: ProcessLimits,
-) -> Result<ExitStatus, ProcessError> {
+    limits: CaptureLimits,
+) -> End {
     loop {
         if started.elapsed() >= limits.timeout {
-            return Err(ProcessError::TimedOut {
+            return End::Failed(ProcessError::TimedOut {
                 timeout: limits.timeout,
             });
         }
-        stdout.read(limits.max_output_bytes)?;
-        stderr.read(limits.max_output_bytes)?;
-        if let Some(status) = child.try_wait().map_err(observation)? {
-            return Ok(status);
+        if let Err(detail) = check_population(job, limits.total_processes) {
+            return End::Containment(detail);
+        }
+        if let Err(error) = stdout
+            .read(limits.stdout)
+            .and_then(|()| stderr.read(limits.stderr))
+        {
+            return End::Failed(error);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return End::Exited(status),
+            Ok(None) => (),
+            Err(error) => return End::Failed(observation(error)),
         }
         pause(started, limits.timeout).await;
     }
+}
+
+fn check_population(job: &impl JobControl, limit: Option<u32>) -> Result<(), &'static str> {
+    let Some(limit) = limit else { return Ok(()) };
+    let count = job
+        .total_processes()
+        .map_err(|_| "Windows Job Object descendant count could not be observed")?;
+    if count > limit {
+        return Err("Windows Job Object exceeded the request's descendant budget");
+    }
+    Ok(())
 }
 
 #[implements("FR-019-AC-14", "FR-019-AC-15")]
@@ -184,6 +422,7 @@ struct Capture {
     reader: NamedPipeServer,
     bytes: Vec<u8>,
     finished: bool,
+    truncated: bool,
 }
 
 impl Capture {
@@ -197,6 +436,9 @@ impl Capture {
             .min(limit.saturating_sub(self.bytes.len()).saturating_add(1));
         match self.reader.try_read(&mut buffer[..lent]) {
             Ok(count) if count > limit.saturating_sub(self.bytes.len()) => {
+                self.bytes
+                    .extend_from_slice(&buffer[..limit.saturating_sub(self.bytes.len())]);
+                self.truncated = true;
                 Err(ProcessError::OutputTooLarge {
                     stream: self.stream,
                     limit,
@@ -219,6 +461,13 @@ impl Capture {
                 stream: self.stream,
                 detail: error.to_string(),
             }),
+        }
+    }
+
+    fn into_stream(self) -> CapturedStream {
+        CapturedStream {
+            bytes: self.bytes,
+            truncated: self.truncated,
         }
     }
 }
@@ -252,6 +501,7 @@ async fn capture_pipe(
             reader,
             bytes: Vec::new(),
             finished: false,
+            truncated: false,
         },
         writer.into(),
     ))
@@ -334,6 +584,25 @@ mod tests {
                 fs::write(directory.join("leader-ran"), "started").expect("leader marker");
                 thread::sleep(LIFETIME);
             }
+            "streams" => {
+                io::stderr()
+                    .write_all(b"tight limit")
+                    .expect("fixture stderr");
+                process::exit(0);
+            }
+            "short-children" => {
+                for _ in 0..2 {
+                    assert!(
+                        fixture("streams", directory, false)
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status()
+                            .expect("short child ends")
+                            .success()
+                    );
+                }
+                process::exit(0);
+            }
             "exit" | "wait" | "overflow" => {
                 let mut descendant = fixture("descendant", directory, true);
                 if env::var(PIPES).as_deref() == Ok("no") {
@@ -406,6 +675,90 @@ mod tests {
         }
     }
 
+    fn producer_budget() -> ExecutionBudget {
+        ExecutionBudget {
+            timeout_millis: 4000,
+            max_stdout_bytes: 1024,
+            max_stderr_bytes: b"tight limit".len(),
+            max_input_bytes: 1,
+            max_output_artifacts: 1,
+            max_output_bytes: 1,
+            max_descendants: 1,
+            max_concurrency: 1,
+        }
+    }
+
+    #[test]
+    #[trace("FR-019-AC-17")]
+    fn producer_uses_each_stream_limit_and_retains_the_bounded_prefix() {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let mut budget = producer_budget();
+        let completed = run_producer(
+            fixture("streams", directory.path(), false),
+            budget,
+            &mut None,
+        )
+        .expect("capture at exact stderr limit");
+        assert!(matches!(
+            completed.conclusion,
+            ProcessConclusion::Terminal(TerminalStatus::ExitCode(0))
+        ));
+        assert_eq!(
+            completed.evidence.expect("process evidence").stderr.bytes,
+            b"tight limit"
+        );
+
+        budget.max_stderr_bytes -= 1;
+        let bounded = run_producer(
+            fixture("streams", directory.path(), false),
+            budget,
+            &mut None,
+        )
+        .expect("bounded oversized capture");
+        assert!(matches!(
+            bounded.conclusion,
+            ProcessConclusion::Failed(ExecutionFailure::StderrTooLarge)
+        ));
+        let evidence = bounded.evidence.expect("bounded process evidence");
+        assert_eq!(evidence.stderr.bytes, b"tight limi");
+        assert!(evidence.stderr.truncated);
+    }
+
+    #[test]
+    #[trace("FR-019-AC-17")]
+    fn short_lived_job_members_count_toward_the_producer_limit() {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let mut budget = producer_budget();
+        let mut diagnostic = None;
+        let refused = run_producer(
+            fixture("short-children", directory.path(), false),
+            budget,
+            &mut diagnostic,
+        )
+        .expect("bounded refusal");
+        assert!(matches!(
+            refused.conclusion,
+            ProcessConclusion::ContainmentFailure
+        ));
+        assert!(refused.evidence.is_some());
+        assert_eq!(
+            diagnostic,
+            Some("Windows Job Object exceeded the request's descendant budget")
+        );
+
+        budget.max_descendants = 2;
+        let completed = run_producer(
+            fixture("short-children", directory.path(), false),
+            budget,
+            &mut None,
+        )
+        .expect("two short children are in budget");
+        assert!(matches!(
+            completed.conclusion,
+            ProcessConclusion::Terminal(TerminalStatus::ExitCode(0))
+        ));
+    }
+
     struct RejectedJob<'a> {
         assigned: &'a Cell<bool>,
         termination_requested: &'a Cell<bool>,
@@ -436,6 +789,10 @@ mod tests {
 
         fn is_empty(&self) -> io::Result<bool> {
             Ok(!self.assigned.get() || (self.termination_requested.get() && self.confirm_empty))
+        }
+
+        fn total_processes(&self) -> io::Result<u32> {
+            Ok(u32::from(self.assigned.get()))
         }
     }
 

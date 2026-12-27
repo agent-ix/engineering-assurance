@@ -178,12 +178,18 @@ required containment or artifact semantics.
 
 The executor SHALL establish the native confinement before producer code can
 run. Windows SHALL use a private Job Object with kill-on-close and no
-breakaway, with bounded capture, deadline, member observation and confirmed
-cleanup. macOS SHALL use kernel-enforced denial of child creation and bounded
-capture and reaping of the producer. The macOS launcher SHALL refuse when the
-required kernel profile cannot be applied. These mechanisms preserve the
-descendant and cleanup limits of the process-group contract for every admitted
-native execution.
+breakaway, with bounded capture, deadline and confirmed cleanup. A successful
+Windows invocation SHALL have no more total job members than the configured
+descendant bound plus the job's leader. Windows SHALL require a directly
+executable image and a fixed output in a nested directory so it can guard the
+working-directory ancestry through launch and output observation.
+
+macOS SHALL use kernel-enforced denial of child creation and bounded capture
+and reaping of the producer. The native CLI's bootstrap SHALL enter the
+retained working directory under that kernel profile before starting the
+producer with null stdin. The launcher SHALL refuse when the kernel profile
+or the bound CLI bootstrap is unavailable. These mechanisms preserve the
+descendant and cleanup limits for every admitted native execution.
 
 Native execution SHALL open the root, executable and declared output parents
 without following symbolic links or reparse points and retain custody of the
