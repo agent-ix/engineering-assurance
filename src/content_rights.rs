@@ -923,6 +923,7 @@ fn contains_tilde_workstation_path(line: &str) -> bool {
     })
 }
 
+#[implements("FR-017-AC-5")]
 fn parse_official_clause_source_rules(
     specification: &str,
 ) -> Option<Vec<OfficialClauseSourceRule>> {
