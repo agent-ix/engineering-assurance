@@ -35,7 +35,7 @@ fn the_manifest_claims_assurance_and_passes_everything_through() {
         .collect();
     assert_eq!(
         platforms,
-        ["linux/x86_64", "linux/aarch64", "macos/aarch64"]
+        ["linux/x86_64", "linux/aarch64", "macos/x86_64", "macos/aarch64"]
     );
 }
 
@@ -81,6 +81,7 @@ fn module_package_packages_each_platform_with_the_pinned_tool() {
         "dist/ix-module",
         "linux/x86_64=dist/bin/x86_64-unknown-linux-gnu/engineering-assurance",
         "linux/aarch64=dist/bin/aarch64-unknown-linux-gnu/engineering-assurance",
+        "macos/x86_64=dist/bin/x86_64-apple-darwin/engineering-assurance",
         "macos/aarch64=dist/bin/aarch64-apple-darwin/engineering-assurance",
     ];
     assert_eq!(arguments, expected);
@@ -107,7 +108,7 @@ fn the_release_assets_hold_the_module_of_the_built_programs() {
     // In this order: the asset set is written first, because it creates SHA256SUMS.
     for step in [
         "--example package_release_assets -- --artifacts downloaded --output release-assets",
-        "ubuntu-24.04=x86_64-unknown-linux-gnu ubuntu-24.04-arm=aarch64-unknown-linux-gnu macos-15=aarch64-apple-darwin",
+        "ubuntu-24.04=x86_64-unknown-linux-gnu ubuntu-24.04-arm=aarch64-unknown-linux-gnu macos-15-intel=x86_64-apple-darwin macos-15=aarch64-apple-darwin",
         "make module-package VERSION=\"$version\"",
         "sha256sum -- *.tar ix-index.json) >> release-assets/SHA256SUMS",
         "cp dist/ix-module/*.tar dist/ix-module/ix-index.json release-assets/",

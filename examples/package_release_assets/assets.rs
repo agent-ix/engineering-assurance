@@ -8,10 +8,11 @@ use std::{fmt::Write as _, fs, path::Path};
 use sha2::{Digest, Sha256};
 
 /// The platform of a build and what its release names end with.
-const PLATFORMS: [(&str, &str, &str); 4] = [
+const PLATFORMS: [(&str, &str, &str); 5] = [
     ("ubuntu-24.04", "", ""),
     ("ubuntu-24.04-arm", "-linux-arm64", ""),
     ("macos-15", "-macos-arm64", ""),
+    ("macos-15-intel", "-macos-x86_64", ""),
     ("windows-2025", "-windows-x86_64", ".exe"),
 ];
 

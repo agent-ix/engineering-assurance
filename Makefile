@@ -333,4 +333,5 @@ module-package:
 	$(MODULE_TOOLS)/bin/ix-module-release package --version "$(VERSION)" --module module --out $(MODULE_OUT) \
 		linux/x86_64=$(MODULE_BINARIES)/x86_64-unknown-linux-gnu/engineering-assurance \
 		linux/aarch64=$(MODULE_BINARIES)/aarch64-unknown-linux-gnu/engineering-assurance \
+		macos/x86_64=$(MODULE_BINARIES)/x86_64-apple-darwin/engineering-assurance \
 		macos/aarch64=$(MODULE_BINARIES)/aarch64-apple-darwin/engineering-assurance
