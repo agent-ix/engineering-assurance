@@ -291,16 +291,25 @@ checking, manifest validation, and qualification assertions to Rust.
   | `https` | `commission.europa.eu` | `/legal-notice_en` | none | `spec_clauses_eu_law/clauses/eu-eu-gmp-annex-11-2011-01.json` | `package/clauses/eu-eu-gmp-annex-11-2011-01.json` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg/2022/2554/oj/eng` | none | none | `package/clauses/eu-dora-2022-2554-2022-12-27.json` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg_del/2025/301/oj/eng` | none | none | `package/clauses/eu-dora-2022-2554-2022-12-27.json` |
+  | `https` | `eur-lex.europa.eu` | `/eli/reg/2022/2554/oj/eng` | none | none | `package/clauses/eu-dora-2022-2554-2022-12-27-data2.json` |
+  | `https` | `eur-lex.europa.eu` | `/eli/reg_del/2024/1774/oj/eng` | none | none | `package/clauses/eu-dora-2022-2554-2022-12-27-data2.json` |
+  | `https` | `eur-lex.europa.eu` | `/eli/reg_del/2025/301/oj/eng` | none | none | `package/clauses/eu-dora-2022-2554-2022-12-27-data2.json` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg_del/2024/1366/2025-09-14/eng` | none | none | `package/clauses/eu-electricity-2024-1366-2026-05-19.json` |
   | `https` | `eur-lex.europa.eu` | `/content/legal-notice/legal-notice.html` | `locale=en` | none | `package/clauses/eu-electricity-2024-1366-2026-05-19.json` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg/2023/1230/2026-07-27/eng` | none | none | `package/clauses/eu-machinery-2023-1230-2026-07-27.json` |
   | `https` | `eur-lex.europa.eu` | `/content/legal-notice/legal-notice.html` | `locale=en` | none | `package/clauses/eu-machinery-2023-1230-2026-07-27.json` |
+  | `https` | `eur-lex.europa.eu` | `/eli/reg/2023/1230/2026-07-27/eng` | none | none | `package/clauses/eu-machinery-2023-1230-2026-07-27-data2.json` |
+  | `https` | `eur-lex.europa.eu` | `/content/legal-notice/legal-notice.html` | `locale=en` | none | `package/clauses/eu-machinery-2023-1230-2026-07-27-data2.json` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg/2017/745/2026-07-19/eng` | none | none | `package/clauses/eu-mdr-2017-745-vigilance-2026-07-19.json` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg/2025/5/oj/eng` | none | none | `package/clauses/unece-r155-2025-01-10.json` |
+  | `https` | `eur-lex.europa.eu` | `/eli/reg/2025/5/oj/eng` | none | none | `package/clauses/unece-r155-2025-01-10-data2.json` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg/2025/5/oj/eng` | none | none | `package/clauses/unece-r155-notices-2025-01-10.json` |
   | `https` | `documents.un.org` | `/api/symbol/access` | `s=ECE/TRANS/WP.29/2025/142&l=en&t=pdf` | none | `package/clauses/unece-r156-2026-06-04.json` |
   | `https` | `unece.org` | `/sites/default/files/2025-09/ECE-TRANS-WP29-2025-142e.pdf` | none | none | `package/clauses/unece-r156-2026-06-04.json` |
   | `https` | `treaties.un.org` | `/doc/Publication/CN/2026/CN.237.2026-Eng.pdf` | none | none | `package/clauses/unece-r156-2026-06-04.json` |
+  | `https` | `documents.un.org` | `/api/symbol/access` | `s=ECE/TRANS/WP.29/2025/142&l=en&t=pdf` | none | `package/clauses/unece-r156-2026-06-04-data2.json` |
+  | `https` | `unece.org` | `/sites/default/files/2025-09/ECE-TRANS-WP29-2025-142e.pdf` | none | none | `package/clauses/unece-r156-2026-06-04-data2.json` |
+  | `https` | `treaties.un.org` | `/doc/Publication/CN/2026/CN.237.2026-Eng.pdf` | none | none | `package/clauses/unece-r156-2026-06-04-data2.json` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg/2023/1230/2026-07-27/eng` | none | none | `package/README.md` |
   | `https` | `eur-lex.europa.eu` | `/eli/reg/2023/1230/corrigendum/2023-07-04/oj/eng` | none | none | `package/README.md` |
 
