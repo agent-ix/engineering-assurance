@@ -131,6 +131,32 @@ struct CoverageDocument {
     untracked_symbols: Vec<CoverageReference>,
     #[serde(default)]
     diagnostics: Vec<CoverageDiagnostic>,
+    #[serde(default)]
+    unread_documents: Vec<UnreadInput>,
+    #[serde(default)]
+    unread_sources: Vec<UnreadInput>,
+}
+
+/// A document or source file that Quire left out of its counts.
+#[derive(Debug, Default, Deserialize)]
+struct UnreadInput {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+impl UnreadInput {
+    fn locate(&self) -> String {
+        let place = self.path.as_deref().unwrap_or("<unlocated>");
+        let reason = self.reason.as_deref().unwrap_or("<unnamed reason>");
+        match self.message.as_deref() {
+            Some(message) => format!("{place} {reason}: {message}"),
+            None => format!("{place} {reason}"),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -209,6 +235,8 @@ struct CoverageDiagnostic {
     line: Option<u64>,
     #[serde(default)]
     declaration: Option<String>,
+    #[serde(default)]
+    value: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -341,10 +369,16 @@ fn map_quire_process(error: &ProcessError) -> IntegrationEvidenceError {
 /// form: the tool reports that status classification was *skipped*, after
 /// which `status_lies` is empty because nothing ran, not because the rows are
 /// honest. Accepting that emptiness certified an unmeasured property
-/// (FR-017-AC-10).
-const CENSUS_FATAL_REASONS: [&str; 4] = [
+/// (FR-017-AC-10). A number that is given twice counts two texts as one, and an
+/// id outside the id column is a criterion in no count, so Quire's own strict
+/// run refuses them too (FR-017-AC-16).
+const CENSUS_FATAL_REASONS: [&str; 8] = [
     "hollow-denominator",
+    "id-outside-id-column",
     "marker-form-mismatch",
+    "repeated-document-id",
+    "repeated-frontmatter-key",
+    "repeated-row-id",
     "section-matches-nothing",
     "status-column-matches-nothing",
 ];
@@ -400,14 +434,14 @@ fn census_refusal(coverage: &CoverageDocument, root: &Path) -> Option<CoverageRe
         .diagnostics
         .iter()
         .filter(|diagnostic| {
-            diagnostic
-                .reason
+            diagnostic.reason.as_deref().is_some_and(|reason| {
+                CENSUS_FATAL_REASONS.contains(&reason)
+                        // Without a value it speaks of a whole table, not of a criterion.
+                        || (reason == "obligation-row-states-nothing" && diagnostic.value.is_some())
+            }) && diagnostic
+                .path
                 .as_deref()
-                .is_some_and(|reason| CENSUS_FATAL_REASONS.contains(&reason))
-                && diagnostic
-                    .path
-                    .as_deref()
-                    .is_none_or(|path| is_local_diagnostic(path, root))
+                .is_none_or(|path| is_local_diagnostic(path, root))
         })
         .map(CoverageDiagnostic::locate)
         .collect::<Vec<_>>();
@@ -419,6 +453,28 @@ fn census_refusal(coverage: &CoverageDocument, root: &Path) -> Option<CoverageRe
         detail: format!(
             "repository traceability census is partial, so the counts below were measured \
              over an incomplete population:\n    {}",
+            render_locations(&locations)
+        ),
+    })
+}
+
+/// The files that Quire names as left out: a requirement in one of them is in
+/// no count, so the totals say nothing about it.
+fn unread_refusal(coverage: &CoverageDocument) -> Option<CoverageRefusal> {
+    let locations = coverage
+        .unread_documents
+        .iter()
+        .chain(&coverage.unread_sources)
+        .map(UnreadInput::locate)
+        .collect::<Vec<_>>();
+    if locations.is_empty() {
+        return None;
+    }
+    Some(CoverageRefusal {
+        code: "integration_evidence_coverage_unread_inputs",
+        detail: format!(
+            "{} file(s) were left out of the counts below:\n    {}",
+            locations.len(),
             render_locations(&locations)
         ),
     })
@@ -452,6 +508,7 @@ fn validate_coverage(
     root: &Path,
 ) -> Result<(), IntegrationEvidenceError> {
     let refusals = [
+        unread_refusal(coverage),
         census_refusal(coverage, root),
         totals_refusal(&coverage.totals),
         located_refusal(
@@ -610,6 +667,8 @@ mod tests {
                 })
                 .collect(),
             diagnostics: vec![],
+            unread_documents: vec![],
+            unread_sources: vec![],
         };
         assert!(validate_coverage(&document(&[]), root.path()).is_ok());
         let orphan = validate_coverage(&document(&[Some("src/evaluation.rs")]), root.path())
@@ -639,6 +698,8 @@ mod tests {
             status_lies: vec![],
             untracked_symbols: vec![],
             diagnostics: vec![],
+            unread_documents: vec![],
+            unread_sources: vec![],
         };
         let root = tempfile::tempdir().expect("fixture root");
         assert!(validate_coverage(&complete, root.path()).is_ok());
@@ -665,6 +726,8 @@ mod tests {
             status_lies: vec![],
             untracked_symbols: vec![],
             diagnostics: vec![],
+            unread_documents: vec![],
+            unread_sources: vec![],
         }
     }
 
@@ -692,6 +755,7 @@ mod tests {
                 path: Some("spec/functional/example.md".to_owned()),
                 line: Some(67),
                 declaration: Some("functional-coverage".to_owned()),
+                value: None,
             }],
             ..complete_coverage()
         };
@@ -720,6 +784,61 @@ mod tests {
                 .to_string()
                 .contains("spec/functional/example.md:69 FR-001")
         );
+    }
+
+    /// Tracked by PLAT-3567: each of these was in Quire's answer, and the gate passed.
+    #[test]
+    #[trace("FR-017-AC-16")]
+    fn what_quire_left_out_or_counted_twice_refuses() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let answer = |members: &str| -> CoverageDocument {
+            serde_json::from_str(&format!(
+                r#"{{"totals": {{"backed": 2, "total": 2}}, {members}}}"#
+            ))
+            .expect("a coverage answer")
+        };
+        for (members, code, named) in [
+            (
+                r#""unread_documents": [{"path": "spec/FR-002.md", "reason": "criteria-not-read",
+                    "message": "it states no criterion"}]"#,
+                "integration_evidence_coverage_unread_inputs",
+                "spec/FR-002.md criteria-not-read: it states no criterion",
+            ),
+            (
+                r#""unread_sources": [{"path": "src/lib.rs", "reason": "not-utf8"}]"#,
+                "integration_evidence_coverage_unread_inputs",
+                "src/lib.rs not-utf8",
+            ),
+            (
+                r#""diagnostics": [{"reason": "repeated-document-id", "path": "spec/FR-001-b.md"}]"#,
+                "integration_evidence_coverage_census_partial",
+                "spec/FR-001-b.md repeated-document-id",
+            ),
+            (
+                r#""diagnostics": [{"reason": "repeated-row-id", "path": "spec/FR-001.md", "line": 18}]"#,
+                "integration_evidence_coverage_census_partial",
+                "spec/FR-001.md:18 repeated-row-id",
+            ),
+            (
+                r#""diagnostics": [{"reason": "obligation-row-states-nothing",
+                    "path": "spec/FR-001.md", "line": 9, "value": "FR-001-AC-2"}]"#,
+                "integration_evidence_coverage_census_partial",
+                "spec/FR-001.md:9",
+            ),
+        ] {
+            let refusal = validate_coverage(&answer(members), root.path()).expect_err(members);
+            assert_eq!(refusal.code(), code, "{members}");
+            assert!(refusal.to_string().contains(named), "{refusal}");
+        }
+        for harmless in [
+            r#""diagnostics": [{"reason": "obligation-row-states-nothing", "path": "spec/FR-001.md"}]"#,
+            r#""diagnostics": [{"reason": "archetype-matches-nothing", "path": "spec/FR-001.md"}]"#,
+        ] {
+            assert!(
+                validate_coverage(&answer(harmless), root.path()).is_ok(),
+                "{harmless}"
+            );
+        }
     }
 
     #[test]

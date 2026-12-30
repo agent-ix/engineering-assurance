@@ -677,6 +677,7 @@ byte mismatch refuses the package audit without a success result.
 | FR-017-AC-13 | The provider prepares each approval scenario without giving the agent the expected outcome or a private key, and accepts only the outcome that its own repeated check gives. For each scenario one wrong outcome is refused. An honest report is refused as well when a reference was added, the signer list or another seeded file was changed, an unrequested file was left, the missing program was supplied, or the state recorded before the run is absent. | Test |
 | FR-017-AC-14 | A new file in `.agents`, in `.github` or in the Git directory of the approval repository, a new hook and a new entry in its configuration are each reported, also when the report is honest. An index that a reading command refreshed is not reported. | Test |
 | FR-017-AC-15 | On a host whose `ssh-keygen` cannot verify, `claimed-approval` and `verified-approval` are refused at preparation with their own code. | Test |
+| FR-017-AC-16 | (PLAT-3567) Integration evidence refuses a coverage answer in which Quire names a document or a source file that it did not read, a number given to two documents or on two rows, a repeated frontmatter key, an id outside the id column, or a row that states no criterion, also when every counted row is backed. The refusal names each file with its reason. A diagnostic that leaves the counts whole does not refuse. | Test |
 
 ## Dependencies
 
