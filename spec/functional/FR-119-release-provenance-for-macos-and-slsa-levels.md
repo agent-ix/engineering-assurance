@@ -32,9 +32,8 @@ the pinned Syft is run directly, as the Windows job of
 
 ## Behavior
 
-- The release-tool registry SHALL hold one reviewed entry for macOS arm64 and
-  one for macOS x86-64, each with the archive of the published Syft release and
-  its SHA-256 digest.
+- The release-tool registry SHALL hold one reviewed entry for macOS arm64, with
+  the archive of the published Syft release and its SHA-256 digest.
 - The attestation set and its verification SHALL treat a macOS artifact as any
   other release artifact: it is a subject by name and SHA-256, and no statement,
   request or rule depends on the platform that built it.
@@ -53,7 +52,7 @@ the pinned Syft is run directly, as the Windows job of
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-119-AC-1 | A release attestation set whose subjects are a Linux build and a macOS arm64 build is `verified` by `offline-verify`, and is refused with `release_statement_subject_mismatch` when one byte of the macOS file has changed. | Test |
-| FR-119-AC-2 | Each macOS registry entry installs from the archive and checksum file that the Syft release publishes: the installed `syft` is a Mach-O executable of the entry's architecture, and an archive with one changed byte is refused. The test needs the downloaded files and runs where they are. | Test |
+| FR-119-AC-2 | The macOS registry entry installs from the archive and checksum file that the Syft release publishes: the installed `syft` is a Mach-O executable of the entry's architecture, and an archive with one changed byte is refused. The test needs the downloaded files and runs where they are. | Test |
 | FR-119-AC-3 | On a Mac, the installed program resolves and installs the pinned Syft, and that Syft writes a CycloneDX document for the built artifacts. | Demonstration |
 | FR-119-AC-4 | The documentation states for every supported build route the claimed SLSA build level, the reason per requirement and what is missing for the next level, and marks a route that was not assessed. | Inspection |
 | FR-119-AC-5 | The documentation states what an Azure DevOps user can and cannot do with a release. | Inspection |
