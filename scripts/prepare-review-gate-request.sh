@@ -41,6 +41,12 @@ else
   printf '[]\n' >"$reviews_file"
 fi
 
+# The author of the pull request approves nothing in it.
+if ! author=$(gh api "repos/$repository/pulls/$pull_request" | jq -re '.user.id | numbers | tostring'); then
+  source_unavailable=true
+  author=0
+fi
+
 # REST review bodies do not identify post-submission edits. Query the full
 # GraphQL review connection and fail closed if its edit metadata is incomplete.
 # An available empty REST review list needs no per-review edit metadata and is
@@ -143,4 +149,5 @@ jq -cn \
   --argjson reviews "$reviews" \
   --argjson account_types "$account_types" \
   --argjson source_unavailable "$source_unavailable" \
-  '{protocol:$protocol,current_head:$current_head,policy:$policy,reviews:$reviews,account_types:$account_types,source_unavailable:$source_unavailable}'
+  --arg author "$author" \
+  '{protocol:$protocol,current_head:$current_head,policy:$policy,reviews:$reviews,account_types:$account_types,source_unavailable:$source_unavailable,authors:[{source:"github",id:$author}]}'

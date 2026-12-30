@@ -150,6 +150,8 @@ pub enum MissingReason {
     SharedIndividual,
     /// Only non-human approvals named this role.
     AgentOnly,
+    /// Only an author of the change approved for this role.
+    AuthorOnly,
 }
 
 /// One role and the individual assigned to it.
@@ -507,6 +509,35 @@ pub fn evaluate(
         );
     }
     evaluate_valid_policy(policy, approvals, account_types, roles)
+}
+
+/// Evaluate a change of known authors. No individual approves a change that one
+/// of the individual's accounts wrote, whichever account the approval is of.
+#[must_use]
+pub fn evaluate_authored(
+    policy: &RolePolicy,
+    approvals: &[Approval],
+    account_types: &BTreeMap<AccountRef, AccountType>,
+    authors: &[AccountRef],
+) -> GateResult {
+    let is_author = |approval: &Approval| {
+        policy.individuals.values().any(|accounts| {
+            accounts.contains(&approval.account)
+                && accounts.iter().any(|account| authors.contains(account))
+        })
+    };
+    let (own, others): (Vec<_>, Vec<_>) = approvals.iter().cloned().partition(is_author);
+    let mut result = evaluate(policy, &others, account_types);
+    if result.error.is_none() {
+        for missing in &mut result.missing {
+            if missing.reason == MissingReason::NoApproval
+                && own.iter().any(|approval| approval.role == missing.role)
+            {
+                missing.reason = MissingReason::AuthorOnly;
+            }
+        }
+    }
+    result
 }
 
 fn evaluate_valid_policy(

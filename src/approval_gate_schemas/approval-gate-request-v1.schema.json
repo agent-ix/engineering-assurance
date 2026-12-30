@@ -41,6 +41,14 @@
     },
     "source_unavailable": {
       "type": "boolean"
+    },
+    "authors": {
+      "type": "array",
+      "description": "The accounts that wrote the change. Their individuals approve nothing in it.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/account"
+      }
     }
   },
   "definitions": {

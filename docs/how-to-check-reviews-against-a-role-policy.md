@@ -78,6 +78,7 @@ jq -n --slurpfile policy .engineering-assurance/approval-policy.json \
   current_head: "abc123",
   policy: $policy[0],
   reviews: $reviews[0],
+  authors: [{source: "github", id: "1002"}],
   account_types: [$policy[0].individuals[][] | {account: ., account_type: "human"}]
 }' > build/review-gate.json
 engineering-assurance review-gate --request - < build/review-gate.json
@@ -86,6 +87,10 @@ engineering-assurance review-gate --request - < build/review-gate.json
 `account_types` states what each account in the policy is: `human`,
 `bot_or_app`, `unknown` or `unavailable`. An account left out makes the whole
 result `unavailable`.
+
+`authors` names the accounts that wrote the change, here Sam's. Nobody approves
+their own change, also not through a second account of the policy. Leave it out
+only when you don't know the author; the command then says that it didn't check.
 
 ## Read the result
 
@@ -97,7 +102,8 @@ The technical role has no approval, so the status is `unsatisfied`:
 
 A role is `satisfied` only by an approval on `current_head` whose body was not
 edited. One person covers one role in an evaluation, even when the policy lists
-them under two.
+them under two. If only Sam approves the technical role, the reason is
+`author_only`.
 
 ## Result
 

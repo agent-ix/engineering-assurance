@@ -7,8 +7,8 @@ use std::{collections::BTreeMap, path::Path};
 
 use engineering_assurance::approval_gate::{
     AccountRef, AccountType, ApprovalSource, GateErrorCode, GateResult, GateStatus,
-    GitHubReviewAdapter, MissingRole, POLICY_PROTOCOL, ReviewSnapshot, RolePolicy, evaluate,
-    parse_policy, undecidable_accounts,
+    GitHubReviewAdapter, MissingRole, POLICY_PROTOCOL, ReviewSnapshot, RolePolicy,
+    evaluate_authored, parse_policy, undecidable_accounts,
 };
 use engineering_assurance::change_gate::{Blocker, Reason};
 use ix_trace_rs::implements;
@@ -33,6 +33,9 @@ struct Request {
     account_types: Vec<AccountClassification>,
     #[serde(default)]
     source_unavailable: bool,
+    /// The accounts that wrote the change, when the source states them.
+    #[serde(default)]
+    authors: Option<Vec<AccountRef>>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +54,10 @@ pub(crate) enum RequestError {
     /// The request is not an exact request for this protocol.
     #[error("review-gate request is not an exact request")]
     Invalid,
+    /// The request is JSON with a member that the protocol does not have, lacks or
+    /// states in another form.
+    #[error("review-gate request is not an exact request: {0}")]
+    NotExact(serde_json::Error),
     /// The result could not be encoded.
     #[error("review-gate result cannot be encoded")]
     Encoding,
@@ -64,7 +71,7 @@ impl RequestError {
     pub(crate) const fn code(&self) -> &'static str {
         match self {
             Self::Unreadable => "review_gate_request_unreadable",
-            Self::Invalid => "review_gate_request_invalid",
+            Self::Invalid | Self::NotExact(_) => "review_gate_request_invalid",
             Self::Encoding => "review_gate_result_encoding_failed",
             Self::Managed(error) => error.code(),
         }
@@ -72,16 +79,35 @@ impl RequestError {
 }
 
 /// Evaluate one normalized GitHub review request.
-#[implements("FR-059-AC-11", "FR-059-AC-12", "FR-109-AC-3", "FR-113-AC-1")]
+#[implements(
+    "FR-059-AC-11",
+    "FR-059-AC-12",
+    "FR-061-AC-14",
+    "FR-109-AC-3",
+    "FR-113-AC-1"
+)]
 pub(crate) fn execute(
     bytes: &[u8],
     managed_source: Option<ManagedSource<'_>>,
     change_gate_policy: Option<&Path>,
 ) -> Result<Vec<u8>, RequestError> {
-    let mut request: Request =
-        serde_json::from_slice(bytes).map_err(|_| RequestError::Unreadable)?;
-    if request.protocol != REQUEST_PROTOCOL || request.current_head.is_empty() {
+    let mut request: Request = serde_json::from_slice(bytes).map_err(|error| {
+        if error.is_data() {
+            RequestError::NotExact(error)
+        } else {
+            RequestError::Unreadable
+        }
+    })?;
+    if request.protocol != REQUEST_PROTOCOL
+        || request.current_head.is_empty()
+        || request.authors.as_ref().is_some_and(Vec::is_empty)
+    {
         return Err(RequestError::Invalid);
+    }
+    if request.authors.is_none() {
+        eprintln!(
+            "review-gate: the request names no author, so an author who approves the change is not noticed"
+        );
     }
     let technical_blockers = change_gate_policy.map(|policy| {
         Subject::from_environment(&request.current_head).map_or_else(
@@ -149,7 +175,12 @@ pub(crate) fn execute(
     }
     let adapter = GitHubReviewAdapter;
     let approvals = adapter.approvals(&policy, &request.reviews, &request.current_head);
-    let result = evaluate(&policy, &approvals, &account_types);
+    let result = evaluate_authored(
+        &policy,
+        &approvals,
+        &account_types,
+        request.authors.as_deref().unwrap_or_default(),
+    );
     if result.status == GateStatus::Satisfied
         && let Some(managed) = managed
     {

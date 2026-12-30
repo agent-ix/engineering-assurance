@@ -64,8 +64,8 @@ byte order.
   ([FR-063](./FR-063-unstaffed-required-role-fails-visibly.md)), the `required_roles`, and per covered role the
   individual and the approval that covered it. On `unsatisfied` it adds `missing`, the uncovered roles in ascending
   order, each with the reason `no_approval` (no approval names the role), `shared_individual` (counting approvals exist
-  but their individuals fill other roles) or `agent_only` (only non-human approvals name the role), and the named error
-  of FR-063 where it applies.
+  but their individuals fill other roles), `agent_only` (only non-human approvals name the role) or `author_only` (only
+  an author of the change approved for the role), and the named error of FR-063 where it applies.
 
 ## Behavior
 
@@ -82,6 +82,11 @@ byte order.
 - The role evaluation SHALL NOT count one individual for two roles.
 - The role evaluation SHALL NOT pass with fewer roles than the policy lists.
 - The role evaluation SHALL NOT name a role, approver or role count in code.
+- When a review-gate request names the `authors` of the change, the role evaluation SHALL count no approval of an
+  individual who has one of these accounts, also when the approval is of another account of the individual.
+- When a review-gate request names no author, the command SHALL say on stderr that an approval of the change by its
+  author is not noticed, and its result stays as it is. The request that this repository prepares from GitHub names the
+  author of the pull request, and a source that does not state the author is unavailable.
 
 ## Acceptance Criteria
 
@@ -100,6 +105,7 @@ byte order.
 | FR-061-AC-11 | Roles `A` and `B` with individual X alone approving both yield `unsatisfied` with `missing` equal to `[B]`; roles `A`, `B` and `C` with X approving `A`, `B` and `C` and Y approving only `A` yield `unsatisfied` with `missing` equal to `[C]`. | Test |
 | FR-061-AC-12 | Roles `A`, `B` and `C` with individual X approving `A` and `B` and individual Y approving `A` and `C` yield `unsatisfied` with `missing` equal to `[B]`, because the smallest maximum matching as a sorted list of pairs is `(A, X), (C, Y)`. | Test |
 | FR-061-AC-13 | The embedded approval-gate request and result schemas each parse as JSON and compile with a Draft 2020-12 validator. | Test |
+| FR-061-AC-14 | (PLAT-3570) A review-gate request with the author of the change yields `unsatisfied` with the reason `author_only` for a role that only the author approved for, also through a second account of that person, and `satisfied` when another eligible person approved. An author whom the policy does not list changes nothing. A request without `authors` keeps its result and says on stderr that nobody checked it; an empty list is refused, and a member that the request does not have is refused with its name and `review_gate_request_invalid`. | Test |
 
 ## Dependencies
 

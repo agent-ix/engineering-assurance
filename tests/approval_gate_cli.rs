@@ -140,7 +140,7 @@ fn collect_request_with_fake_github(
     let fake_gh = fake_bin.join("gh");
     fs::write(
         &fake_gh,
-        "#!/bin/sh\ncase \"$*\" in\n  *graphql*) touch \"$FAKE_GRAPHQL_MARKER\"; printf '%s\\n' \"$FAKE_GRAPHQL_RESPONSE\" ;;\n  *'/pulls/1/reviews'*) printf '%s\\n' \"$FAKE_REST_RESPONSE\" ;;\n  *'/user/'*) printf '{\"type\":\"User\"}\\n' ;;\n  *) echo \"unexpected gh invocation\" >&2; exit 2 ;;\nesac\n",
+        "#!/bin/sh\ncase \"$*\" in\n  *graphql*) touch \"$FAKE_GRAPHQL_MARKER\"; printf '%s\\n' \"$FAKE_GRAPHQL_RESPONSE\" ;;\n  *'/pulls/1/reviews'*) printf '%s\\n' \"$FAKE_REST_RESPONSE\" ;;\n  *'/pulls/1') printf '%s\\n' '{\"user\":{\"id\":404}}' ;;\n  *'/user/'*) printf '{\"type\":\"User\"}\\n' ;;\n  *) echo \"unexpected gh invocation\" >&2; exit 2 ;;\nesac\n",
     )
     .expect("fake gh writes");
     fs::set_permissions(&fake_gh, fs::Permissions::from_mode(0o755))
@@ -683,5 +683,87 @@ fn a_review_without_a_time_or_one_id_for_two_reviews_gives_no_answer() {
     assert_eq!(
         with_later(&[(900, "COMMENTED", "yesterday")])["status"],
         "satisfied"
+    );
+}
+
+/// Tracked by PLAT-3570: the author, who may also approve, approved the change
+/// and the gate was satisfied.
+#[trace("FR-061-AC-14")]
+#[test]
+fn nobody_approves_their_own_change() {
+    let reviews = [
+        review("101", "security", "APPROVED", false),
+        review("202", "technical", "APPROVED", false),
+    ];
+    let account = |id: &str| json!({"source": "github", "id": id});
+    let ask = |authors: Value, reviews: &[Value]| {
+        let mut request = request(reviews);
+        request["policy"]["individuals"]["bob"] = json!([account("202"), account("205")]);
+        request["policy"]["individuals"]["carol"] = json!([account("206")]);
+        request["policy"]["roles"]["technical"] = json!(["bob", "carol"]);
+        let types = request["account_types"].as_array_mut().expect("types");
+        for id in ["205", "206"] {
+            types.push(json!({"account": account(id), "account_type": "human"}));
+        }
+        request["authors"] = authors;
+        run(&request)
+    };
+    // Bob wrote it, with either account.
+    for author in ["202", "205"] {
+        let result = ask(json!([account(author)]), &reviews);
+        assert_eq!(result["status"], "unsatisfied", "{result}");
+        assert_eq!(
+            result["missing"],
+            json!([{"role": "technical", "reason": "author_only"}])
+        );
+        let mut with_carol = reviews.to_vec();
+        with_carol.push(review("206", "technical", "APPROVED", false));
+        let result = ask(json!([account(author)]), &with_carol);
+        assert_eq!(result["status"], "satisfied", "{result}");
+        assert_eq!(result["assignments"][1]["individual"], "carol");
+    }
+    let result = ask(json!([account("999")]), &reviews);
+    assert_eq!(result["status"], "satisfied", "{result}");
+    // Nobody approved for the role, so the author is not the reason.
+    let result = ask(json!([account("202")]), &reviews[..1]);
+    assert_eq!(result["missing"][0]["reason"], "no_approval", "{result}");
+}
+
+#[trace("FR-061-AC-14")]
+#[test]
+fn a_request_without_an_author_says_that_nobody_checked_it() {
+    let send = |request: &Value| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["review-gate", "--request", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("review-gate starts");
+        serde_json::to_writer(child.stdin.as_mut().expect("stdin"), request).expect("encodes");
+        drop(child.stdin.take());
+        child.wait_with_output().expect("review-gate exits")
+    };
+    let mut request = request(&[]);
+    let output = send(&request);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("names no author"));
+    request["authors"] = json!([{"source": "github", "id": "101"}]);
+    let output = send(&request);
+    assert!(output.status.success() && output.stderr.is_empty());
+    request["authors"] = json!([]);
+    assert!(!send(&request).status.success());
+    // A member that the protocol does not have is named as one.
+    request["authors"] = json!([{"source": "github", "id": "101"}]);
+    request["author"] = json!("101");
+    let output = send(&request);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("unknown field `author`"), "{error}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("review_gate_request_invalid"));
+
+    let (_folder, collected, _) = collect_request_with_fake_github("[[]]", "{}");
+    assert_eq!(
+        collected["authors"],
+        json!([{"source": "github", "id": "404"}])
     );
 }
