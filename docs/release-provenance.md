@@ -74,7 +74,7 @@ set when a file differs from the file that was signed.
 ## An SBOM made on a Mac
 
 To bind an SBOM into the release record from a Mac, install the pinned Syft. The
-registry holds it for macOS arm64 and x86-64, from the Engineering Assurance
+registry holds it for macOS arm64, from the Engineering Assurance
 release after 0.20.0. You need `gh`, `jq` and the program. The `producer-execute`
 command runs on Linux only, so on a Mac you run Syft directly.
 
