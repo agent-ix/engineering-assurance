@@ -78,9 +78,20 @@ fn request(reviews: &[Value]) -> Value {
     })
 }
 
+/// Commits of the author, of somebody else, of nobody known, and a merge that GitHub made.
+const COMMITS: &str = r#"[[{"author":{"id":404},"committer":{"login":"a"},"parents":[1]},{"author":{"id":202},"committer":{"login":"b"},"parents":[1]}],[{"author":null,"committer":null,"parents":[1]},{"author":{"id":505},"committer":{"login":"web-flow"},"parents":[1,2]}]]"#;
+
 fn collect_request_with_fake_github(
     rest_response: &str,
     graphql_response: &str,
+) -> (tempfile::TempDir, Value, std::path::PathBuf) {
+    collect_with_commits(rest_response, graphql_response, COMMITS)
+}
+
+fn collect_with_commits(
+    rest_response: &str,
+    graphql_response: &str,
+    commits: &str,
 ) -> (tempfile::TempDir, Value, std::path::PathBuf) {
     let temp = tempfile::tempdir().expect("temporary directory");
     let policy_repo = temp.path().join("policy");
@@ -140,7 +151,7 @@ fn collect_request_with_fake_github(
     let fake_gh = fake_bin.join("gh");
     fs::write(
         &fake_gh,
-        "#!/bin/sh\ncase \"$*\" in\n  *graphql*) touch \"$FAKE_GRAPHQL_MARKER\"; printf '%s\\n' \"$FAKE_GRAPHQL_RESPONSE\" ;;\n  *'/pulls/1/reviews'*) printf '%s\\n' \"$FAKE_REST_RESPONSE\" ;;\n  *'/pulls/1') printf '%s\\n' '{\"user\":{\"id\":404}}' ;;\n  *'/user/'*) printf '{\"type\":\"User\"}\\n' ;;\n  *) echo \"unexpected gh invocation\" >&2; exit 2 ;;\nesac\n",
+        "#!/bin/sh\ncase \"$*\" in\n  *graphql*) touch \"$FAKE_GRAPHQL_MARKER\"; printf '%s\\n' \"$FAKE_GRAPHQL_RESPONSE\" ;;\n  *'/pulls/1/reviews'*) printf '%s\\n' \"$FAKE_REST_RESPONSE\" ;;\n  *'/pulls/1/commits'*) printf '%s\\n' \"$FAKE_COMMITS_RESPONSE\" ;;\n  *'/pulls/1') printf '%s\\n' '{\"user\":{\"id\":404},\"commits\":4}' ;;\n  *'/user/'*) printf '{\"type\":\"User\"}\\n' ;;\n  *) echo \"unexpected gh invocation\" >&2; exit 2 ;;\nesac\n",
     )
     .expect("fake gh writes");
     fs::set_permissions(&fake_gh, fs::Permissions::from_mode(0o755))
@@ -169,6 +180,7 @@ fn collect_request_with_fake_github(
         )
         .env("FAKE_REST_RESPONSE", rest_response)
         .env("FAKE_GRAPHQL_RESPONSE", graphql_response)
+        .env("FAKE_COMMITS_RESPONSE", commits)
         .env("FAKE_GRAPHQL_MARKER", &graphql_marker)
         .output()
         .expect("request collector starts");
@@ -762,8 +774,119 @@ fn a_request_without_an_author_says_that_nobody_checked_it() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("review_gate_request_invalid"));
 
     let (_folder, collected, _) = collect_request_with_fake_github("[[]]", "{}");
+    let account = |id: &str| json!({"source": "github", "id": id});
     assert_eq!(
         collected["authors"],
-        json!([{"source": "github", "id": "404"}])
+        json!([account("202"), account("404")])
     );
+    assert_eq!(collected["source_unavailable"], false);
+    assert!(
+        collected["evaluated_at"]
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z'))
+    );
+    let merged_by_hand = COMMITS.replace("web-flow", "c");
+    let (_folder, collected, _) = collect_with_commits("[[]]", "{}", &merged_by_hand);
+    assert_eq!(collected["authors"].as_array().map(Vec::len), Some(3));
+    // Fewer commits than the pull request has.
+    let (_folder, collected, _) = collect_with_commits("[[]]", "{}", "[[]]");
+    assert_eq!(collected["source_unavailable"], true);
+}
+
+/// Tracked by PLAT-3570: an author, or a reviewer who took an approval back, was
+/// written as no account can be, and the gate was satisfied without a word.
+#[trace("FR-061-AC-15")]
+#[test]
+fn an_account_that_the_policy_cannot_know_is_refused() {
+    let send = |request: &Value| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_engineering-assurance"))
+            .args(["review-gate", "--request", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("review-gate starts");
+        serde_json::to_writer(child.stdin.as_mut().expect("stdin"), request).expect("encodes");
+        drop(child.stdin.take());
+        let output = child.wait_with_output().expect("review-gate exits");
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), error)
+    };
+    let reviews = [
+        review("101", "security", "APPROVED", false),
+        review("202", "technical", "APPROVED", false),
+    ];
+    for (source, id) in [
+        ("github", "bob"),
+        ("github", "202 "),
+        ("github", "0202"),
+        ("github", "+202"),
+        ("GitHub", "202"),
+        ("gitlab", "202"),
+    ] {
+        let account = json!({"source": source, "id": id});
+        let mut request = request(&reviews);
+        request["authors"] = json!([{"source": "github", "id": "999"}, account]);
+        let (is_answered, error) = send(&request);
+        let named = format!("{id:?} of {source:?}");
+        assert!(!is_answered && error.contains(&named), "{named}: {error}");
+
+        if source != "gitlab" {
+            let mut back = review("202", "technical", "CHANGES_REQUESTED", false);
+            back["review_id"] = json!(900);
+            back["account"] = account;
+            request["authors"] = json!([{"source": "github", "id": "999"}]);
+            request["reviews"]
+                .as_array_mut()
+                .expect("reviews")
+                .push(back);
+            let (is_answered, error) = send(&request);
+            assert!(!is_answered && error.contains(&named), "{named}: {error}");
+        }
+    }
+}
+
+/// Tracked by PLAT-3549: of two decisions at one moment the one with the larger
+/// number counted, a time in the future was the latest, and a stranger's
+/// unreadable time stopped the gate.
+#[trace("FR-059-AC-13")]
+#[test]
+fn two_decisions_at_one_moment_and_a_time_in_the_future_give_no_answer() {
+    let at = "2026-11-14T09:00:00Z";
+    for (id, time) in [(5, at), (900, at), (5, "2026-11-14T11:00:00+02:00")] {
+        let result = with_later(&[(id, "CHANGES_REQUESTED", time)]);
+        assert_eq!(result["status"], "unavailable", "{id} {time}");
+        let account = json!([{"source": "github", "id": "101"}]);
+        assert_eq!(result["unavailable_accounts"], account);
+    }
+    // An earlier disagreement is settled by the later review, and two approvals agree.
+    let settled = with_later(&[
+        (900, "CHANGES_REQUESTED", at),
+        (901, "APPROVED", "2026-11-14T09:00:01Z"),
+    ]);
+    assert_eq!(settled["status"], "satisfied");
+    assert_eq!(with_later(&[(900, "APPROVED", at)])["status"], "satisfied");
+
+    let mut future = request(&[
+        review("101", "security", "APPROVED", false),
+        review("202", "technical", "APPROVED", false),
+    ]);
+    future["reviews"][0]["submitted_at"] = json!(at);
+    for (read, status) in [
+        (at, "satisfied"),
+        ("2026-11-14T08:55:00Z", "satisfied"),
+        ("2026-11-14T08:54:59Z", "unavailable"),
+    ] {
+        future["evaluated_at"] = json!(read);
+        assert_eq!(run(&future)["status"], status, "{read}");
+    }
+
+    let mut stranger = review("777", "security", "CHANGES_REQUESTED", false);
+    stranger["submitted_at"] = json!("yesterday");
+    let result = run(&request(&[
+        review("101", "security", "APPROVED", false),
+        review("202", "technical", "APPROVED", false),
+        stranger,
+    ]));
+    assert_eq!(result["status"], "satisfied", "{result}");
 }

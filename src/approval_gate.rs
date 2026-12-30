@@ -390,13 +390,42 @@ fn submitted(review: &ReviewSnapshot) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(&review.submitted_at, &Rfc3339).ok()
 }
 
+/// Whether `account` is meant for GitHub and no GitHub account is written so: the
+/// id is not its number, or `github` has other letters. Such an account equals no
+/// account of a policy, so nothing would be found about it.
+#[must_use]
+pub fn is_misspelled(account: &AccountRef) -> bool {
+    let is_number = (account.id.parse::<u64>()).is_ok_and(|id| id.to_string() == account.id);
+    account.source.trim().eq_ignore_ascii_case("github")
+        && (account.source != "github" || !is_number)
+}
+
 /// The accounts whose latest decision the snapshot cannot tell: a deciding
-/// review has a time that is no RFC 3339 time, or one review id stands for
-/// reviews that differ. Nothing is guessed for these accounts.
+/// review has a time that is no RFC 3339 time, one review id stands for
+/// reviews that differ, or the latest moment has an approval and another
+/// decision. Nothing is guessed for these accounts.
 #[must_use]
 pub fn undecidable_accounts(reviews: &[ReviewSnapshot]) -> BTreeSet<AccountRef> {
     let mut known: BTreeMap<u64, &ReviewSnapshot> = BTreeMap::new();
     let mut accounts = BTreeSet::new();
+    let mut latest: BTreeMap<&AccountRef, (OffsetDateTime, BTreeSet<bool>)> = BTreeMap::new();
+    for review in reviews.iter().filter(|review| decides(review.state)) {
+        let Some(moment) = submitted(review) else {
+            continue;
+        };
+        let last = (latest.entry(&review.account)).or_insert_with(|| (moment, BTreeSet::new()));
+        if moment > last.0 {
+            *last = (moment, BTreeSet::new());
+        }
+        if moment == last.0 {
+            last.1.insert(review.state == ReviewState::Approved);
+        }
+    }
+    accounts.extend(
+        (latest.into_iter())
+            .filter(|(_, (_, decisions))| decisions.len() > 1)
+            .map(|(account, _)| account.clone()),
+    );
     for review in reviews {
         if decides(review.state) && submitted(review).is_none() {
             accounts.insert(review.account.clone());

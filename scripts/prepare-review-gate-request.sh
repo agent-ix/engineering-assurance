@@ -30,7 +30,8 @@ fi
 reviews_file=$(mktemp)
 types_file=$(mktemp)
 edit_metadata_file=$(mktemp)
-trap 'rm -f "$reviews_file" "$types_file" "$edit_metadata_file"' EXIT
+commits_file=$(mktemp)
+trap 'rm -f "$reviews_file" "$types_file" "$edit_metadata_file" "$commits_file"' EXIT
 
 source_unavailable=false
 if gh api --paginate --slurp "repos/$repository/pulls/$pull_request/reviews" \
@@ -41,10 +42,25 @@ else
   printf '[]\n' >"$reviews_file"
 fi
 
-# The author of the pull request approves nothing in it.
-if ! author=$(gh api "repos/$repository/pulls/$pull_request" | jq -re '.user.id | numbers | tostring'); then
+# Who opened the pull request, or wrote a commit of it, approves nothing in it. A
+# merge commit that GitHub makes for "Update branch" adds no work of its author.
+authors='["0"]'
+if pull=$(gh api "repos/$repository/pulls/$pull_request") \
+  && gh api --paginate --slurp "repos/$repository/pulls/$pull_request/commits" >"$commits_file" \
+  && known=$(jq -ce --slurpfile pages "$commits_file" '
+    ($pages[0] | add) as $commits |
+    if ($commits | length) != .commits then error("the commits are not complete") else . end |
+    [.user.id, ($commits[] |
+      select((.parents | length) < 2 or .committer.login != "web-flow") | .author.id)] |
+    if .[0] == null then error("the author is unknown") else . end |
+    {authors: (map(numbers | tostring) | unique), unknown: (map(select(. == null)) | length)}' <<<"$pull"); then
+  authors=$(jq -c '.authors' <<<"$known")
+  unknown=$(jq -r '.unknown' <<<"$known")
+  if [[ "$unknown" -gt 0 ]]; then
+    echo "review-gate: $unknown commits have an author without a GitHub account, so an approval by that person is not noticed" >&2
+  fi
+else
   source_unavailable=true
-  author=0
 fi
 
 # REST review bodies do not identify post-submission edits. Query the full
@@ -149,5 +165,6 @@ jq -cn \
   --argjson reviews "$reviews" \
   --argjson account_types "$account_types" \
   --argjson source_unavailable "$source_unavailable" \
-  --arg author "$author" \
-  '{protocol:$protocol,current_head:$current_head,policy:$policy,reviews:$reviews,account_types:$account_types,source_unavailable:$source_unavailable,authors:[{source:"github",id:$author}]}'
+  --argjson authors "$authors" \
+  --arg evaluated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{protocol:$protocol,current_head:$current_head,policy:$policy,reviews:$reviews,account_types:$account_types,source_unavailable:$source_unavailable,authors:[$authors[] | {source:"github",id:.}],evaluated_at:$evaluated_at}'

@@ -49,6 +49,11 @@
       "items": {
         "$ref": "#/definitions/account"
       }
+    },
+    "evaluated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the reviews were read. A review of a later time leaves the result unavailable."
     }
   },
   "definitions": {
