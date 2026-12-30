@@ -69,6 +69,8 @@ Out of scope: any adapter other than GitHub, the writing of the statement (FR-05
 - When a request states in `evaluated_at` when the reviews were read, a deciding review of more than five minutes later
   SHALL make the answer `unavailable`.
 - An account that no individual of the policy has SHALL NOT make the answer `unavailable`.
+- When a request has reviews and no `evaluated_at`, the command SHALL say on stderr that a review with a time in the
+  future is not noticed, and its result stays as it is.
 - When a deciding review has no such time, or one review id stands for reviews that differ, the GitHub adapter SHALL
   return no approval for the accounts concerned, and `review-gate` SHALL answer `unavailable` and name them.
 - The GitHub adapter SHALL return an approval only when that latest review is `APPROVED`.
@@ -104,6 +106,7 @@ Out of scope: any adapter other than GitHub, the writing of the statement (FR-05
 | FR-059-AC-11 | A `CHANGES_REQUESTED` review that is later by its moment, and earlier as text because of another offset or a fraction of a second, removes the approval; an approval later by its moment restores it. | Test |
 | FR-059-AC-12 | With `yesterday` or an empty time in a deciding review, or one id for an approval and a request for changes, `review-gate` answers `unavailable` with the account and no assignment. The same review sent twice changes nothing. | Test |
 | FR-059-AC-13 | (PLAT-3549) An approval and a request for changes of one reviewer at one moment, also in two writings of it and whichever has the larger id, give `unavailable` with the account; a later review settles it. With `evaluated_at`, an approval of more than five minutes later gives `unavailable`. An unreadable time of a reviewer whom the policy does not name changes nothing. | Test |
+| FR-059-AC-14 | (PLAT-3588) The request that this repository prepares from GitHub states each review with whether its text was edited, when GitHub answers for the same reviews. It is `source_unavailable` when GitHub states the edits of fewer or of other reviews. | Test |
 
 ## Dependencies
 

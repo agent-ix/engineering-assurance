@@ -83,8 +83,9 @@ pub(crate) enum RequestError {
     /// states in another form.
     #[error("review-gate request is not an exact request: {0}")]
     NotExact(serde_json::Error),
-    /// An account is written so that it can equal none of the policy.
-    #[error("review-gate request names an account that the policy cannot know: {0}")]
+    /// An account of the policy, a review or an author is written so that no
+    /// other can equal it.
+    #[error("review-gate request or its policy names an account that nothing can match: {0}")]
     Account(String),
     /// The result could not be encoded.
     #[error("review-gate result cannot be encoded")]
@@ -132,11 +133,7 @@ pub(crate) fn execute(
     {
         return Err(RequestError::Invalid);
     }
-    if request.authors.is_none() {
-        eprintln!(
-            "review-gate: the request names no author, so an author who approves the change is not noticed"
-        );
-    }
+    say_unchecked(&request);
     let technical_blockers = change_gate_policy.map(|policy| {
         Subject::from_environment(&request.current_head).map_or_else(
             |reason| vec![Blocker::source(reason)],
@@ -221,17 +218,33 @@ pub(crate) fn execute(
     encode(result, technical_blockers)
 }
 
-/// Refuses a reviewer or an author that is written as no account can be, and an
-/// author of a source that the policy does not name: the gate would find nothing
+/// Says what the request left out, so that nobody reads the answer as checked for it.
+fn say_unchecked(request: &Request) {
+    if request.authors.is_none() {
+        eprintln!(
+            "review-gate: the request names no author, so an author who approves the change is not noticed"
+        );
+    }
+    if request.evaluated_at.is_none() && !request.reviews.is_empty() {
+        eprintln!(
+            "review-gate: the request does not say in evaluated_at when the reviews were read, so a review with a time in the future is not noticed"
+        );
+    }
+}
+
+/// Refuses an account of the policy, a reviewer or an author that is written as no
+/// account can be, and an author of a source that the policy does not name: the gate would find nothing
 /// about them and say nothing.
-#[implements("FR-061-AC-15")]
+#[implements("FR-061-AC-15", "FR-061-AC-16")]
 fn require_known_spelling(policy: &RolePolicy, request: &Request) -> Result<(), RequestError> {
     let authors = || request.authors.iter().flatten();
     let is_known = |author: &&AccountRef| {
         let mut accounts = policy.individuals.values().flatten();
         policy.individuals.is_empty() || accounts.any(|own| own.source == author.source)
     };
-    let misspelled = (request.reviews.iter().map(|review| &review.account))
+    let misspelled = (policy.individuals.values().flatten())
+        .chain(&policy.agents)
+        .chain(request.reviews.iter().map(|review| &review.account))
         .chain(authors())
         .find(|account| is_misspelled(account))
         .or_else(|| authors().find(|author| !is_known(author)));

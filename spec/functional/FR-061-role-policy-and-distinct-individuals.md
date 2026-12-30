@@ -86,10 +86,11 @@ byte order.
   individual who has one of these accounts, also when the approval is of another account of the individual.
 - When a review-gate request names no author, the command SHALL say on stderr that an approval of the change by its
   author is not noticed, and its result stays as it is. The request that this repository prepares from GitHub names the
-  author of the pull request and the authors of its commits, and a source that does not state them all is
-  unavailable. A commit whose author has no account is counted on stderr. A merge commit that GitHub itself makes
-  names no author.
-- The command SHALL refuse a request in which a reviewer or an author is written as no GitHub account can be, such as
+  author of the pull request and the authors and committers of its commits, and a source that does not state them all
+  is unavailable. A commit whose author or committer has no account is counted on stderr. GitHub is no committer. A
+  merge commit made on the website names no author and is counted on stderr, because it can hold what somebody wrote
+  to solve a conflict.
+- The command SHALL refuse a request in which an account of its policy, a reviewer or an author is written as no GitHub account can be, such as
   a login name, a number with a blank or a zero before it, or `GitHub`, and an author of a source that no account of
   the policy has. The refusal names the account.
 
@@ -112,6 +113,7 @@ byte order.
 | FR-061-AC-13 | The embedded approval-gate request and result schemas each parse as JSON and compile with a Draft 2020-12 validator. | Test |
 | FR-061-AC-14 | (PLAT-3570) A review-gate request with the author of the change yields `unsatisfied` with the reason `author_only` for a role that only the author approved for, also through a second account of that person, and `satisfied` when another eligible person approved. An author whom the policy does not list changes nothing. A request without `authors` keeps its result and says on stderr that nobody checked it; an empty list is refused, and a member that the request does not have is refused with its name and `review_gate_request_invalid`. | Test |
 | FR-061-AC-15 | (PLAT-3570) A request whose author or reviewer is `bob`, `202` with a blank, `0202` or `+202` of `github`, or `202` of `GitHub`, is refused with that account in the message, and so is an author of a source that the policy does not name. | Test |
+| FR-061-AC-16 | (PLAT-3570) A request whose policy has an account of `GitHub`, a number of `github` with a zero before it, or an agent of `GitHub` is refused in the same way. | Test |
 
 ## Dependencies
 

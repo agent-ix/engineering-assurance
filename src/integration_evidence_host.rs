@@ -357,22 +357,56 @@ fn can_hold_a_test(unread: &UnreadInput, root: &Path, families: &BTreeSet<String
     else {
         return true;
     };
-    let text: Vec<u8> = (bytes.iter())
-        .filter(|byte| **byte != 0)
-        .map(u8::to_ascii_lowercase)
-        .collect();
-    families.iter().any(|family| {
-        let family = family.as_bytes();
-        (text.windows(family.len()).enumerate())
-            .filter(|(_, window)| *window == family)
-            .any(|(start, _)| {
-                let before = start.checked_sub(1).and_then(|at| text.get(at));
-                let mut after = (text.iter().skip(start + family.len())).peekable();
-                after.next_if(|sign| b"-_.".contains(sign));
-                after.next().is_some_and(u8::is_ascii_digit)
-                    && !before.is_some_and(u8::is_ascii_alphanumeric)
-            })
-    })
+    let text: Vec<u8> = bytes.into_iter().filter(|byte| *byte != 0).collect();
+    names_an_id(&text, families)
+}
+
+/// Whether `text` holds an id of one of the families, such as `FR-002` or
+/// `fr_002`, one with more capitals before it, such as `NFR-002`, or the id of a
+/// criterion of any kind, such as `NFR-001-AC-1`: the documents need not give the
+/// requirement that a test names.
+fn names_an_id(text: &[u8], families: &BTreeSet<String>) -> bool {
+    let is_sign = |at: usize| (text.get(at)).is_some_and(|sign| b"-_.".contains(sign));
+    // The end of the run of letters or of digits that begins at `from`.
+    let end_of = |from: usize, is_in: fn(&u8) -> bool| {
+        from + text[from.min(text.len())..]
+            .iter()
+            .take_while(|sign| is_in(sign))
+            .count()
+    };
+    let mut start = 0;
+    while start < text.len() {
+        let end = end_of(start, u8::is_ascii_alphabetic);
+        let is_after_digit = (start.checked_sub(1)).is_some_and(|at| text[at].is_ascii_digit());
+        let digits = end + usize::from(is_sign(end));
+        let after = end_of(digits, u8::is_ascii_digit);
+        if end == start || after == digits || is_after_digit {
+            start = end.max(start + 1);
+            continue;
+        }
+        let word = &text[start..end];
+        let small = word.to_ascii_lowercase();
+        let is_family = families.iter().any(|family| {
+            let family = family.as_bytes();
+            small == family
+                || (word.iter().all(u8::is_ascii_uppercase)
+                    && small.ends_with(family)
+                    && small.len() <= family.len() + 2)
+        });
+        let letters = after + 1;
+        let number = end_of(letters, u8::is_ascii_alphabetic);
+        let is_criterion = word.len() > 1
+            && is_sign(end)
+            && is_sign(after)
+            && number > letters
+            && is_sign(number)
+            && text.get(number + 1).is_some_and(u8::is_ascii_digit);
+        if is_family || is_criterion {
+            return true;
+        }
+        start = after;
+    }
+    false
 }
 
 /// A module and four requirements with three faults: `empty.md` states no
@@ -1032,7 +1066,12 @@ mod tests {
             (b"\xe9 fr002", true),
             (&wide, true),
             (b"// Br\xe9mse\nfn x() {}", false),
-            (b"\xe9 from 1 to 2, AFR-002, utf-8, fr- 2", false),
+            (b"\xe9 #[trace(\"NFR-001-AC-1\")]", true),
+            (b"\xe9 fn nfr_001_ac_1()", true),
+            (b"\xe9 us-7-con-2", true),
+            (b"\xe9 // NFR-001", true),
+            (b"\xe9 from 1 to 2, afr-002, utf-8, fr- 2", false),
+            (b"\xe9 SHA-256, LATIN-1, 0x1fr2, v-1-2-3, TLSFR-1", false),
             (b"", false),
         ] {
             fs::write(root.path().join("a.rs"), bytes).expect("a file");
