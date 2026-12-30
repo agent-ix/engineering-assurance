@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, path::Path};
 use engineering_assurance::approval_gate::{
     AccountRef, AccountType, ApprovalSource, GateErrorCode, GateResult, GateStatus,
     GitHubReviewAdapter, MissingRole, POLICY_PROTOCOL, ReviewSnapshot, RolePolicy, evaluate,
-    parse_policy,
+    parse_policy, undecidable_accounts,
 };
 use engineering_assurance::change_gate::{Blocker, Reason};
 use ix_trace_rs::implements;
@@ -72,7 +72,7 @@ impl RequestError {
 }
 
 /// Evaluate one normalized GitHub review request.
-#[implements("FR-109-AC-3", "FR-113-AC-1")]
+#[implements("FR-059-AC-11", "FR-059-AC-12", "FR-109-AC-3", "FR-113-AC-1")]
 pub(crate) fn execute(
     bytes: &[u8],
     managed_source: Option<ManagedSource<'_>>,
@@ -123,7 +123,10 @@ pub(crate) fn execute(
     if policy.protocol != POLICY_PROTOCOL {
         return Err(RequestError::Invalid);
     }
-    if request.source_unavailable {
+    // An account whose latest decision cannot be told leaves the answer open: a
+    // later request for changes could stand behind it.
+    let undecidable = undecidable_accounts(&request.reviews);
+    if request.source_unavailable || !undecidable.is_empty() {
         let result = GateResult {
             protocol: engineering_assurance::approval_gate::RESULT_PROTOCOL,
             status: GateStatus::Unavailable,
@@ -131,7 +134,7 @@ pub(crate) fn execute(
             assignments: Vec::new(),
             missing: Vec::new(),
             error: Some(GateErrorCode::ApprovalSourceUnavailable),
-            unavailable_accounts: Vec::new(),
+            unavailable_accounts: undecidable.into_iter().collect(),
         };
         return encode(result, technical_blockers);
     }

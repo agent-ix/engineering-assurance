@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 /// The protocol literal for a repository role policy.
 pub const POLICY_PROTOCOL: &str = "engineering-assurance.approval-policy/v1";
@@ -377,11 +378,42 @@ pub fn validate_policy(policy: &RolePolicy) -> Result<(), PolicyError> {
     Ok(())
 }
 
+/// Whether the state of a review decides about an approval.
+const fn decides(state: ReviewState) -> bool {
+    !matches!(state, ReviewState::Pending | ReviewState::Commented)
+}
+
+/// The moment a review was submitted, or `None` when the source gave no time.
+fn submitted(review: &ReviewSnapshot) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(&review.submitted_at, &Rfc3339).ok()
+}
+
+/// The accounts whose latest decision the snapshot cannot tell: a deciding
+/// review has a time that is no RFC 3339 time, or one review id stands for
+/// reviews that differ. Nothing is guessed for these accounts.
+#[must_use]
+pub fn undecidable_accounts(reviews: &[ReviewSnapshot]) -> BTreeSet<AccountRef> {
+    let mut known: BTreeMap<u64, &ReviewSnapshot> = BTreeMap::new();
+    let mut accounts = BTreeSet::new();
+    for review in reviews {
+        if decides(review.state) && submitted(review).is_none() {
+            accounts.insert(review.account.clone());
+        }
+        let first = known.entry(review.review_id).or_insert(review);
+        if *first != review {
+            accounts.insert(first.account.clone());
+            accounts.insert(review.account.clone());
+        }
+    }
+    accounts
+}
+
 /// Convert GitHub review snapshots into source-neutral approvals.
 ///
-/// Only the latest non-comment review for each reviewer decides. Edited review
-/// bodies and reviews on a stale commit are not approvals. A later COMMENTED
-/// review does not change the prior decision.
+/// Only the latest non-comment review for each reviewer decides, by the moment
+/// it was submitted. Edited review bodies and reviews on a stale commit are not
+/// approvals. A later COMMENTED review does not change the prior decision. An
+/// account of [`undecidable_accounts`] gives no approval.
 #[must_use]
 pub fn github_approvals(
     policy: &RolePolicy,
@@ -389,16 +421,17 @@ pub fn github_approvals(
     current_head: &str,
 ) -> Vec<Approval> {
     let agents: BTreeSet<_> = policy.agents.iter().collect();
+    let undecidable = undecidable_accounts(reviews);
     let mut latest: BTreeMap<&AccountRef, &ReviewSnapshot> = BTreeMap::new();
     for review in reviews {
         if review.account.source != "github"
-            || matches!(review.state, ReviewState::Pending | ReviewState::Commented)
+            || !decides(review.state)
+            || undecidable.contains(&review.account)
         {
             continue;
         }
         let replace = latest.get(&review.account).is_none_or(|previous| {
-            (review.submitted_at.as_str(), review.review_id)
-                > (previous.submitted_at.as_str(), previous.review_id)
+            (submitted(review), review.review_id) > (submitted(previous), previous.review_id)
         });
         if replace {
             latest.insert(&review.account, review);

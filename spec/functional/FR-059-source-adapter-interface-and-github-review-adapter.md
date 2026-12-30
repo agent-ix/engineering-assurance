@@ -30,7 +30,9 @@ commit the approval was given on, the pull request reference, the role, the mean
 The first adapter reads GitHub pull request reviews. Per reviewer, only that reviewer's latest review in the state
 `APPROVED`, `CHANGES_REQUESTED` or `DISMISSED` decides: a review in `COMMENTED` changes nothing, a later
 `CHANGES_REQUESTED` or a dismissal removes an earlier approval, and the reviewer's approval counts only if that latest
-review is `APPROVED`. The approver is the review author's account, identified by its stable numeric id; the login is
+review is `APPROVED`. The latest review is the one with the latest moment, whatever offset or fraction of a second its
+time is written with. A deciding review without a readable time, and two different reviews under one id, leave the
+latest decision of that reviewer unknown, so the gate gives no answer instead of an old approval. The approver is the review author's account, identified by its stable numeric id; the login is
 display only. Matching to the policy is by source and stable id only, so a renamed or re-registered login grants
 nothing.
 
@@ -61,6 +63,9 @@ Out of scope: any adapter other than GitHub, the writing of the statement (FR-05
 - The source adapter interface SHALL return approvals in a source-neutral form that has no GitHub-specific member.
 - The GitHub adapter SHALL decide each reviewer's approval from that reviewer's latest review in the state
   `APPROVED`, `CHANGES_REQUESTED` or `DISMISSED`.
+- The latest review SHALL be decided by the moment of its RFC 3339 time, then by its id.
+- When a deciding review has no such time, or one review id stands for reviews that differ, the GitHub adapter SHALL
+  return no approval for the accounts concerned, and `review-gate` SHALL answer `unavailable` and name them.
 - The GitHub adapter SHALL return an approval only when that latest review is `APPROVED`.
 - The GitHub adapter SHALL return no approval when the review has a last-edit timestamp or a non-empty edit history.
 - The GitHub adapter SHALL fail closed and return no approval when it cannot establish whether the review body was edited.
@@ -91,6 +96,8 @@ Out of scope: any adapter other than GitHub, the writing of the statement (FR-05
 | FR-059-AC-8 | A policy that lists a login-like string in place of the numeric id matches no account; an account renamed to a listed login that has a different numeric id yields no approval. | Test |
 | FR-059-AC-9 | A test adapter implementing the interface with a different source identifier produces approvals that FR-058 writes into statements with the unchanged predicate type and members. | Test |
 | FR-059-AC-10 | An approval of the source-neutral form contains no member whose name is specific to GitHub, and a fixture pull request with a label naming a role yields no approval and no role. | Inspection |
+| FR-059-AC-11 | A `CHANGES_REQUESTED` review that is later by its moment, and earlier as text because of another offset or a fraction of a second, removes the approval; an approval later by its moment restores it. | Test |
+| FR-059-AC-12 | With `yesterday` or an empty time in a deciding review, or one id for an approval and a request for changes, `review-gate` answers `unavailable` with the account and no assignment. The same review sent twice changes nothing. | Test |
 
 ## Dependencies
 

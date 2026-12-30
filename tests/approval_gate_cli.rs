@@ -625,3 +625,63 @@ fn required_spec_review_uses_base_policy_and_enforces_the_result() {
             .ends_with("jq -e '.status == \"satisfied\"' result.json >/dev/null")
     );
 }
+
+/// Both reviewers approve, and these reviews of the first one are added.
+fn with_later(reviews: &[(u64, &str, &str)]) -> Value {
+    let mut all = vec![
+        review("101", "security", "APPROVED", false),
+        review("202", "technical", "APPROVED", false),
+    ];
+    all[0]["submitted_at"] = json!("2026-11-14T09:00:00Z");
+    for (id, state, time) in reviews {
+        let mut later = review("101", "security", state, false);
+        later["review_id"] = json!(id);
+        later["submitted_at"] = json!(time);
+        all.push(later);
+    }
+    run(&request(&all))
+}
+
+/// Tracked by PLAT-3549: times were compared as text.
+#[trace("FR-059-AC-11")]
+#[test]
+fn the_latest_review_is_the_one_with_the_latest_moment() {
+    assert_eq!(with_later(&[])["status"], "satisfied");
+    for later in ["2026-11-14T08:30:00-02:00", "2026-11-14T09:00:00.500Z"] {
+        let result = with_later(&[(900, "CHANGES_REQUESTED", later)]);
+        assert_eq!(result["status"], "unsatisfied", "{later}");
+        assert_eq!(result["missing"][0]["role"], "security", "{later}");
+        let restored = with_later(&[
+            (900, "CHANGES_REQUESTED", later),
+            (901, "APPROVED", "2026-11-14T08:45:00-02:00"),
+        ]);
+        assert_eq!(restored["status"], "satisfied", "{later}");
+    }
+    // Later as text and earlier as a moment: the approval stands.
+    let earlier = with_later(&[(900, "CHANGES_REQUESTED", "2026-11-14T10:00:00+02:00")]);
+    assert_eq!(earlier["status"], "satisfied");
+}
+
+#[trace("FR-059-AC-12")]
+#[test]
+fn a_review_without_a_time_or_one_id_for_two_reviews_gives_no_answer() {
+    for (id, time) in [(900, "yesterday"), (900, ""), (101, "2026-11-14T09:00:00Z")] {
+        let result = with_later(&[(id, "CHANGES_REQUESTED", time)]);
+        assert_eq!(result["status"], "unavailable", "{id} {time}");
+        assert_eq!(result["error"], "approval_source_unavailable");
+        assert_eq!(result["assignments"], json!([]));
+        assert_eq!(
+            result["unavailable_accounts"],
+            json!([{"source": "github", "id": "101"}])
+        );
+    }
+    assert_eq!(
+        with_later(&[(101, "APPROVED", "2026-11-14T09:00:00Z")])["status"],
+        "satisfied"
+    );
+    // A comment decides nothing, so its time does not matter.
+    assert_eq!(
+        with_later(&[(900, "COMMENTED", "yesterday")])["status"],
+        "satisfied"
+    );
+}
