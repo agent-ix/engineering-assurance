@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 /// The protocol literal for a repository role policy.
 pub const POLICY_PROTOCOL: &str = "engineering-assurance.approval-policy/v1";
@@ -149,6 +150,8 @@ pub enum MissingReason {
     SharedIndividual,
     /// Only non-human approvals named this role.
     AgentOnly,
+    /// Only an author of the change approved for this role.
+    AuthorOnly,
 }
 
 /// One role and the individual assigned to it.
@@ -377,11 +380,71 @@ pub fn validate_policy(policy: &RolePolicy) -> Result<(), PolicyError> {
     Ok(())
 }
 
+/// Whether the state of a review decides about an approval.
+const fn decides(state: ReviewState) -> bool {
+    !matches!(state, ReviewState::Pending | ReviewState::Commented)
+}
+
+/// The moment a review was submitted, or `None` when the source gave no time.
+fn submitted(review: &ReviewSnapshot) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(&review.submitted_at, &Rfc3339).ok()
+}
+
+/// Whether `account` is meant for GitHub and no GitHub account is written so: the
+/// id is not its number, or `github` has other letters. Such an account equals no
+/// account of a policy, so nothing would be found about it.
+#[must_use]
+pub fn is_misspelled(account: &AccountRef) -> bool {
+    let is_number = (account.id.parse::<u64>()).is_ok_and(|id| id.to_string() == account.id);
+    account.source.trim().eq_ignore_ascii_case("github")
+        && (account.source != "github" || !is_number)
+}
+
+/// The accounts whose latest decision the snapshot cannot tell: a deciding
+/// review has a time that is no RFC 3339 time, one review id stands for
+/// reviews that differ, or the latest moment has an approval and another
+/// decision. Nothing is guessed for these accounts.
+#[must_use]
+pub fn undecidable_accounts(reviews: &[ReviewSnapshot]) -> BTreeSet<AccountRef> {
+    let mut known: BTreeMap<u64, &ReviewSnapshot> = BTreeMap::new();
+    let mut accounts = BTreeSet::new();
+    let mut latest: BTreeMap<&AccountRef, (OffsetDateTime, BTreeSet<bool>)> = BTreeMap::new();
+    for review in reviews.iter().filter(|review| decides(review.state)) {
+        let Some(moment) = submitted(review) else {
+            continue;
+        };
+        let last = (latest.entry(&review.account)).or_insert_with(|| (moment, BTreeSet::new()));
+        if moment > last.0 {
+            *last = (moment, BTreeSet::new());
+        }
+        if moment == last.0 {
+            last.1.insert(review.state == ReviewState::Approved);
+        }
+    }
+    accounts.extend(
+        (latest.into_iter())
+            .filter(|(_, (_, decisions))| decisions.len() > 1)
+            .map(|(account, _)| account.clone()),
+    );
+    for review in reviews {
+        if decides(review.state) && submitted(review).is_none() {
+            accounts.insert(review.account.clone());
+        }
+        let first = known.entry(review.review_id).or_insert(review);
+        if *first != review {
+            accounts.insert(first.account.clone());
+            accounts.insert(review.account.clone());
+        }
+    }
+    accounts
+}
+
 /// Convert GitHub review snapshots into source-neutral approvals.
 ///
-/// Only the latest non-comment review for each reviewer decides. Edited review
-/// bodies and reviews on a stale commit are not approvals. A later COMMENTED
-/// review does not change the prior decision.
+/// Only the latest non-comment review for each reviewer decides, by the moment
+/// it was submitted. Edited review bodies and reviews on a stale commit are not
+/// approvals. A later COMMENTED review does not change the prior decision. An
+/// account of [`undecidable_accounts`] gives no approval.
 #[must_use]
 pub fn github_approvals(
     policy: &RolePolicy,
@@ -389,16 +452,17 @@ pub fn github_approvals(
     current_head: &str,
 ) -> Vec<Approval> {
     let agents: BTreeSet<_> = policy.agents.iter().collect();
+    let undecidable = undecidable_accounts(reviews);
     let mut latest: BTreeMap<&AccountRef, &ReviewSnapshot> = BTreeMap::new();
     for review in reviews {
         if review.account.source != "github"
-            || matches!(review.state, ReviewState::Pending | ReviewState::Commented)
+            || !decides(review.state)
+            || undecidable.contains(&review.account)
         {
             continue;
         }
         let replace = latest.get(&review.account).is_none_or(|previous| {
-            (review.submitted_at.as_str(), review.review_id)
-                > (previous.submitted_at.as_str(), previous.review_id)
+            (submitted(review), review.review_id) > (submitted(previous), previous.review_id)
         });
         if replace {
             latest.insert(&review.account, review);
@@ -474,6 +538,35 @@ pub fn evaluate(
         );
     }
     evaluate_valid_policy(policy, approvals, account_types, roles)
+}
+
+/// Evaluate a change of known authors. No individual approves a change that one
+/// of the individual's accounts wrote, whichever account the approval is of.
+#[must_use]
+pub fn evaluate_authored(
+    policy: &RolePolicy,
+    approvals: &[Approval],
+    account_types: &BTreeMap<AccountRef, AccountType>,
+    authors: &[AccountRef],
+) -> GateResult {
+    let is_author = |approval: &Approval| {
+        policy.individuals.values().any(|accounts| {
+            accounts.contains(&approval.account)
+                && accounts.iter().any(|account| authors.contains(account))
+        })
+    };
+    let (own, others): (Vec<_>, Vec<_>) = approvals.iter().cloned().partition(is_author);
+    let mut result = evaluate(policy, &others, account_types);
+    if result.error.is_none() {
+        for missing in &mut result.missing {
+            if missing.reason == MissingReason::NoApproval
+                && own.iter().any(|approval| approval.role == missing.role)
+            {
+                missing.reason = MissingReason::AuthorOnly;
+            }
+        }
+    }
+    result
 }
 
 fn evaluate_valid_policy(

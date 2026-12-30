@@ -1295,7 +1295,10 @@ fn run_integration_evidence(arguments: &ArgMatches) -> ExitCode {
     };
     let result = integration_evidence_host::traceability(root, std::ffi::OsStr::new(quire));
     match result {
-        Ok(_) => {
+        Ok(evidence) => {
+            for unread in &evidence.unread_sources {
+                eprintln!("not read, and it names no requirement: {unread}");
+            }
             match ix_cli_kit::streams::write_primary_stdout(
                 b"integration evidence passed: traceability complete\n",
             ) {

@@ -48,7 +48,7 @@
             "$ref": "#/definitions/name"
           },
           "reason": {
-            "enum": ["no_approval", "shared_individual", "agent_only"]
+            "enum": ["no_approval", "shared_individual", "agent_only", "author_only"]
           }
         }
       }

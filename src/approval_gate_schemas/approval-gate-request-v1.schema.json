@@ -41,6 +41,19 @@
     },
     "source_unavailable": {
       "type": "boolean"
+    },
+    "authors": {
+      "type": "array",
+      "description": "The accounts that wrote the change. Their individuals approve nothing in it.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/account"
+      }
+    },
+    "evaluated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the reviews were read. A review of a later time leaves the result unavailable."
     }
   },
   "definitions": {

@@ -30,7 +30,8 @@ fi
 reviews_file=$(mktemp)
 types_file=$(mktemp)
 edit_metadata_file=$(mktemp)
-trap 'rm -f "$reviews_file" "$types_file" "$edit_metadata_file"' EXIT
+commits_file=$(mktemp)
+trap 'rm -f "$reviews_file" "$types_file" "$edit_metadata_file" "$commits_file"' EXIT
 
 source_unavailable=false
 if gh api --paginate --slurp "repos/$repository/pulls/$pull_request/reviews" \
@@ -39,6 +40,37 @@ if gh api --paginate --slurp "repos/$repository/pulls/$pull_request/reviews" \
 else
   source_unavailable=true
   printf '[]\n' >"$reviews_file"
+fi
+
+# Who opened the pull request, or wrote or made a commit of it, approves nothing in
+# it. GitHub makes a merge commit itself for "Update branch", which adds no work of
+# its author, and for a conflict that somebody solved on the website, which can. The
+# commit does not tell which, so it names no author and is counted on stderr.
+authors='["0"]'
+if pull=$(gh api "repos/$repository/pulls/$pull_request") \
+  && gh api --paginate --slurp "repos/$repository/pulls/$pull_request/commits" >"$commits_file" \
+  && known=$(jq -ce --slurpfile pages "$commits_file" '
+    ($pages[0] | add) as $commits |
+    if ($commits | length) != .commits then error("the commits are not complete") else . end |
+    if .user.id == null then error("the author is unknown") else . end |
+    def is_by_github: .committer.login == "web-flow";
+    def is_merged_there: is_by_github and (.parents | length) > 1;
+    [$commits[] | select(is_merged_there | not) |
+      [.author.id, (select(is_by_github | not) | .committer.id)]] as $people |
+    {authors: ([.user.id, $people[][]] | map(numbers | tostring) | unique),
+     unknown: ($people | map(select(any(. == null))) | length),
+     merged: ($commits | map(select(is_merged_there)) | length)}' <<<"$pull"); then
+  authors=$(jq -c '.authors' <<<"$known")
+  unknown=$(jq -r '.unknown' <<<"$known")
+  if [[ "$unknown" -gt 0 ]]; then
+    echo "review-gate: $unknown commits have an author or committer without a GitHub account, so an approval by that person is not noticed" >&2
+  fi
+  merged=$(jq -r '.merged' <<<"$known")
+  if [[ "$merged" -gt 0 ]]; then
+    echo "review-gate: $merged merge commits were made on the website, and what they changed was not checked, so an approval by whoever solved a conflict there is not noticed" >&2
+  fi
+else
+  source_unavailable=true
 fi
 
 # REST review bodies do not identify post-submission edits. Query the full
@@ -78,8 +110,8 @@ if [[ "$source_unavailable" == false && "$review_count" -gt 0 ]]; then
           (.userContentEdits.totalCount | type == "number") and
           (.userContentEdits.pageInfo.hasNextPage | type == "boolean") and
           (.userContentEdits.pageInfo.hasNextPage == (.userContentEdits.totalCount > 1)))] | length == $expected) and
-    (.[-1].data.repository.pullRequest.reviews.pageInfo.hasNextPage == false)
-  ' "$edit_metadata_file" >/dev/null 2>&1; then
+    (.[-1].data.repository.pullRequest.reviews.pageInfo.hasNextPage == false))
+  ' "$edit_metadata_file" >/dev/null; then
     source_unavailable=true
   elif ! diff -q \
     <(jq -r '.[].id | tostring' "$reviews_file" | sort -u) \
@@ -143,4 +175,6 @@ jq -cn \
   --argjson reviews "$reviews" \
   --argjson account_types "$account_types" \
   --argjson source_unavailable "$source_unavailable" \
-  '{protocol:$protocol,current_head:$current_head,policy:$policy,reviews:$reviews,account_types:$account_types,source_unavailable:$source_unavailable}'
+  --argjson authors "$authors" \
+  --arg evaluated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{protocol:$protocol,current_head:$current_head,policy:$policy,reviews:$reviews,account_types:$account_types,source_unavailable:$source_unavailable,authors:[$authors[] | {source:"github",id:.}],evaluated_at:$evaluated_at}'

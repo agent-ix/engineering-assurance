@@ -9,7 +9,7 @@
 //! decoding.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     ffi::{OsStr, OsString},
     fmt, fs,
@@ -18,6 +18,7 @@ use std::{
 };
 
 use engineering_assurance::evidence::VersionIdentity;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -40,6 +41,8 @@ pub(crate) enum IntegrationEvidenceError {
     QuireObservationFailed,
     #[error("quire coverage exited unsuccessfully")]
     QuireFailed,
+    #[error("a repository to try Quire on could not be written")]
+    ProbeUnavailable,
     #[error("quire coverage returned a document that could not be decoded: {0}")]
     CoverageUnparseable(String),
     #[error("{0}")]
@@ -61,6 +64,7 @@ impl IntegrationEvidenceError {
             Self::QuireOutputTooLarge => "integration_evidence_quire_output_too_large",
             Self::QuireObservationFailed => "integration_evidence_quire_observation_failed",
             Self::QuireFailed => "integration_evidence_quire_failed",
+            Self::ProbeUnavailable => "integration_evidence_probe_unavailable",
             Self::CoverageUnparseable(_) => "integration_evidence_coverage_unparseable",
             Self::CoverageRefused(refusals) => refusals.code(),
             Self::GoverningVersionInvalid => "integration_evidence_governing_version_invalid",
@@ -71,7 +75,10 @@ impl IntegrationEvidenceError {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct IntegrationEvidence;
+pub(crate) struct IntegrationEvidence {
+    /// The files that Quire could not read and that name no requirement.
+    pub(crate) unread_sources: Vec<String>,
+}
 
 /// One failing coverage condition, with its own code and the authored
 /// locations that caused it.
@@ -131,6 +138,41 @@ struct CoverageDocument {
     untracked_symbols: Vec<CoverageReference>,
     #[serde(default)]
     diagnostics: Vec<CoverageDiagnostic>,
+    #[serde(default)]
+    unread_documents: Vec<UnreadInput>,
+    #[serde(default)]
+    unread_sources: Vec<UnreadInput>,
+    #[serde(default)]
+    minted_targets: Vec<MintedTarget>,
+}
+
+/// An id that a requirement document gives.
+#[derive(Debug, Default, Deserialize)]
+struct MintedTarget {
+    #[serde(default)]
+    id: String,
+}
+
+/// A document or source file that Quire left out of its counts.
+#[derive(Debug, Default, Deserialize)]
+struct UnreadInput {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+impl UnreadInput {
+    fn locate(&self) -> String {
+        let place = self.path.as_deref().unwrap_or("<unlocated>");
+        let reason = self.reason.as_deref().unwrap_or("<unnamed reason>");
+        match self.message.as_deref() {
+            Some(message) => format!("{place} {reason}: {message}"),
+            None => format!("{place} {reason}"),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -209,6 +251,8 @@ struct CoverageDiagnostic {
     line: Option<u64>,
     #[serde(default)]
     declaration: Option<String>,
+    #[serde(default)]
+    value: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -278,9 +322,174 @@ pub(crate) fn traceability(
     quire: &OsStr,
 ) -> Result<IntegrationEvidence, IntegrationEvidenceError> {
     let root = canonical_root(root)?;
-    let coverage = run_coverage(&root, quire)?;
-    validate_coverage(&coverage, &root)?;
-    Ok(IntegrationEvidence)
+    let mut coverage = run_coverage(&root, None, quire)?;
+    let families = id_families(&coverage.minted_targets);
+    let (unread, harmless) = (coverage.unread_sources.drain(..))
+        .partition(|unread| can_hold_a_test(unread, &root, &families));
+    coverage.unread_sources = unread;
+    validate_coverage(&coverage, &untold(quire)?, &root)?;
+    Ok(IntegrationEvidence {
+        unread_sources: harmless.iter().map(UnreadInput::locate).collect(),
+    })
+}
+
+/// The letters that the ids of the requirements begin with, in small letters.
+/// `FR-002-AC-1` gives `fr`.
+fn id_families(minted: &[MintedTarget]) -> BTreeSet<String> {
+    (minted.iter())
+        .map(|target| {
+            let letters = target.id.chars().take_while(|sign| sign.is_alphabetic());
+            letters.flat_map(char::to_lowercase).collect::<String>()
+        })
+        .filter(|family| !family.is_empty())
+        .collect()
+}
+
+/// Whether a file that Quire could not read can be the test of a requirement:
+/// a test names its requirement, so the file holds such an id, or nobody can
+/// look. The text is read without zero bytes, for a file in UTF-16.
+#[implements("FR-017-AC-18")]
+fn can_hold_a_test(unread: &UnreadInput, root: &Path, families: &BTreeSet<String>) -> bool {
+    let Some(bytes) = (unread.path.as_ref())
+        .filter(|path| is_local_diagnostic(path, root))
+        .filter(|_| !families.is_empty())
+        .and_then(|path| fs::read(root.join(path)).ok())
+    else {
+        return true;
+    };
+    let text: Vec<u8> = bytes.into_iter().filter(|byte| *byte != 0).collect();
+    names_an_id(&text, families)
+}
+
+/// Whether `text` holds an id of one of the families, such as `FR-002` or
+/// `fr_002`, one with more capitals before it, such as `NFR-002`, or the id of a
+/// criterion of any kind, such as `NFR-001-AC-1`: the documents need not give the
+/// requirement that a test names.
+fn names_an_id(text: &[u8], families: &BTreeSet<String>) -> bool {
+    let is_sign = |at: usize| (text.get(at)).is_some_and(|sign| b"-_.".contains(sign));
+    // The end of the run of letters or of digits that begins at `from`.
+    let end_of = |from: usize, is_in: fn(&u8) -> bool| {
+        from + text[from.min(text.len())..]
+            .iter()
+            .take_while(|sign| is_in(sign))
+            .count()
+    };
+    let mut start = 0;
+    while start < text.len() {
+        let end = end_of(start, u8::is_ascii_alphabetic);
+        let is_after_digit = (start.checked_sub(1)).is_some_and(|at| text[at].is_ascii_digit());
+        let digits = end + usize::from(is_sign(end));
+        let after = end_of(digits, u8::is_ascii_digit);
+        if end == start || after == digits || is_after_digit {
+            start = end.max(start + 1);
+            continue;
+        }
+        let word = &text[start..end];
+        let small = word.to_ascii_lowercase();
+        let is_family = families.iter().any(|family| {
+            let family = family.as_bytes();
+            small == family
+                || (word.iter().all(u8::is_ascii_uppercase)
+                    && small.ends_with(family)
+                    && small.len() <= family.len() + 2)
+        });
+        let letters = after + 1;
+        let number = end_of(letters, u8::is_ascii_alphabetic);
+        let is_criterion = word.len() > 1
+            && is_sign(end)
+            && is_sign(after)
+            && number > letters
+            && is_sign(number)
+            && text.get(number + 1).is_some_and(u8::is_ascii_digit);
+        if is_family || is_criterion {
+            return true;
+        }
+        start = after;
+    }
+    false
+}
+
+/// A module and four requirements with three faults: `empty.md` states no
+/// criterion, `again.md` has the id of `one.md`, and `other.md` gives a
+/// criterion of `one.md` other words.
+const PROBE_MODULE: &str = "name: coverage-probe
+version: 0.1.0
+artifact_types:
+- name: ProbeRequirement
+  defaults:
+    id_pattern: PROBE-{next:03d}
+traceability:
+  trace_targets:
+  - name: probe-criterion
+    archetype: ProbeRequirement
+    section: Probe Criteria
+    id_column: ID
+  obligations:
+  - name: probe-criterion
+    target: probe-criterion
+    statement_column: Criteria
+    method_column: Verification
+";
+const PROBE: [(&str, &str, &str); 4] = [
+    (
+        "again.md",
+        "PROBE-001",
+        "| PROBE-001-AC-2 | It starts. | Test |\n",
+    ),
+    ("empty.md", "PROBE-002", ""),
+    (
+        "one.md",
+        "PROBE-001",
+        "| PROBE-001-AC-1 | It stops. | Test |\n",
+    ),
+    (
+        "other.md",
+        "PROBE-003",
+        "| PROBE-001-AC-1 | It never stops. | Test |\n",
+    ),
+];
+
+/// What this Quire leaves out without a word. An answer without a finding is
+/// no answer from a Quire that cannot make the finding, so it reads a small
+/// repository with each fault first.
+#[implements("FR-017-AC-17")]
+fn untold(quire: &OsStr) -> Result<Vec<&'static str>, IntegrationEvidenceError> {
+    let probe = tempfile::tempdir().map_err(|_| IntegrationEvidenceError::ProbeUnavailable)?;
+    let write = |path: &str, text: &str| {
+        let path = probe.path().join(path);
+        fs::create_dir_all(path.parent().unwrap_or(&path)).and_then(|()| fs::write(path, text))
+    };
+    write("module/manifest.yaml", PROBE_MODULE)
+        .map_err(|_| IntegrationEvidenceError::ProbeUnavailable)?;
+    for (name, id, row) in PROBE {
+        let text = format!(
+            "---\nid: {id}\ntitle: Probe\ntype: ProbeRequirement\n---\n\n## Probe Criteria\n\n\
+             | ID | Criteria | Verification |\n| --- | --- | --- |\n{row}"
+        );
+        write(&format!("spec/{name}"), &text)
+            .map_err(|_| IntegrationEvidenceError::ProbeUnavailable)?;
+    }
+    let answer = run_coverage(probe.path(), Some(&probe.path().join("module")), quire)?;
+    let is_unread = (answer.unread_documents.iter())
+        .any(|unread| unread.path.as_deref() == Some("spec/empty.md"));
+    let is_said = |reason: &str| {
+        let mut found = answer.diagnostics.iter();
+        found.any(|found| found.reason.as_deref() == Some(reason))
+    };
+    Ok([
+        (is_unread, "a requirement without a criterion"),
+        (
+            is_said("repeated-document-id"),
+            "one number for two requirements",
+        ),
+        (
+            is_said("repeated-row-id"),
+            "one criterion number in two requirements",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(is_told, fault)| (!is_told).then_some(fault))
+    .collect())
 }
 
 fn canonical_root(root: &Path) -> Result<PathBuf, IntegrationEvidenceError> {
@@ -291,13 +500,20 @@ fn canonical_root(root: &Path) -> Result<PathBuf, IntegrationEvidenceError> {
     fs::canonicalize(root).map_err(|_| IntegrationEvidenceError::RootInvalid)
 }
 
-fn run_coverage(root: &Path, quire: &OsStr) -> Result<CoverageDocument, IntegrationEvidenceError> {
-    let arguments = [
+fn run_coverage(
+    root: &Path,
+    module: Option<&Path>,
+    quire: &OsStr,
+) -> Result<CoverageDocument, IntegrationEvidenceError> {
+    let mut arguments = vec![
         OsStr::new("coverage"),
         OsStr::new("--scope"),
         root.as_os_str(),
         OsStr::new("--json"),
     ];
+    if let Some(module) = module {
+        arguments.extend([OsStr::new("--module"), module.as_os_str()]);
+    }
     let output = process_host::watched(
         "quire coverage",
         &[0],
@@ -341,10 +557,16 @@ fn map_quire_process(error: &ProcessError) -> IntegrationEvidenceError {
 /// form: the tool reports that status classification was *skipped*, after
 /// which `status_lies` is empty because nothing ran, not because the rows are
 /// honest. Accepting that emptiness certified an unmeasured property
-/// (FR-017-AC-10).
-const CENSUS_FATAL_REASONS: [&str; 4] = [
+/// (FR-017-AC-10). A number that is given twice counts two texts as one, and an
+/// id outside the id column is a criterion in no count, so Quire's own strict
+/// run refuses them too (FR-017-AC-16).
+const CENSUS_FATAL_REASONS: [&str; 8] = [
     "hollow-denominator",
+    "id-outside-id-column",
     "marker-form-mismatch",
+    "repeated-document-id",
+    "repeated-frontmatter-key",
+    "repeated-row-id",
     "section-matches-nothing",
     "status-column-matches-nothing",
 ];
@@ -400,14 +622,14 @@ fn census_refusal(coverage: &CoverageDocument, root: &Path) -> Option<CoverageRe
         .diagnostics
         .iter()
         .filter(|diagnostic| {
-            diagnostic
-                .reason
+            diagnostic.reason.as_deref().is_some_and(|reason| {
+                CENSUS_FATAL_REASONS.contains(&reason)
+                        // Without a value it speaks of a whole table, not of a criterion.
+                        || (reason == "obligation-row-states-nothing" && diagnostic.value.is_some())
+            }) && diagnostic
+                .path
                 .as_deref()
-                .is_some_and(|reason| CENSUS_FATAL_REASONS.contains(&reason))
-                && diagnostic
-                    .path
-                    .as_deref()
-                    .is_none_or(|path| is_local_diagnostic(path, root))
+                .is_none_or(|path| is_local_diagnostic(path, root))
         })
         .map(CoverageDiagnostic::locate)
         .collect::<Vec<_>>();
@@ -419,6 +641,28 @@ fn census_refusal(coverage: &CoverageDocument, root: &Path) -> Option<CoverageRe
         detail: format!(
             "repository traceability census is partial, so the counts below were measured \
              over an incomplete population:\n    {}",
+            render_locations(&locations)
+        ),
+    })
+}
+
+/// The files that Quire names as left out: a requirement in one of them is in
+/// no count, so the totals say nothing about it.
+fn unread_refusal(coverage: &CoverageDocument) -> Option<CoverageRefusal> {
+    let locations = coverage
+        .unread_documents
+        .iter()
+        .chain(&coverage.unread_sources)
+        .map(UnreadInput::locate)
+        .collect::<Vec<_>>();
+    if locations.is_empty() {
+        return None;
+    }
+    Some(CoverageRefusal {
+        code: "integration_evidence_coverage_unread_inputs",
+        detail: format!(
+            "{} file(s) were left out of the counts below:\n    {}",
+            locations.len(),
             render_locations(&locations)
         ),
     })
@@ -443,15 +687,29 @@ fn totals_refusal(totals: &CoverageTotals) -> Option<CoverageRefusal> {
     })
 }
 
+/// A Quire that cannot name a fault says nothing about it, and that is no proof.
+fn untold_refusal(untold: &[&str]) -> Option<CoverageRefusal> {
+    (!untold.is_empty()).then(|| CoverageRefusal {
+        code: "integration_evidence_quire_cannot_tell",
+        detail: format!(
+            "this Quire does not name each of these faults, so its silence proves nothing; \
+             use a newer one:\n    {}",
+            untold.join("\n    ")
+        ),
+    })
+}
+
 /// Collect every failing condition, in fixed severity order.
 ///
 /// Each condition is evaluated independently: stopping at the first one is
 /// what made a multi-cause failure look like a single defect (FR-017-AC-10).
 fn validate_coverage(
     coverage: &CoverageDocument,
+    untold: &[&str],
     root: &Path,
 ) -> Result<(), IntegrationEvidenceError> {
     let refusals = [
+        unread_refusal(coverage),
         census_refusal(coverage, root),
         totals_refusal(&coverage.totals),
         located_refusal(
@@ -469,6 +727,7 @@ fn validate_coverage(
             "first-party trace tag(s) bind to nothing the specification declares",
             &coverage.untracked_symbols,
         ),
+        untold_refusal(untold),
     ]
     .into_iter()
     .flatten()
@@ -610,9 +869,12 @@ mod tests {
                 })
                 .collect(),
             diagnostics: vec![],
+            unread_documents: vec![],
+            unread_sources: vec![],
+            minted_targets: vec![],
         };
-        assert!(validate_coverage(&document(&[]), root.path()).is_ok());
-        let orphan = validate_coverage(&document(&[Some("src/evaluation.rs")]), root.path())
+        assert!(validate_coverage(&document(&[]), &[], root.path()).is_ok());
+        let orphan = validate_coverage(&document(&[Some("src/evaluation.rs")]), &[], root.path())
             .expect_err("an untracked tag must refuse");
         assert_eq!(
             orphan.code(),
@@ -620,7 +882,7 @@ mod tests {
         );
         assert!(orphan.to_string().contains("src/evaluation.rs"));
         assert_eq!(
-            validate_coverage(&document(&[None]), root.path())
+            validate_coverage(&document(&[None]), &[], root.path())
                 .expect_err("a path-less reference must refuse")
                 .code(),
             "integration_evidence_coverage_untracked_symbols"
@@ -639,9 +901,12 @@ mod tests {
             status_lies: vec![],
             untracked_symbols: vec![],
             diagnostics: vec![],
+            unread_documents: vec![],
+            unread_sources: vec![],
+            minted_targets: vec![],
         };
         let root = tempfile::tempdir().expect("fixture root");
-        assert!(validate_coverage(&complete, root.path()).is_ok());
+        assert!(validate_coverage(&complete, &[], root.path()).is_ok());
         let incomplete = CoverageDocument {
             totals: CoverageTotals {
                 backed: 91,
@@ -649,7 +914,7 @@ mod tests {
             },
             ..complete
         };
-        let refusal = validate_coverage(&incomplete, root.path())
+        let refusal = validate_coverage(&incomplete, &[], root.path())
             .expect_err("incomplete backing must refuse");
         assert_eq!(refusal.code(), "integration_evidence_coverage_incomplete");
         assert!(refusal.to_string().contains("91/92"));
@@ -665,6 +930,9 @@ mod tests {
             status_lies: vec![],
             untracked_symbols: vec![],
             diagnostics: vec![],
+            unread_documents: vec![],
+            unread_sources: vec![],
+            minted_targets: vec![],
         }
     }
 
@@ -681,7 +949,7 @@ mod tests {
     #[trace("FR-017-AC-10")]
     fn tc_137_each_failing_coverage_condition_has_its_own_code_and_location() {
         let root = tempfile::tempdir().expect("fixture root");
-        assert!(validate_coverage(&complete_coverage(), root.path()).is_ok());
+        assert!(validate_coverage(&complete_coverage(), &[], root.path()).is_ok());
 
         // A skipped status classification is a refusal in its own right. This
         // is the regression that mattered most: `status_lies` is empty because
@@ -692,10 +960,11 @@ mod tests {
                 path: Some("spec/functional/example.md".to_owned()),
                 line: Some(67),
                 declaration: Some("functional-coverage".to_owned()),
+                value: None,
             }],
             ..complete_coverage()
         };
-        let refusal = validate_coverage(&skipped, root.path())
+        let refusal = validate_coverage(&skipped, &[], root.path())
             .expect_err("a skipped status classification must refuse");
         assert_eq!(
             refusal.code(),
@@ -713,13 +982,115 @@ mod tests {
             status_lies: vec![matrix_row("FR-001", 69)],
             ..complete_coverage()
         };
-        let refusal = validate_coverage(&lie, root.path()).expect_err("a status lie must refuse");
+        let refusal =
+            validate_coverage(&lie, &[], root.path()).expect_err("a status lie must refuse");
         assert_eq!(refusal.code(), "integration_evidence_coverage_status_lies");
         assert!(
             refusal
                 .to_string()
                 .contains("spec/functional/example.md:69 FR-001")
         );
+    }
+
+    /// Tracked by PLAT-3567: each of these was in Quire's answer, and the gate passed.
+    #[test]
+    #[trace("FR-017-AC-16")]
+    fn what_quire_left_out_or_counted_twice_refuses() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let answer = |members: &str| -> CoverageDocument {
+            serde_json::from_str(&format!(
+                r#"{{"totals": {{"backed": 2, "total": 2}}, {members}}}"#
+            ))
+            .expect("a coverage answer")
+        };
+        for (members, code, named) in [
+            (
+                r#""unread_documents": [{"path": "spec/FR-002.md", "reason": "criteria-not-read",
+                    "message": "it states no criterion"}]"#,
+                "integration_evidence_coverage_unread_inputs",
+                "spec/FR-002.md criteria-not-read: it states no criterion",
+            ),
+            (
+                r#""unread_sources": [{"path": "src/lib.rs", "reason": "not-utf8"}]"#,
+                "integration_evidence_coverage_unread_inputs",
+                "src/lib.rs not-utf8",
+            ),
+            (
+                r#""diagnostics": [{"reason": "repeated-document-id", "path": "spec/FR-001-b.md"}]"#,
+                "integration_evidence_coverage_census_partial",
+                "spec/FR-001-b.md repeated-document-id",
+            ),
+            (
+                r#""diagnostics": [{"reason": "repeated-row-id", "path": "spec/FR-001.md", "line": 18}]"#,
+                "integration_evidence_coverage_census_partial",
+                "spec/FR-001.md:18 repeated-row-id",
+            ),
+            (
+                r#""diagnostics": [{"reason": "obligation-row-states-nothing",
+                    "path": "spec/FR-001.md", "line": 9, "value": "FR-001-AC-2"}]"#,
+                "integration_evidence_coverage_census_partial",
+                "spec/FR-001.md:9",
+            ),
+        ] {
+            let refusal = validate_coverage(&answer(members), &[], root.path()).expect_err(members);
+            assert_eq!(refusal.code(), code, "{members}");
+            assert!(refusal.to_string().contains(named), "{refusal}");
+        }
+        for harmless in [
+            r#""diagnostics": [{"reason": "obligation-row-states-nothing", "path": "spec/FR-001.md"}]"#,
+            r#""diagnostics": [{"reason": "archetype-matches-nothing", "path": "spec/FR-001.md"}]"#,
+        ] {
+            assert!(
+                validate_coverage(&answer(harmless), &[], root.path()).is_ok(),
+                "{harmless}"
+            );
+        }
+    }
+
+    /// Tracked by PLAT-3582: a script of a guide stopped a complete repository.
+    #[test]
+    #[trace("FR-017-AC-18")]
+    fn an_unread_file_counts_only_when_it_can_name_a_requirement() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let minted =
+            [("FR-002-AC-1",), ("StR-1",), ("7",)].map(|(id,)| MintedTarget { id: id.to_owned() });
+        let families = id_families(&minted);
+        assert_eq!(families.iter().collect::<Vec<_>>(), ["fr", "str"]);
+        let wide: Vec<u8> = "// FR-002"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for (bytes, expected) in [
+            (&b"#[trace(\"FR-002-AC-1\")] // Br\xe9mse"[..], true),
+            (b"fn fr_002() {} // \xe9", true),
+            (b"\xe9 fr002", true),
+            (&wide, true),
+            (b"// Br\xe9mse\nfn x() {}", false),
+            (b"\xe9 #[trace(\"NFR-001-AC-1\")]", true),
+            (b"\xe9 fn nfr_001_ac_1()", true),
+            (b"\xe9 us-7-con-2", true),
+            (b"\xe9 // NFR-001", true),
+            (b"\xe9 from 1 to 2, afr-002, utf-8, fr- 2", false),
+            (b"\xe9 SHA-256, LATIN-1, 0x1fr2, v-1-2-3, TLSFR-1", false),
+            (b"", false),
+        ] {
+            fs::write(root.path().join("a.rs"), bytes).expect("a file");
+            let unread = UnreadInput {
+                path: Some("a.rs".to_owned()),
+                ..UnreadInput::default()
+            };
+            let text = String::from_utf8_lossy(bytes);
+            let can = |families| can_hold_a_test(&unread, root.path(), families);
+            assert_eq!(can(&families), expected, "{text}");
+            assert!(can(&BTreeSet::new()), "no id is known");
+        }
+        for path in [None, Some("gone.rs"), Some("/etc/hostname")] {
+            let unread = UnreadInput {
+                path: path.map(str::to_owned),
+                ..UnreadInput::default()
+            };
+            assert!(can_hold_a_test(&unread, root.path(), &families));
+        }
     }
 
     #[test]
@@ -734,8 +1105,8 @@ mod tests {
             unbacked_rows: vec![matrix_row("FR-016", 123)],
             ..complete_coverage()
         };
-        let refusal =
-            validate_coverage(&unbacked, root.path()).expect_err("an unbacked row must refuse");
+        let refusal = validate_coverage(&unbacked, &[], root.path())
+            .expect_err("an unbacked row must refuse");
         let rendered = refusal.to_string();
 
         assert!(
@@ -777,7 +1148,7 @@ mod child_reason_tests {
         let directory = tempfile::tempdir().expect("directory");
         take_reports();
         let program = failing_program(directory.path());
-        assert!(run_coverage(directory.path(), program.as_os_str()).is_err());
+        assert!(run_coverage(directory.path(), None, program.as_os_str()).is_err());
         let reports = take_reports();
         assert!(reports.contains("stand-in-program-reason"), "{reports}");
         assert!(command_version(&program).is_none());
